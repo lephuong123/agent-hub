@@ -570,6 +570,8 @@ async def manager_send(request: Request) -> Response:
         params["images"] = images
     if files:
         params["files"] = files
+    if str(form.get("direct_new") or "").strip() in ("1", "true", "on"):  # "Phiên mới" của chip `@agent` (plan-mention-direct §4.3)
+        params["direct_new"] = True
     try:
         # tệp kèm: daemon trích PDF trước khi trả (≤ `attachments.pdf.timeout_s` ≤ 50 s, các PDF song song) → chờ lâu hơn hạn 60 s mặc định
         res = await rpc(request, "manager.chat", params, audit=True, timeout=CHAT_FILES_TIMEOUT_S if files else None) or {}
@@ -580,13 +582,51 @@ async def manager_send(request: Request) -> Response:
     except RpcError as e:
         if e.code == METHOD_NOT_FOUND:
             return fail("Daemon này chưa có chức năng điều phối viên (manager.*) — cập nhật cfharness.")
+        cands = direct_candidates(e)
+        if cands:  # `@x` không khớp / trùng agent–team → gợi ý (chữ thô, island gán textContent)
+            if want_json:
+                return JSONResponse({"error": err_text(e), "candidates": cands}, status_code=409)
+            return fail(err_text(e) + " — ý bạn là: " + ", ".join(c["insert"].strip() for c in cands))
         return fail(err_text(e))
     except DaemonUnavailable as e:
         return fail(err_text(e), 503)
     conv, run_id = res.get("conversation_id") or cid, res.get("run_id")
+    direct = direct_json(res.get("direct"))
+    if direct:  # lệnh trực tiếp: KHÔNG có lượt điều phối viên → không trả run_id (island không mở khung "đang trả lời")
+        run_id = None
     if want_json:
-        return JSONResponse({"conversation_id": conv, "run_id": run_id, "steered": bool(res.get("steered"))})
+        out = {"conversation_id": conv, "run_id": run_id, "steered": bool(res.get("steered"))}
+        return JSONResponse(out | ({"direct": direct} if direct else {}))
     return RedirectResponse(f"/manager?c={conv}" + (f"&run={run_id}" if run_id else ""), status_code=303)
+
+
+_DIRECT_RE = __import__("re").compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+
+
+def direct_candidates(e: RpcError) -> list[dict[str, str]]:
+    """`Conflict.data.candidates` của lệnh `@x` (plan-mention-direct §8b) → `[{kind, id, insert}]` đã lọc (id an toàn, `insert` dựng lại)."""
+    from ..errors import CONFLICT
+
+    data = e.data if isinstance(e.data, dict) else {}
+    raw = data.get("candidates") if e.code == CONFLICT else None
+    out: list[dict[str, str]] = []
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict) or not _DIRECT_RE.match(str(c.get("id") or "")):
+            continue
+        kind = "team" if c.get("kind") == "team" else "agent"
+        out.append({"kind": kind, "id": c["id"], "insert": f"@team:{c['id']} " if kind == "team" else f"@{c['id']} "})
+    return out[:5]
+
+
+def direct_json(d: Any) -> dict[str, Any] | None:
+    """`manager.chat` → `direct{kind, target, run_id, task_id, mode}` (danh sách trắng; id an toàn)."""
+    if not isinstance(d, dict) or not _DIRECT_RE.match(str(d.get("target") or "")):
+        return None
+    ok = P.DIRECT_ID_RE.match
+    return {"kind": "team" if d.get("kind") == "team" else "agent", "target": d["target"],
+            "run_id": d["run_id"] if isinstance(d.get("run_id"), str) and ok(d["run_id"]) else None,
+            "task_id": d["task_id"] if isinstance(d.get("task_id"), str) and ok(d["task_id"]) else None,
+            "mode": d.get("mode") if d.get("mode") in ("new", "continue", "steer") else "new"}
 
 
 async def manager_stop(request: Request) -> Response:

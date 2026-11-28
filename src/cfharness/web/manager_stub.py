@@ -6,6 +6,8 @@ Cùng chữ ký với hợp đồng:
 - `manager.chat({channel, conversation_id?, text})` → `{conversation_id, run_id}` (không có `conversation_id` → hội thoại MỚI);
   trả lời đến qua event `manager.reply{conversation_id, run_id, text}` khi run của manager kết thúc.
 - `manager.conversations({channel?})`, `manager.history({conversation_id, limit})` → `[{role: user|manager, text, ts, run_id}]`.
+- `manager.mentions({q, limit})` + lệnh trực tiếp `@agent`/`@team` trong `manager.chat` (`direct_new`, phản hồi `direct`, Conflict có
+  `data.candidates`) — bản RÚT GỌN của hợp đồng plan-mention-direct §8b cho test web (không steer/continue, không báo kết quả).
 - Event `manager.action{tool, target, summary, audit_id}` — stub KHÔNG tự phát (test/demo tự `hub.publish`).
 - Lệnh trực tiếp (plan-mention-direct.md §8b): `manager.mentions({q, limit})` → `{agents, teams}` (dùng `DirectService.candidates`
   thật nếu daemon có `hub.manager`, không thì dựng từ danh sách agent/team); `manager.chat` với tin `@<id> …` / `@team:<id> …` → run
@@ -15,6 +17,7 @@ Hội thoại giữ trong RAM (mất khi daemon tắt). Không kiểm quyền (b
 
 from __future__ import annotations
 
+import re
 import secrets
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +28,9 @@ if TYPE_CHECKING:
     from ..daemon import Daemon
 
 
+_MENTION = re.compile(r"^\s*@(?:(agent|team):)?([a-z0-9][a-z0-9_-]{0,62})\s+(.+)$", re.S | re.I)
+
+
 class ManagerStub:
     def __init__(self, daemon: "Daemon") -> None:
         self.d = daemon
@@ -33,6 +39,7 @@ class ManagerStub:
         self.convs: dict[str, dict[str, Any]] = {}
         self.run_conv: dict[str, str] = {}
         self.last_tick: str | None = None
+        self.last_chat: dict[str, Any] = {}
         self.next_tick: str | None = None
         self.hub.bus.add_listener(self._on_event)
 
@@ -60,6 +67,7 @@ class ManagerStub:
         cid = p.get("conversation_id")
         if cid and cid not in self.convs:
             raise NotFound(f"không có hội thoại '{cid}'")
+        self.last_chat = dict(p)
         target = self._direct_target(m) if m is not None and m.ref != self.agent_id else None
         if m is not None and target is not None and not m.text:
             raise HubError(f"thiếu yêu cầu sau @{m.ref}")
@@ -98,7 +106,8 @@ class ManagerStub:
             task_id = self.hub.tasks.create({"team": tid, "title": body.splitlines()[0][:80], "body": body}, created_by="user")["id"]
         conv["messages"].append({"role": "user", "text": text, "ts": iso(), "run_id": run_id})
         note = f"▶ Đã giao trực tiếp cho {'team ' if kind == 'team' else ''}**{tid}** (lượt mới)."
-        conv["messages"].append({"role": "notify", "text": note, "ts": iso(), "run_id": run_id})
+        conv["messages"].append({"role": "notify", "text": note, "ts": iso(), "run_id": run_id, "notify_kind": "direct_started", "direct": True,
+                                 "target_kind": kind, "target": tid, **({"agent_id": tid} if kind == "agent" else {"team_id": tid, "task_id": task_id})})
         conv["updated_at"] = iso()
         self.hub.publish(make_event("manager.reply", self.agent_id, {
             "conversation_id": conv["id"], "run_id": run_id, "text": note, "channel": channel, "kind": "notify", "notify_kind": "direct_started",

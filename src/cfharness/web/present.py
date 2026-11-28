@@ -1280,9 +1280,33 @@ def mgr_message(m: dict[str, Any]) -> dict[str, Any] | None:
         return None
     text = str(text or "")
     cut = kind == "manager" and (bool(m.get("truncated")) or len(text) >= MGR_TEXT_MAX)
-    return {"kind": kind, "text": text, "ts": m.get("ts") or m.get("created_at"), "run_id": m.get("run_id"), "id": m.get("id"),
-            "notify": role == "notify" or bool(m.get("notify")), "tick": role == "tick",
-            "cut": cut_note("Tin", len(text), m.get("run_id")) if cut else ""}
+    out = {"kind": kind, "text": text, "ts": m.get("ts") or m.get("created_at"), "run_id": m.get("run_id"), "id": m.get("id"),
+           "notify": role == "notify" or bool(m.get("notify")), "tick": role == "tick",
+           "cut": cut_note("Tin", len(text), m.get("run_id")) if cut else ""}
+    d = direct_meta(m) if out["notify"] else None
+    if d:
+        out["direct"] = d
+    return out
+
+
+# Lệnh trực tiếp `@agent`/`@team` (docs/dev-notes/plan-mention-direct.md §8b): tin hub role `notify` mang `notify_kind` direct_* + đích.
+DIRECT_KINDS = ("direct_started", "direct_done", "direct_failed", "direct_waiting")
+DIRECT_ID_RE = _re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,79}$")
+
+
+def direct_meta(m: dict[str, Any]) -> dict[str, Any] | None:
+    """Metadata của tin hub "giao trực tiếp" (event `manager.reply{kind:notify, notify_kind, agent_id|team_id, run_id|task_id}` hoặc
+    hàng lịch sử có cùng khoá) → `{notify_kind, agent_id?, team_id?, run_id?, task_id?}`. CHỈ khoá trong danh sách trắng, id qua regex an
+    toàn (island dựng link nội bộ /runs/<id>, /tasks/<id> từ đây) — giá trị lạ bị bỏ. Không phải tin trực tiếp → None."""
+    nk = m.get("notify_kind")
+    if nk not in DIRECT_KINDS:
+        return None
+    out: dict[str, Any] = {"notify_kind": nk}
+    for k in ("agent_id", "team_id", "run_id", "task_id"):
+        v = m.get(k)
+        if isinstance(v, str) and DIRECT_ID_RE.match(v):
+            out[k] = v
+    return out
 
 
 MGR_TEXT_MAX = 20_000  # = manager.service.TEXT_MAX (trần chữ trả lời lưu DB) — chạm trần ⇒ đã bị cắt
