@@ -64,11 +64,21 @@ def fmt_elapsed(s: float | None) -> str:
 
 
 # ---------------------------------------------------------------------------- tin
-def user_text(text: Any) -> Text:
+MENTION = "bold #5FD7FF"  # đích lệnh trực tiếp `@agent` trong tin người (xanh lơ, như dòng chọn)
+
+
+def user_text(text: Any, *, mention: str | None = None) -> Text:
+    """Tin người `> chữ`; `mention` = token đích lệnh trực tiếp (`@nghien-cuu`) ở đầu tin → tô màu riêng."""
     t = Text()
     for i, ln in enumerate(_lines(text) or [""]):
         t.append("\n  " if i else "> ", style=USER)
-        t.append(ln, style=USER)
+        if i == 0 and mention and ln.lstrip().startswith(mention):
+            pad = len(ln) - len(ln.lstrip())
+            t.append(ln[:pad], style=USER)
+            t.append(mention, style=MENTION)
+            t.append(ln[pad + len(mention):], style=USER)
+        else:
+            t.append(ln, style=USER)
     return t
 
 
@@ -253,6 +263,6 @@ def stats_text(*, tool_uses: int | None = None, tokens: int | float | None = Non
     return " · ".join(parts)
 
 
-__all__ = ["ACCENT", "PERMISSION", "DIM", "SUBTLE", "OK", "ERR", "WARN", "USER", "SPINNER_FRAMES", "GUTTER", "INDENT",
+__all__ = ["ACCENT", "MENTION", "PERMISSION", "DIM", "SUBTLE", "OK", "ERR", "WARN", "USER", "SPINNER_FRAMES", "GUTTER", "INDENT",
            "user_text", "assistant_text", "thinking_text", "note_text", "tool_text", "spinner_text", "stats_text",
            "fmt_tokens", "fmt_elapsed"]

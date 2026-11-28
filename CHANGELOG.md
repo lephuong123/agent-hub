@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **`cfharness chat` gợi ý `@agent` / `@team:`**: gõ `@` ở đầu ô nhập (fullscreen và REPL `--classic`) → danh sách agent/team kèm trạng thái + mô tả, Tab chèn đích; agent tạm dừng / team ESTOP hiện mờ kèm lý do. Tin giao trực tiếp tô đích, kết quả của agent hiện thành dòng `▶ Giao trực tiếp → …` / `✓ Xong` / `✗` / `⏸`; gõ sai đích → gợi ý id đúng. `/help` và bảng phím tắt có mục mới. (PR3 của tính năng lệnh trực tiếp)
+
 ---
 
 ## v0.2.40 — 2026-11-26
