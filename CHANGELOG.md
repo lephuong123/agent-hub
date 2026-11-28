@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **Ra lệnh thẳng cho agent/team từ ô chat điều phối**: gõ `@<agent> <việc>` hoặc `@team:<team> <việc>` ở đầu tin (web, `cfharness chat`, Telegram, Slack) → hub giao ngay cho agent (run riêng) hoặc team (task mới), không qua điều phối viên; kết quả quay về đúng hội thoại. Lệnh `@agent` tiếp theo trong cùng hội thoại chạy tiếp trên cùng phiên của agent (đang chạy thì gửi thêm vào lượt đó). Điều phối viên được báo tóm tắt ở lượt chat kế, không tốn lượt riêng. Gõ `\@` để gửi nguyên văn cho điều phối viên; tắt bằng `manager.direct.enabled` (Cài đặt → Điều phối viên).
+
 ---
 
 ## v0.2.40 — 2026-11-26

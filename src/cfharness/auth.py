@@ -91,6 +91,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "slack.setup", "slack.pending", "slack.allow", "slack.revoke", "slack.disable", "slack.test",
         # M7: chỉ định điều phối viên (cấp quyền manager), nhắn/tick manager (agent khác không được "ra lệnh" cho manager)
         "manager.set", "manager.chat", "manager.tick",
+        # lệnh trực tiếp `@agent`/`@team` (manager/direct.py): gợi ý đích — đọc, nhưng nhất quán với manager.chat (chỉ người dùng ô chat)
+        "manager.mentions",
         # lưu trữ/khôi phục hội thoại điều phối viên (xoá mềm `archived_at`) — dọn lịch sử của người, agent/điều phối viên không được
         "manager.archive", "manager.unarchive",
         # luồng việc + sửa hội thoại (đổi tên/gắn luồng/lưu trữ): người; điều phối viên dùng tool hub-self workstream_* (managerself.call)

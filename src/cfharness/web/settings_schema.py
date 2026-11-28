@@ -102,6 +102,8 @@ GROUPS: tuple[tuple[str, str, tuple[Setting, ...]], ...] = (
         _s("manager.max_agents_created_per_day", "Tạo agent tối đa / ngày", "int", "để trống = không giới hạn", nullable=True, min=0),
         _s("manager.max_tasks_per_hour", "Tạo task tối đa / giờ", "int", "để trống = không giới hạn", nullable=True, min=0),
         _s("manager.max_runs_per_hour", "Chạy run tối đa / giờ", "int", "để trống = không giới hạn", nullable=True, min=0),
+        _s("manager.direct.enabled", "Lệnh trực tiếp @agent / @team trong ô chat", "bool", "tắt = mọi tin đều gửi điều phối viên"),
+        _s("manager.direct.note_to_manager", "Báo điều phối viên lệnh trực tiếp ở lượt chat kế", "bool"),
         _s("manager.max_system_ops_per_hour", "Thao tác hệ thống ngoài tối đa / giờ", "int", "để trống = không giới hạn", nullable=True, min=0),
         _s("attachments.pdf.split", "PDF đính kèm dài: tách thành các phần", "bool", "điều phối viên đọc từng phần (giữ bảng/hình); luôn có bản chữ"),
         _s("attachments.pdf.split_pages", "Số trang mỗi phần PDF", "int", "vd 50; PDF nhiều hơn N trang mới tách (1–100)", min=1),

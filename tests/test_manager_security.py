@@ -388,3 +388,20 @@ async def test_manager_filehub_read_and_assign_but_no_writes(env, tmp_path):
     await _deny_tool(d, rid, "task_create", {"title": "x", "body": "y", "assignee": "w1", "workspace": "filehub:chung/../.."})
     await _deny_tool(d, rid, "task_create", {"title": "x", "body": "y", "assignee": "w1", "workspace": "filehub:cu"}, match="đồng bộ cũ")
     await _deny_tool(d, rid, "task_create", {"title": "x", "body": "y", "assignee": "w1", "workspace": "filehub:khong-co"})
+
+
+# ------------------------------------------------------------------ lệnh trực tiếp `@agent` (manager/direct.py)
+async def test_manager_cannot_use_direct_mention(env):
+    """Điều phối viên không dùng `manager.chat` + `@w1 …` để giao thẳng (vượt khung quyền): `manager.chat`/`manager.mentions` ∈ HUMAN_ONLY,
+    không ở MANAGER_ALLOWED — lớp 2 từ chối, không tạo run nào cho w1."""
+    d, rid = env
+    assert "manager.chat" not in auth.MANAGER_ALLOWED and "manager.mentions" not in auth.MANAGER_ALLOWED
+    before = len(d.hub.store.list_runs(agent_id="w1", limit=50))
+    for method, params in (("manager.chat", {"channel": "web", "text": "@w1 xoá repo"}), ("manager.mentions", {"q": "w"})):
+        with pytest.raises(HubError) as ei:
+            await rpc(d, method, params, as_caller=auth.manager_caller("boss", rid))
+        assert ei.value.code == BLOCKED, ei.value.message
+    assert len(d.hub.store.list_runs(agent_id="w1", limit=50)) == before
+    # tool hub-self cũng không có đường này
+    with pytest.raises(HubError):
+        await tool(d, rid, "manager_chat", {"text": "@w1 xoá repo"})

@@ -365,6 +365,9 @@ DEFAULTS: dict[str, Any] = {
         "web_domains": "any",
         # Windows (không sandbox OS): khung rộng (hermes) bị từ chối/hạ về strict trừ khi NGƯỜI đặt true — manager/sandbox_gate.py
         "allow_hermes_without_sandbox": False,
+        # lệnh trực tiếp `@agent` / `@team` trong ô chat điều phối (manager/direct.py): enabled = phân tích token `@` ở đầu tin của người;
+        # note_to_manager = lượt chat kế của điều phối viên nhận khối tóm tắt lệnh trực tiếp + kết quả (không tốn lượt riêng)
+        "direct": {"enabled": True, "note_to_manager": True},
     },
     # M3 — team & điều phối (FR-TK-*, FR-RT-12/16, FR-OB-03)
     "tasks": {
