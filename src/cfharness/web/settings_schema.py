@@ -97,6 +97,8 @@ GROUPS: tuple[tuple[str, str, tuple[Setting, ...]], ...] = (
     ("manager", "Điều phối viên", (
         _s("manager.heartbeat", "Nhịp heartbeat (tự tick)", "bool", "tắt = chỉ chạy khi người nhắn"),
         _s("manager.tick_interval_s", "Tick định kỳ dự phòng (giây)", "int", "vd 1800", min=1),
+        _s("manager.skip_unchanged_ticks", "Bỏ tick định kỳ khi việc mở không đổi", "bool", "tiết kiệm hạn mức; sự kiện vẫn tick ngay"),
+        _s("manager.periodic_max_unchanged_s", "Vẫn tick định kỳ sau (giây) dù không đổi", "int", "vd 14400; 0 = luôn tick định kỳ", min=0),
         _s("manager.tick_budget_usd", "Trần chi phí mỗi tick ($)", "float", "để trống = không giới hạn; vd 0.5", nullable=True, min=0),
         _s("manager.chat_budget_usd", "Trần chi phí mỗi lượt hội thoại ($)", "float", "để trống = theo agent", nullable=True, min=0),
         _s("manager.rotate_after_turns", "Đổi session sau (lượt)", "int", "vd 80", min=1),

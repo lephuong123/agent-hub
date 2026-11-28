@@ -79,7 +79,8 @@ Migration **v13** (`manager_conversations`, `manager_messages`). Test: `tests/te
   người > `approval_wait_min`. Bỏ sự kiện của chính manager. Sự kiện "xong" xảy ra trước khi một run manager trả lời xong → bỏ (manager đã thấy).
 - Vòng `manager.check_s` (10 s): tick khi sự kiện đã chờ `event_debounce_s` (45 s, gom nhiều sự kiện vào một prompt, trần
   `max_pending_events`) hoặc tới hạn `tick_interval_s` (1800 s) MÀ có việc (task manager giao chưa xong) — không thì `nothing_to_do`, không
-  tốn run. Không tick khi ESTOP, manager pause/archive, `heartbeat=false`, hoặc đang có run manager (khoá + `asyncio.Lock`; sự kiện giữ lại).
+  tốn run; tick thuần định kỳ mà dấu vân tay việc mở (id + status + updated_at của task) trùng lần tick đã chạy gần nhất (`manager_tick.open_fp`) → `no_change`
+  (`skip_unchanged_ticks`, van an toàn `periodic_max_unchanged_s` = 4 h; sự kiện/ép tay không bị bỏ). Không tick khi ESTOP, manager pause/archive, `heartbeat=false`, hoặc đang có run manager (khoá + `asyncio.Lock`; sự kiện giữ lại).
   Run tick dùng hội thoại kênh `heartbeat` (cũng `--resume`), trần `tick_budget_usd`.
 ### Bộ tool hub-self `manager` (`mcp_server/hub_self.py` `MANAGER_TOOLS`)
 Đọc: `hub_overview agent_get team_get task_list task_get run_list run_get run_events learn_feed digest_get cost_report templates

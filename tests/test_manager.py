@@ -303,6 +303,105 @@ async def test_heartbeat_approval_waiting_and_periodic_open_work(d):
     assert "not finished yet: 1" in d.hub.store.get_run(tk["run_id"])["prompt"]
 
 
+async def _setup_periodic(d):
+    d.script.hold_manager = False  # run tick tự xong
+    d.hub.config.set("manager.event_debounce_s", 3600)
+    d.hub.config.set("manager.tick_interval_s", 0)
+    d.hub.agents.create({"id": "boss", "name": "boss", "tool_policy": {"tools": ["Read", "Grep", "Glob"]}})
+    d.hub.agents.create({"id": "w1", "name": "w1"})
+    d.hub.agents.set_paused("w1", True)  # task giữ trạng thái mở (dispatcher không giao cho worker đang pause)
+    await rpc(d, "manager.set", {"agent_id": "boss"})
+    m = d.hub.manager
+    t = d.hub.tasks.create({"assignee": "w1", "title": "theo dõi", "body": "y"}, created_by="manager:boss")
+    for _ in range(250):  # chờ dispatcher ghi wait_reason (đổi updated_at một lần) rồi mới chụp dấu vân tay
+        if d.hub.store.conn.execute("SELECT wait_reason FROM tasks WHERE id=?", (t["id"],)).fetchone()[0]:
+            break
+        await asyncio.sleep(0.02)
+    m.pending.clear()
+    m._pending_keys.clear()
+    tk = await m.maybe_tick()
+    assert tk["run_id"] and tk["reason"] == "periodic"
+    st = d.hub.store.state_get("manager_tick")
+    assert st["open_fp"] and st["open_fp_at"]
+    await wait_status(d, tk["run_id"], ("completed",))
+    m.pending.clear()  # run.completed của run tick có thể sinh sự kiện — ở đây chỉ xét tick định kỳ
+    m._pending_keys.clear()
+    return m, t
+
+
+async def test_periodic_tick_skips_when_open_work_unchanged(d):
+    m, t = await _setup_periodic(d)
+    out = await m.maybe_tick()
+    assert out == {"run_id": None, "skipped": "no_change"}
+    st = d.hub.store.state_get("manager_tick")
+    assert st["last_skip"] == "no_change" and st["last_check"]
+    assert any(e.payload == {"status": "skipped", "reason": "no_change"} for e in _events(d, "manager.tick"))
+    # ép tay → luôn chạy
+    tk = await m.maybe_tick(force=True)
+    assert tk["run_id"] and tk["reason"] == "forced"
+    await wait_status(d, tk["run_id"], ("completed",))
+
+
+async def test_periodic_tick_runs_when_open_work_changes(d):
+    m, t = await _setup_periodic(d)
+    assert (await m.maybe_tick())["skipped"] == "no_change"
+    # đổi trạng thái/updated_at của task đang theo dõi → chạy
+    d.hub.store.conn.execute("UPDATE tasks SET status='running', updated_at='2099-01-01T00:00:00Z' WHERE id=?", (t["id"],))
+    tk = await m.maybe_tick()
+    assert tk["run_id"] and tk["reason"] == "periodic"
+    await wait_status(d, tk["run_id"], ("completed",))
+    m.pending.clear()
+    m._pending_keys.clear()
+    assert (await m.maybe_tick())["skipped"] == "no_change"
+    # việc mới → chạy
+    d.hub.tasks.create({"assignee": "w1", "title": "việc mới", "body": "y"}, created_by="manager:boss")
+    m.pending.clear()
+    m._pending_keys.clear()
+    tk2 = await m.maybe_tick()
+    assert tk2["run_id"] and tk2["reason"] == "periodic"
+    await wait_status(d, tk2["run_id"], ("completed",))
+
+
+async def test_periodic_tick_unchanged_safety_valve_and_toggle(d):
+    m, t = await _setup_periodic(d)
+    assert (await m.maybe_tick())["skipped"] == "no_change"
+    # lần tick đã chạy cũ hơn trần → vẫn chạy
+    st = dict(d.hub.store.state_get("manager_tick"))
+    st["open_fp_at"] = "2020-01-01T00:00:00Z"
+    d.hub.store.state_set("manager_tick", st)
+    tk = await m.maybe_tick()
+    assert tk["run_id"] and tk["reason"] == "periodic"
+    await wait_status(d, tk["run_id"], ("completed",))
+    m.pending.clear()
+    m._pending_keys.clear()
+    assert (await m.maybe_tick())["skipped"] == "no_change"
+    # 0 = không bao giờ bỏ vì không đổi
+    d.hub.config.set("manager.periodic_max_unchanged_s", 0)
+    tk2 = await m.maybe_tick()
+    assert tk2["run_id"]
+    await wait_status(d, tk2["run_id"], ("completed",))
+    m.pending.clear()
+    m._pending_keys.clear()
+    # tắt công tắc → chạy
+    d.hub.config.set("manager.periodic_max_unchanged_s", 14400)
+    d.hub.config.set("manager.skip_unchanged_ticks", False)
+    tk3 = await m.maybe_tick()
+    assert tk3["run_id"]
+    await wait_status(d, tk3["run_id"], ("completed",))
+
+
+async def test_event_tick_never_skipped_as_unchanged(d):
+    m, t = await _setup_periodic(d)
+    assert (await m.maybe_tick())["skipped"] == "no_change"
+    d.hub.config.set("manager.event_debounce_s", 0)
+    t2 = d.hub.tasks.create({"assignee": "w1", "title": "x", "body": "y"}, created_by="human")
+    d.hub.tasks.set_status(t2["id"], "blocked", reason="cần quyết định")  # task người giao: không đổi tập việc mở của điều phối viên
+    assert m.pending
+    tk = await m.maybe_tick()
+    assert tk["run_id"] and tk["reason"] == "events"
+    await wait_status(d, tk["run_id"], ("completed",))
+
+
 async def test_first_periodic_check_is_due_even_when_clock_ticks(d, monkeypatch):
     """Flake CI macOS: chưa từng kiểm → mốc kế tiếp từng là `iso()` đọc đồng hồ SAU `now` → qua ranh giới mili-giây thì
     `now < nxt` → `not_due`. Mô phỏng đồng hồ chạy giữa hai lần đọc: mốc phải là chính `now`."""

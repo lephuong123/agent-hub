@@ -334,6 +334,9 @@ DEFAULTS: dict[str, Any] = {
         "tick_interval_s": 1800,  # tick định kỳ dự phòng (chỉ chạy khi có việc đáng xử lý)
         "check_s": 10,  # chu kỳ vòng nền kiểm sự kiện gom được
         "event_debounce_s": 45,  # gom sự kiện trong cửa sổ này rồi mới tick (một tick cho nhiều sự kiện)
+        # tick định kỳ (không sự kiện, không ép) bỏ qua `no_change` khi việc mở y hệt lần tick gần nhất đã chạy (dấu vân tay id+trạng thái+updated_at)
+        "skip_unchanged_ticks": True,
+        "periodic_max_unchanged_s": 14400,  # van an toàn: lần tick đã chạy cũ hơn N giây → vẫn tick dù không đổi (0 = không bao giờ bỏ vì không đổi)
         # task người giao xong → hub TỰ gửi báo cáo (Đã làm / Còn mở / Cần bạn) về hội thoại đã giao việc, không chờ điều phối viên
         # quyết có notify_owner hay không (task_report.py). Tắt = như cũ: chỉ điều phối viên báo.
         "auto_report_tasks": True,
