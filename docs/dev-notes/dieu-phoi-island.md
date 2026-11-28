@@ -109,6 +109,15 @@ Mỗi message là `data: {"t": "<loại>", …}` (không dùng trường `event:
 Không trùng phía client: id SSE (bỏ message có `n` ≤ `n` cuối đã xử lý), và mục dòng thời gian theo `id` (`msg.done` của một `run` đã có trong
 snapshot dạng `m<id>` → bỏ; snapshot luôn thắng khi resync).
 
+## `GET /api/manager/mentions?q=&limit=` (lệnh trực tiếp `@agent`/`@team`, plan-mention-direct PR2)
+
+RPC đọc `manager.mentions` → `{agents:[{kind,id,name,desc,state,running,disabled,reason,insert}], teams:[{…,members}], supported}`. Danh sách
+trắng khoá, chữ một dòng đã cắt, `insert` dựng lại từ id (team luôn `@team:`). Daemon cũ (METHOD_NOT_FOUND) → danh sách rỗng, `supported:false`.
+Ô nhập: popup combobox khi tin bắt đầu bằng `@` (debounce 150 ms, cache theo `q`), chọn → chip (`p.to`) + "Phiên mới" (`direct_new=1`); khi
+gửi chip thành `insert` ở đầu tin — daemon phân tích. `POST /manager/send` trả thêm `direct` (khi đó `run_id: null` — không mở khung "đang trả
+lời"); Conflict có `data.candidates` → 409 `{error, candidates:[{kind,id,insert}]}`. Item `manager` có `direct{notify_kind, agent_id|team_id,
+run_id|task_id}` (`present.direct_meta`) → island vẽ thẻ gọn; tin người khớp regex §4.1 → chip đích.
+
 ## `POST /api/manager/watch` (form: `csrf`, `k`, `tab`, `c`, `w`, `op=add|set`)
 
 `post_guard` (CSRF + Origin + khoá phiên). `add` (mặc định) thêm vào phạm vi; `set` thay. Trả `{"ok": true, "c": [...], "w": [...]}`. Gọi khi mở

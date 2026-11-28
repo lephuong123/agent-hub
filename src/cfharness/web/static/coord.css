@@ -157,3 +157,34 @@
 .coord .mm.mgr { position: relative; }
 .coord .mm.mgr > .mm-foot { margin-top: 0; }
 .coord .mm.mgr:not(.last) > .mm-foot { position: absolute; left: -6px; top: 100%; z-index: 2; min-height: 0; padding-right: 4px; border-radius: 8px; background: var(--bg); }
+
+/* `@agent` / `@team` — giao thẳng (plan-mention-direct §3.1): popup gợi ý trên ô nhập, chip đích, thẻ tin hub direct_* */
+.coord .mgr-form { position: relative; }
+.mention-pop { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20; max-height: min(320px, 50vh); overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r); box-shadow: var(--shadow-composer); padding: 4px; }
+.mention-h { padding: 6px 10px 2px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.mention-opt { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px; border-radius: var(--r-sm); cursor: pointer; min-width: 0; }
+.mention-opt.on { background: var(--surface-3); }
+.mention-opt.off { opacity: .5; cursor: not-allowed; }
+.mention-opt > b { flex: none; font-weight: 600; }
+.mention-opt > .pill { flex: none; }
+.mention-name { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.mention-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); }
+.mention-none { padding: 8px 10px; color: var(--muted); font-size: var(--fs-xs); }
+.mention-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mention-chip button { border: 1px solid var(--line-2); background: transparent; color: var(--muted); border-radius: 999px; padding: 1px 8px;
+  font: inherit; font-size: var(--fs-xs); cursor: pointer; min-height: 24px; }
+.mention-chip button:hover { color: var(--text); background: var(--surface-3); }
+.mention-fresh.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent); }
+.mm-to { display: inline-block; margin-right: 6px; padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text);
+  font-size: var(--fs-xs); font-weight: 600; line-height: 22px; vertical-align: 1px; }
+.mention-cands button { margin-left: 4px; }
+.mm.direct { align-self: stretch; border: 1px solid var(--line); border-left: 3px solid var(--info); border-radius: var(--r); padding: 8px 12px;
+  background: var(--surface); font-size: var(--fs-sm, 14px); }
+.mm.direct.ok { border-left-color: var(--ok); } .mm.direct.danger { border-left-color: var(--danger); } .mm.direct.ask { border-left-color: var(--ask); }
+.mm-direct-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--muted); }
+.mm-direct-head > a, .mm-direct-head > b { color: var(--text); font-weight: 600; }
+.mm-direct-head .spacer { flex: 1; }
+.mm-direct-head time { font-size: var(--fs-xs); }
+.mm-direct-body { margin-top: 6px; }
+@media (max-width: 640px) { .mention-name { display: none; } }

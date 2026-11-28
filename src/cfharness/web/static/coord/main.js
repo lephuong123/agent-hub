@@ -236,7 +236,7 @@ function resync(reason) {
 }
 
 // ------------------------------------------------------------------ gửi / dừng / điền
-async function send(p, text, files, voice) {
+async function send(p, text, files, voice, fresh) {
   if (!p.loaded.value || p.loading) {  // ảnh chụp chưa tới: gửi lúc này thì ảnh chụp sẽ xoá tin lạc quan → giữ nguyên ô nhập
     p.sendErr.value = "Đang tải hội thoại — gửi lại sau giây lát.";
     return;
@@ -247,11 +247,12 @@ async function send(p, text, files, voice) {
   fd.set("text", text);
   if (p.conv.value) fd.set("c", p.conv.value); else if (p.scope !== LOBBY) fd.set("w", p.scope);
   if (voice) fd.set("voice", voice);
+  if (fresh) fd.set("direct_new", "1");
   for (const f of files || []) fd.append("attach", f, f.name);
   let j;
   try { j = await postForm("/manager/send", fd); } catch (_) { j = { error: "Không gửi được — kiểm tra kết nối rồi thử lại." }; }
   if (j.error) {
-    store.sendFail(p, tok, j.error);
+    store.sendFail(p, tok, j.error, j.candidates);
     emit("send_error", { error: j.error });
     return;
   }

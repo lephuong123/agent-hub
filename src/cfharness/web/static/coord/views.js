@@ -300,6 +300,35 @@ export function Approval({ a, p, cv }) {
   </article>`;
 }
 
+/** HTML DUY NHẤT của island: `it.html` = present.md() phía server (đã cứng hoá). */
+function Md({ it, c }) { return html`<div class=${"md" + (c || "")} dangerouslySetInnerHTML=${{ __html: it.html || "" }}></div>`; }
+
+// Lệnh trực tiếp `@agent`/`@team` (plan-mention-direct §4.1, §8b): chip đích ở đầu tin người + thẻ gọn cho tin hub direct_*.
+const MENTION = /^\s*@(?:(agent|team):)?([a-z0-9][a-z0-9_-]{0,62})\s+(?=\S)/i;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
+const DIRECT = { direct_started: ["Đã giao", "info", "play"], direct_done: ["Xong", "ok", "check"], direct_failed: ["Không xong", "danger", "x"],
+                 direct_waiting: ["Cần bạn duyệt", "ask", "shield"] };
+
+function UserText({ text, agent }) {
+  const m = MENTION.exec(text || "");
+  if (!m || (!m[1] && m[2].toLowerCase() === agent)) return text;  // đích là điều phối viên → chat thường (daemon bỏ token)
+  return html`<span class="mm-to" title="Giao trực tiếp — không qua điều phối viên">→ ${m[1] === "team" ? "team:" : ""}${m[2].toLowerCase()}</span>${text.slice(m[0].length)}`;
+}
+
+function DirectCard({ it, C }) {
+  const d = it.direct || {}, [label, tone, ic] = DIRECT[d.notify_kind] || DIRECT.direct_started;
+  const ok = (v) => typeof v === "string" && SAFE_ID.test(v);
+  const team = ok(d.team_id) ? d.team_id : null, ag = !team && ok(d.agent_id) ? d.agent_id : null;
+  const rid = ok(d.run_id) ? d.run_id : null, tid = ok(d.task_id) ? d.task_id : null;
+  return html`<div class=${"mm direct " + tone + C} data-run=${rid || undefined} data-id=${it.id}>
+    <div class="mm-direct-head"><span class="mm-direct-ic"><${Icon} n=${ic} c="sm" /></span><span>Giao trực tiếp →</span>
+      ${ag ? html`<a href=${"/agents/" + encodeURIComponent(ag)}>${ag}</a>` : team ? html`<b>team:${team}</b>` : null}
+      <span class=${"pill " + tone}>${label}</span><span class="spacer"></span>
+      ${rid ? html`<a href=${"/runs/" + encodeURIComponent(rid)}>xem lượt chạy</a>` : null}${tid ? html`<a href=${"/tasks/" + encodeURIComponent(tid)}>xem task</a>` : null}
+      <${Time} ts=${it.ts} /></div>
+    ${it.html ? html`<${Md} it=${it} c=" mm-direct-body" />` : null}</div>`;
+}
+
 function Item({ it, p, run, last, cont }) {
   const agent = (ui.store.manager.value || {}).agent_id;
   // content-visibility CHỈ cho mục cũ của ảnh chụp đầu (store `p.cv`) — lớp `cvx` (nhớ cỡ) cố định theo mục; `data-cv` (bật bỏ qua vẽ) do
@@ -310,16 +339,17 @@ function Item({ it, p, run, last, cont }) {
     case "day": return html`<div class="mm-day" role="separator" data-day=${it.key}><span>${it.text}</span></div>`;
     case "user":
       return html`<div class=${"mm user" + C + (it.optimistic ? " sending" : "")} data-run=${it.run_id || undefined} data-id=${it.id}>
-        <div class="mm-text">${it.text}</div>
+        <div class="mm-text"><${UserText} text=${it.text} agent=${agent} /></div>
         <div class="mm-foot">${it.optimistic ? html`<span class="muted small">đang gửi…</span>` : html`<${Time} ts=${it.ts} />`}
           <${CopyBtn} text=${it.text} label="Sao chép tin" />
           <button type="button" class="mm-btn" title="Sửa — đưa tin này vào ô nhập" aria-label="Sửa tin" onClick=${() => ui.fill(p, it.text, false)}><${Icon} n="edit" c="sm" /></button></div></div>`;
     case "manager": {
+      if (it.direct) return html`<${DirectCard} it=${it} C=${C} />`;
       const files = it.files || [], fa = it.agent || agent;
       return html`<div class=${"mm mgr" + C + (it.notify ? " notify" : "") + (last ? " last" : "") + (cont ? " cont" : "")} data-run=${it.run_id || undefined} data-id=${it.id}>
         <div class="mm-who"><span class="mm-mark" aria-hidden="true"><${Icon} n="logo" /></span>${it.notify
           ? html`<${Icon} n="alert" c="sm" />Điều phối viên báo` : it.tick ? "Điều phối viên · kiểm tra định kỳ" : "Điều phối viên"}</div>
-        <div class="ti msg tx-msg mm-md"><div class="md" dangerouslySetInnerHTML=${{ __html: it.html || "" }}></div>
+        <div class="ti msg tx-msg mm-md"><${Md} it=${it} />
           ${it.cut ? html`<p class="tx-cutnote"><${Icon} n="info" c="sm" /><span>${it.cut}${it.run_id ? html` <code>cfharness runs logs ${it.run_id}</code>` : null}</span></p>` : null}</div>
         ${files.length && fa ? html`<div class="mm-files" aria-label="Tệp được nhắc tới">${files.map((f) => html`<${FileChip} key=${f.path} f=${f} agent=${fa} />`)}</div>` : null}
         <div class="mm-foot"><${CopyBtn} text=${it.text} label="Sao chép câu trả lời" />

@@ -33,7 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from ..events import TERMINAL_RUN_EVENTS
-from ..rpc import DaemonUnavailable, RpcError
+from ..rpc import METHOD_NOT_FOUND, DaemonUnavailable, RpcError
 from ..tui.model import short_tool
 from . import present as P
 
@@ -114,8 +114,11 @@ def item_json(it: dict[str, Any], agent: str | None = None) -> dict[str, Any] | 
         mid = f"m{it['id']}" if it.get("id") is not None else it.get("_id")
         text = str(it.get("text") or "")
         ag = it.get("agent") or agent
-        return base | {"id": mid, "text": text, "html": md_cached(mid, text), "notify": bool(it.get("notify")), "tick": bool(it.get("tick")),
-                       "cut": it.get("cut") or "", "agent": ag, "files": _files(text, ag)}
+        out = base | {"id": mid, "text": text, "html": md_cached(mid, text), "notify": bool(it.get("notify")), "tick": bool(it.get("tick")),
+                      "cut": it.get("cut") or "", "agent": ag, "files": _files(text, ag)}
+        if isinstance(it.get("direct"), dict):  # tin hub "giao trực tiếp" (present.direct_meta đã lọc) → island vẽ thẻ gọn
+            out["direct"] = it["direct"]
+        return out
     if k == "note":
         # cùng id với ghi chú client tự thêm khi nhận `run.end` lỗi ("n<run>") → ảnh chụp + phần phát lại sau cursor không ra hai ghi chú
         return base | {"id": f"n{it['run_id']}" if it.get("run_id") else None, "text": it.get("text") or "", "tone": it.get("tone") or "info"}
@@ -259,7 +262,9 @@ class Converter:
             conv = p.get("conversation_id") or sc.conv
             ws = sc.ws if sc.conv == conv and sc.ws else (conv_ws or {}).get(conv) if conv else sc.ws
             it = P.mgr_message({"role": role, "text": str(p.get("text") or ""), "ts": ev.get("ts"), "run_id": run, "id": p.get("message_id"),
-                                "truncated": bool(p.get("truncated"))}) or {}
+                                "truncated": bool(p.get("truncated")),
+                                # lệnh trực tiếp @agent/@team: present.direct_meta lọc theo danh sách trắng
+                                **{k: p.get(k) for k in ("notify_kind", "agent_id", "team_id", "task_id") if p.get(k) is not None}}) or {}
             it |= {"_id": f"e{ev.get('seq')}", "agent": ev.get("agent_id")}
             return [({"t": "msg.done", "run": run, "conv": conv, "ws": ws, "item": item_json(it)}, Scope(conv=conv, ws=ws))]
         if t == "manager.message":
@@ -876,6 +881,68 @@ async def hub_flags(request: Request) -> dict[str, bool]:
     return {"estop": bool(b.get("estop")), "admin_estop": bool(b.get("admin_estop"))}
 
 
+# ============================================================================ gợi ý `@agent` / `@team` (plan-mention-direct §3.1, §8b)
+MENTION_LIMIT = 8
+MENTION_STATES = {"agent": ("idle", "running", "paused"), "team": ("ok", "estop")}
+_MENTION_ID = __import__("re").compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+
+
+def _one(v: Any, n: int) -> str:
+    from ..termsafe import one_line
+
+    return one_line(str(v or ""))[:n]
+
+
+def mention_json(x: Any, kind: str) -> dict[str, Any] | None:
+    """Mục của RPC `manager.mentions` → JSON cho popup. Danh sách trắng khoá; chữ (tên, mô tả, lý do) một dòng, cắt ngắn — island gán
+    textContent. `insert` dựng LẠI từ id đã kiểm (không tin chuỗi daemon trả), team luôn `@team:`."""
+    if not isinstance(x, dict):
+        return None
+    ident = str(x.get("id") or "")
+    if not _MENTION_ID.match(ident):
+        return None
+    state = str(x.get("state") or "")
+    states = MENTION_STATES[kind]
+    out: dict[str, Any] = {"kind": kind, "id": ident, "name": _one(x.get("name"), 80), "desc": _one(x.get("desc"), 60),
+                           "state": state if state in states else states[0], "disabled": bool(x.get("disabled")),
+                           "reason": _one(x.get("reason"), 80) or None}
+    if kind == "agent":
+        ins = str(x.get("insert") or "")
+        out["insert"] = ins if ins in (f"@{ident} ", f"@agent:{ident} ") else f"@{ident} "
+        out["running"] = max(0, int(x.get("running") or 0)) if str(x.get("running") or "0").isdigit() else 0
+    else:
+        out["insert"] = f"@team:{ident} "
+        out["members"] = max(0, int(x.get("members") or 0)) if str(x.get("members") or "0").isdigit() else 0
+    return out
+
+
+async def api_mentions(request: Request) -> Response:
+    """`GET /api/manager/mentions?q=&limit=` → `{agents, teams, supported}` (RPC đọc `manager.mentions`). Dưới `GuardMiddleware.API`: chưa
+    đăng nhập → 401 JSON, GET không gia hạn phiên. Daemon cũ chưa có method → danh sách rỗng (`supported: false`), popup không hiện."""
+    from .app import err_text, rpc
+
+    q = str(request.query_params.get("q") or "").strip()[:64]
+    try:
+        limit = max(1, min(MENTION_LIMIT, int(request.query_params.get("limit") or MENTION_LIMIT)))
+    except ValueError:
+        limit = MENTION_LIMIT
+    hdr = {"Cache-Control": "no-store"}
+    try:
+        res = await rpc(request, "manager.mentions", {"q": q, "limit": limit}) or {}
+    except RpcError as e:
+        if e.code == METHOD_NOT_FOUND:
+            return JSONResponse({"agents": [], "teams": [], "supported": False}, headers=hdr)
+        return JSONResponse({"error": err_text(e)}, status_code=400, headers=hdr)
+    except DaemonUnavailable as e:
+        return JSONResponse({"error": err_text(e)}, status_code=503, headers=hdr)
+    res = res if isinstance(res, dict) else {}
+    out: dict[str, Any] = {}
+    for k in ("agent", "team"):
+        rows = res.get(k + "s")
+        out[k + "s"] = [j for j in (mention_json(x, k) for x in rows[:limit]) if j] if isinstance(rows, list) else []
+    return JSONResponse(out | {"supported": True}, headers=hdr)
+
+
 def manager_json(m: dict[str, Any]) -> dict[str, Any]:
     """Trạng thái điều phối viên (`manager.mgr_state`) → JSON. Chữ thô; nhãn/tông trạng thái tính sẵn ở server (cùng bảng với trang cũ)."""
     row = m.get("row") or {}
@@ -938,6 +1005,7 @@ def routes() -> list[Any]:
     return [
         Route("/api/manager/snapshot", api_snapshot),
         Route("/api/manager/status", api_status),
+        Route("/api/manager/mentions", api_mentions),
         Route("/api/manager/watch", api_watch, methods=["POST"]),
         Route("/api/manager/act/{name}", api_act, methods=["POST"]),
         Route("/sse/manager/v2", sse_v2),

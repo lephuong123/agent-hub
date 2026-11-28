@@ -5,10 +5,11 @@
  * nó điền chữ vào #mgr-text + bắn `input`, đặt input[name=voice], rồi requestSubmit() form này.
  */
 import { h } from "preact";
-import { useRef, useLayoutEffect } from "preact/hooks";
+import { useRef, useLayoutEffect, useState } from "preact/hooks";
 import htm from "htm";
 import { LOBBY, addFiles, isImg, humanSize, MAX_TEXT } from "./util.js";
 import { ui, Icon, jumpBottom, flow } from "./views.js";
+import { getJSON } from "./api.js";
 
 const html = htm.bind(h);
 const coarse = typeof matchMedia === "function" ? matchMedia("(pointer: coarse)") : null;
@@ -55,6 +56,31 @@ const SUGGEST_WS = [
   ["task", "Giao việc mới…", "Giao việc mới trong luồng này: "],
 ];
 
+// ------------------------------------------------------------------ `@agent` / `@team`: giao thẳng, không qua điều phối viên (plan-mention-direct §3.1)
+// Gõ `@` ở đầu tin → popup (combobox ARIA) từ GET /api/manager/mentions. Chọn → chip "→ id" (p.to); khi gửi, chip thành `insert` ở đầu tin
+// (daemon phân tích — client không tự giao việc). Chữ agent (tên, mô tả, lý do) chỉ là children của htm → textContent.
+const AT = /^\s*@((?:agent:|team:)?[\w-]{0,63})( ?)$/i;  // caret còn trong token đầu tin (nhóm 2: vừa gõ khoảng trắng → chọn nếu khớp đúng id)
+const mcache = new Map();
+const MSTATE = { idle: ["rảnh", "muted"], running: ["đang chạy", "ok"], paused: ["tạm dừng", "warn"], ok: ["", "muted"], estop: ["ESTOP", "danger"] };
+
+function Mentions({ mm, pick, setI }) {
+  const opt = (x, i) => {
+    const st = MSTATE[x.state] || ["", "muted"];
+    const lab = x.kind === "team" ? (x.state === "estop" ? st[0] : x.members + " thành viên") : x.running ? st[0] + " " + x.running : st[0];
+    return html`<div key=${x.kind + x.id} id=${"mgr-mo-" + i} role="option" aria-selected=${i === mm.i ? "true" : "false"} aria-disabled=${x.disabled ? "true" : undefined}
+      class=${"mention-opt" + (i === mm.i ? " on" : "") + (x.disabled ? " off" : "")} title=${x.disabled ? x.reason || "Không chọn được" : x.desc || undefined}
+      onClick=${() => pick(x)} onMouseMove=${() => i !== mm.i && setI(i)}>
+      <${Icon} n=${x.kind === "team" ? "team" : "bot"} c="sm" /><b>${x.id}</b>${x.name && x.name !== x.id ? html`<span class="mention-name">${x.name}</span>` : null}
+      ${lab ? html`<span class=${"pill " + st[1]}>${lab}</span>` : null}<span class="mention-desc">${x.disabled ? x.reason || "" : x.desc}</span></div>`;
+  };
+  const grp = (k, label) => {
+    const xs = mm.items.map((x, i) => [x, i]).filter(([x]) => x.kind === k);
+    return xs.length ? html`<div role="group" aria-label=${label}><div class="mention-h" aria-hidden="true">${label}</div>${xs.map(([x, i]) => opt(x, i))}</div>` : null;
+  };
+  return html`<div class="mention-pop" id="mgr-mentions" role="listbox" aria-label="Giao trực tiếp cho agent hoặc team" onMouseDown=${(e) => e.preventDefault()}>
+    ${mm.items.length ? [grp("team", "Team"), grp("agent", "Agent")] : html`<div class="mention-none">Không có agent/team khớp “${mm.q}”</div>`}</div>`;
+}
+
 export function Composer({ p }) {
   const ta = useRef(null), form = useRef(null), fin = useRef(null);
   const draft = p.draft.value, files = p.files.value, err = p.sendErr.value;
@@ -62,7 +88,46 @@ export function Composer({ p }) {
   const wsTab = p.scope !== LOBBY ? [...tabs.active, ...tabs.closed].find((t) => t.ws === p.scope) : null;
   const busy = p.busy.value;  // computed: KHÔNG vẽ lại ô nhập mỗi khung hình khi chữ đang chạy
   const canStop = busy && !draft.trim() && !files.length;
+  const to = p.to.value, fresh = p.fresh.value, cands = p.cands.value;
+  const [mm, setMm] = useState(null), tm = useRef({ t: 0, ab: null, q: null });
   useLayoutEffect(() => { grow(ta.current); }, [p, draft]);
+  useLayoutEffect(() => { setMm(null); }, [p]);
+  useLayoutEffect(() => { const el = mm && document.getElementById("mgr-mo-" + mm.i); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" }); }, [mm && mm.i]);
+
+  function pick(x) {
+    if (!x || x.disabled) return;
+    const t = ta.current, v = t ? t.value : draft, m = /^\s*@\S*\s?/.exec(v);
+    p.to.value = { kind: x.kind, id: x.id, insert: x.insert };
+    ui.store.setDraft(p, m ? v.slice(m[0].length) : v);
+    p.cands.value = []; p.sendErr.value = ""; setMm(null);
+    if (t) t.focus();
+  }
+  function show(q, kf, j, sp) {
+    const items = [...(j.teams || []), ...(j.agents || [])].filter((x) => !kf || x.kind === kf);
+    if (sp) { const hit = items.find((x) => x.id === q.toLowerCase()); if (hit) return pick(hit); return setMm(null); }
+    if (!j.supported && !items.length) return setMm(null);  // daemon cũ: không popup
+    const i = Math.max(0, items.findIndex((x) => !x.disabled));
+    setMm({ q, items, i: items.length ? i : 0 });
+  }
+  function scan(t) {
+    const m = !p.to.value && t ? AT.exec(t.value.slice(0, t.selectionStart == null ? t.value.length : t.selectionStart)) : null;
+    if (!m || (m[2] && !m[1])) { if (mm) setMm(null); return; }
+    const kf = /^team:/i.test(m[1]) ? "team" : /^agent:/i.test(m[1]) ? "agent" : "", q = m[1].replace(/^(agent|team):/i, "");
+    const c = tm.current;
+    clearTimeout(c.t);
+    if (mcache.has(q)) return show(q, kf, mcache.get(q), !!m[2]);
+    c.t = setTimeout(async () => {
+      if (c.ab) c.ab.abort();
+      c.ab = typeof AbortController === "function" ? new AbortController() : null;
+      try {
+        const j = await getJSON("/api/manager/mentions?limit=8&q=" + encodeURIComponent(q), c.ab && c.ab.signal);
+        if (mcache.size > 50) mcache.clear();
+        mcache.set(q, j);
+        if (ta.current === t) scan(t);  // ô nhập có thể đã đổi trong lúc chờ → quét lại (lần này trúng cache)
+      } catch (_) {}
+    }, 150);
+  }
+  function unTo() { p.to.value = null; p.fresh.value = false; }
 
   function setErr(m) { p.sendErr.value = m || ""; }
   function add(list) {
@@ -72,13 +137,25 @@ export function Composer({ p }) {
   }
   function submit(e) {
     e.preventDefault();
-    const t = ta.current ? ta.current.value : draft;
+    const tgt = p.to.value;
+    let t = ta.current ? ta.current.value : draft;
+    if (tgt && !t.trim()) { setErr("Nhập yêu cầu cho " + tgt.id); return; }
     if (!t.trim() && !p.files.value.length) { if (busy) ui.stop(p); return; }
+    if (tgt) t = tgt.insert + t;
     if (t.length > MAX_TEXT) { setErr("Tin quá dài (" + t.length + " ký tự, tối đa " + MAX_TEXT + ")"); return; }
     const vi = form.current && form.current.querySelector('input[name="voice"]');
-    ui.send(p, t, p.files.value, vi ? vi.value : "");
+    setMm(null);
+    ui.send(p, t, p.files.value, vi ? vi.value : "", !!(tgt && tgt.kind === "agent" && p.fresh.value));
   }
   function onKey(e) {
+    if (mm) {  // popup mở: phím điều hướng thuộc popup; Enter/Tab CHỌN (không gửi), Esc đóng (không dừng lượt)
+      const n = mm.items.length, k = e.key;
+      if ((k === "ArrowDown" || k === "ArrowUp") && n) { e.preventDefault(); setMm({ ...mm, i: (mm.i + (k === "ArrowDown" ? 1 : n - 1)) % n }); return; }
+      if ((k === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) || (k === "Tab" && n)) { e.preventDefault(); pick(mm.items[mm.i]); return; }
+      if (k === "Escape") { e.preventDefault(); setMm(null); return; }
+    }
+    const t = e.currentTarget;
+    if (e.key === "Backspace" && p.to.value && t.selectionStart === 0 && t.selectionEnd === 0) { e.preventDefault(); unTo(); return; }
     // Esc (ô trống): dừng lượt đang trả lời. Enter gửi; Shift+Enter xuống dòng; màn cảm ứng: Enter = xuống dòng; không gửi khi đang gõ dấu (IME)
     if (e.key === "Escape" && busy && !e.currentTarget.value.trim()) { e.preventDefault(); ui.stop(p); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !(coarse && coarse.matches)) {
@@ -123,9 +200,18 @@ export function Composer({ p }) {
       <input type="hidden" name="voice" value="" />
       <label class="sr-only" for="mgr-text">Tin nhắn cho điều phối viên</label>
       <${Files} p=${p} />
+      <input type="hidden" name="direct_new" value=${to && fresh ? "1" : ""} />
+      ${mm ? html`<${Mentions} mm=${mm} pick=${pick} setI=${(i) => setMm({ ...mm, i })} />` : null}
+      ${to ? html`<div class="mention-chip"><span class="mm-to" title="Giao trực tiếp — không qua điều phối viên">→ ${to.kind === "team" ? "team:" : ""}${to.id}</span>
+        ${to.kind === "agent" ? html`<button type="button" class=${"mention-fresh" + (fresh ? " on" : "")} aria-pressed=${fresh ? "true" : "false"}
+          title="Bắt đầu phiên mới với agent này (mặc định: tiếp nối phiên trước trong hội thoại)" onClick=${() => { p.fresh.value = !fresh; }}>Phiên mới</button>` : null}
+        <button type="button" class="mention-x" aria-label=${"Bỏ đích " + to.id} title="Bỏ — gửi cho điều phối viên" onClick=${() => { unTo(); if (ta.current) ta.current.focus(); }}>✕</button></div>` : null}
       <textarea id="mgr-text" name="text" rows="1" maxlength=${MAX_TEXT} ref=${ta} value=${draft}
-        placeholder=${wsTab ? "Nhắn trong " + (wsTab.key || wsTab.title) + "…" : "Nhắn điều phối viên…"}
-        onInput=${(e) => ui.store.setDraft(p, e.currentTarget.value)} onKeyDown=${onKey} onPaste=${onPaste}></textarea>
+        role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded=${mm ? "true" : "false"} aria-controls="mgr-mentions"
+        aria-activedescendant=${mm && mm.items.length ? "mgr-mo-" + mm.i : undefined}
+        placeholder=${to ? "Giao trực tiếp cho " + to.id + "…" : wsTab ? "Nhắn trong " + (wsTab.key || wsTab.title) + "… (@ để giao thẳng cho agent/team)" : "Nhắn điều phối viên… (@ để giao thẳng cho agent/team)"}
+        onInput=${(e) => { ui.store.setDraft(p, e.currentTarget.value); scan(e.currentTarget); }} onKeyDown=${onKey} onPaste=${onPaste}
+        onBlur=${() => mm && setMm(null)}></textarea>
       <div class="composer-bar">
         <input type="file" id="mgr-file" multiple class="sr-only" tabindex="-1" ref=${fin} onChange=${(e) => { add(e.currentTarget.files); e.currentTarget.value = ""; }} />
         <label for="mgr-file" class="btn ghost sm icon attach" id="mgr-attach" tabindex="0" role="button"
@@ -142,7 +228,8 @@ export function Composer({ p }) {
     </form>
     <div class="mgr-suggest" id="mgr-suggest">${sugg.map(([ic, label, fill]) =>
       html`<button type="button" key=${label} class=${need && ic === "inbox" ? "hot" : undefined} onClick=${() => ui.fill(p, fill, false)}><${Icon} n=${ic} c="sm" />${label}</button>`)}</div>
-    <p class="mgr-err flash error" id="mgr-err" role="alert" hidden=${!err}>${err}</p>
+    <p class="mgr-err flash error" id="mgr-err" role="alert" hidden=${!err}>${err}${cands.length ? html`<span class="mention-cands"> Ý bạn là: ${cands.map((c) =>
+      html`<button type="button" key=${c.insert} class="btn ghost sm" onClick=${() => pick(c)}>${c.insert.trim()}</button>`)}</span>` : null}</p>
     <p class="chat-disclaimer">Điều phối viên có thể nhầm · thao tác phá huỷ luôn chờ bạn duyệt.</p>
   </div>`;
 }
