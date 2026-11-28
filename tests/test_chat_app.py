@@ -407,3 +407,81 @@ def test_failure_welcome_foot_and_usage():
     st.apply({"type": "usage.tick", "run_id": "r_child", "payload": {"total_tokens": 10, "cost_usd": 0.04}})
     st.apply({"type": "usage.tick", "run_id": "r_other", "payload": {"total_tokens": 10, "cost_usd": 9}})  # run lạ: bỏ
     assert C.foot_text(st).plain == "Điều phối · lượt 12.3k token $0.010 · tổng $0.050 · hội thoại mc_1"
+
+
+# =========================================================================== lệnh trực tiếp @agent / @team (plan-mention-direct, PR3)
+MENTIONS = {"agents": [{"kind": "agent", "id": "nghien-cuu", "name": "Nghiên cứu", "desc": "tra cứu " + EVIL, "state": "running", "running": 1,
+                        "disabled": False, "reason": None, "insert": "@nghien-cuu "},
+                       {"kind": "agent", "id": "nghiep-vu", "name": "Nghiệp vụ", "desc": "", "state": "paused", "running": 0,
+                        "disabled": True, "reason": "agent tạm dừng", "insert": "@nghiep-vu "}],
+            "teams": [{"kind": "team", "id": "web-dev", "name": "Web dev", "desc": "giao diện", "members": 3, "state": "ok",
+                       "disabled": False, "reason": None, "insert": "@team:web-dev "}]}
+
+
+def test_direct_items_and_mention_menu():
+    from cfharness.manager import chatview as Vw
+    from cfharness.tui import cc_render as cc
+
+    u = C.item_text({"kind": "user", "text": "@nghien-cuu tóm tắt\ndòng 2"})
+    assert u.plain == "> @nghien-cuu tóm tắt\n  dòng 2"
+    assert any(u.plain[sp.start:sp.end] == "@nghien-cuu" and cc.MENTION in str(sp.style) for sp in u.spans)
+    plain = C.item_text({"kind": "user", "text": "hỏi @nghien-cuu xem"})
+    assert not any(cc.MENTION in str(sp.style) for sp in plain.spans)  # giữa câu: không phải lệnh trực tiếp
+    assert C.item_text({"kind": "direct", "text": "đã giao trực tiếp cho x · lượt mới"}).plain == "  ⎿  đã giao trực tiếp cho x · lượt mới"
+    done = C.item_text({"kind": "notify", "notify_kind": "direct_done", "target": "nghien-cuu", "text": "Tóm tắt\nhai dòng"}).plain
+    assert done == "● ✓ Xong — nghien-cuu\n  ⎿  Tóm tắt\n     hai dòng"
+    assert C.item_text({"kind": "notify", "notify_kind": "direct_started", "target": "team:web-dev", "text": ""}).plain == "● ▶ Giao trực tiếp → team:web-dev"
+    menu = C.mention_menu(Vw.filter_mentions(Vw.mention_entries(MENTIONS), "ngh")).plain
+    assert menu.startswith("@nghien-cuu") and "đang chạy 1" in menu and "@nghiep-vu" in menu and "⊘ agent tạm dừng" in menu
+    assert "tab chèn đích" in menu
+    assert "không có agent/team khớp" in C.mention_menu([]).plain
+    evil = (menu + C.item_text({"kind": "user", "text": "@x " + EVIL}).plain
+            + C.item_text({"kind": "notify", "notify_kind": "direct_failed", "target": "x", "text": EVIL}).plain)
+    for bad in ("\x1b", "\x07", "\x9b", "http://evil", "‮"):
+        assert bad not in evil, bad
+    assert any("@agent <việc>" in str(row) for row in C.SHORTCUTS)
+
+
+async def test_at_menu_tab_insert_and_direct_send(env, hub_home, monkeypatch):
+    from cfharness.errors import Conflict
+
+    d = env
+    no_native_clipboard(monkeypatch)
+    await designate(d)
+    d.methods["manager.mentions"] = lambda p: MENTIONS
+    real_chat = d.methods["manager.chat"]
+
+    def chat(p):
+        text = str((p or {}).get("text") or "")
+        if text.startswith("@zz "):
+            raise Conflict("không có agent/team 'zz'", data={"candidates": [{"kind": "team", "id": "web-dev", "insert": "@team:web-dev "}]})
+        if text.startswith("@nghien-cuu "):
+            return {"conversation_id": p.get("conversation_id") or "conv_d", "run_id": "r_d", "workstream_id": None,
+                    "direct": {"kind": "agent", "target": "nghien-cuu", "run_id": "r_d", "task_id": None, "mode": "steer"}}
+        return real_chat(p)
+
+    d.methods["manager.chat"] = chat
+    app = C.ChatApp(hub_home.socket, home=hub_home.home)
+    async with app.run_test(size=SIZE) as pilot:
+        scr = await open_chat(app, pilot)
+        inp = scr.query_one("#chat-input", Input)
+        hint = scr.query_one("#chat-hint", Static)
+        inp.focus()
+        await pilot.press("@", "n", "g", "h")
+        assert await until(lambda: hint.display and "@nghien-cuu" in hint.render().plain, pilot=pilot)
+        assert "⊘ agent tạm dừng" in hint.render().plain and "\x1b" not in hint.render().plain
+        assert not scr.query_one("#chat-foot").display
+        assert await until(lambda: inp._suggestion == "@nghien-cuu ", pilot=pilot)  # gợi ý mờ = mục đầu giao được
+        shot(app, "25-chat-goi-y-agent.svg")
+        await pilot.press("tab")
+        assert inp.value == "@nghien-cuu " and not hint.display  # đã có khoảng trắng → menu đóng
+        inp.value = ""
+        await send(pilot, scr, "@zz làm gì")
+        assert await until(lambda: "ý bạn là: @team:web-dev" in log_text(scr), pilot=pilot)
+        await send(pilot, scr, "@nghien-cuu thêm ý này")
+        assert await until(lambda: "đã giao trực tiếp cho nghien-cuu · chèn vào lượt đang chạy · run r_d" in log_text(scr), pilot=pilot)
+        assert "> @nghien-cuu thêm ý này" in log_text(scr) and not scr.session.state.busy
+        d.hub.publish(make_event("manager.reply", "boss", {"conversation_id": "conv_d", "kind": "notify", "notify_kind": "direct_failed",
+                                                           "direct": True, "agent_id": "nghien-cuu", "run_id": "r_d", "text": "lỗi " + EVIL}))
+        assert await until(lambda: "● ✗ Không xong — nghien-cuu" in log_text(scr), pilot=pilot)
+        assert "\x1b" not in log_text(scr) and "http://evil" not in log_text(scr)

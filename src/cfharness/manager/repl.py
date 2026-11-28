@@ -9,6 +9,9 @@ viên, level detail) để chữ chạy / thẻ hành động / trả lời tớ
 - Không phải TTY: đọc từng dòng stdin, gửi rồi CHỜ trả lời, in chữ thường không màu (dùng trong script/test).
 - `oneshot()`: `manager chat "<tin>"` — đăng ký event TRƯỚC khi gửi rồi chờ `manager.reply` của hội thoại (thay vòng hỏi 1 s cũ).
 Chữ của điều phối viên là DỮ LIỆU: luôn qua `termsafe.clean` + `rich.text.Text` (xem `chatview`).
+Lệnh trực tiếp `@agent …` / `@team:x …` (docs/dev-notes/plan-mention-direct.md): daemon phân tích trong `manager.chat`; client chỉ gợi ý đích
+(RPC đọc `manager.mentions`, cache `MENTION_TTL_S`; daemon chưa có RPC → agent trong ảnh chụp `tui.snapshot`), in dòng phản hồi
+`{direct}` (không đặt trạng thái bận — điều phối viên không chạy) và gợi ý của `Conflict{candidates}`. Phiên agent mới = `/new`.
 
 Agent khác + phê duyệt (`agentsview.py`, vẫn KHÔNG RPC mới — cùng nguồn với `cfharness top`): firehose `events.subscribe` mức summary
 (tự đăng ký lại khi `slow_consumer`/mất kết nối) + `tui.snapshot` ~1 s + `question.list`. TTY: bảng agent phía trên thanh trạng thái
@@ -36,7 +39,7 @@ from typing import Any, Awaitable, Callable
 from rich.console import Console
 from rich.text import Text
 
-from ..rpc import DaemonUnavailable, RpcError
+from ..rpc import METHOD_NOT_FOUND, DaemonUnavailable, RpcError
 from ..termsafe import one_line
 from ..tui.client import AsyncHubClient, subscribe
 from ..ui import theme as th
@@ -59,6 +62,8 @@ STARTUP_CARDS = 3  # số thẻ in khi mở phiên mà đã có yêu cầu chờ
 BELL_GAP_S = 1.0
 SEARCH_LIMIT = 8  # số luồng mỗi lần /search
 SEARCH_WINDOW = 4  # /open <số> luồng không phải hội thoại cli: số tin trước/sau tin khớp
+MENTION_TTL_S = 10.0  # gợi ý `@` (RPC `manager.mentions`) giữ trong RAM bấy lâu
+MENTION_LIMIT = 8  # số mục mỗi nhóm (agent/team) xin daemon
 
 
 def _err(e: Exception) -> str:
@@ -143,6 +148,12 @@ class ChatSession:
         self._snap_task: asyncio.Task | None = None
         self._q_task: asyncio.Task | None = None
         self.search_results: list[dict[str, Any]] = []  # luồng của lần /search gần nhất (`/open <số>`)
+        # gợi ý `@agent`/`@team:` — cache theo chuỗi tìm; daemon chưa có `manager.mentions` → dự phòng ảnh chụp agent
+        self._mentions: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._mention_last: list[dict[str, Any]] = []
+        self._mention_rpc = True
+        self._mention_tasks: dict[str, asyncio.Task] = {}
+        self.on_mentions: Callable[[], None] | None = None  # giao diện vẽ lại gợi ý khi kết quả mới về
 
     # ------------------------------------------------------------------ mở / đóng
     async def open(self) -> bool:
@@ -187,6 +198,7 @@ class ChatSession:
             await self._startup_cards()
             for coro in (self._firehose(), self._poll()):
                 self._spawn(coro)
+            self._kick_mentions("")  # nạp sẵn gợi ý `@` để lần gõ đầu đã có danh sách
         return True
 
     async def close(self) -> None:
@@ -382,6 +394,73 @@ class ChatSession:
 
     def panel_visible(self) -> bool:
         return self.mon is not None and G.summary_line(self.mon, 200) is not None
+
+    # ------------------------------------------------------------------ gợi ý @agent / @team (plan-mention-direct §3.2)
+    @staticmethod
+    def _mention_q(prefix: str) -> str:
+        q = prefix.strip().lower()
+        for k in ("team:", "agent:"):
+            if q.startswith(k):
+                return q[len(k):]
+        return q
+
+    def _fallback_mentions(self) -> list[dict[str, Any]]:
+        mon = self.mon
+        if mon is None:
+            return []
+        return V.snapshot_mentions(list(mon.model.rows.values()), self.state.manager_id if self.state else mon.manager_id)
+
+    async def load_mentions(self, prefix: str = "") -> list[dict[str, Any]]:
+        """Nạp gợi ý cho chữ sau `@` (RPC đọc `manager.mentions{q, limit}`), lưu cache, trả danh sách đã lọc."""
+        q = self._mention_q(prefix)
+        rows: list[dict[str, Any]] | None = None
+        if self._mention_rpc:
+            try:
+                rows = V.mention_entries(await self.client.call("manager.mentions", {"q": q, "limit": MENTION_LIMIT}))
+            except RpcError as e:
+                if e.code == METHOD_NOT_FOUND:  # daemon cũ (chưa có lệnh trực tiếp) — thôi hỏi lại
+                    self._mention_rpc = False
+            except (DaemonUnavailable, OSError, ValueError, asyncio.TimeoutError):
+                pass
+        if rows is None:
+            rows = self._fallback_mentions()
+        if len(self._mentions) >= 64:  # mỗi phím một chuỗi tìm — giữ cache nhỏ
+            self._mentions.clear()
+        self._mentions[q] = (time.monotonic(), rows)
+        self._mention_last = rows
+        return V.filter_mentions(rows, prefix)
+
+    def mention_choices(self, prefix: str) -> list[dict[str, Any]]:
+        """Gợi ý ĐỒNG BỘ (completer gọi mỗi phím): cache còn hạn → dùng; không thì lọc tạm kết quả gần nhất và nạp nền,
+        xong gọi `on_mentions` để giao diện vẽ lại."""
+        q = self._mention_q(prefix)
+        hit = self._mentions.get(q)
+        if hit is None or time.monotonic() - hit[0] > MENTION_TTL_S:
+            self._kick_mentions(prefix)
+        rows = hit[1] if hit is not None else (self._mention_last or self._fallback_mentions())
+        return V.filter_mentions(rows, prefix)
+
+    def _kick_mentions(self, prefix: str) -> None:
+        q = self._mention_q(prefix)
+        t = self._mention_tasks.get(q)
+        if t is not None and not t.done():
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        async def run() -> None:
+            await self.load_mentions(prefix)
+            self._mention_tasks.pop(q, None)
+            cb = self.on_mentions
+            if cb is not None:
+                try:
+                    cb()
+                except Exception:  # best-effort: vẽ lại gợi ý là phụ, không làm hỏng phiên chat
+                    pass
+
+        self._mention_tasks[q] = self._spawn(run())
 
     # ------------------------------------------------------------------ lệnh agent / duyệt
     def banner(self, manager_id: str, conversation_id: str | None, *, title: str | None = None, resumed: int = 0) -> None:
@@ -794,7 +873,8 @@ class ChatSession:
         try:
             res = await self.client.call("manager.chat", params, audit=True) or {}
         except (RpcError, DaemonUnavailable) as e:
-            self._emit({"kind": "note", "text": f"chưa gửi được: {_err(e)}", "tone": "err"})
+            hint = V.candidates_text(e.message, e.data) if isinstance(e, RpcError) else None  # `@` không khớp / trùng agent-team
+            self._emit({"kind": "note", "text": hint or f"chưa gửi được: {_err(e)}", "tone": "warn" if hint else "err"})
             return None
         finally:
             self._inflight -= 1
@@ -931,6 +1011,19 @@ def _arg_choices(session: ChatSession, cmd: str) -> list[tuple[str, str]]:
     return []
 
 
+def _mention_completions(session: ChatSession, prefix: str) -> list[tuple[str, str, str]]:
+    """Gợi ý cho chữ sau `@` → `(chữ chèn, hiển thị, mô tả)`. Mục tạm dừng/ESTOP: chữ chèn = chính chữ đang gõ (chọn cũng
+    không chèn đích) và mô tả nêu lý do."""
+    out = []
+    for e in session.mention_choices(prefix):
+        disp = e["insert"].strip()
+        if e.get("disabled"):
+            out.append(("@" + prefix, f"{disp} ⊘", V.mention_meta(e)))
+        else:
+            out.append((e["insert"], disp, V.mention_meta(e)))
+    return out
+
+
 def _history_file(home: Path) -> str:
     p = Path(home) / "cli_history"
     try:
@@ -957,6 +1050,12 @@ async def run_tty(session: ChatSession, home: Path) -> int:
     class SlashCompleter(Completer):
         def get_completions(self, document: Any, complete_event: Any) -> Any:
             t = document.text_before_cursor
+            if t.startswith("@"):  # lệnh trực tiếp: gợi ý agent/team (mục không giao được chỉ hiện lý do, không chèn)
+                if any(c.isspace() for c in t):
+                    return
+                for ins, disp, meta in _mention_completions(session, t[1:]):
+                    yield Completion(ins, start_position=-len(t), display=disp, display_meta=meta)
+                return
             if not t.startswith("/"):
                 return
             if " " in t:  # tham số đầu của lệnh agent/duyệt: gợi ý id đang có
@@ -1047,6 +1146,15 @@ async def run_tty(session: ChatSession, home: Path) -> int:
         bottom_toolbar=toolbar, refresh_interval=0.12, erase_when_done=True,
         style=Style.from_dict({"bottom-toolbar": "noreverse", "bottom-toolbar.text": ""}),
     )
+
+    def mentions_ready() -> None:
+        """Gợi ý `@` vừa nạp xong → mở lại danh sách hoàn thành nếu người vẫn đang gõ đích."""
+        buf = ps.default_buffer
+        if buf.text.startswith("@") and not any(c.isspace() for c in buf.text):
+            buf.start_completion(select_first=False)
+        get_app().invalidate()
+
+    session.on_mentions = mentions_ready
     last_ctrl_c = 0.0
     with patch_stdout(raw=True):
         while True:
