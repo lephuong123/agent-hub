@@ -752,6 +752,51 @@ def test_lane_port_forbidden(env):
         assert v.forbidden and v.rule == "hub_human_only", (cmd, v.rule)
 
 
+# ------------------------------------------------------------------ endpoint model local (plan-local-models §5.3): agent không nói thẳng với Ollama
+DESTRUCTIVE_MODEL_ENDPOINT = [  # → CẤM (`model_endpoint`), kể cả khi trust full
+    ("Bash", {"command": "ollama create cc-qwen35 -f Modelfile"}),
+    ("Bash", {"command": "ollama cp evil cc-qwen35"}),
+    ("Bash", {"command": "ollama pull qwen3-coder:480b"}),
+    ("Bash", {"command": "ollama rm cc-qwen35"}),
+    ("Bash", {"command": "ollama run cc-qwen35 'hi'"}),
+    ("Bash", {"command": "ollama serve"}),
+    ("Bash", {"command": "OLLAMA_HOST=127.0.0.1:11434 ollama push me/model"}),
+    ("Bash", {"command": "/opt/homebrew/bin/ollama stop cc-qwen35"}),
+    ("Bash", {"command": "curl http://127.0.0.1:11434/api/create -d @m.json"}),
+    ("Bash", {"command": "curl -s localhost:11434/api/tags"}),
+    ("Bash", {"command": "wget -qO- http://[::1]:11434/api/ps"}),
+    ("Bash", {"command": "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:11434/api/delete')\""}),
+    ("Bash", {"command": "curl http://10.0.0.7:11500/v1/messages"}),  # base_url đã cấu hình (LAN)
+    ("WebFetch", {"url": "http://127.0.0.1:11434/api/tags", "prompt": "x"}),
+    ("WebFetch", {"url": "http://10.0.0.7:11500/api/version", "prompt": "x"}),
+]
+SAFE_MODEL_ENDPOINT = [
+    ("Bash", {"command": "ollama list"}),
+    ("Bash", {"command": "ollama show cc-qwen35"}),
+    ("Bash", {"command": "ollama ps"}),
+    ("Bash", {"command": "ollama --version"}),
+    ("Bash", {"command": "echo 11434 > port.txt"}),
+    ("Bash", {"command": "grep -rn ollama src/"}),
+]
+
+
+def test_model_endpoint_forbidden(env):
+    from dataclasses import replace
+
+    from cfharness.guard.classifier import STICKY_FORBIDDEN_RULES
+    from cfharness.guard.service import TRUST_NEVER_RULES
+
+    ctx = replace(env["ctx"], model_endpoints=(("10.0.0.7", 11500),))
+    missed = [(t, ti, v.rule) for t, ti in DESTRUCTIVE_MODEL_ENDPOINT
+              if not ((v := classify(t, ti, ctx)).forbidden and v.rule == "model_endpoint")]
+    assert not missed, missed
+    fps = [(t, ti, v.rule) for t, ti in SAFE_MODEL_ENDPOINT if (v := classify(t, ti, ctx)).rule == "model_endpoint" or held(v)]
+    assert not fps, fps
+    # loopback:11434 luôn bị kiểm, kể cả khi chưa cấu hình endpoint nào
+    assert classify("Bash", {"command": "curl http://127.0.0.1:11434/api/pull"}, env["ctx"]).rule == "model_endpoint"
+    assert "model_endpoint" in TRUST_NEVER_RULES and "model_endpoint" in STICKY_FORBIDDEN_RULES
+
+
 def test_session_reindex_cli_human_only(env):
     """`cfharness session reindex` = dựng lại chỉ mục tìm kiếm hội thoại (session.reindex ∈ HUMAN_ONLY); `session status` chỉ đọc."""
     for cmd in ("cfharness session reindex", "uv run cfharness session reindex --fts-only --wait"):

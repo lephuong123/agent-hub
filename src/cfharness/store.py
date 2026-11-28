@@ -1032,6 +1032,10 @@ MIGRATIONS: list[str] = [
     """,
     # v37 — runtime theo agent (plan-codex-grok-runtime): NULL = claude (dòng cũ). Python để chạy lại an toàn (cột đã có → bỏ qua)
     "store.migrate_v37_agents_runtime",
+    # v38 — provider model (plan-local-models PR1, providers.py): runs.provider (cloud|ollama; NULL = cloud), runs.fail_code (lý do lỗi có
+    # cấu trúc: provider_unavailable|model_not_found — không dò regex chữ), sessions.provider + sessions.data_policy (GHIM: resume/fork
+    # giữ provider/nhãn của session), agents.provider + agents.data_policy. Python để chạy lại an toàn (cột đã có → bỏ qua)
+    "store.migrate_v38_providers",
 ]
 
 
@@ -1039,6 +1043,14 @@ def migrate_v37_agents_runtime(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(agents)")}
     if "runtime" not in cols:
         conn.execute("ALTER TABLE agents ADD COLUMN runtime TEXT")
+
+
+def migrate_v38_providers(conn: sqlite3.Connection) -> None:
+    for table, cols in (("runs", ("provider", "fail_code")), ("sessions", ("provider", "data_policy")), ("agents", ("provider", "data_policy"))):
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for c in cols:
+            if c not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {c} TEXT")
 
 # Migration bằng Python: phần tử MIGRATIONS là "module.hàm" trong gói cfharness (không khoảng trắng) với một trong các tiền tố này.
 PY_MIGRATION_PREFIXES = ("session_search.", "knowledge.graph.schema.", "store.")
@@ -1465,12 +1477,15 @@ class Store:
         return self.cost_since_by_agent(self.today_start())
 
     # ------------------------------------------------------------------ sessions
-    def upsert_session(self, session_id: str, agent_id: str, run_id: str, forked_from: str | None = None) -> None:
+    def upsert_session(self, session_id: str, agent_id: str, run_id: str, forked_from: str | None = None, *,
+                       provider: str | None = None, data_policy: str | None = None) -> None:
+        """v38: provider/data_policy GHI MỘT LẦN (session cũ NULL = cloud được điền ở lượt resume đầu); nhãn local_only không bao giờ mất."""
         now = now_iso()
         self.conn.execute(
-            "INSERT INTO sessions(id, agent_id, first_run_id, last_run_id, forked_from, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET last_run_id=excluded.last_run_id, updated_at=excluded.updated_at",
-            (session_id, agent_id, run_id, run_id, forked_from, now, now),
+            "INSERT INTO sessions(id, agent_id, first_run_id, last_run_id, forked_from, created_at, updated_at, provider, data_policy) "
+            "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET last_run_id=excluded.last_run_id, updated_at=excluded.updated_at, "
+            "provider=COALESCE(sessions.provider, excluded.provider), data_policy=COALESCE(sessions.data_policy, excluded.data_policy)",
+            (session_id, agent_id, run_id, run_id, forked_from, now, now, provider, data_policy),
         )
 
     def set_session_cost(self, session_id: str, cumulative: float) -> None:

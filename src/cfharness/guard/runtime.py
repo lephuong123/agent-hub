@@ -480,10 +480,12 @@ def sandbox_settings(hub_home: Path, socket: Path, sb_cfg: dict[str, Any], *, cw
     deny_w += [f"{uh}/{x}" for x in (".ssh", ".gitconfig", ".config/git", ".config/systemd", ".local/share/systemd", ".config/autostart", ".config/fish", ".git-templates",
                                      "Library/LaunchAgents", "Library/LaunchDaemons", ".bashrc", ".bash_profile", ".profile", ".zshrc",
                                      ".zprofile", ".zshenv", ".zlogin", ".claude", ".claude.json", ".local/bin")]
+    deny_w.append(f"{uh}/.ollama/models")  # plan-local-models §5.3: agent không ghi/ghi đè model Ollama (Modelfile SYSTEM độc = injection bền)
     deny_w += path_bin_dirs()  # MGR-1: mọi thư mục bin trên PATH thuộc $HOME (người/daemon thực thi ngoài sandbox)
     deny_w += executable_zones()  # R2-1: venv/site-packages của hub, mọi PATH, /opt/homebrew, repo hub, dotfile công cụ
     deny_w += [str(x) for x in sb_cfg.get("extra_deny_write") or []]
     deny_r: list[str] = list(toks)
+    deny_r.append(os.path.expanduser("~/.ollama/id_ed25519"))  # khoá định danh Ollama (đăng nhập ollama.com)
     for h in homes:
         deny_r += [f"{h}/secrets", f"{h}/agents/*/runtime", f"{h}/mcp_server/tokens.json", f"{h}/auth", f"{h}/backups", f"{h}/filehub",
                    f"{h}/exports", f"{h}/imports", f"{h}/logs",  # L6: log hệ thống — agent không đọc log của hub
@@ -628,16 +630,24 @@ _OVERRIDE_FLAGS = ("--settings", "--setting-sources", "--permission-prompt-tool"
                    "--disallowed-tools", "--tools", "--bare")
 
 
-def check_extra_args(extra: list[str], workspace_kind: str, *, guard_on: bool = True) -> str | None:
+# plan-local-models PR1: run provider ollama / local_only — cờ đổi endpoint/model/cấu hình bị chặn KỂ CẢ khi guard tắt (settings có thể
+# mang env ANTHROPIC_BASE_URL/apiKeyHelper; --model/--fallback-model đổi model ra ngoài provider đã ghim)
+_PROVIDER_LOCKED_FLAGS = ("--settings", "--setting-sources", "--model", "--fallback-model")
+
+
+def check_extra_args(extra: list[str], workspace_kind: str, *, guard_on: bool = True, provider_locked: bool = False) -> str | None:
     """Trả lý do từ chối nếu `extra_args` lách NFR-15 / ghi đè cấu hình an toàn của hub; None nếu hợp lệ.
     - Mọi biến thể `--dangerously-skip-permissions` / `--allow-dangerously-skip-permissions` → luôn chặn.
     - `--permission-mode bypassPermissions` (kể cả `=`) → chặn trên workspace `dir` (repo thật).
-    - Cờ ghi đè settings/hook/MCP/quyền tool của hub → chặn khi guard bật (hub tự sinh các cờ này)."""
+    - Cờ ghi đè settings/hook/MCP/quyền tool của hub → chặn khi guard bật (hub tự sinh các cờ này).
+    - `provider_locked` (run provider ollama / local_only): `--settings`, `--setting-sources`, `--model`, `--fallback-model` → luôn chặn."""
     toks = [str(x) for x in extra]
     for i, t in enumerate(toks):
         tl = t.strip()
         if _BYPASS_RE.match(tl):
             return f"extra_args không được chứa {tl} (NFR-15)"
+        if provider_locked and (tl in _PROVIDER_LOCKED_FLAGS or any(tl.startswith(f + "=") for f in _PROVIDER_LOCKED_FLAGS)):
+            return f"extra_args không được chứa {tl.split('=', 1)[0]} với run provider ollama/local_only (đổi endpoint/model ngoài provider đã ghim)"
         if tl.startswith("--permission-mode"):
             val = tl.split("=", 1)[1] if "=" in tl else (toks[i + 1] if i + 1 < len(toks) else "")
             if val.strip().lower() == "bypasspermissions" and workspace_kind not in ("scratch", "worktree"):

@@ -296,6 +296,8 @@ class GuardContext:
     filehub_old_copies: tuple[str, ...] = ()
     # cổng cfharness (filehub/lane/): cổng loopback của Không gian số — agent nhắm tới = cấm (`filehub_lane`); chỉ daemon nói chuyện với cổng
     lane_ports: tuple[int, ...] = ()
+    # endpoint model local (plan-local-models §5.3): (host, cổng) của `runtime.ollama.base_url` — loopback:11434 luôn bị kiểm kể cả rỗng
+    model_endpoints: tuple[tuple[str, int], ...] = ()
 
     @property
     def home(self) -> str:
@@ -304,7 +306,8 @@ class GuardContext:
 
 # forbidden mà trust full KHÔNG gỡ (= guard/service.TRUST_NEVER_RULES): khi một lệnh trúng nhiều luật forbidden, giữ luật này để agent
 # trust không lách bằng cách ghép thêm một đích forbidden "thường" (vd `cat <hub>/auth/x ~/.claude.json`)
-STICKY_FORBIDDEN_RULES = frozenset({"other_hub_write", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree", "claude_credentials"})
+STICKY_FORBIDDEN_RULES = frozenset({"other_hub_write", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree", "claude_credentials",
+                                    "model_endpoint"})
 
 
 def _max(a: Verdict, b: Verdict) -> Verdict:
@@ -449,7 +452,7 @@ NET_BLOCK_RULES = frozenset({"webfetch_local", "ssrf_metadata", "ssrf_private_ip
 NEVER_DOWNGRADE_RULES = NET_BLOCK_RULES | frozenset({
     "url_dns_failed", "web_domain_denied", "web_domain_not_allowed", "sandbox_network_not_allowed", "sandbox_network_bad_host", "mcp_require_approval", "classifier_error", "unknown_run", "estop",
     "nesting_too_deep", "hub_secret_read", "self_approval", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree",
-    "claude_credentials",
+    "claude_credentials", "model_endpoint",
 })
 NEVER_DOWNGRADE_KLASS = frozenset({"hub", "policy", "guard"})
 
@@ -603,6 +606,8 @@ def _classify(tool_name: str, tool_input: dict[str, Any] | None, ctx: GuardConte
         if tool_name == "WebFetch":
             if lane_port_hit(str(ti.get("url") or ""), ctx.lane_ports):
                 return Verdict("destructive", "filehub_lane", "hub", FILEHUB_LANE_REASON, [str(ti.get("url"))[:200]], forbidden=True)
+            if model_endpoint_hit(str(ti.get("url") or ""), ctx.model_endpoints):
+                return Verdict("destructive", "model_endpoint", "hub", MODEL_ENDPOINT_REASON, [str(ti.get("url"))[:200]], forbidden=True)
             uv = url_verdict(str(ti.get("url") or ""), "WebFetch")
             if uv is not None:
                 return uv
@@ -827,6 +832,30 @@ FILEHUB_META_PREFIX = ".tangthu"
 FILEHUB_META_REASON = "agent không được ghi metadata/profile của tiến trình đồng bộ Không gian số (.tangthu*, HUB_HOME/filehub)"
 FILEHUB_LANE_REASON = "agent không được gọi cổng cfharness của Không gian số (chỉ daemon cầm khoá hub; dùng tool hub-self fs_* hoặc cây làm việc)"
 _LOOPBACK_RE = re.compile(r"(?<![\w.])(?:127(?:\.\d{1,3}){3}|localhost|0\.0\.0\.0|\[?::1\]?|::ffff:127\.0\.0\.1|2130706433|0x7f000001)(?![\w.])", re.I)
+
+
+MODEL_ENDPOINT_REASON = ("agent không được gọi thẳng endpoint model local (Ollama /api/create|pull|delete ghi đè/xoá model = injection bền "
+                         "cho mọi run local) — chỉ daemon/CLI claude của hub nói chuyện với endpoint")
+OLLAMA_PORT = 11434
+# lệnh `ollama` chỉ đọc được phép (không đổi model/server)
+OLLAMA_READ_SUBCMDS = frozenset({"list", "ls", "show", "ps", "help"})
+OLLAMA_READ_FLAGS = frozenset({"--version", "-v", "-h", "--help"})
+
+
+def model_endpoint_hit(text: str, endpoints: tuple[tuple[str, int], ...]) -> bool:
+    """Chuỗi nhắm tới endpoint model: loopback + 11434 (cổng Ollama mặc định, luôn kiểm) hoặc đúng host + cổng của base_url đã cấu hình."""
+    if not text:
+        return False
+    if lane_port_hit(text, (OLLAMA_PORT,)):
+        return True
+    for host, port in endpoints:
+        h = host.strip("[]")
+        if _LOOPBACK_RE.fullmatch(h) or h in ("127.0.0.1", "::1", "localhost"):
+            if lane_port_hit(text, (port,)):
+                return True
+        elif re.search(rf"(?<![\w.]){re.escape(h)}(?![\w.])", text) and re.search(rf"(?<!\d){port}(?!\d)", text):
+            return True
+    return False
 
 
 def lane_port_hit(text: str, ports: tuple[int, ...]) -> bool:
@@ -1489,6 +1518,8 @@ class BashAnalyzer:
             self.hit("destructive", "filehub_metadata", "hub", FILEHUB_META_REASON, forbidden=True)
         if lane_port_hit(norm, self.ctx.lane_ports):
             self.hit("destructive", "filehub_lane", "hub", FILEHUB_LANE_REASON, forbidden=True)
+        if model_endpoint_hit(norm, self.ctx.model_endpoints):
+            self.hit("destructive", "model_endpoint", "hub", MODEL_ENDPOINT_REASON, forbidden=True)
         lo = lane_other_in_script(norm, self.ctx) or lane_other_in_script(_win_slashes(script), self.ctx)
         if lo:
             self.hit("destructive", "lane_other_tree", "hub", LANE_OTHER_REASON, [lo], forbidden=True)
@@ -1843,6 +1874,14 @@ class BashAnalyzer:
             return
         if base in _names.HUB_CLI_NAMES:
             self.hub_cli(texts, unknown=unknown_targets or any(a.dynamic for a in args))
+            return
+        if base == "ollama":
+            # plan-local-models §5.3: `ollama create|cp|pull|push|rm|run|serve|stop…` đổi/xoá/nạp model hoặc server → cấm; chỉ đọc thì được
+            sub = next((t for t in texts if not t.startswith("-")), None)
+            flags = [t for t in texts if t.startswith("-")]
+            if not texts or sub in OLLAMA_READ_SUBCMDS or (sub is None and all(f in OLLAMA_READ_FLAGS for f in flags)):
+                return
+            self.hit("destructive", "model_endpoint", "hub", f"ollama {sub or ' '.join(flags) or ''}: " + MODEL_ENDPOINT_REASON, forbidden=True)
             return
         if base == "claude" or base.endswith("claude-code") or (base in ("npx", "bunx", "pnpx", "pnpm", "yarn") and any("claude-code" in t for t in texts)):
             # §9: `claude` lồng chạy ngoài hook guard của hub (đọc cấu hình người) — cờ bỏ phân quyền = lách guard → cấm mọi agent;

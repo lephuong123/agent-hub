@@ -13,6 +13,8 @@ Adapter có trạng thái: tool đang mở (để tính `duration_s`), usage lu�
   system/vcs_state_changed       → status.update{status:"vcs_state_changed", vcs_kind, branch}  (CLI 2.1.311+)
   system/hook_started|response   → hook.event (debug)                    [+ isolation.violation nếu hook lạ]
   system/thinking_tokens         → reasoning.progress
+  system/api_retry               → status.update{status:"api_retry", attempt, max_retries, error_status, error} (CLI thử lại API —
+                                   chuỗi này + result lỗi = provider không tới được, plan-local-models §3.4)
   system/permission_denied       → permission.denied        (spike A-01)
   system/task_*                  → task.background (detail)  (Bash chạy như task nền)
   control_response               → control.response (debug)
@@ -33,6 +35,8 @@ Adapter có trạng thái: tool đang mở (để tính `duration_s`), usage lu�
   user tool_result               → tool.complete
   rate_limit_event               → ratelimit.update
   result                         → usage.tick (số chuẩn) + run.completed|run.failed + agent.status
+                                   (`is_error: true` là LỖI kể cả `subtype: success` — spike plan-local-models 8a; run.failed mang
+                                    `fail_code` provider_unavailable|model_not_found khi nhận ra — `classify_fail_code`)
   type lạ                        → raw.unknown (không làm hỏng run)
   dòng không phải JSON           → raw.invalid
 Dòng có `parent_tool_use_id` → envelope `subagent_id`.
@@ -41,6 +45,7 @@ Dòng có `parent_tool_use_id` → envelope `subagent_id`.
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
@@ -100,6 +105,28 @@ def tool_result_text(content: Any) -> str:
     return str(content or "").strip()
 
 
+FAIL_CODES = ("provider_unavailable", "model_not_found")
+_UNAVAILABLE_RE = re.compile(r"(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|connection refused|unable to connect|"
+                             r"fetch failed|socket hang up)", re.I)
+
+
+def classify_fail_code(result: dict[str, Any], api_error: str | None, api_retries: int, text: str | None) -> str | None:
+    """Lý do lỗi có cấu trúc của run (`runs.fail_code`) — chỉ khi result là lỗi. Spike plan-local-models §9:
+    - model sai: assistant `error: model_not_found` / `api_error_status: 404` → `model_not_found`;
+    - server chết: chuỗi `system/api_retry`, assistant `error: server_error`, chữ "API Error: Connection refused … ECONNREFUSED" →
+      `provider_unavailable`. Không nhận ra → None (không đoán)."""
+    err = str(api_error or result.get("error") or "")
+    status = result.get("api_error_status")
+    blob = f"{text or ''} {result.get('result') if isinstance(result.get('result'), str) else ''} {result.get('errors') or ''}"
+    if err == "model_not_found" or status == 404 or "model_not_found" in blob:
+        return "model_not_found"
+    if err in ("server_error", "connection_error", "api_connection_error") or _UNAVAILABLE_RE.search(blob):
+        return "provider_unavailable"
+    if api_retries and (status is None or (isinstance(status, int) and status >= 500)) and status not in (429, 529):
+        return "provider_unavailable"
+    return None
+
+
 def classify_outcome(result: dict[str, Any]) -> str:
     subtype = str(result.get("subtype") or "")
     if subtype == "success" and not result.get("is_error"):
@@ -157,6 +184,8 @@ class ClaudeStreamAdapter:
         self.line_count = 0
         self.last_text: str | None = None
         self.ttft_ms: int | None = None
+        self.api_retries = 0  # số `system/api_retry`
+        self.api_error: str | None = None  # `error` của tin assistant lỗi API (server_error, model_not_found…)
         # usage luỹ kế
         self._done_out = 0
         self._cur_in = 0
@@ -307,6 +336,11 @@ class ClaudeStreamAdapter:
             return [self._ev("task.background", {"subtype": st, **{k: v for k, v in obj.items() if k not in ("type", "subtype", "uuid", "session_id")}}, subagent_id=sub)]
         if st in ("commands_changed", "session_title_changed"):
             return [self._ev("status.update", {"status": st, "title": obj.get("title")}, subagent_id=sub)]
+        if st == "api_retry":
+            self.api_retries += 1
+            return [self._ev("status.update", {"status": "api_retry", "attempt": obj.get("attempt"), "max_retries": obj.get("max_retries"),
+                                               "error_status": obj.get("error_status"), "error": str(obj.get("error") or "")[:200] or None},
+                             subagent_id=sub)]
         if st == "thinking_tokens":
             return [
                 self._ev(
@@ -430,6 +464,9 @@ class ClaudeStreamAdapter:
         msg = obj.get("message") or {}
         sub = obj.get("parent_tool_use_id")
         out: list[HubEvent] = []
+        err = obj.get("error") if isinstance(obj.get("error"), str) else (msg.get("error") if isinstance(msg, dict) else None)
+        if isinstance(err, str) and err:
+            self.api_error = err[:80]
         for block in msg.get("content") or []:
             if not isinstance(block, dict):
                 continue
@@ -582,6 +619,10 @@ class ClaudeStreamAdapter:
             "subagent_stats": obj.get("subagent_stats"),
             "errors": obj.get("errors"),
         }
+        if outcome != "completed":
+            fc = classify_fail_code(obj, self.api_error, self.api_retries, summary)
+            if fc:
+                payload["fail_code"] = fc
         out = self._usage_tick(final=obj)
         out.append(self._ev("run.completed" if outcome == "completed" else "run.failed", payload))
         out.append(self._ev("agent.status", {"status": "idle" if outcome != "failed" else "error", "current_run_id": None}))

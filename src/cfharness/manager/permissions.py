@@ -372,6 +372,9 @@ class ManagerPermissions:
         extra = sorted(k for k in changes if k not in AGENT_FIELDS and not (k == "id" and changes[k] == target) and not (creating and k == "id"))
         if extra:
             return f"trường không được phép với điều phối viên: {', '.join(extra)} (được: {', '.join(sorted(AGENT_FIELDS))})"
+        if isinstance(changes.get("model"), str) and changes["model"].startswith("ollama/"):
+            # plan-local-models PR1: cú pháp tắt đổi provider khi chuẩn hoá — provider chỉ người đặt (kiểm SAU chuẩn hoá = chặn ở đây)
+            return "model 'ollama/…' đổi provider của agent — chỉ người đặt (`cfharness agent edit <id> --provider`)"
         if creating and changes.get("id") not in (None, target):
             return "id trong spec khác id agent"
         tp = changes.get("tool_policy")
@@ -785,6 +788,8 @@ class ManagerPermissions:
         if method == "run.start":
             if str(p.get("agent") or "") in mgrs:
                 return "không chạy run cho agent điều phối viên"
+            if p.get("provider") is not None or str(p.get("model") or "").startswith("ollama/"):
+                return "chọn provider model cho run chỉ người đặt (plan-local-models)"
             est = self.estop_teams_of(str(p.get("agent") or ""))
             if est:
                 return f"'{p.get('agent')}' thuộc team đang ESTOP ({', '.join(est)})"

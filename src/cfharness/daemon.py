@@ -116,7 +116,8 @@ class Daemon:
             "agent.resume": lambda p: self._pause(p, False),
             "agent.revisions": lambda p: self.hub.store.list_revisions(_req(p, "id")),
             "run.start": lambda p: self.hub.runs.submit(
-                _req(p, "agent"), _req(p, "prompt"), cwd=p.get("cwd"), budget_usd=p.get("budget_usd"), model=p.get("model")
+                _req(p, "agent"), _req(p, "prompt"), cwd=p.get("cwd"), budget_usd=p.get("budget_usd"), model=p.get("model"),
+                provider=p.get("provider"),
             ),
             "run.list": lambda p: self.hub.store.list_runs(agent_id=p.get("agent"), status=p.get("status"), limit=int(p.get("limit", 50))),
             "run.get": self._run_get,

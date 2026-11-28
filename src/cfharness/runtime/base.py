@@ -85,6 +85,12 @@ class RunSpec:
     # P0-9: ghi khối thinking (reasoning.complete) vào DB — `runtime.claude.persist_thinking` / `thinking_max_chars`
     persist_thinking: bool = True
     thinking_max_chars: int = 8000
+    # plan-local-models PR1 (providers.py): provider đã GHIM của run. `ollama` → env provider (`provider_env`: ANTHROPIC_BASE_URL +
+    # ANTHROPIC_AUTH_TOKEN bắt buộc…), không token OAuth/CLAUDE_CONFIG_DIR, không --fallback-model/--max-budget-usd
+    provider: str = "cloud"
+    provider_env: dict[str, str] = field(default_factory=dict)
+    # data_policy local_only: extra_args không được ghi đè cờ an toàn kể cả guard tắt (như provider ollama)
+    local_only: bool = False
 
 
 @dataclass
@@ -163,6 +169,9 @@ class OneShotRequest:
     budget_usd: float | None = None
     timeout_s: float = 600.0
     label: str = ""
+    # plan-local-models: provider của lượt (cloud | ollama) + env provider (`providers.ProviderSpec.env()`)
+    provider: str = "cloud"
+    provider_env: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

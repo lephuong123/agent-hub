@@ -52,7 +52,7 @@ NET_CONTINUE_MSG = (
     "Do not retry the same host now; work without it, or clearly report in your final summary what could not be fetched and why."
 )
 TRUST_NEVER_RULES = frozenset({"other_hub_write", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree",
-                               "claude_credentials"})  # forbidden mà trust full KHÔNG gỡ
+                               "claude_credentials", "model_endpoint"})  # forbidden mà trust full KHÔNG gỡ
 FORBIDDEN_MSG = "[cfharness] Blocked by hub safety policy: {reason}. Agents may not approve their own requests or change safety policy."
 RESTART_MSG = (
     "[cfharness] A human APPROVED this action (request {aid}), but a static safety rule blocks it in this process. "
@@ -255,8 +255,18 @@ class GuardService:
             task_created_deletes=bool(self.knob("guard.task_created_deletes")),
             filehub_old_copies=self._filehub_old_copies(),
             lane_ports=self._lane_ports(),
+            model_endpoints=self._model_endpoints(),
             **self._confine_ctx(c, run, roots),
         )
+
+    def _model_endpoints(self) -> tuple[tuple[str, int], ...]:
+        try:
+            from ..providers import model_endpoints
+
+            return model_endpoints(self.hub.config)
+        except Exception:  # pragma: no cover
+            log.debug("guard: không đọc được endpoint model", exc_info=True)
+            return ()
 
     def _lane_ports(self) -> tuple[int, ...]:
         try:
