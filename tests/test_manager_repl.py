@@ -448,3 +448,181 @@ async def test_search_and_open_result(env, hub_home):
         assert await s.handle("/help") and "/search" in buf.getvalue()
     finally:
         await s.close()
+
+
+# =========================================================================== lệnh trực tiếp @agent / @team (plan-mention-direct, PR3)
+def test_mention_of_only_at_start_with_body():
+    assert V.mention_of("@nghien-cuu tóm tắt 3 PR") == ("@nghien-cuu", None, "nghien-cuu")
+    assert V.mention_of("  @team:web-dev thêm nút\ndòng 2") == ("@team:web-dev", "team", "web-dev")
+    assert V.mention_of("@Agent:Boss2 làm") == ("@Agent:Boss2", "agent", "boss2")
+    for no in ("hỏi @nghien-cuu xem", "@nghien-cuu", "@nghien-cuu   ", "\\@nghien-cuu làm", "@-x làm", "email a@b.c"):
+        assert V.mention_of(no) is None, no
+
+
+def test_mention_entries_sanitize_and_filter():
+    res = {"agents": [{"kind": "agent", "id": "nghien-cuu", "name": "Nghiên cứu " + EVIL, "desc": EVIL, "state": "running", "running": 2,
+                       "insert": "@evil\x1b[31m "},
+                      {"id": "nghiep-vu", "name": "Nghiệp vụ", "desc": "xử lý hồ sơ", "state": "paused", "disabled": True, "reason": "agent tạm dừng"},
+                      {"id": "BAD ID; rm -rf /", "name": "x"}, {"id": "\x1b[2Jx"}, "rác"],
+           "teams": [{"id": "web-dev", "name": "Web dev", "desc": "giao diện", "members": 3, "state": "estop", "disabled": True, "reason": "team ESTOP"},
+                     {"id": "nghien-cuu", "name": "Nhóm NC", "state": "ok"}]}
+    es = V.mention_entries(res)
+    assert [(e["kind"], e["id"]) for e in es] == [("team", "web-dev"), ("team", "nghien-cuu"), ("agent", "nghien-cuu"), ("agent", "nghiep-vu")]
+    ins = {(e["kind"], e["id"]): e["insert"] for e in es}
+    assert ins[("team", "web-dev")] == "@team:web-dev " and ins[("agent", "nghiep-vu")] == "@nghiep-vu "  # không tin chuỗi chèn lạ
+    assert ins[("agent", "nghien-cuu")] == "@agent:nghien-cuu "  # trùng id một team → tiền tố rõ (daemon từ chối `@x` mơ hồ)
+    for e in es:
+        blob = " ".join(str(v) for v in e.values()) + V.mention_meta(e)
+        for bad in ("\x1b", "\x07", "\x9b", "\n", "‮", "http://evil"):
+            assert bad not in blob, (bad, e)
+    assert "đang chạy 2" in V.mention_meta(es[2]) and V.mention_meta(es[3]) == "⊘ agent tạm dừng"
+    assert [e["id"] for e in V.filter_mentions(es, "nghien")] == ["nghien-cuu", "nghien-cuu"]
+    assert [(e["kind"], e["id"]) for e in V.filter_mentions(es, "team:")] == [("team", "web-dev"), ("team", "nghien-cuu")]
+    assert [e["id"] for e in V.filter_mentions(es, "ho so")] == ["nghiep-vu"]  # mô tả, gấp dấu
+    assert V.filter_mentions(es, "zzz") == []
+    assert V.mention_entries(None) == [] and V.mention_entries({"agents": "x"}) == []
+
+
+def test_snapshot_fallback_skips_manager_and_disables_paused():
+    rows = [{"id": "boss", "name": "Điều phối", "status": "idle"}, {"id": "w1", "name": "W", "status": "working", "role": "coder " + EVIL},
+            {"id": "w2", "name": "W2", "status": "paused"}]
+    es = V.snapshot_mentions(rows, "boss")
+    assert [(e["id"], e["state"], e["disabled"]) for e in es] == [("w1", "running", False), ("w2", "paused", True)]
+    assert "\x1b" not in es[0]["desc"] and es[1]["reason"]
+
+
+def test_direct_response_and_notify_rendering():
+    from rich.console import Console
+
+    st = V.ChatState("boss", "c1")
+    out = st.sent({"conversation_id": "c1", "run_id": "r_a", "direct": {"kind": "agent", "target": "nghien-cuu", "run_id": "r_a",
+                                                                       "task_id": None, "mode": "continue"}}, "@nghien-cuu tiếp")
+    assert not st.busy and st.active_run is None and "r_a" not in st.runs  # điều phối viên không chạy; run agent không thuộc hội thoại
+    assert out == [{"kind": "direct", "text": "đã giao trực tiếp cho nghien-cuu · tiếp phiên trước · run r_a", "target": "nghien-cuu",
+                    "mode": "continue"}]
+    ev = {"type": "manager.reply", "payload": {"conversation_id": "c1", "kind": "notify", "notify_kind": "direct_started", "direct": True,
+                                               "agent_id": "nghien-cuu", "run_id": "r_a", "text": "▶ Đã giao"}}
+    assert st.apply(ev) == []  # đã in dòng phản hồi cho chính lệnh này
+    done = st.apply({**ev, "payload": {**ev["payload"], "notify_kind": "direct_done", "text": "Tóm tắt: " + EVIL}})
+    assert done[0]["kind"] == "notify" and done[0]["notify_kind"] == "direct_done" and done[0]["target"] == "nghien-cuu"
+    team = st.sent({"conversation_id": "c1", "run_id": None, "direct": {"kind": "team", "target": "web-dev", "task_id": "t_1", "mode": "new"}}, "x")
+    assert team[0]["text"] == "đã giao trực tiếp cho team:web-dev · lượt mới · task t_1"
+    tw = st.apply({"type": "manager.reply", "payload": {"conversation_id": "c1", "kind": "notify", "notify_kind": "direct_waiting",
+                                                        "team_id": "web-dev", "task_id": "t_2", "text": "cần duyệt"}})
+    assert tw[0]["target"] == "team:web-dev"
+    items = [{"kind": "user", "text": "@nghien-cuu " + EVIL}, out[0], done[0], tw[0],
+             {"kind": "notify", "notify_kind": "direct_failed", "target": "x", "text": EVIL}]
+    buf = io.StringIO()
+    con = Console(file=buf, force_terminal=True, color_system="truecolor", width=200, markup=False, highlight=False)
+    for it in items:
+        con.print(V.render(it))
+    s = buf.getvalue()
+    for bad in ("\x1b]", "http://evil", "‮", "\x9b", "\x07", "\x1b[31mĐỎ", "pwned"):
+        assert bad not in s, bad
+    plain = io.StringIO()
+    pc = Console(file=plain, width=200, markup=False, highlight=False, no_color=True)
+    for it in items:
+        pc.print(V.render(it))
+    p = plain.getvalue()
+    assert "→ giao trực tiếp nghien-cuu" in p and "@nghien-cuu Abấm" in p and "✓ Xong — nghien-cuu" in p
+    assert "⏸ Cần bạn duyệt — team:web-dev" in p and "✗ Không xong — x" in p and "[bold]B[/bold]" in p
+    # lịch sử: dòng notify có notify_kind → vẫn vẽ kiểu lệnh trực tiếp
+    h = V.history_items([{"role": "notify", "text": "xong", "notify_kind": "direct_done", "agent_id": "a1", "run_id": "r9"}])
+    assert h[0]["notify_kind"] == "direct_done" and h[0]["target"] == "a1"
+
+
+def test_candidates_note():
+    t = V.candidates_text("không có agent/team 'ngh'", {"candidates": [{"kind": "agent", "id": "nghien-cuu", "insert": "@nghien-cuu "},
+                                                                     {"kind": "team", "id": "nghiep-vu"}, {"kind": "agent", "id": "\x1b[31mx"}]})
+    assert t == "chưa giao: không có agent/team 'ngh' — ý bạn là: @nghien-cuu, @team:nghiep-vu"
+    assert V.candidates_text("x", None) is None and V.candidates_text("x", {"candidates": "a"}) is None
+    assert "/new" in V.help_text().plain and "@team:<team> <việc>" in V.help_text().plain
+
+
+async def test_mention_completion_rpc_and_fallback(env, hub_home):
+    d = env
+    await designate(d)
+    d.hub.agents.create({"id": "nghien-cuu", "name": "Nghiên cứu", "role": "research", "model": "haiku"})
+    d.hub.agents.create({"id": "nghiep-vu", "name": "Nghiệp vụ", "role": "ops", "model": "haiku"})
+    d.hub.agents.set_paused("nghiep-vu", True)
+    # 1) daemon chưa có `manager.mentions` (PR1 chưa vào) → dự phòng ảnh chụp agent; không gọi lại RPC
+    d.methods.pop("manager.mentions", None)
+    s, _ = session(hub_home, new=True)
+    assert await s.open()
+    try:
+        got = await s.load_mentions("ngh")
+        assert s._mention_rpc is False
+        assert [(e["id"], e["disabled"]) for e in got] == [("nghien-cuu", False), ("nghiep-vu", True)]
+        assert "boss" not in [e["id"] for e in await s.load_mentions("")]  # điều phối viên không có trong danh sách
+        comp = repl._mention_completions(s, "ngh")
+        assert comp[0][:2] == ("@nghien-cuu ", "@nghien-cuu")
+        assert comp[1][0] == "@ngh" and "⊘" in comp[1][2]  # mục tạm dừng: chọn cũng không chèn đích
+    finally:
+        await s.close()
+    # 2) có RPC → dùng kết quả của daemon (mô tả độc hại đã làm sạch), cache theo chuỗi tìm
+    calls: list[dict] = []
+
+    def mentions(p):
+        calls.append({k: v for k, v in (p or {}).items() if not k.startswith("_")})
+        return {"agents": [{"kind": "agent", "id": "nghien-cuu", "name": "Nghiên cứu", "desc": EVIL, "state": "idle", "running": 0,
+                            "disabled": False, "reason": None, "insert": "@nghien-cuu "}],
+                "teams": [{"kind": "team", "id": "web-dev", "name": "Web", "desc": "", "members": 2, "state": "estop", "disabled": True,
+                           "reason": "team ESTOP", "insert": "@team:web-dev "}]}
+
+    d.methods["manager.mentions"] = mentions
+    s, _ = session(hub_home, new=True)
+    assert await s.open()
+    try:
+        assert await until(lambda: any(c.get("q") == "" for c in calls))  # nạp sẵn lúc mở phiên
+        got = await s.load_mentions("")
+        assert calls[-1] == {"q": "", "limit": repl.MENTION_LIMIT}
+        assert [(e["kind"], e["id"]) for e in got] == [("team", "web-dev"), ("agent", "nghien-cuu")]
+        await asyncio.sleep(0.1)
+        n = len(calls)
+        comp = repl._mention_completions(s, "")
+        assert comp[0] == ("@", "@team:web-dev ⊘", "⊘ team ESTOP") and comp[1][0] == "@nghien-cuu "
+        for _, disp, meta in comp:
+            assert "\x1b" not in disp + meta and "http://evil" not in meta and "\x07" not in meta
+        repl._mention_completions(s, "")
+        await asyncio.sleep(0.1)
+        assert len(calls) == n, calls  # cache còn hạn → không gọi lại daemon mỗi phím
+    finally:
+        await s.close()
+
+
+async def test_send_direct_shows_hub_line_and_candidates(env, hub_home):
+    from cfharness.errors import Conflict
+
+    d = env
+    await designate(d)
+    real_chat = d.methods["manager.chat"]
+    sent: list[dict] = []
+
+    def chat(p):
+        text = str((p or {}).get("text") or "")
+        if text.startswith("@ngh "):
+            raise Conflict("không có agent/team 'ngh'", data={"candidates": [{"kind": "agent", "id": "nghien-cuu", "insert": "@nghien-cuu "}]})
+        if text.startswith("@nghien-cuu"):
+            sent.append(dict(p))
+            cid = p.get("conversation_id") or "conv_direct"
+            return {"conversation_id": cid, "run_id": "r_direct", "workstream_id": None,
+                    "direct": {"kind": "agent", "target": "nghien-cuu", "run_id": "r_direct", "task_id": None, "mode": "new"}}
+        return real_chat(p)
+
+    d.methods["manager.chat"] = chat
+    s, buf = session(hub_home, new=True)
+    assert await s.open()
+    try:
+        await s.send("@ngh làm gì đó")
+        assert "chưa giao: không có agent/team 'ngh' — ý bạn là: @nghien-cuu" in buf.getvalue()
+        res = await s.send("@nghien-cuu tóm tắt 3 PR")
+        assert res and res["direct"]["mode"] == "new" and not s.state.busy and s.state.conversation_id == "conv_direct"
+        assert sent[0]["text"] == "@nghien-cuu tóm tắt 3 PR" and "direct_new" not in sent[0]
+        out = buf.getvalue()
+        assert "→ giao trực tiếp nghien-cuu" in out and "đã giao trực tiếp cho nghien-cuu · lượt mới · run r_direct" in out
+        d.hub.publish(make_event("manager.reply", "boss", {"conversation_id": "conv_direct", "kind": "notify", "notify_kind": "direct_done",
+                                                           "direct": True, "agent_id": "nghien-cuu", "run_id": "r_direct", "text": "Đã tóm tắt."}))
+        assert await until(lambda: "✓ Xong — nghien-cuu" in buf.getvalue() and "Đã tóm tắt." in buf.getvalue())
+        assert not s.state.busy
+    finally:
+        await s.close()

@@ -350,6 +350,7 @@ def test_human_only_covers_sensitive_surface():
               # web "Quyền đã cấp" / lịch / hội thoại điều phối viên (#3 #5 #7)
               "guard.grant.rm", "guard.trust.set", "guard.sandbox.allow_domain", "guard.sandbox.dev_host", "schedule.update",
               "manager.archive", "manager.unarchive", "manager.tick",
+              "manager.mentions",  # gợi ý đích lệnh trực tiếp @agent/@team (manager/direct.py)
               "hub.export",  # xuất toàn bộ hub (hub_transfer.py)
               "hub.freeze", "hub.unfreeze", "hub.doctor"):  # chuyển nhà: đóng băng/gỡ (hub_freeze.py), doctor lộ đường dẫn/tên secret
         assert m in auth.HUMAN_ONLY, m

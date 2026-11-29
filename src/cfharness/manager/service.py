@@ -269,6 +269,9 @@ class ManagerService:
 
         self.ws = Workstreams(self)
         hub.bus.add_listener(self._on_event)
+        from .direct import DirectService
+
+        self.direct = DirectService(self)  # lệnh trực tiếp `@agent` / `@team` (manager/direct.py)
 
     # ------------------------------------------------------------------ cấu hình
     def _slack_reply_mode(self) -> str:
@@ -478,7 +481,15 @@ class ManagerService:
         self._conv_row(cid)
         rows = self.conn.execute("SELECT * FROM (SELECT * FROM manager_messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?) ORDER BY id",
                                  (cid, int(limit))).fetchall()
-        return [{"id": r["id"], "role": r["role"], "text": r["text"], "run_id": r["run_id"], "ts": r["ts"]} for r in rows]
+        marks = self.direct.message_marks() if any(r["role"] == "notify" for r in rows) else {}
+        out = []
+        for r in rows:
+            row = {"id": r["id"], "role": r["role"], "text": r["text"], "run_id": r["run_id"], "ts": r["ts"]}
+            mk = marks.get(str(r["id"])) if r["role"] == "notify" else None
+            if mk:  # tin hub của lệnh trực tiếp @agent/@team (manager/direct.py): notify_kind + đích, không cần cột mới
+                row.update({k: v for k, v in mk.items() if v is not None})
+            out.append(row)
+        return out
 
     def _new_conv(self, channel: str, agent_id: str, title: str | None, *, workstream_id: str | None = None) -> dict[str, Any]:
         cid = "mc_" + secrets.token_hex(5)
@@ -670,7 +681,7 @@ class ManagerService:
 
     async def chat(self, channel: str, text: str, *, conversation_id: str | None = None, reuse_latest: bool = False,
                    images: list[dict[str, Any]] | None = None, files: list[dict[str, Any]] | None = None,
-                   workstream: str | None = None, voice: str | None = None) -> dict[str, Any]:
+                   workstream: str | None = None, voice: str | None = None, direct_new: bool = False) -> dict[str, Any]:
         aid = self.agent_id()
         voice = voice if voice in VOICE_MODES else None
         if not aid:
@@ -685,6 +696,7 @@ class ManagerService:
             raise HubError("thiếu 'text'")
         if channel == HEARTBEAT_CHANNEL:
             raise HubError("kênh 'heartbeat' dành cho nhịp tự động")
+        text, mention, target = self._direct_target(text, voice, bool(imgs or docs))  # lỗi đích → TRƯỚC mọi ghi
         conv = None
         switched_from = None
         ws_id = self.ws.row(workstream)["id"] if workstream else None  # hội thoại MỚI tạo trong luồng này (web: "＋" trong luồng)
@@ -706,6 +718,7 @@ class ManagerService:
                 args.append(ws_id)
             r = self.conn.execute(sql + " ORDER BY updated_at DESC LIMIT 1", args).fetchone()
             conv = self._conv_row(r[0]) if r else None
+        created = conv is None
         if conv is None:
             conv = self._new_conv(channel, aid, text.splitlines()[0], workstream_id=ws_id)
         self.ws.touch(conv.get("workstream_id"))
@@ -720,11 +733,57 @@ class ManagerService:
         waited = lock.locked()
         try:
             async with lock:
+                if target is not None and mention is not None:
+                    return await self._direct_turn(channel, text, conv, target, mention, direct_new=direct_new, created=created,
+                                                   switched_from=switched_from)
                 return await self._chat_turn(channel, text, aid, conv, imgs, docs, voice=voice, switched_from=switched_from, waited=waited)
         finally:
             ent[1] -= 1
             if ent[1] <= 0 and self._conv_locks.get(cid) is ent:
                 del self._conv_locks[cid]
+
+    def _direct_target(self, text: str, voice: str | None, has_files: bool) -> tuple[str, Any, Any]:
+        """Tin bắt đầu bằng `@agent`/`@team` (manager/direct.py) → (chữ, Mention, (loại, hàng)) — hoặc (chữ, None, None) = chat thường.
+        Không phân tích khi tắt (`manager.direct.enabled`) hay giọng nói chế độ hội thoại (nhận dạng có thể nghe nhầm, người không xem lại
+        chữ trước khi gửi). `\\@…` = gửi nguyên văn cho điều phối viên (bỏ `\\`). Đích là điều phối viên → bỏ token, chat thường."""
+        from .direct import is_escaped, parse, unescape
+
+        if voice == "conversation" or not self.direct.enabled():
+            return text, None, None
+        if is_escaped(text):
+            return unescape(text), None, None
+        m = parse(text)
+        if m is None:
+            return text, None, None
+        if has_files:
+            raise HubError("lệnh trực tiếp chưa nhận tệp đính kèm — gửi tệp cho điều phối viên (bỏ @) hoặc gửi lệnh @ không kèm tệp")
+        kind, row = self.direct.resolve(m)
+        if kind == "manager":
+            if not m.text:
+                raise HubError("thiếu 'text'")
+            return m.text, None, None
+        return text, m, (kind, row)
+
+    async def _direct_turn(self, channel: str, text: str, conv: dict[str, Any], target: tuple[str, dict[str, Any]], mention: Any, *,
+                           direct_new: bool, created: bool, switched_from: str | None) -> dict[str, Any]:
+        """Lệnh trực tiếp: KHÔNG submit run điều phối viên, không phụ thuộc điều phối viên đang bận. Lỗi khi giao (ESTOP, đóng băng, agent
+        bận…) với hội thoại vừa tạo cho tin này → bỏ hội thoại rỗng đó."""
+        try:
+            res = await self.direct.dispatch(channel, conv, target[0], target[1], mention, raw=text, new_session=direct_new)
+        except Exception:
+            if created:
+                try:
+                    self.conn.execute("DELETE FROM manager_conversations WHERE id=? AND NOT EXISTS "
+                                      "(SELECT 1 FROM manager_messages WHERE conversation_id=?)", (conv["id"], conv["id"]))
+                except Exception:  # best-effort: hội thoại rỗng còn lại chỉ là một dòng trống trong danh sách
+                    log.debug("không bỏ được hội thoại rỗng %s", conv["id"], exc_info=True)
+            raise
+        self.ws.touch(conv.get("workstream_id"))
+        self.mark_read(conv["id"])
+        out = {"conversation_id": conv["id"], "run_id": res.get("run_id"), "direct": res, "workstream_id": conv.get("workstream_id")}
+        if switched_from:
+            out["switched_from"] = switched_from
+        return out
 
     async def _chat_turn(self, channel: str, text: str, aid: str, conv: dict[str, Any], imgs: list[tuple[str, bytes]],
                          docs: list[tuple[str, bytes]], *, voice: str | None, switched_from: str | None,
@@ -762,6 +821,13 @@ class ManagerService:
         note = await self._owner_shortcut(channel, conv, text, voice=bool(voice)) if not files else None
         if note:
             prompt_text = f"{prompt_text}\n\n{note}"
+        try:  # lệnh trực tiếp người đã giao trong hội thoại này kể từ lượt trước (manager/direct.py §4.4)
+            dnote = self.direct.pending_note(conv["id"])
+        except Exception:  # best-effort: khối báo không được chặn lượt chat
+            log.exception("không dựng được khối lệnh trực tiếp cho hội thoại %s", conv["id"])
+            dnote = ""
+        if dnote:
+            prompt_text = f"{prompt_text}\n\n{dnote}"
         if voice:
             prompt_text = f"{prompt_text}\n\n{prompts.voice_note(voice)}"
         if busy:
@@ -981,29 +1047,34 @@ class ManagerService:
             self.hub.store.state_set("manager_tick", tk)
 
     # ------------------------------------------------------------------ nhịp: gom sự kiện
-    def _report_task_done(self, t: dict[str, Any]) -> bool:
+    def _report_task_done(self, t: dict[str, Any], *, direct: bool = False) -> bool:
         """Task người giao xong → hub TỰ gửi báo cáo (Đã làm / Còn mở / Cần bạn) về hội thoại đã giao việc — không phụ thuộc điều
         phối viên có gọi notify_owner trong tick hay không (trước đây tick hay kết thúc NO_ACTION → người không nghe gì). Không biết
         hội thoại gốc (task tạo từ CLI/web không qua hội thoại) → False: điều phối viên lo như cũ."""
-        if not self.cfg("auto_report_tasks", True):
-            return False
+        if not direct and not self.cfg("auto_report_tasks", True):
+            return False  # lệnh `@team`: luôn báo (điều phối viên không được đánh thức để báo thay)
         try:
             cid = self.origin_conversation(task_id=t["id"])
             conv = self._conv_row(cid) if cid else None
         except Exception:  # hội thoại đã xoá / lỗi tra — không chặn luồng sự kiện
             log.debug("manager: không tra được hội thoại gốc của task", exc_info=True)
             conv = None
-        if not conv or conv.get("channel") == HEARTBEAT_CHANNEL or conv.get("archived_at"):
-            return False
+        if not conv or conv.get("channel") == HEARTBEAT_CHANNEL or (conv.get("archived_at") and not direct):
+            return False  # lệnh `@team` (direct): hội thoại đã lưu trữ vẫn nhận kết quả (không mất)
         text = task_report.owner_report(t)
         try:
             mid = self._add_msg(conv["id"], "notify", text, None)
+            if direct:
+                self.direct.mark_message(mid, "direct_done", "team", t.get("team_id"), task_id=t["id"])
             self.hub.audit.record("manager.notify", self.agent_id(), None, {"text": text[:1000], "kind": "task_report", "task_id": t["id"],
                                                                              "conversation_id": conv["id"]},
                                   actor="hub", channel="manager", target=conv["id"], summary="hub.task_report")
             self.hub.publish(make_event("manager.reply", self.agent_id(), {
                 "conversation_id": conv["id"], "run_id": None, "text": text[:TEXT_MAX], "message_id": mid, **({"truncated": True} if len(text) > TEXT_MAX else {}),
-                "channel": conv["channel"], "kind": "notify", "notify_kind": "need_human" if task_report.needs_owner(t) else "done",
+                "channel": conv["channel"], "kind": "notify",
+                **({"notify_kind": "direct_done", "direct": True, "team_id": t.get("team_id"), "target_kind": "team", "target": t.get("team_id"),
+                    "need_human": task_report.needs_owner(t)} if direct else
+                   {"notify_kind": "need_human" if task_report.needs_owner(t) else "done"}),
                 "ok": True, "conversation_guessed": False, "task_id": t["id"], "auto_report": True}))
         except Exception:  # pragma: no cover — gửi lỗi → để điều phối viên báo như cũ
             log.exception("không gửi được báo cáo task %s", t.get("id"))
@@ -1046,6 +1117,18 @@ class ManagerService:
         if not aid or ev.agent_id == aid:
             return
         p = ev.payload or {}
+        if ev.task_id and ev.type in ("task.status", "task.circuit_open", "run.failed") and self.direct.is_direct_task(ev.task_id):
+            # lệnh `@team` của người: không đánh thức nhịp điều phối viên — hub tự báo kết quả về hội thoại đã giao
+            if ev.type == "task.status" and p.get("to") in ("done", "blocked"):
+                t = self.hub.tasks.maybe(ev.task_id)
+                if t is not None and not t.get("origin_task_id"):
+                    if p.get("to") == "done":
+                        self._report_task_done(t, direct=True)
+                    else:
+                        self.direct.notify_task_blocked(t)
+            return
+        if ev.type in ("run.failed", "run.completed") and ev.run_id and self.direct.is_direct_run(self.hub.store.get_run(ev.run_id)):
+            return  # run của lệnh `@agent`: DirectService.on_event báo người; điều phối viên biết ở lượt chat kế (pending_note)
         if ev.type == "task.status":
             to = p.get("to")
             t = self.hub.tasks.maybe(ev.task_id) if ev.task_id else None

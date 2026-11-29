@@ -14,6 +14,8 @@ Hình (kiểu vẽ chung ở `tui/cc_render.py`):
 - Spinner `✻ Đang nghĩ… (12s · esc để dừng)` ngay TRÊN ô nhập khi bận (ẩn khi rảnh). Ô nhập viền tròn xám có `> `; dưới là MỘT dòng
   mờ `? phím tắt` … `<điều phối viên> · hội thoại <id>`, hoặc menu lệnh khi gõ `/`; `?` ở ô nhập trống = bảng phím tắt.
 - Bảng agent đang chạy dưới cùng (như cây tác vụ nền của Claude Code): click hoặc ↓ (ô nhập trống) + Enter → `AttachScreen`.
+- Gõ `@` ở đầu ô nhập → menu gợi ý agent/team (`ChatSession.mention_choices`, cùng nguồn với REPL) + gợi ý mờ, Tab chèn `@id `;
+  tin `@đích …` tô token đích, tin hub `direct_*` vẽ `● ▶ Giao trực tiếp → id` / `✓ Xong` / `✗` / `⏸`.
 - `/search <từ khoá>` (RPC `session.search`, gộp theo luồng): mỗi luồng một mục click được → như gõ `/open <số>` (hội thoại cli → chuyển
   sang; luồng khác → đoạn transcript quanh chỗ khớp, chỉ xem).
 - Kéo chuột chọn chữ → tự copy (OSC 52 + `attachments.clipboard_set` dự phòng). Ctrl-C: có vùng chọn → copy; đang làm → dừng lượt;
@@ -42,7 +44,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.markup import escape
 from textual.screen import Screen
-from textual.suggester import SuggestFromList
+from textual.suggester import Suggester
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
@@ -65,7 +67,7 @@ HISTORY_MAX = 500
 SELECT = "#5FD7FF"  # dòng đang chọn (menu lệnh, bảng agent) — xanh lơ như Claude Code
 INPUT_BORDER = "#5F5F5F"
 INPUT_BORDER_FOCUS = "#8A8A8A"
-PLACEHOLDER = "Nhắn điều phối viên… (gõ / để xem lệnh)"
+PLACEHOLDER = "Nhắn điều phối viên… (/ lệnh · @ giao thẳng cho agent)"
 USER_BG = "#373737"  # dải nền tin người, như Claude Code
 _FAIL = re.compile(r"^" + re.escape(V.FAIL_PREFIX) + r" run (\S+) kết thúc '([^']*)'(?: — (.*))?\)$", re.S)
 # dạng mới (P1-10, manager/service._finish_run): "(… không trả lời được: <kết quả tiếng Việt>[ — lý do])" — không ghép run id
@@ -169,7 +171,20 @@ def item_text(it: dict[str, Any]) -> Text:
     """Mục hội thoại (`chatview`: user | manager | notify | action | note | steer | approval) → MỘT `Text` kiểu Claude Code."""
     k = it.get("kind")
     if k == "user":
-        return cc.user_text(it.get("text"))
+        mt = V.mention_of(it.get("text"))
+        return cc.user_text(it.get("text"), mention=mt[0] if mt else None)
+    if k == "direct":  # phản hồi `manager.chat{direct}` — dính dưới tin người
+        return cc.note_text(it.get("text"))
+    if k == "notify" and str(it.get("notify_kind") or "").startswith("direct_"):
+        icon, label, _ = V.direct_head(it)
+        color = {"direct_done": cc.OK, "direct_failed": cc.ERR, "direct_waiting": cc.WARN}.get(str(it.get("notify_kind")), cc.MENTION)
+        t = Text().append(f"● {icon} ", style=color)
+        t.append(label, style="bold")
+        body = clean(it.get("text")).replace("\t", "    ").rstrip("\n")
+        for i, ln in enumerate(body.split("\n") if body.strip() else []):
+            t.append(f"\n{cc.INDENT if i else cc.GUTTER}", style=cc.DIM)
+            t.append(ln)
+        return t
     if k == "manager":
         if it.get("ok", True) is False:
             return failure_text(it.get("text"), run_id=it.get("run_id"))
@@ -266,6 +281,34 @@ def slash_menu(prefix: str, *, limit: int = 7) -> Text | None:
     return t
 
 
+def mention_menu(entries: list[dict[str, Any]], *, limit: int = 7) -> Text:
+    """Gợi ý khi gõ `@` (cùng hình menu lệnh): mục đầu chọn được xanh lơ (Tab chèn), mục tạm dừng/ESTOP mờ kèm lý do."""
+    t = Text()
+    if not entries:
+        t.append("không có agent/team khớp — gõ tiếp, hoặc \\@… để gửi chữ cho điều phối viên", style=cc.DIM)
+        return t
+    rows = entries[:limit]
+    w = max(len(e["insert"].strip()) for e in rows) + 3
+    first = next((i for i, e in enumerate(rows) if not e.get("disabled")), None)
+    for i, e in enumerate(rows):
+        if i:
+            t.append("\n")
+        tok = f"{e['insert'].strip():<{w}}"
+        if e.get("disabled"):
+            t.append(tok, style=cc.DIM)
+            t.append(V.mention_meta(e), style=cc.DIM)
+        elif i == first:
+            t.append(tok, style=f"bold {SELECT}")
+            t.append(V.mention_meta(e), style=SELECT)
+        else:
+            t.append(tok)
+            t.append(V.mention_meta(e), style=cc.DIM)
+    if len(entries) > limit:
+        t.append(f"\n… +{len(entries) - limit} mục — gõ thêm để lọc", style=cc.DIM)
+    t.append("\ntab chèn đích · rồi gõ yêu cầu · Enter giao thẳng (không qua điều phối viên)", style=cc.DIM)
+    return t
+
+
 SHORTCUTS = (
     (("/ cho lệnh", ""), ("esc", "dừng lượt / đóng menu")),
     (("↑ ↓", "lịch sử tin đã gửi"), ("ctrl + o", "mở rộng mọi tool")),
@@ -274,6 +317,7 @@ SHORTCUTS = (
     (("kéo chuột", "chọn chữ = copy"), ("ctrl + v", "dán ảnh")),
     (("pgup / pgdn", "cuộn"), ("ctrl + c ×2 / ctrl + d", "thoát")),
     (("/search <từ>", "tìm hội thoại cũ"), ("click kết quả", "mở (= /open <số>)")),
+    (("@agent <việc>", "giao thẳng cho agent"), ("@team:<team> <việc>", "giao cho team")),
 )
 
 
@@ -534,14 +578,39 @@ class JumpBar(Static):
         self.screen.action_to_end()  # type: ignore[attr-defined]
 
 
+class ChatSuggester(Suggester):
+    """Gợi ý mờ trong ô nhập: `/lệnh` (như trước) và `@đích ` (mục đầu giao được — từ cache gợi ý của phiên)."""
+
+    def __init__(self, screen: "ChatScreen") -> None:
+        super().__init__(use_cache=False, case_sensitive=False)
+        self.screen = screen
+        self.commands = sorted(set(R.COMMANDS))
+
+    async def get_suggestion(self, value: str) -> str | None:
+        if value.startswith("@"):
+            s = self.screen.session
+            if s is None or any(c.isspace() for c in value):
+                return None
+            for e in s.mention_choices(value[1:]):
+                if not e.get("disabled") and e["insert"].lower().startswith(value):
+                    return e["insert"]
+            return None
+        return next((c for c in self.commands if c.casefold().startswith(value)), None)
+
+
 class ChatInput(Input):
-    """Ô nhập: `?` khi ô TRỐNG → bật/tắt bảng phím tắt (như Claude Code) thay vì gõ chữ `?`."""
+    """Ô nhập: `?` khi ô TRỐNG → bật/tắt bảng phím tắt (như Claude Code) thay vì gõ chữ `?`; Tab khi đang gõ `@đích` → chèn gợi ý."""
 
     async def _on_key(self, event: events.Key) -> None:
         if event.character == "?" and not self.value:
             event.prevent_default()  # chặn `Input._on_key` (handler của lớp cha trong MRO) — không chèn `?`
             event.stop()
             self.screen.toggle_shortcuts()  # type: ignore[attr-defined]
+        elif event.key == "tab" and self.value.startswith("@") and len(self._suggestion) > len(self.value):
+            event.prevent_default()
+            event.stop()
+            self.value = self._suggestion
+            self.cursor_position = len(self.value)
 
     def _on_paste(self, event: events.Paste) -> None:
         """Dán bằng phím của terminal (bracketed paste): `Input._on_paste` gốc chỉ giữ DÒNG ĐẦU → nhiều dòng/dài thu thành
@@ -637,8 +706,7 @@ class ChatScreen(Screen):
         yield Static(id="chat-status")
         with Horizontal(id="chat-input-box"):
             yield Static("> ", id="chat-prompt")
-            yield ChatInput(placeholder=PLACEHOLDER, id="chat-input", compact=True,
-                            suggester=SuggestFromList(sorted(set(R.COMMANDS)), case_sensitive=False))
+            yield ChatInput(placeholder=PLACEHOLDER, id="chat-input", compact=True, suggester=ChatSuggester(self))
         yield Static(id="chat-hint")
         yield Static(shortcuts_text(), id="chat-keys")
         with Horizontal(id="chat-foot"):
@@ -655,6 +723,7 @@ class ChatScreen(Screen):
         app = self.app
         s = TuiChatSession(self, app.client, conversation_id=self.want_conv, new=self.new, home=self.home)  # type: ignore[attr-defined]
         s.ask, s.bell = self._ask, app.bell
+        s.on_mentions = self._mentions_ready
         self.session = s
         try:
             ok = await s.open()
@@ -760,7 +829,7 @@ class ChatScreen(Screen):
             cls = "item clickable"
         elif k == "user":
             cls = "item user"
-        elif k in ("note", "steer") and not (k == "note" and it.get("tone") in ("warn", "err")):
+        elif k in ("note", "steer", "direct") and not (k == "note" and it.get("tone") in ("warn", "err")):
             cls = "item tight"  # `  ⎿  ghi chú` dính vào mục trên, như Claude Code
         elif is_failure(it) and (m := _FAIL.match(clean(it.get("text")).strip())) and m.group(2) == "cancelled":
             cls = "item tight"  # `  ⎿  Đã dừng lượt` dính dưới tin người
@@ -947,9 +1016,33 @@ class ChatScreen(Screen):
         if v:
             self.query_one("#chat-keys").display = False
         menu = slash_menu(v) if v.startswith("/") and " " not in v and not v.startswith("//") else None
+        if menu is None:
+            menu = self._mention_menu(v)
         if menu is not None:
             hint.update(menu)
         hint.display = menu is not None
+        self._sync_foot()
+
+    def _mention_menu(self, v: str) -> Text | None:
+        """Đang gõ đích `@…` (chưa có khoảng trắng) → menu gợi ý agent/team; ngược lại None."""
+        if not v.startswith("@") or any(c.isspace() for c in v) or self.session is None or self.session.state is None:
+            return None
+        return mention_menu(self.session.mention_choices(v[1:]))
+
+    def _mentions_ready(self) -> None:
+        """Gợi ý `@` vừa nạp xong → vẽ lại menu (và gợi ý mờ) nếu người vẫn đang gõ đích."""
+        try:
+            inp = self.query_one("#chat-input", ChatInput)
+            hint = self.query_one("#chat-hint", Static)
+        except NoMatches:
+            return
+        menu = self._mention_menu(inp.value)
+        if menu is None:
+            return
+        hint.update(menu)
+        hint.display = True
+        if inp.suggester is not None:
+            self.run_worker(inp.suggester._get_suggestion(inp, inp.value), group="chat-suggest", exit_on_error=False)
         self._sync_foot()
 
     @on(Input.Submitted, "#chat-input")
@@ -1147,5 +1240,5 @@ def run_chat(sock: Path, home: Path, *, conversation_id: str | None, new: bool) 
     return 0
 
 
-__all__ = ["ChatApp", "ChatScreen", "LiveChatState", "flatten", "tool_text", "text_item", "item_text", "welcome_text", "failure_text", "foot_text", "slash_menu",
+__all__ = ["ChatApp", "ChatScreen", "LiveChatState", "flatten", "tool_text", "text_item", "item_text", "welcome_text", "failure_text", "foot_text", "slash_menu", "mention_menu",
            "shortcuts_text", "agent_line", "panel_head", "load_history", "append_history", "run_chat"]

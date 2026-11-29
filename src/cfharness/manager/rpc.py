@@ -29,6 +29,11 @@
 - `manager.history {conversation_id, limit?}` → `[{id, role: user|manager|notify|tick, text, run_id, ts}]` (cũ → mới)
 - `manager.tick {force?}` (HUMAN_ONLY) → `{run_id|null, skipped?, reason?, events?, conversation_id?}`
 - `managerself.call {run_id, op, args}` — tool hub-self của run manager (daemon ràng run ↔ người gọi).
+- Lệnh trực tiếp (manager/direct.py, docs/dev-notes/plan-mention-direct.md §8b): tin bắt đầu bằng `@<agent>` / `@team:<team>` → hub giao thẳng
+  (run ad-hoc / task gốc), không qua điều phối viên. `manager.chat` nhận `direct_new?` (bỏ tiếp phiên, run mới) và trả thêm
+  `direct: {kind, target, run_id, task_id, mode: new|continue|steer}`; đích sai → Conflict `data.candidates:[{kind, id, insert}]`.
+  `manager.mentions {q?, limit?}` (đọc, HUMAN_ONLY) → `{agents:[{kind, id, name, desc, state, running, disabled, reason, insert}],
+  teams:[{kind, id, name, desc, members, state, disabled, reason, insert}]}`.
 - `manager.capabilities {}` (đọc) → `{config, effective:{profile, tools, web, connectors, warnings}, profiles, manager, problem}` — khung quyền §9;
   ghi bằng `config.set {key: "manager.capabilities", value}` (HUMAN_ONLY + audit).
 Event: `manager.reply{conversation_id, run_id, text, channel, kind: reply|tick|notify, ok, outcome?}`,
@@ -73,7 +78,7 @@ def register_rpc(daemon: "Daemon") -> None:
     async def _chat(p: dict[str, Any]) -> dict[str, Any]:
         return await m.chat(str(_req(p, "channel")), str(p.get("text") or ""), conversation_id=p.get("conversation_id"),
                             reuse_latest=bool(p.get("reuse_latest")), images=p.get("images"), files=p.get("files"),
-                            workstream=p.get("workstream") or None, voice=p.get("voice") or None)
+                            workstream=p.get("workstream") or None, voice=p.get("voice") or None, direct_new=bool(p.get("direct_new")))
 
     def _conv_update(p: dict[str, Any]) -> dict[str, Any]:
         arch = p.get("archived")
@@ -108,6 +113,8 @@ def register_rpc(daemon: "Daemon") -> None:
         "manager.tick": lambda p: m.maybe_tick(force=bool(p.get("force", True))),
         "managerself.call": lambda p: m.self_call(str(_req(p, "run_id")), str(_req(p, "op")), p.get("args") or {}),
         "manager.capabilities": lambda p: m.capabilities_info(),  # đọc; ghi = config.set manager.capabilities (HUMAN_ONLY, audit)
+        # lệnh trực tiếp `@agent`/`@team`: gợi ý đích (đọc, HUMAN_ONLY — nhất quán với manager.*) — manager/direct.py
+        "manager.mentions": lambda p: m.direct.candidates(p.get("q") or "", p.get("limit") or 8),
     }
     for name in _AUDITED:
         methods[name] = wrap_with_audit(daemon.hub, name, methods[name])

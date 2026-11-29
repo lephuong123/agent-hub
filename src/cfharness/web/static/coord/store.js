@@ -64,6 +64,7 @@ export function createStore(S, opts) {
       items: signal([]), pending: signal(null), actions: signal([]), workstream: signal(null), wsConvs: signal([]),
       runs: new Set(), loaded: signal(false), stale: false, error: signal(""),
       draft: signal(""), files: signal([]), sendErr: signal(""), sending: signal(0), voice: "",
+      to: signal(null), fresh: signal(false), cands: signal([]),  // chip `@agent`/`@team` + "Phiên mới" + gợi ý khi `@x` không khớp
       jump: signal(false), scroll: null, el: null, hide: signal(0),  // hide = số mục ĐẦU chưa vẽ (cuộn lên → vẽ dần)  // nút "Tin mới nhất" + trạng thái cuộn dính đáy (scroll.js) + phần tử cuộn
     };
     // tín hiệu dẫn xuất: chỉ đổi khi GIÁ TRỊ đổi → chữ chạy (pending đổi mỗi khung hình) không làm vẽ lại khung/dòng thời gian/ô nhập
@@ -460,7 +461,7 @@ export function createStore(S, opts) {
       pushItem(p, { kind: "user", id: tok.id, text: shown, ts: new Date().toISOString(), run_id: null, optimistic: true });
       if (!p.pending.value) p.pending.value = { run: null, text: "", think: "", tool: "", todo: null, waiting: true };
       p.sending.value = p.sending.value + 1;
-      p.sendErr.value = "";
+      p.sendErr.value = ""; p.cands.value = []; p.to.value = null; p.fresh.value = false;
       setDraft(p, "");
       p.files.value = [];
     });
@@ -489,8 +490,9 @@ export function createStore(S, opts) {
     flush();
     return fx;
   }
-  function sendFail(p, tok, err) {
+  function sendFail(p, tok, err, cands) {
     batch(() => {
+      p.cands.value = cands || [];
       p.items.value = p.items.value.filter((x) => x.id !== tok.id && x.tmp !== tok.id);
       const cur = p.pending.value;
       if (cur && !cur.run && !tok.hadPending) p.pending.value = null;
