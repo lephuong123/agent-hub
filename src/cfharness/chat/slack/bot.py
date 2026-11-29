@@ -83,6 +83,36 @@ def strip_mention(text: str, bot_uid: str | None) -> str:
     return re.sub(r"[ 	]{2,}", " ", t).strip()
 
 
+DIRECT_PREFIX_MAX = 8
+
+
+def direct_prefixes(raw: Any) -> list[str]:
+    """`notify.slack.direct_prefixes` đã lọc: 1–8 ký tự, không chữ/số/khoảng trắng, không bắt đầu bằng `/` `@` `\\` (không nuốt tin thường,
+    lệnh hay chữ thoát). Sai kiểu → mặc định `>>`."""
+    items = raw if isinstance(raw, list) else [">>"]
+    out: list[str] = []
+    for x in items:
+        p = str(x or "").strip() if isinstance(x, str) else ""
+        if (0 < len(p) <= DIRECT_PREFIX_MAX and not any(ch.isalnum() or ch.isspace() for ch in p) and p[0] not in "/@\\"
+                and p not in out):
+            out.append(p)
+    return out
+
+
+def rewrite_direct(text: str, bot_uid: str | None, prefixes: list[str]) -> str:
+    """Lệnh trực tiếp từ Slack: bỏ tag bot ở ĐẦU tin (`<@BOT> @agent …`), rồi `>>agent …` → `@agent …` (Slack gửi `>` dạng `&gt;`; gõ `@`
+    trong Slack mở danh sách người dùng nên cần tiền tố thay thế). Chữ `@agent` gõ thẳng giữ nguyên. Tiền tố chỉ ăn khi ngay sau là id."""
+    t = str(text or "")
+    if bot_uid:
+        t = re.sub(rf"^\s*<@{re.escape(bot_uid)}(?:\|[^>]*)?>[ \t]*", "", t, count=1)
+    s = t.lstrip()
+    for pre in prefixes:
+        for form in dict.fromkeys((pre, render.escape(pre))):
+            if s.startswith(form) and re.match(r"(?:(?:agent|team):)?[a-z0-9]", s[len(form):], re.I):
+                return "@" + s[len(form):]
+    return t
+
+
 def untagged(text: str) -> str:
     """Tin nói tiếp KHÔNG tag bot (P8 `thread_followup`): kèm lời dặn — người có thể đang nói với người khác trong thread → điều phối viên
     trả đúng `SILENT` thì bot không đăng gì (manager_chat._deliver)."""
@@ -137,6 +167,9 @@ def help_text(slash: str) -> str:
 {c} help — trợ giúp
 Tin nhắn chữ thường trong DM với bot → gửi cho ĐIỀU PHỐI VIÊN; trả lời trong thread của tin điều phối viên để tiếp tục đúng
   cuộc trò chuyện đó.
+Lệnh trực tiếp: >>agent <việc> (hoặc gõ chữ @agent <việc>) — giao THẲNG cho một agent, không qua điều phối viên; @team:<team> <việc> — giao cho team
+  (gõ @ trong Slack mở danh sách người dùng → dùng >> cho nhanh). Trả lời trong thread của tin kết quả lệnh để nói tiếp với agent đó.
+  Gửi chữ "@…" cho điều phối viên: gõ \\@…
 Xem đầy đủ (log, diff, dữ liệu MCP): cfharness top / web."""
 
 
@@ -368,6 +401,9 @@ class SlackBot(ChatBot):
 
     def plain_hint(self) -> str:
         return f"nhắn chữ trong DM với bot, không qua {self.slash()}"
+
+    def direct_text(self, text: str) -> str:
+        return rewrite_direct(text, self.info.get("bot_user_id"), direct_prefixes(self.cfg().get("direct_prefixes", [">>"])))
 
     def answer_box_hint(self) -> str:
         return "Trả lời trong thread của tin vừa gửi."
@@ -746,6 +782,8 @@ class SlackBot(ChatBot):
         if ev.get("subtype") == "file_share":  # P4: ảnh/tệp → điều phối viên (chat/slack/media.py; tải CHỈ sau allowlist ở trên)
             await self.media.handle(cid, uid, ev, api)
             return
+        if mgr_text and self.manager.is_direct(text):
+            mgr_text = None  # lệnh trực tiếp `@agent`/`>>agent` (kể cả tag bot trong thread): chỉ chữ người, không kèm ngữ cảnh thread
         shared = await self._shared_context(api, ev)
         if not text and not shared and not mgr_text:
             return
@@ -837,7 +875,7 @@ class SlackBot(ChatBot):
             await self.media.handle(cid, uid, ev, api)  # tải CHỈ sau cổng ở trên (media kiểm lại)
             return
         text = str(ev.get("text") or "").strip()
-        if not text or await self._on_thread_reply(cid, root, text, api, mgr_text=untagged(text), msg_ts=ts):
+        if not text or await self._on_thread_reply(cid, root, text, api, mgr_text=untagged(text), msg_ts=ts, direct_ok=False):
             return
         await self.manager.new_conversation(cid, api)  # thread có bot nhưng chưa gắn cuộc nào (vd tin lịch giao vào kênh)
         await self.manager.handle_text(cid, untagged(text), api, message_id=self._own(cid, root, ts))
@@ -1009,7 +1047,7 @@ class SlackBot(ChatBot):
         return sorted(seen, key=num, reverse=True) + [root]
 
     async def _on_thread_reply(self, cid: str, root: str, text: str, api: SlackApi, *, mgr_text: str | None = None,
-                               msg_ts: Any = None) -> bool:
+                               msg_ts: Any = None, direct_ok: bool = True) -> bool:
         """Trả lời trong thread ≈ reply của Telegram: câu hỏi → ô giao việc → run.continue → hội thoại điều phối viên
         (`mgr_text`: chữ gửi điều phối viên thay `text` — tin không tag kèm lời dặn được im lặng; `msg_ts`: tin của người — icon ⏳ /
         trạng thái gắn vào ĐÚNG tin đó, trả lời vẫn vào thread `root`)."""
@@ -1029,6 +1067,12 @@ class SlackBot(ChatBot):
                 await self._continue(cid, rid, text, api)
                 return True
         for mid in cands:
+            # tin kết quả lệnh @agent → nói tiếp với agent đó (`direct_ok=False`: nói tiếp không tag trong kênh chung — có thể đang nói
+            # với người khác, không bao giờ thành lệnh cho agent; vẫn về điều phối viên kèm lời dặn im lặng như cũ)
+            routed = self.manager.route_reply(cid, mid, text) if direct_ok and self.manager.direct_of_message(cid, mid) else None
+            if routed:
+                await self.manager.handle_text(cid, routed[1], api, message_id=self._own(cid, root, msg_ts), conv=routed[0], raw=True)
+                return True
             conv = self.manager.conv_of_message(cid, mid)
             if conv:
                 await self.manager.handle_text(cid, mgr_text or text, api, message_id=self._own(cid, root, msg_ts), conv=conv)

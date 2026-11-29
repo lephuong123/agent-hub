@@ -83,6 +83,8 @@ GROUPS: tuple[tuple[str, str, tuple[Setting, ...]], ...] = (
            "chỉ kết quả lịch có nơi nhận là kênh đó; trả lời chat vẫn vào thread"),
         _s("notify.slack.mention_reply", "Slack: kiểu trả lời khi được tag trong kênh", "choice",
            "full = như cũ (nói đã giao việc gì…); result = chỉ kết quả, ngắn gọn, không kể cách xử lý", choices=("full", "result")),
+        _s("notify.slack.direct_prefixes", "Slack: tiền tố lệnh trực tiếp thay cho @", "list",
+           "vd >> — `>>agent việc` = `@agent việc`; 1–8 ký tự, không chữ/số"),
         _s("notify.slack.thread_context", "Slack: đọc tin trước đó của thread làm ngữ cảnh", "bool"),
         _s("notify.slack.manager_progress", "Slack: tin tiến độ + nút Dừng cho điều phối viên", "bool"),
         _s("notify.slack.deliver_files", "Slack: gửi tệp kết quả", "bool"),

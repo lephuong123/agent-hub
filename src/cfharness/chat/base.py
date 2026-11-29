@@ -107,7 +107,11 @@ def decided_text(approval_id: str, p: dict[str, Any]) -> str:
 
 
 class ChatError(Exception):
-    pass
+    """Lỗi từ hub khi gọi thay mặt chat. `data` = `error.data` của JSON-RPC (vd `candidates` của lệnh `@` không khớp) — dữ liệu của hub."""
+
+    def __init__(self, *args: Any, data: Any = None) -> None:
+        super().__init__(*args)
+        self.data = data if isinstance(data, dict) else None
 
 
 class ChatBot:
@@ -585,7 +589,7 @@ class ChatBot:
             p["_audit"] = {"channel": self.channel_of(chat_id), "actor": "user"}
         resp = await self.daemon.call_as(caller, method, p)
         if "error" in resp:
-            raise ChatError(str(resp["error"].get("message")))
+            raise ChatError(str(resp["error"].get("message")), data=resp["error"].get("data"))
         if method in MUTATING or method.startswith("approval.") and method != "approval.get" and method != "approval.list":
             audit = getattr(self.hub, "audit", None)
             if audit is not None:  # WT-4: ai (from.id) bấm/gõ trong chat nào
@@ -956,6 +960,11 @@ class ChatBot:
         """"reply vào <tin nào đó>" (giữa câu)."""
         return f"reply vào {target}"
 
+    def direct_text(self, text: str) -> str:
+        """Chữ người → chữ gửi `manager.chat` cho lệnh trực tiếp `@agent`: bỏ tag chính bot ở đầu tin (Telegram nhóm: `@tênbot …`) và
+        đổi tiền tố thay thế của nền tảng thành `@` (Slack: `>>agent …`). Mặc định giữ nguyên."""
+        return text
+
     def plain_hint(self) -> str:
         """Tin nào là "tin nhắn thường" (→ điều phối viên)."""
         return "không phải lệnh /"
@@ -1097,6 +1106,8 @@ class ChatBot:
             return await self.questions.on_callback(cid, a, ref, mid, api), None, None
         if a.startswith("f"):  # T-C: luồng tương tác (giao việc, chọn run…)
             return await self.flows.on_callback(cid, a, ref, mid, api), None, None
+        if a == "md":  # lệnh `@` không khớp → người chọn đích gợi ý (manager_chat tự sửa tin có nút)
+            return await self.manager.on_direct_pick(cid, ref, mid, api), None, None
         # T-B: mọi kết quả SỬA TẠI CHỖ tin có nút (chữ hub) + toast; không gửi thêm tin mới
         edit: str | None = None
         markup: dict[str, Any] | None = None
