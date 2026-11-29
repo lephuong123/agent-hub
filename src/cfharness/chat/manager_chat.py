@@ -20,6 +20,12 @@
 - Kênh không cho đăng gốc (`bot.root_post_ok`, Slack: kênh chung) → trả lời / tin chủ động của cuộc đi vào thread người đã nhắn
   gần nhất của cuộc đó (`mgr_convthread`; vd run tiếp tục sau khi daemon khởi động lại); không có thread → DM. `notify_owner` từ
   heartbeat (hội thoại chỉ đoán, `conversation_guessed`) → luôn DM, không chen vào thread của việc khác.
+- Lệnh trực tiếp `@agent <việc>` / `@team:<team> <việc>` (docs/dev-notes/plan-mention-direct.md PR4): chữ người qua `bot.direct_text`
+  (Telegram nhóm: bỏ `@tênbot` đầu tin; Slack: `>>agent` → `@agent`) rồi `manager.chat` như mọi tin — daemon phân tích. Đích không khớp
+  (`Conflict` + `data.candidates`) → chữ lỗi của hub + danh sách id đánh số (id kiểm `agents.ID_RE`) + nút SỐ (WT-8); bấm = gửi lại ĐÚNG
+  yêu cầu cũ cho đích đã chọn trong cùng hội thoại (yêu cầu giữ ở `hub_state <NAME>.mgr_directpick`, có hạn + trần cỡ; nonce một lần).
+  Tin kết quả `manager.reply{direct: true}` của đích agent → nhớ `<NAME>.mgr_directmap` (tin → hội thoại + agent); trả lời vào tin đó
+  → `@<agent> <chữ>` cùng hội thoại (lõi tiếp phiên agent). Đích team → như tin điều phối viên (về điều phối viên).
 - Trả lời đúng `SILENT` (Slack: tin nói tiếp không tag — điều phối viên thấy tin không dành cho mình) → không đăng gì, hook nhận
   `outcome="silent"` (Slack xoá tin tiến độ).
 """
@@ -29,6 +35,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import secrets
+import time
 from typing import TYPE_CHECKING, Any
 
 from ..events import TERMINAL_RUN_EVENTS, HubEvent
@@ -62,6 +70,11 @@ def unavailable_text(bot: "ChatBot") -> str:
 GUIDE = _GUIDE.format(plain="không phải lệnh /", run="/run", status="/status", help="/help")  # chữ Telegram (test import)
 UNAVAILABLE = _UNAVAILABLE.format(run="/run", help="/help")
 NO_REPLY_WAIT_S = 3.0
+DIRECT_PICK_MAX = 50  # yêu cầu `@` đang chờ người chọn đích (mỗi lần gợi ý một mục)
+DIRECT_BODY_MAX = 8000  # yêu cầu dài hơn → không giữ để gửi lại (chỉ hiện gợi ý, người gõ lại)
+DIRECT_PICK_TTL_S = 3600.0
+DIRECT_MAP_CAP = 500
+_INSERT_RE = re.compile(r"^@(?:(agent|team):)?([a-z0-9][a-z0-9_-]{0,62})\s?$")
 TYPING_EVERY_S = 4.0  # Telegram tự tắt "đang gõ…" sau ~5 s
 TYPING_MAX_S = 180.0
 
@@ -90,6 +103,8 @@ class ManagerChat:
         self.RUNS = f"{n}.mgr_runs"          # run_id → {chat, conv, reply_to}
         self.CONVCHAT = f"{n}.mgr_convchat"  # conversation_id → chat_id
         self.CONVTHREAD = f"{n}.mgr_convthread"  # conversation_id → tin người nhắn gần nhất (thread để trả lời khi run mất reply_to)
+        self.DIRECT = f"{n}.mgr_directmap"   # "chat:message_id" (tin kết quả lệnh @agent) → {conv, target}
+        self.PICK = f"{n}.mgr_directpick"    # id ngẫu nhiên → yêu cầu @ chờ chọn đích {chat, conv, body, cands, exp}
         self.hub = bot.hub
         self.sent_replies = 0
 
@@ -114,11 +129,105 @@ class ManagerChat:
     def current(self, chat_id: Any) -> str | None:
         return self._st(self.CONV).get(str(chat_id))
 
+    # ------------------------------------------------------------------ lệnh trực tiếp @agent / @team (PR4)
+    def is_direct(self, text: Any) -> bool:
+        """Chữ người (sau `bot.direct_text`) là lệnh `@…` ở đầu tin."""
+        from ..manager.direct import parse
+
+        return parse(self.bot.direct_text(str(text or ""))) is not None
+
+    def direct_of_message(self, chat_id: Any, message_id: Any) -> dict[str, Any] | None:
+        d = self._st(self.DIRECT).get(f"{chat_id}:{message_id}")
+        return d if isinstance(d, dict) and d.get("conv") and d.get("target") else None
+
+    def route_reply(self, chat_id: Any, message_id: Any, text: str) -> tuple[str, str] | None:
+        """Trả lời vào một tin của bot → (hội thoại, chữ gửi `manager.chat`) hoặc None (tin không thuộc điều phối viên). Tin kết quả lệnh
+        `@agent` → `@<agent> <chữ>` (nói tiếp với agent đó); người tự gõ `@…`/`\\@…` → giữ nguyên. Tin khác của điều phối viên → chữ gốc."""
+        d = self.direct_of_message(chat_id, message_id)
+        if d is not None:
+            from ..agents import ID_RE
+            from ..manager.direct import is_escaped
+
+            t = self.bot.direct_text(text)
+            if self.is_direct(t) or is_escaped(t) or not ID_RE.match(str(d["target"])):
+                return str(d["conv"]), t
+            return str(d["conv"]), f"@{d['target']} {t.strip()}"
+        conv = self.conv_of_message(chat_id, message_id)
+        return (conv, text) if conv else None
+
+    def _prune_picks(self) -> dict[str, Any]:
+        m = self._st(self.PICK)
+        now = time.time()
+        for k in [k for k, v in m.items() if not isinstance(v, dict) or float(v.get("exp") or 0) < now]:
+            m.pop(k, None)
+        return m
+
+    async def _direct_candidates(self, chat_id: str, text: str, conv: str | None, err: Exception, api: Any) -> bool:
+        """`manager.chat` từ chối lệnh `@` vì đích không khớp / trùng (Conflict + `data.candidates`) → chữ lỗi của hub + danh sách id + nút
+        số. Không có gợi ý hợp lệ → False (bên gọi chỉ báo lỗi)."""
+        from ..agents import ID_RE
+        from ..manager.direct import parse
+
+        data = getattr(err, "data", None) or {}
+        m = parse(text)
+        cands: list[str] = []
+        raw_cands = data.get("candidates") if isinstance(data, dict) else None
+        for c in (raw_cands if isinstance(raw_cands, list) else [])[:10]:
+            ins = str(c.get("insert") or "") if isinstance(c, dict) else ""
+            mm = _INSERT_RE.match(ins)
+            if mm and ID_RE.match(mm.group(2)) and ins.strip() not in cands:
+                cands.append(ins.strip())
+        if m is None or not cands:
+            return False
+        lines = [f"Không giao được: {clip(err, 400)}", "", "Chọn đích (bấm số để gửi lại đúng yêu cầu này):"]
+        lines += [f"{i}. {c}" for i, c in enumerate(cands, 1)]
+        markup = None
+        if m.text and len(m.text) <= DIRECT_BODY_MAX:
+            ttl = min(float(self.bot._ttl()), DIRECT_PICK_TTL_S)
+            pid = secrets.token_hex(6)
+            picks = self._prune_picks()
+            picks[pid] = {"chat": str(chat_id), "conv": conv, "body": m.text, "cands": cands, "exp": time.time() + ttl}
+            while len(picks) > DIRECT_PICK_MAX:
+                picks.pop(next(iter(picks)), None)
+            self.hub.store.state_set(self.PICK, picks)
+            btns = [("md", f"{pid}:{i}", str(i)) for i in range(1, len(cands) + 1)]
+            markup, _ = self.bot.callbacks.issue_rows([btns[i: i + 5] for i in range(0, len(btns), 5)], chat_id, ttl=ttl)
+        else:
+            lines[2] = "Gõ lại lệnh với một đích dưới đây:"
+        await self.bot._send(api, chat_id, "\n".join(lines), markup)
+        return True
+
+    async def on_direct_pick(self, cid: str, ref: str, mid: Any, api: Any) -> str:
+        """Nút số của danh sách gợi ý (nonce đã tiêu cả nhóm) → gửi lại yêu cầu cũ cho đích đã chọn, cùng hội thoại."""
+        pid, _, idx = str(ref).partition(":")
+        picks = self._prune_picks()
+        rec = picks.pop(pid, None)
+        self.hub.store.state_set(self.PICK, picks)
+        if not isinstance(rec, dict) or str(rec.get("chat")) != str(cid):
+            return "Gợi ý đã hết hạn — gõ lại lệnh."
+        cands = list(rec.get("cands") or [])
+        try:
+            ins = str(cands[int(idx) - 1])
+        except (ValueError, IndexError):
+            return "Nút không hợp lệ."
+        if not _INSERT_RE.match(ins):
+            return "Nút không hợp lệ."
+        label = ins.lstrip("@")
+        await self.bot._edit(api, cid, mid, f"→ <b>Gửi lại cho {esc(label)}</b>", None)
+        await self.handle_text(cid, f"{ins} {rec.get('body') or ''}", api, conv=rec.get("conv") or None, raw=True)
+        return f"Đã gửi lại cho {label}."
+
     # ------------------------------------------------------------------ từ người → điều phối viên
     async def handle_text(self, chat_id: str, text: str, api: Any, *, message_id: Any = None, conv: str | None = None,
-                          images: list[dict[str, str]] | None = None, files: list[dict[str, str]] | None = None) -> None:
-        """`images`/`files` = `[{name, data_b64}]` (chat/media.py đã tải + kiểm sơ bộ; daemon kiểm lại ở `manager.chat`)."""
+                          images: list[dict[str, str]] | None = None, files: list[dict[str, str]] | None = None,
+                          raw: bool = False) -> None:
+        """`images`/`files` = `[{name, data_b64}]` (chat/media.py đã tải + kiểm sơ bộ; daemon kiểm lại ở `manager.chat`).
+        `raw`: chữ đã ở dạng hub (không qua `bot.direct_text` lần nữa)."""
+        from ..manager.direct import parse
         from .base import ChatError
+
+        if not raw:
+            text = self.bot.direct_text(text)
 
         try:
             g = await self.bot.call(chat_id, "manager.get")
@@ -140,10 +249,14 @@ class ManagerChat:
         try:
             r = await self.bot.call(chat_id, "manager.chat", params)
         except ChatError as e:
-            await self.bot._send(api, chat_id, f"Không gửi được cho điều phối viên: {clip(e, 400)}")
+            direct = parse(text) is not None and not images and not files
+            if direct and await self._direct_candidates(chat_id, text, conv, e, api):
+                return
+            await self.bot._send(api, chat_id, f"{'Không giao được' if direct else 'Không gửi được cho điều phối viên'}: {clip(e, 400)}")
             return
         new_conv = (r or {}).get("conversation_id") or conv
-        run_id = (r or {}).get("run_id")
+        # lệnh trực tiếp: `run_id` là run của AGENT đích (không phải lượt điều phối viên) — kết quả về qua `manager.reply{direct}`
+        run_id = None if (r or {}).get("direct") else (r or {}).get("run_id")
         if new_conv:
             self._put(self.CONV, str(chat_id), new_conv)
             self._put(self.CONVCHAT, new_conv, str(chat_id))
@@ -206,9 +319,20 @@ class ManagerChat:
                     return
             self.bot._spawn(self._deliver(chat, conv, None if notify else run, str(p.get("text") or ""), notify=notify,
                                           reply_to=reply_to, agent=ev.agent_id, failed=p.get("ok") is False, root_ok=root_sched,
-                                          truncated=bool(p.get("truncated"))))
+                                          truncated=bool(p.get("truncated")), direct=self._direct_target(p)))
         elif t in TERMINAL_RUN_EVENTS and ev.source == "hub" and ev.run_id and ev.run_id in self._st(self.RUNS):
             self.bot._spawn(self._no_reply(ev.run_id, t))
+
+    @staticmethod
+    def _direct_target(p: dict[str, Any]) -> str | None:
+        """Tin hub của lệnh `@agent` (`manager.reply{direct: true, target_kind: agent}`) → id agent đích (đã kiểm), khác → None."""
+        from ..agents import ID_RE
+        from ..manager.direct import NOTIFY_KINDS
+
+        if not p.get("direct") or p.get("target_kind") != "agent" or p.get("notify_kind") not in NOTIFY_KINDS:
+            return None
+        t = str(p.get("target") or "")
+        return t if ID_RE.match(t) else None
 
     def _chat_of(self, p: dict[str, Any]) -> str | None:
         ch = str(p.get("channel") or "")
@@ -223,7 +347,7 @@ class ManagerChat:
         return self.render_reply(text, agent=agent, notify=notify, failed=failed, chat=chat, truncated=truncated)[0]
 
     def render_reply(self, text: str, *, agent: str | None, notify: bool = False, failed: bool = False, chat: Any = None,
-                     truncated: bool = False) -> tuple[list[str], bool]:
+                     truncated: bool = False, direct: str | None = None) -> tuple[list[str], bool]:
         """→ (các tin, có bị cắt bớt vì quá `MAX_CHUNKS` không). Markdown (mặc định): chia theo khối (`mdconv.split_md`, đo SAU khi
         render) — không cắt giữa từ/khối mã; `agent_render: pre` → cắt cứng `CHUNK` ký tự trong `<pre>` như cũ."""
         from ..notify.telegram import visible
@@ -238,6 +362,8 @@ class ManagerChat:
         cut = len(chunks) > MAX_CHUNKS
         chunks = chunks[:MAX_CHUNKS]
         title = "📣 Điều phối viên báo" if notify else ("⚠️ Điều phối viên chưa trả lời được (lỗi)" if failed else "💬 Điều phối viên")
+        if direct:  # tin hub của lệnh @agent (id đã kiểm ID_RE)
+            title = f"📣 Lệnh trực tiếp → {direct}"
         out = []
         for i, ch in enumerate(chunks):
             part = f" ({i + 1}/{len(chunks)})" if len(chunks) > 1 else ""
@@ -247,12 +373,13 @@ class ManagerChat:
                     tail.append("…(đã cắt — đầy đủ ở tệp .md đính kèm, hoặc xem trên web, trang Điều phối)")
                 elif truncated:
                     tail.append("…(trả lời quá dài, hub đã cắt bớt — xem đầy đủ trên web, trang Điều phối)")
-                tail.append("↩ " + esc(self.bot.continue_hint(chat)))
+                tail.append("↩ " + esc(self.bot.reply_hint(f"nói tiếp với {direct}") if direct else self.bot.continue_hint(chat)))
             out.append(self.bot.agent_frame(f"<b>{esc(title)}{part}</b>", ch, tail))
         return out, cut
 
     async def _deliver(self, chat: Any, conv: str | None, run_id: str | None, text: str, *, notify: bool = False, reply_to: Any = None,
-                       agent: str | None = None, failed: bool = False, root_ok: bool = False, truncated: bool = False) -> None:
+                       agent: str | None = None, failed: bool = False, root_ok: bool = False, truncated: bool = False,
+                       direct: str | None = None) -> None:
         """`root_ok`: được đăng lên gốc kênh dù `bot.root_post_ok` sai (chỉ kết quả lịch đã qua `bot.schedule_root_ok`). Kênh không
         cho đăng gốc (Slack kênh chung) → MỌI phần của trả lời + báo lỗi + tệp `[[file:]]` ở cùng thread `reply_to`."""
         from .base import _ROOT_POST, thread_scope
@@ -286,7 +413,8 @@ class ManagerChat:
         if wanted and not text.strip():
             text = "(gửi tệp kèm theo bên dưới)"
         sent = False
-        msgs, overflow = self.render_reply(text, agent=agent, notify=notify, failed=failed, chat=chat, truncated=truncated)
+        msgs, overflow = self.render_reply(text, agent=agent, notify=notify, failed=failed, chat=chat, truncated=truncated,
+                                           direct=direct)
         for msg in msgs:
             try:
                 res = await self.bot._send(api, chat, msg, html=True, reply_to=reply_to)
@@ -299,6 +427,8 @@ class ManagerChat:
                 reply_to = None
             if conv and res.get("message_id") is not None:
                 self._put(self.MSGMAP, f"{chat}:{res['message_id']}", conv)
+                if direct:  # trả lời vào tin kết quả lệnh @agent → nói tiếp với agent đó (route_reply)
+                    self._put(self.DIRECT, f"{chat}:{res['message_id']}", {"conv": conv, "target": direct}, cap=DIRECT_MAP_CAP)
         await finish(True)
         if conv:
             self._put(self.CONVCHAT, conv, str(chat))

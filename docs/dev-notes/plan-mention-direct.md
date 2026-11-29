@@ -1,6 +1,6 @@
 # Plan — `@agent` / `@team`: ra lệnh trực tiếp từ ô chat điều phối
 
-Trạng thái: **đã chốt** (2026-11-28) — đang làm PR1–PR3.
+Trạng thái: **đã chốt** (2026-11-28) — PR1–PR4 đã làm.
 
 ## 1. Mục tiêu
 
@@ -250,3 +250,26 @@ agent_id|team_id, run_id|task_id}`. Client vẽ chip đích bằng regex §4.1 t
   `agent_id`/`team_id`), kèm `run_id`/`task_id`. `manager.history`: tin `notify` của lệnh trực tiếp có thêm `notify_kind`, `direct: true`,
   `target_kind`, `target`, `run_id`/`task_id` — lấy từ dấu `hub_state.manager_direct_msgs` (≤ 2000 tin gần nhất, không migration).
 - Test: `tests/test_manager_direct.py`, `tests/test_manager_security.py::test_manager_cannot_use_direct_mention`, `tests/test_sec_auth.py`.
+
+### PR4 — Telegram / Slack (nhánh `feat/direct-mention-chat`)
+- Lõi chung ở `chat/manager_chat.py` (không gọi API nền tảng): `handle_text` qua `bot.direct_text` (hook `ChatBot`, mặc định giữ nguyên) rồi
+  `manager.chat`; phản hồi có `direct` → KHÔNG coi `run_id` là lượt điều phối viên (không "đang gõ", không tin tiến độ Slack, không báo "điều
+  phối viên chưa trả lời").
+- Đích sai / trùng: `ChatError` mang `data` của JSON-RPC (`chat/base.py`); `Conflict` + `data.candidates` → tin chữ hub (lỗi + danh sách id đánh
+  số, id kiểm `agents.ID_RE`, chèn kiểm regex `@[agent:|team:]<id>`) + nút SỐ hành động `md` (`ChatBot.handle_action` → `ManagerChat.on_direct_pick`).
+  Yêu cầu gốc giữ ở `hub_state <NAME>.mgr_directpick` (≤ 50 mục, hạn `min(callback_ttl, 1 h)`, thân ≤ 8.000 ký tự — dài hơn: chỉ danh sách, không
+  nút); bấm = tiêu nonce cả nhóm + xoá mục → `manager.chat` với `<insert><yêu cầu>` cùng hội thoại (qua `bot.call`, cổng người + audit kênh).
+  Không có gợi ý → chỉ chữ lỗi ("Không giao được: …").
+- Trả lời vào tin kết quả: `manager.reply{direct: true, target_kind: agent, notify_kind ∈ NOTIFY_KINDS}` → tiêu đề hub "📣 Lệnh trực tiếp → <id>",
+  đuôi "trả lời để nói tiếp với <id>", nhớ `<NAME>.mgr_directmap` (tin → {conv, target}, ≤ 500). `ManagerChat.route_reply` (Telegram
+  `_handle_message`, Slack `_on_thread_reply`) đặt SAU câu hỏi / ô nhập / `run.continue` và thay chỗ tra hội thoại: tin có dấu direct → `@<id>
+  <chữ>` (người tự gõ `@…` / `\@…` → giữ nguyên), còn lại → hội thoại như cũ. Team: không nhớ dấu → về điều phối viên.
+- Slack: `notify.slack.direct_prefixes` (mặc định `[">>"]`, Cài đặt web kiểu danh sách; lọc: 1–8 ký tự, không chữ/số/khoảng trắng, không bắt đầu
+  `/ @ \`) — `rewrite_direct` bỏ `<@BOT>` đầu tin rồi đổi `>>id` (cả dạng `&gt;&gt;` Slack gửi) thành `@id`. Lệnh `@` khi tag bot trong thread
+  (có `thread_context`) → bỏ khối ngữ cảnh thread, chỉ chữ người. Nói tiếp KHÔNG tag trong kênh chung (`thread_followup`) không bao giờ thành lệnh
+  cho agent (`direct_ok=False` → vẫn về điều phối viên kèm lời dặn im lặng). Tin chuyển tiếp (Forward) có `@…` → về điều phối viên kèm ngữ cảnh.
+  Chưa thử với Slack thật (Slack có thể đổi `>` đầu tin thành trích dẫn khi có dấu cách sau — `>>id` liền không bị).
+- Telegram nhóm: `TelegramBot.direct_text` bỏ `@<bot_username>` ở đầu tin (không phân biệt hoa/thường, đúng ranh giới từ).
+- Lệch: §3.3 nói nút số "điền sẵn lệnh qua `ask_input`" — làm gọn hơn: bấm = gửi lại ngay (người đã gõ yêu cầu, chỉ sai đích).
+- Test: `tests/test_chat_direct_mention.py` (Telegram + Slack giả, daemon thật + FakeRuntime).
+

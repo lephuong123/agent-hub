@@ -66,6 +66,8 @@ HELP = """cfharness qua Telegram — lệnh (bấm / để xem menu):
 /help — trợ giúp
 Tin nhắn thường (không bắt đầu bằng /) → gửi cho ĐIỀU PHỐI VIÊN (agent quản lý cả đội); reply vào tin của
   điều phối viên để tiếp tục đúng cuộc trò chuyện đó.
+@agent <việc> — giao THẲNG cho một agent (không qua điều phối viên); @team:<team> <việc> — giao cho team (lead tách việc)
+  Reply vào tin kết quả của lệnh @agent để nói tiếp với agent đó. Gửi chữ "@…" cho điều phối viên: gõ \\@…
 Gửi ảnh (≤ 4, ≤ 5 MB) hoặc tệp văn bản kèm chú thích → điều phối viên xem; tin thoại chưa hỗ trợ.
 Xem đầy đủ (log, diff, dữ liệu MCP): cfharness top / web."""
 
@@ -144,6 +146,13 @@ class TelegramBot(ChatBot):
 
     def help_text(self) -> str:
         return HELP
+
+    def direct_text(self, text: str) -> str:
+        """Nhóm: tin tag bot (`@tênbot @agent việc`) → bỏ `@tênbot` đầu tin để lệnh `@agent` vẫn ở đầu (và `@tênbot` không bị hiểu là đích)."""
+        me = str(self.info.get("bot_username") or "")
+        if me:
+            text = re.sub(rf"^\s*@{re.escape(me)}\b[ \t]*", "", text, count=1, flags=re.I)
+        return text
 
     def empty_allowlist_hint(self) -> str:
         return "allowlist trống — nhắn /start <mã> cho bot rồi xác nhận (notify telegram setup)"
@@ -299,9 +308,9 @@ class TelegramBot(ChatBot):
             if rid:
                 await self._continue(cid, rid, text, api)
                 return
-            conv = self.manager.conv_of_message(cid, reply.get("message_id"))
-            if conv:  # reply vào tin của điều phối viên → đúng cuộc trò chuyện đó
-                await self.manager.handle_text(cid, text, api, message_id=m.get("message_id"), conv=conv)
+            routed = self.manager.route_reply(cid, reply.get("message_id"), text)
+            if routed:  # reply vào tin của điều phối viên → đúng cuộc trò chuyện đó; tin kết quả lệnh @agent → `@agent <chữ>`
+                await self.manager.handle_text(cid, routed[1], api, message_id=m.get("message_id"), conv=routed[0], raw=True)
                 return
         if text in QUICK_KEYS:  # T-A: bàn phím nhanh → lệnh tương ứng (không chuyển cho điều phối viên)
             text = QUICK_KEYS[text]
