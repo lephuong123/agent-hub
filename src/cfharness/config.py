@@ -410,7 +410,7 @@ DEFAULTS: dict[str, Any] = {
         "review_rate_limit_retries": 5,  # review kết thúc rate_limited → xếp lại (Signal giữ nguyên), tối đa N lần
         "review_retry_backoff_s": 300,  # backoff lần đầu sau rate_limited, nhân đôi mỗi lần (≤ 1 giờ)
         "review_budget_retries": 1,  # budget_exceeded khi CHƯA có proposal → thử lại N lần với trần review_budget_max_usd
-        "review_model": None,  # null = cùng model với run gốc (giữ cache, A-12); model khác → review chạy trên DIGEST (không fork)
+        "review_model": "sonnet",  # null = cùng model với run gốc (giữ cache, A-12); model khác → review chạy trên DIGEST (không fork). Mặc định sonnet (2026-11-29): review của run opus là ~17% hạn mức tuần — digest sonnet rẻ hơn ~4 lần
         # digest (như auxiliary.background_review của Hermes): session nguồn có ngữ cảnh > N token → review KHÔNG fork (nạp lại cả
         # session rất đắt) mà chạy session mới với digest các tin gần nhất của session từ chỉ mục session_search (null = luôn fork)
         "review_digest_over_tokens": 150_000,

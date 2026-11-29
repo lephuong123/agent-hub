@@ -10,6 +10,10 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+### Giảm hạn mức Claude
+- **Review học mặc định chạy bằng sonnet** (`learning.review_model: sonnet`, trước là "cùng model với run gốc"): review của run opus chiếm ~17% hạn mức tuần; nay chạy trên DIGEST bằng sonnet, rẻ hơn ~4 lần. Run gốc dùng sonnet vẫn review kiểu fork như cũ. Muốn quay lại cách cũ: `cfharness config set learning.review_model null`.
+- **Điều phối viên bớt tick định kỳ vô ích**: khi không có sự kiện mới và việc đang theo dõi (task điều phối viên giao chưa xong) không đổi gì so với lần tick trước, tick định kỳ được bỏ qua (lý do `no_change`) thay vì chạy một run tốn hạn mức để kết luận "không có gì". Vẫn tick ít nhất mỗi 4 giờ (`manager.periodic_max_unchanged_s`, 0 = luôn tick); tắt bằng `manager.skip_unchanged_ticks false`. Sự kiện và `manager tick` ép tay luôn chạy.
+
 ### Sửa lỗi
 - Lệnh cài bản root-owned `/opt/cfharness` (in bởi `cfharness admin install-daemon --system-install`) nay đặt Python trong `/opt/cfharness/python` và `chmod -R a+rX` sau khi cài — trước đây uv để vài package (pydantic, yaml…) quyền 0700 nên Super Admin Console (user `_cfh_sac`) không khởi động được.
 
@@ -39,7 +43,6 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 - **Kết nối Telegram ngay trên web, không cần terminal** (Cài đặt → Thông báo & kênh → Telegram, `/settings/notifications/telegram`): 3 bước — mở @BotFather (nút + chép sẵn `/newbot`, gợi ý tên bot), dán token (hub kiểm với Telegram, lưu vào secret store, không bao giờ hiện lại), ghép nối điện thoại bằng nút "Mở Telegram và bấm Start" hoặc **mã QR** (mở web trên máy tính → quét bằng điện thoại). Người vừa nhắn mã hiện thành thẻ "Đây là tôi — cho phép" (một lần bấm, bot gửi tin chào). Màn "Đã kết nối" có Gửi tin thử, gỡ chat, tạo mã mới, tắt / tắt và xoá token; nhóm Telegram và thêm chat bằng id ở "Nâng cao". Trạng thái Telegram ở trang Thông báo & kênh giờ đọc trạng thái thật của bot (token bị thu hồi / lỗi kết nối không còn hiện xanh).
 - **Cài đặt › Thông báo & kênh: chọn "Nhận thông báo gì" bằng một cú bấm.** Bốn lựa chọn — *Chỉ việc cần tôi* / *Khuyên dùng* (= mặc định) / *Tất cả* / *Tuỳ chỉnh…* — áp cho cả Slack và Telegram; tuỳ chỉnh theo nhóm (Cần bạn · Lỗi & ngân sách · Học & digest · Bảo mật · Thư mục chung), mở ra từng loại có nhãn tiếng Việt thay cho mã `approval.open`… Tuỳ chỉnh riêng từng kênh vẫn có trong "Nâng cao". `config set notify.<kênh>.events` nay từ chối loại sự kiện hub không gửi được (gõ nhầm tên không còn lặng lẽ tắt thông báo).
 - **Kết nối Telegram/Slack — phần nền cho trang Cài đặt mới** (plan-chat-setup-web): `cfharness notify test --channel all|telegram|slack|slack_webhook` gửi thử tới đúng kênh (không ghi `--channel` = Slack một chiều như cũ); trạng thái Telegram/Slack có chẩn đoán dễ hiểu (token bị thu hồi, bot chạy ở nơi khác / còn webhook, dán nhầm loại token Slack, thiếu app token…) và danh sách người được phép kèm tên; RPC mới `slack.verify_bot` (dán riêng bot token, hub nhớ app để dẫn link thẳng tới trang tạo App-Level Token + mở DM với bot) và `telegram.repair` (gỡ webhook đang chặn bot). `notify.test` giờ chỉ người gọi được (như `telegram.test`/`slack.test`).
-- **Điều phối viên bớt tick định kỳ vô ích**: khi không có sự kiện mới và việc đang theo dõi (task điều phối viên giao chưa xong) không đổi gì so với lần tick trước, tick định kỳ được bỏ qua (lý do `no_change`) thay vì chạy một run tốn hạn mức để kết luận "không có gì". Vẫn tick ít nhất mỗi 4 giờ (`manager.periodic_max_unchanged_s`, 0 = luôn tick); tắt bằng `manager.skip_unchanged_ticks false`. Sự kiện và `manager tick` ép tay luôn chạy.
 
 ---
 

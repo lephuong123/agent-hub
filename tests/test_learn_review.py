@@ -72,6 +72,7 @@ def sha(p: Path) -> str:
 async def test_correction_review_fork_patch_then_no_repeat(env):
     d, proj, mp = env
     h = d.hub
+    h.config.set("learning.review_model", None)  # ca này kiểm đường FORK (review cùng model với run gốc)
     r1 = await rpc(d, "run.start", {"agent": "r1", "prompt": "Write today's status line."})
     run1 = await h.runs.wait(r1["id"], 30)
     assert run1["outcome"] == "completed" and "2026-10-18" in run1["summary"]  # lỗi: định dạng ngày ISO
