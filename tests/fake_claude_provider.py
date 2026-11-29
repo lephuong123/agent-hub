@@ -5,11 +5,14 @@ phát stream-json theo prompt. Không gọi model, không mạng.
 Prompt:
 - `down`    : server model chết (spike 8a) — 2 × system/api_retry, assistant `error: server_error`, result subtype=success + is_error=true.
 - `nomodel` : model sai (spike 8b) — assistant `error: model_not_found`, result is_error=true, api_error_status 404.
+- `trunc:N` : (PR2) một lượt API có input N token (stream_event message_start + usage của result) — test phát hiện Ollama cắt prompt.
+- `hold:S`  : (PR2) chờ S giây rồi xong — test trần đồng thời theo provider.
 - còn lại   : xong, `total_cost_usd` GIẢ (CLI tính model lạ như Opus) + modelUsage costBasis "unknown".
 """
 import json
 import os
 import sys
+import time
 
 sys.stdin.reconfigure(encoding="utf-8")
 sys.stdout.reconfigure(encoding="utf-8")
@@ -54,7 +57,15 @@ elif prompt.startswith("nomodel"):
     out({"type": "assistant", "error": "model_not_found", "message": {"id": "m1", "content": [{"type": "text", "text": text}]}})
     out({"type": "result", "subtype": "success", "is_error": True, "api_error_status": 404, "total_cost_usd": 0,
          "usage": {"input_tokens": 0, "output_tokens": 0}, "result": text, "duration_ms": 700, "num_turns": 1})
+elif prompt.startswith("trunc:"):
+    n = int(prompt.split(":", 1)[1])
+    out({"type": "stream_event", "event": {"type": "message_start", "message": {"model": model, "usage": {"input_tokens": n, "output_tokens": 1}}}})
+    out({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "garbled"}]}})
+    out({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.5, "usage": {"input_tokens": n, "output_tokens": 3},
+         "result": "garbled", "duration_ms": 5, "num_turns": 1})
 else:
+    if prompt.startswith("hold:"):
+        time.sleep(float(prompt.split(":", 1)[1]))
     out({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": f"echo: {prompt}"}]}})
     out({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.37,
          "usage": {"input_tokens": 10596, "output_tokens": 20}, "modelUsage": {model: {"costBasis": "unknown", "contextWindow": 1000000}},

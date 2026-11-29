@@ -61,17 +61,18 @@ async def structured_call(hub: "Hub", *, agent_id: str, prompt: str, schema: dic
         return None, 0.0, run_id
     ok, res, cost, err = r.ok, r.output, r.cost_usd, r.error
     _record(hub, run_id, agent_id, model, started, cost, "completed" if ok else "failed", (res or {}).get("reason", "")[:300] if ok else err,
-            label, curation_id, duration_ms=r.duration_ms)
+            label, curation_id, duration_ms=r.duration_ms, usage=getattr(r, "usage", None), provider=getattr(r, "provider", "cloud") or "cloud")
     return (res if ok else None), cost, run_id
 
 
 def _record(hub: "Hub", run_id: str, agent_id: str, model: str, started: str, cost: float, status: str, summary: str, label: str,
-            curation_id: str | None, duration_ms: int | None = None) -> None:
+            curation_id: str | None, duration_ms: int | None = None, usage: dict[str, Any] | None = None, provider: str = "cloud") -> None:
     try:
         hub.store.insert_run({
             "id": run_id, "agent_id": agent_id, "kind": "curator", "prompt": f"[cfharness curation] {label}", "model": model, "status": status,
             "outcome": status, "queued_at": started, "started_at": started, "ended_at": now_iso(), "cost_usd": round(cost, 8),
-            "summary": summary, "duration_ms": duration_ms, "run_opts": {"curation_id": curation_id, "curation_llm": label},
+            "summary": summary, "duration_ms": duration_ms, "usage": usage or None, "provider": provider,
+            "cost_basis": "local" if provider != "cloud" else None, "run_opts": {"curation_id": curation_id, "curation_llm": label},
         })
     except Exception:  # pragma: no cover
         log.debug("không ghi được dòng run curator", exc_info=True)

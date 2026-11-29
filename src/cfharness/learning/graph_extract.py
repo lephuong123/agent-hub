@@ -364,7 +364,8 @@ class GraphExtractor:
         out = r.output if r.ok and isinstance(r.output, dict) else None
         if out is None:
             if cost > 0:  # lần gọi hỏng mà vẫn tốn tiền: vẫn tính vào trần ngày
-                self._record(xrun, agent_id, model, started, cost, "failed", f"trích xuất graph lỗi: {r.error}"[:300], run, trigger, key, t0)
+                self._record(xrun, agent_id, model, started, cost, "failed", f"trích xuất graph lỗi: {r.error}"[:300], run, trigger, key, t0,
+                             usage=getattr(r, "usage", None), provider=getattr(r, "provider", "cloud") or "cloud")
             log.info("trích xuất graph %s không có kết quả: %s", key, r.error)
             return {"status": "failed", "reason": str(r.error or "không có structured_output")[:300], "cost_usd": cost}
         first, last = win[0]["id"], win[-1]["id"]
@@ -385,16 +386,19 @@ class GraphExtractor:
         summary = {"facts": len(out.get("facts") or []), "written": [x for x in results], "dropped": dropped, "omitted": omitted,
                    "window": [first, last], "trigger": trigger}
         self._record(xrun, agent_id, model, started, cost, "completed",
-                     f"graph: {sum(x['ops'] for x in results)} ops, {len(dropped)} dropped"[:300], run, trigger, key, t0, summary)
+                     f"graph: {sum(x['ops'] for x in results)} ops, {len(dropped)} dropped"[:300], run, trigger, key, t0, summary,
+                     usage=getattr(r, "usage", None), provider=getattr(r, "provider", "cloud") or "cloud")
         return {"status": "done", "run_id": xrun, "cost_usd": cost, **summary}
 
     def _record(self, run_id: str, agent_id: str, model: str, started: str, cost: float, status: str, summary: str, src: dict[str, Any],
-                trigger: str, key: str, t0: float, result: dict[str, Any] | None = None) -> None:
+                trigger: str, key: str, t0: float, result: dict[str, Any] | None = None, *, usage: dict[str, Any] | None = None,
+                provider: str = "cloud") -> None:
         try:
             self.hub.store.insert_run({
                 "id": run_id, "agent_id": agent_id, "kind": RUN_KIND, "prompt": f"[cfharness graph extraction] {trigger} {key}", "model": model,
                 "status": status, "outcome": status, "queued_at": started, "started_at": started, "ended_at": now_iso(), "cost_usd": round(cost, 8),
-                "summary": summary, "duration_ms": int((time.monotonic() - t0) * 1000),
+                "summary": summary, "duration_ms": int((time.monotonic() - t0) * 1000), "usage": usage or None, "provider": provider,
+                "cost_basis": "local" if provider != "cloud" else None,
                 "run_opts": {"graph_extract": {"trigger": trigger, "source": key, "source_run_id": src.get("id"),
                                                "result": json.loads(json.dumps(result, default=str)) if result else None}},
             })

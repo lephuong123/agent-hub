@@ -182,6 +182,9 @@ class OneShotResult:
     duration_ms: int
     error: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
+    # token của lượt (`usage` của CLI) — để dòng `runs` của job nền (graph_extract/judge/curator) có số đo token (plan-local-models §4.5)
+    usage: dict[str, Any] = field(default_factory=dict)
+    provider: str = "cloud"
 
 
 class RawLog:
@@ -227,4 +230,5 @@ def make_adapter(spec: RunSpec) -> ClaudeStreamAdapter:
         expected_connectors=spec.connectors,
         persist_thinking=spec.persist_thinking,
         thinking_max=spec.thinking_max_chars,
+        local_cost=getattr(spec, "provider", "cloud") != "cloud",  # model local: không có giá (plan-local-models PR2)
     )

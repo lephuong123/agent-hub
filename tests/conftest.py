@@ -252,6 +252,13 @@ def _no_audit_watch(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_provider_probe(monkeypatch):
+    """plan-local-models PR2: probe sức khoẻ Ollama (provider_health.py) TẮT cho bộ test chung — test không bao giờ chạm Ollama thật trên
+    máy dev (127.0.0.1:11434). `tests/test_provider_ops.py` bật lại với server giả `tests/fake_ollama.py`."""
+    monkeypatch.setenv("CFHARNESS_PROVIDER_PROBE", "off")
+
+
+@pytest.fixture(autouse=True)
 def _no_connectors_auto(monkeypatch):
     """`connectors.auto` bật mặc định → mỗi run kiểm `claude auth status`; claude giả của bộ test không hiểu lệnh đó.
     TẮT cho bộ test chung; test connector bật lại (`monkeypatch.delenv("CFHARNESS_CONNECTORS_AUTO")`)."""

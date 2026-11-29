@@ -256,6 +256,10 @@ EVENT_LEVELS: dict[str, str] = {
     "account.removed": "summary",  # id
     "account.renamed": "summary",  # id, label
     "account.switched": "summary",  # from, to, by — luồng rate-limit/dispatcher nghe để đưa việc đang chờ chạy lại
+    # Model local (plan-local-models PR2, provider_health.py) — chỉ metadata (provider, model, số token), source=hub
+    "provider.down": "summary",  # provider, error (lớp lỗi + lý do ngắn), base_url — Ollama không phản hồi probe /api/*
+    "provider.up": "summary",  # provider, version — hồi phục sau provider.down
+    "provider.context_truncated": "summary",  # provider, model, input_tokens, context, hint — Ollama đã cắt prompt (input ≈ ctx/2)
 }
 
 # Không ghi vào bảng `events` (chỉ ring buffer + stdout thô) — FR-OB-01.

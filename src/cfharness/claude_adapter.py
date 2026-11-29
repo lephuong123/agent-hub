@@ -37,7 +37,9 @@ Adapter có trạng thái: tool đang mở (để tính `duration_s`), usage lu�
   result                         → usage.tick (số chuẩn) + run.completed|run.failed + agent.status
                                    (`is_error: true` là LỖI kể cả `subtype: success` — spike plan-local-models 8a; run.failed mang
                                     `fail_code` provider_unavailable|model_not_found khi nhận ra — `classify_fail_code`)
-  type lạ                        → raw.unknown (không làm hỏng run)
+                                   Run provider ollama (`local_cost=True`): mọi `cost_usd` (ước lượng giữa lượt lẫn `total_cost_usd` giá giả
+                                   của CLI) = 0, `cost_basis="local"` (plan-local-models PR2)
+  type lạ                       → raw.unknown (không làm hỏng run)
   dòng không phải JSON           → raw.invalid
 Dòng có `parent_tool_use_id` → envelope `subagent_id`.
 """
@@ -153,7 +155,11 @@ class ClaudeStreamAdapter:
         usage_tick_interval_s: float = 1.0,
         persist_thinking: bool = True,
         thinking_max: int = MESSAGE_COMPLETE_MAX,
+        local_cost: bool = False,
     ) -> None:
+        # model local (provider ollama): không có giá — ước lượng/total_cost_usd của CLI (model lạ tính như Opus) là giá giả → 0
+        self.local_cost = bool(local_cost)
+        self.call_inputs: list[int] = []  # input token từng lượt gọi API (message_start) — phát hiện Ollama cắt prompt (provider_health.py)
         self.agent_id = agent_id
         self.run_id = run_id
         self.allowed_hooks = set(allowed_hooks) if allowed_hooks is not None else None
@@ -200,8 +206,11 @@ class ClaudeStreamAdapter:
     def estimated_cost_usd(self) -> float:
         """$ ước lượng đã tiêu của tiến trình này (cùng công thức `usage.tick` estimated) — dùng khi run kết thúc KHÔNG có
         `result` (crashed/bị giết), để ngân sách chuỗi/ngày không tính thiếu (docs/dev-notes/cost-guardrails.md)."""
-        in_p, out_p = _price_for(self.model)
+        in_p, out_p = self._price()
         return round(self._cost_est + (self._cur_in * in_p * 0.3 + self._cur_out * out_p) / 1e6, 6)
+
+    def _price(self) -> tuple[float, float]:
+        return (0.0, 0.0) if self.local_cost else _price_for(self.model)
 
     # ------------------------------------------------------------------ helpers
     def _ev(self, type_: str, payload: dict[str, Any], *, subagent_id: str | None = None) -> HubEvent:
@@ -237,7 +246,7 @@ class ClaudeStreamAdapter:
             cache_read = u.get("cache_read_input_tokens", 0)
             cache_create = u.get("cache_creation_input_tokens", 0)
             out = u.get("output_tokens", 0)
-            cost = float(final.get("total_cost_usd") or 0.0)
+            cost = 0.0 if self.local_cost else float(final.get("total_cost_usd") or 0.0)
             return [
                 self._ev(
                     "usage.tick",
@@ -252,7 +261,7 @@ class ClaudeStreamAdapter:
                     },
                 )
             ]
-        in_p, out_p = _price_for(self.model)
+        in_p, out_p = self._price()
         out = self._done_out + self._cur_out
         cost = self._cost_est + (self._cur_in * in_p * 0.3 + self._cur_out * out_p) / 1e6
         return [
@@ -429,6 +438,8 @@ class ClaudeStreamAdapter:
             u = msg.get("usage") or {}
             self._cur_in = u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
             self._cur_out = u.get("output_tokens", 0)
+            if len(self.call_inputs) < 200 and isinstance(self._cur_in, int):
+                self.call_inputs.append(self._cur_in)
             if self.ttft_ms is None:
                 self.ttft_ms = int((self.clock() - self.started_clock) * 1000)
             return [self._ev("turn.start", {"model": self.model, "ttft_ms": self.ttft_ms}, subagent_id=sub), *self._usage_tick()]
@@ -452,7 +463,7 @@ class ClaudeStreamAdapter:
             if "output_tokens" in u:
                 self._cur_out = u["output_tokens"]
             tick = self._usage_tick(force=True)
-            in_p, out_p = _price_for(self.model)
+            in_p, out_p = self._price()
             self._cost_est += (self._cur_in * in_p * 0.3 + self._cur_out * out_p) / 1e6
             self._done_out += self._cur_out
             self._cur_in = self._cur_out = 0
@@ -605,8 +616,8 @@ class ClaudeStreamAdapter:
             "outcome": outcome,
             "subtype": obj.get("subtype"),
             "is_error": bool(obj.get("is_error")),
-            "cost_usd": float(obj.get("total_cost_usd") or 0.0),
-            "cost_basis": cost_basis or "unknown",
+            "cost_usd": 0.0 if self.local_cost else float(obj.get("total_cost_usd") or 0.0),
+            "cost_basis": "local" if self.local_cost else (cost_basis or "unknown"),
             "usage": obj.get("usage") or {},
             "model_usage": obj.get("modelUsage") or {},
             "duration_ms": obj.get("duration_ms"),

@@ -111,6 +111,7 @@ def run(paths: "HubPaths", *, probe: bool = False, claude_binary: str | None = N
         _autostart(ck, paths)
         _vector(ck, cfg)
         _poppler(ck, cfg)
+        _ollama(ck, cfg, c, probe=probe)
         _perms(ck, paths)
         hk = _housekeeping(ck, paths, c)
         recent = _recent_errors(ck, paths)
@@ -501,6 +502,107 @@ def _poppler(ck: _Checks, cfg: dict[str, Any]) -> None:
         ck.add("pdftoppm", "pdftoppm (poppler) cho đọc PDF", False,
                "không có — Read của agent không đọc PDF theo trang (`pages`); hub vẫn trích chữ + tách phần PDF đính kèm", "warning",
                fix=FIX_HINT)
+
+
+def _lan_listening(base_url: str) -> bool | None:
+    """Ollama có nghe trên địa chỉ LAN của máy (OLLAMA_HOST=0.0.0.0)? Thử TCP tới IP LAN chính cùng cổng (không gửi dữ liệu).
+    None = không xác định được (không có IP LAN / base_url không phải loopback)."""
+    import socket
+
+    from .providers import endpoint_of
+
+    ep = endpoint_of(base_url)
+    if ep is None or ep[0] not in ("127.0.0.1", "::1", "localhost"):
+        return None
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))  # UDP connect không gửi gói — chỉ chọn giao diện ra
+            lan = s.getsockname()[0]
+    except OSError:
+        return None
+    if not lan or lan.startswith("127."):
+        return None
+    try:
+        with socket.create_connection((lan, ep[1]), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def _ollama(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, *, probe: bool) -> None:
+    """Model local (plan-local-models PR2): Ollama tới được, phiên bản, model có + capability `tools`, không phải model cloud, ngữ cảnh
+    đang nạp so với `min_context`, gợi ý OLLAMA_CONTEXT_LENGTH, Ollama nghe trên LAN. Mặc định đọc kết quả probe gần nhất của daemon
+    (`hub_state providers.health`); `--probe` mới gọi HTTP chỉ đọc /api/* (không bao giờ gọi model)."""
+    from .providers import min_context_for, ollama_cfg
+
+    oc = ollama_cfg(cfg) if cfg else {}
+    if not oc.get("enabled"):
+        ck.add("ollama", "model local (Ollama)", True, "chưa bật (runtime.ollama.enabled=false)", "info")
+        return
+    base = str(oc.get("base_url") or "")
+    tag = str(oc.get("model") or "")
+    h: dict[str, Any] | None = None
+    src = "lần probe gần nhất của daemon"
+    if probe:
+        from .provider_health import probe_disabled, probe_sync
+
+        if not probe_disabled():
+            h, src = probe_sync(base, [tag] if tag else []), "probe vừa chạy"
+    if h is None:
+        st = _state(c, "providers.health")
+        h = st.get("ollama") if isinstance(st, dict) and isinstance(st.get("ollama"), dict) else None
+    if not h:
+        ck.add("ollama", "Ollama tới được", False, f"chưa có kết quả probe ({base})", "warning",
+               fix="cfharness hub doctor --probe (hoặc chờ daemon probe — runtime.ollama.probe_interval_s)")
+        return
+    at = f" — {src}" + (f" lúc {h.get('checked_at')}" if h.get("checked_at") else "")
+    if h.get("status") != "up":
+        ck.add("ollama", "Ollama tới được", False, f"{base} không phản hồi: {h.get('error') or '?'}{at}",
+               fix="kiểm `ollama serve` / launchd của Ollama trên máy; base_url phải là IP (runtime.ollama.base_url)")
+        return
+    ck.add("ollama", "Ollama tới được", True, f"{base}, phiên bản {h.get('version') or '?'}{at}")
+    info = (h.get("models") or {}).get(tag) or {}
+    if not info.get("present"):
+        ck.add("ollama_model", f"model {tag}", False, "không có trong `ollama list` (máy chung: dùng model đã nạp sẵn, không tải model mới)",
+               fix="cfharness config set runtime.ollama.model <tag có trong ollama list>")
+    elif info.get("remote"):
+        ck.add("ollama_model", f"model {tag}", False, "là model cloud của ollama.com (remote_host) — nội dung rời máy, hub từ chối",
+               fix="chọn model chạy trên máy (không đuôi -cloud)")
+    elif info.get("tools") is False:
+        ck.add("ollama_model", f"model {tag}", False, "không có capability `tools` — agent không gọi tool được",
+               fix="chọn model hỗ trợ tool (vd qwen2.5, qwen3, gpt-oss)")
+    else:
+        ck.add("ollama_model", f"model {tag}", True, "có, hỗ trợ tool" + (f", ngữ cảnh tối đa {info['max_context']}" if info.get("max_context") else ""))
+    need = min_context_for(cfg, tag)
+    from .providers import normalize_tag
+
+    loaded = [m for m in h.get("loaded") or [] if isinstance(m, dict)]
+    ours = next((m for m in loaded if m.get("name") == normalize_tag(tag)), None)
+    others = [str(m.get("name")) for m in loaded if m is not ours and not m.get("embed")]
+    hint = ("người vận hành đặt OLLAMA_CONTEXT_LENGTH trên server Ollama khớp mọi người dùng chung (vd 16384 — "
+            "`launchctl setenv OLLAMA_CONTEXT_LENGTH 16384` hoặc plist) rồi khởi động lại Ollama; ngữ cảnh khác nhau giữa các request = Ollama nạp lại model")
+    if ours is None:
+        ck.add("ollama_ctx", "ngữ cảnh model đang nạp", False, f"model {tag} chưa nạp — chưa biết ngữ cảnh thực (cần ≥ {need})", "info", fix=hint)
+    elif isinstance(ours.get("context_length"), int) and ours["context_length"] < need:
+        ck.add("ollama_ctx", "ngữ cảnh model đang nạp", False, f"{ours['context_length']} < tối thiểu {need} — run ollama bị từ chối (context_too_small)",
+               fix=f"{hint}; hoặc `cfharness config set runtime.ollama.min_context_by_model '{{\"{tag}\": {ours['context_length']}}}'` "
+                   "nếu ngữ cảnh đó đủ cho bộ tool gọn (runtime.ollama.tools)")
+    else:
+        ck.add("ollama_ctx", "ngữ cảnh model đang nạp", True, f"{ours.get('context_length') or '?'} (tối thiểu {need})")
+    if others:
+        ck.add("ollama_shared", "Ollama dùng chung", False, f"đang nạp model khác: {', '.join(others[:5])} — run local chờ (external_busy)", "warning",
+               fix="thống nhất MỘT model cho mọi người dùng trên máy (plan-local-models §2)")
+    tr = h.get("truncated")
+    if isinstance(tr, dict):
+        ck.add("ollama_truncated", "prompt bị Ollama cắt", False,
+               f"run {tr.get('run_id')} lúc {tr.get('at')}: input {tr.get('input_tokens')} ≈ nửa ngữ cảnh {tr.get('context')}", "warning", fix=hint)
+    if probe:
+        lan = _lan_listening(base)
+        if lan:
+            ck.add("ollama_bind", "Ollama chỉ nghe loopback", False, "Ollama nhận kết nối từ địa chỉ LAN của máy (OLLAMA_HOST=0.0.0.0?) — máy khác "
+                   "trong mạng đọc/điều khiển được model", "warning", fix="đặt OLLAMA_HOST=127.0.0.1 cho server Ollama (trừ khi bật LAN có chủ đích)")
+        elif lan is False:
+            ck.add("ollama_bind", "Ollama chỉ nghe loopback", True, "không nhận kết nối từ địa chỉ LAN")
 
 
 def _perms(ck: _Checks, paths: "HubPaths") -> None:

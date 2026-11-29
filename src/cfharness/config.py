@@ -822,16 +822,23 @@ DEFAULTS: dict[str, Any] = {
             "enabled": False,
             "base_url": "http://127.0.0.1:11434",  # IP literal; loopback, hoặc RFC1918 khi allow_lan (không hostname — DNS rebinding)
             "allow_lan": False,  # bật = prompt đi trên LAN dạng HTTP thường
-            "model": "cc-qwen35",  # model làm việc (tạo từ Modelfile có num_ctx ≥ min_context — /v1/messages không truyền được num_ctx)
+            # model làm việc. Máy chung (chủ repo 2026-11-29): MỘT model đã nạp sẵn trên Ollama dùng chung cho mọi hub — không tải model mới.
+            # /v1/messages không truyền được num_ctx → ngữ cảnh = mặc định của server (`OLLAMA_CONTEXT_LENGTH`, người vận hành đặt)
+            "model": "qwen2.5:14b",
             "small_model": None,  # null = model — ánh xạ ANTHROPIC_DEFAULT_HAIKU_MODEL
-            "max_concurrent": 2,
-            "min_context": 32768,
-            "timeout_ms": 600000,  # → API_TIMEOUT_MS
+            "max_concurrent": 1,  # Ollama dùng chung cả máy (NUM_PARALLEL=1) → mỗi hub 1 run; xếp hàng TRONG Ollama là bình thường
+            "min_context": 32768,  # ngữ cảnh tối thiểu, so với ngữ cảnh THỰC model đang nạp (/api/ps); theo model: min_context_by_model
+            "min_context_by_model": {},  # {tag: số} — vd {"qwen2.5:14b": 16384} khi server đặt OLLAMA_CONTEXT_LENGTH=16384
+            "timeout_ms": 1800000,  # → API_TIMEOUT_MS (rộng: có thể phải chờ lượt của hub khác trong Ollama)
             "max_retries": 2,  # → CLAUDE_CODE_MAX_RETRIES (mặc định CLI chờ ~3 phút khi server chết)
             "keep_alive": "30m",
             "fallback": True,  # PR3: tự fallback sang cloud (không bao giờ với local_only)
             "fallback_usd_per_day": None,
             "busy_overflow_s": 600,
+            # bộ tool gọn cho run ollama (vừa ngữ cảnh 16k — mô tả tool của Claude Code chiếm nhiều token); null = bộ tool của agent
+            "tools": ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+            "probe_interval_s": 60,  # chu kỳ probe sức khoẻ (/api/version|tags|show|ps — provider_health.py)
+            "external_busy_max_wait_s": 900,  # model KHÁC đang nạp (không phải model của ta): giữ run tối đa chừng này rồi vẫn chạy
         },
         # runtime theo agent (`agent.runtime`: claude|codex|grok — plan-codex-grok-runtime, docs/spikes/codex-grok-spike-report.md).
         # Mỗi người dùng đăng nhập TÀI KHOẢN CỦA CHÍNH HỌ (`codex login` / `grok login`); hub không giữ token của hai CLI này.

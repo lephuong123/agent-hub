@@ -28,6 +28,7 @@ import sys
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -39,6 +40,7 @@ from .logs import run_logger, set_run_context
 from .trace import ENV_REQ_ID, REQ_CTX, current_req_id, new_req_id, set_ctx as set_trace_ctx, valid_req_id
 from .prompt import build_system_prompt, prompt_hash
 from .runtime import AgentRuntime, RunHandle, RunSpec, RuntimeError_, make_runtime
+from .providers import run_provider
 from .store import now_iso
 
 if TYPE_CHECKING:
@@ -98,6 +100,7 @@ class ActiveRun:
     claude_session: str | None = None
     # run làm việc nạp MCP của cấu hình claude tài khoản (bỏ --strict-mcp-config — plan-mcp-claude-native PR7)
     open_mcp: bool = False
+    provider: str = "cloud"  # plan-local-models PR2: trần đồng thời/throttle theo provider
 
 
 class RunManager:
@@ -113,6 +116,8 @@ class RunManager:
         # Làm lặng hub khi xuất gói (hub_transfer.py): khác None → không khởi chạy run trong hàng đợi (run mới vẫn xếp hàng,
         # chạy khi xuất xong). Chỉ trong RAM — không bao giờ vào hub.db (gói xuất không mang trạng thái này)
         self.quiesced: str | None = None
+        # run còn trong hàng đợi vì sao (RAM): provider_busy (đủ trần Ollama) | external_busy (Ollama đang nạp model khác) | rate_limit
+        self.queue_wait: dict[str, str] = {}
         from .workspace import WorkspaceLocks
 
         self.locks = WorkspaceLocks(hub.store, hub)  # M3: khoá theo gốc repo (FR-RT-12), thay bản tối thiểu M1-B
@@ -151,22 +156,56 @@ class RunManager:
         return queued + self.running_count(agent_id)
 
     # ------------------------------------------------------------------ M3: sức chứa, rate limit, ngân sách ngày
-    def effective_limit(self) -> int | None:
-        """`hub.max_concurrent_runs` (null = không giới hạn → None), giảm còn `ratelimit.throttle_concurrency` khi gần chạm
-        hạn mức (FR-RT-16)."""
+    def base_limit(self) -> int | None:
+        """Trần đồng thời TOÀN HUB (mọi provider): `hub.max_concurrent_runs` (null = không giới hạn → None) ∩ chính sách quản trị máy."""
         raw = self.hub.config.get("hub.max_concurrent_runs")
         limit = int(raw) if raw else None
-        rl = self.store.state_get("rate_limit", {}) or {}
-        if rl.get("throttled"):
-            t = int(self.hub.config.get("ratelimit.throttle_concurrency") or 1)
-            limit = t if limit is None else min(limit, t)
         limit = self._admin_policy().cap_concurrency(self.hub, limit)  # chính sách quản trị máy: lấy giá trị chặt hơn
         return None if limit is None else max(1, limit)
 
-    def capacity_left(self) -> int | None:
-        """Số slot còn trống toàn hub; None = không giới hạn."""
-        limit = self.effective_limit()
-        return None if limit is None else limit - len(self.active) - len(self.queue)
+    def effective_limit(self, provider: str = "cloud") -> int | None:
+        """Trần đồng thời của run theo provider. cloud: `base_limit` giảm còn `ratelimit.throttle_concurrency` khi gần chạm hạn mức
+        (FR-RT-16 — throttle là chuyện của tài khoản Claude, không chạm run local). ollama: `base_limit` ∩ `runtime.ollama.max_concurrent`
+        (Ollama dùng chung cả máy — plan-local-models §4.2)."""
+        limit = self.base_limit()
+        if provider == "ollama":
+            from .providers import ollama_cfg
+
+            try:
+                t = max(1, int(ollama_cfg(self.hub.config).get("max_concurrent") or 1))
+            except (TypeError, ValueError):
+                t = 1
+            return t if limit is None else min(limit, t)
+        rl = self.store.state_get("rate_limit", {}) or {}
+        if rl.get("throttled"):
+            t = int(self.hub.config.get("ratelimit.throttle_concurrency") or 1)
+            limit = max(1, t if limit is None else min(limit, t))
+        return limit
+
+    def _provider_counts(self) -> tuple[dict[str, int], dict[str, int]]:
+        """(đang chạy, đang xếp hàng) theo provider."""
+        act: dict[str, int] = {}
+        for a in self.active.values():
+            act[a.provider] = act.get(a.provider, 0) + 1
+        q: dict[str, int] = {}
+        for rid in self.queue:
+            p = run_provider(self.store.get_run(rid))
+            q[p] = q.get(p, 0) + 1
+        return act, q
+
+    def capacity_left(self, provider: str = "cloud") -> int | None:
+        """Số slot còn trống cho một run MỚI của `provider` (trần toàn hub và trần riêng của provider); None = không giới hạn."""
+        base = self.base_limit()
+        lim = self.effective_limit(provider)
+        if base is None and lim is None:
+            return None
+        act, q = self._provider_counts()
+        left: list[int] = []
+        if base is not None:
+            left.append(base - len(self.active) - len(self.queue))
+        if lim is not None and (provider == "ollama" or lim != base):
+            left.append(lim - act.get(provider, 0) - q.get(provider, 0))
+        return min(left) if left else None
 
     def budget_scopes(self, agent_id: str, team_id: str | None) -> list[tuple[str, str, float, float | None]]:
         """[(scope, owner, đã dùng hôm nay, hạn mức ngày)] cho hub → team → agent (FR-OB-03)."""
@@ -309,7 +348,7 @@ class RunManager:
         if es.get("on"):
             raise Blocked(f"ESTOP đang bật — không khởi chạy run mới. Lý do: {es.get('reason') or '(không ghi)'}", data={"estop": es})
         ab = self.auth_block
-        if ab:
+        if ab and prov == "cloud":  # plan-local-models PR2: "chưa đăng nhập Claude" chỉ chặn run cloud — run model local không cần tài khoản
             raise Blocked(
                 "claude chưa đăng nhập — chạy `claude auth login`, rồi `cfharness doctor` để mở khoá; hoặc đổi sang tài khoản Claude khác "
                 "(`cfharness account use <id>`, web: Cài đặt → Tài khoản Claude, chat: lệnh taikhoan) — đổi tài khoản tự mở khoá. "
@@ -329,7 +368,12 @@ class RunManager:
                 _resolve_plugins(list(agent["plugins"]))
             except PluginError as e:
                 raise HubError(str(e), data={"field": "plugins"}) from e
-        max_budget = self._budget_for(agent, budget_usd, team_id, exempt_day=budget_exempt)
+        if prov == "ollama":
+            self._provider_gate(agent, model)  # PR2: health đã biết chắc Ollama/model không dùng được → báo ngay (fail_code), không xếp hàng
+            # model local không tốn tiền: không trần --max-budget-usd, không giữ chỗ/không bị chặn bởi ngân sách ngày (reserved_budget)
+            max_budget = None
+        else:
+            max_budget = self._budget_for(agent, budget_usd, team_id, exempt_day=budget_exempt)
         run_id = "r_" + uuid.uuid4().hex[:12]
         session_id = resume_session_id or str(uuid.uuid4())
         if resume_session_id and (run_opts or {}).get("fork"):  # M4-A: fork → session MỚI, session gốc không đổi
@@ -388,10 +432,27 @@ class RunManager:
         out["epoch"] = self.hub.bus.epoch
         return out
 
+    def _provider_gate(self, agent: dict[str, Any], model: str | None) -> None:
+        """Run ollama: kết quả probe CÒN MỚI cho thấy chắc chắn không chạy được (Ollama chết, thiếu model, model không có tool/model cloud,
+        ngữ cảnh nhỏ hơn tối thiểu) → Blocked với `data.fail_code` + lý do tiếng Việt. Chưa biết → cho qua (kiểm lại lúc spawn)."""
+        from . import providers as _prov
+
+        health = getattr(self.hub, "providers", None)
+        if health is None:
+            return
+        try:
+            tag = _prov.ollama_model(model or agent.get("model"), self.hub.config)
+        except HubError:
+            return  # model sai → spec_for lúc spawn báo lỗi
+        p = health.problem(tag)
+        if p:
+            raise Blocked(p[1], data={"fail_code": p[0], "provider": "ollama", "model": tag})
+
     def reserved_budget(self, scope: str, owner: str) -> float:
         """H-19: phần ngân sách ngày đang GIỮ CHỖ bởi run chưa kết thúc (queued/running) = Σ(max_budget_usd − cost đã ghi).
         Chi phí của run chỉ vào `cost_today` lúc kết thúc → không trừ phần này thì nhiều run song song vượt trần."""
-        where = "status IN ('queued','running') AND max_budget_usd IS NOT NULL"
+        # run model local (provider ollama) không giữ chỗ — chi phí 0 (plan-local-models PR2)
+        where = "status IN ('queued','running') AND max_budget_usd IS NOT NULL AND COALESCE(provider, 'cloud') = 'cloud'"
         args: tuple[Any, ...] = ()
         if scope in ("agent", "manager"):
             where += " AND agent_id=?"
@@ -436,12 +497,28 @@ class RunManager:
         started: list[str] = []
         if self.shutting_down or self.quiesced or self.estop.get("on") or self.frozen:
             return started
-        limit = self.effective_limit()  # M3: điều tiết theo rate limit (FR-RT-16)
+        # trần toàn hub (mọi provider); throttle rate limit (FR-RT-16) chỉ áp run cloud, trần riêng của Ollama chỉ áp run ollama (PR2)
+        limit = self.base_limit()
+        prov_limit = {p: self.effective_limit(p) for p in ("cloud", "ollama")}
+        prov_active: dict[str, int] = {}
+        for a in self.active.values():
+            prov_active[a.provider] = prov_active.get(a.provider, 0) + 1
         skipped: list[str] = []
         while self.queue and (limit is None or len(self.active) < limit):
             rid = self.queue.popleft()
             run = self.store.get_run(rid)
             if run is None or run["status"] != "queued":
+                self.queue_wait.pop(rid, None)
+                continue
+            prov = run_provider(run)
+            plim = prov_limit.get(prov)
+            if plim is not None and prov_active.get(prov, 0) >= plim:
+                self.queue_wait[rid] = "provider_busy" if prov == "ollama" else "rate_limit"
+                skipped.append(rid)
+                continue
+            if prov == "ollama" and self._external_busy(run):
+                self.queue_wait[rid] = "external_busy"
+                skipped.append(rid)
                 continue
             agent = self.store.get_agent(run["agent_id"])
             if agent is None or agent.get("archived_at"):
@@ -462,9 +539,12 @@ class RunManager:
             if not self.locks.try_acquire_many(lock_keys, run["session_id"], rid):
                 skipped.append(rid)
                 continue
-            ar = ActiveRun(rid, agent["id"], task_id=run.get("task_id"), team_id=run.get("team_id"), kind=run.get("kind") or "adhoc")
+            ar = ActiveRun(rid, agent["id"], task_id=run.get("task_id"), team_id=run.get("team_id"), kind=run.get("kind") or "adhoc",
+                           provider=prov)
             ar.lock_key, ar.lock_keys = lock_key, lock_keys
             self.active[rid] = ar
+            prov_active[prov] = prov_active.get(prov, 0) + 1
+            self.queue_wait.pop(rid, None)
             ar.task = asyncio.get_event_loop().create_task(self._run(ar, run, agent), name=f"run:{ar.run_id}")
             ar.task.add_done_callback(lambda _t, ar=ar, sid=run["session_id"]: self._release_unstarted(ar, sid))
             started.append(rid)
@@ -472,6 +552,29 @@ class RunManager:
         for rid in reversed(skipped):
             self.queue.appendleft(rid)
         return started
+
+    def _external_busy(self, run: dict[str, Any]) -> bool:
+        """Run ollama chờ vì Ollama đang nạp model KHÁC (không phải model của ta — provider_health.external_busy), tối đa
+        `runtime.ollama.external_busy_max_wait_s` kể từ lúc xếp hàng; quá hạn → vẫn chạy (Ollama tự đổi model, chỉ chậm)."""
+        health = getattr(self.hub, "providers", None)
+        if health is None:
+            return False
+        from . import providers as _prov
+
+        try:
+            agent = self.store.get_agent(run["agent_id"]) or {}
+            tag = _prov.ollama_model(run.get("model") or agent.get("model"), self.hub.config)
+        except HubError:
+            return False
+        if not health.external_busy(tag):
+            return False
+        try:
+            max_wait = float(_prov.ollama_cfg(self.hub.config).get("external_busy_max_wait_s") or 0)
+            queued = datetime.fromisoformat(str(run.get("queued_at")).replace("Z", "+00:00"))
+            waited = (datetime.now(timezone.utc) - queued).total_seconds()
+        except (TypeError, ValueError):
+            return False  # không đọc được lúc xếp hàng → không giữ (không bao giờ kẹt vô hạn)
+        return waited < max_wait
 
     # ------------------------------------------------------------------ launch
     async def _memory_prefetch(self, run: dict[str, Any], agent: dict[str, Any]) -> str:
@@ -732,6 +835,11 @@ class RunManager:
             static = list(dict.fromkeys(static + list(web)))
             if tp.get("tools") is not None:
                 tp["tools"] = [t for t in tp["tools"] if t not in web]
+        if pspec.local:  # PR2: bộ tool gọn cho model local (vừa ngữ cảnh 16k của máy chung) — giao với bộ tool của agent nếu có
+            slim = _prov.ollama_tools(cfg)
+            if slim is not None:
+                cur = tp.get("tools")
+                tp["tools"] = [t for t in cur if str(t).split("(")[0] in slim] if isinstance(cur, list) else list(slim)
         if trusted and not opts.get("read_only") and tp.get("permission_mode") != "plan":
             tp["permission_mode"] = "bypassPermissions"
         if is_mgr and (agent.get("runtime") or "claude") != "claude":
@@ -1023,6 +1131,8 @@ class RunManager:
                 lane_cwd, lane_opts = await hub.filehub.lane.prepare_run(run, agent)  # type: ignore[attr-defined]
                 run = {**run, "cwd": str(lane_cwd), "run_opts": lane_opts}
                 lane_run = True
+            if local_provider:  # PR2: probe theo nhu cầu (kết quả cũ / run đầu sau lúc rảnh) — Ollama/model không dùng được → failed + fail_code
+                await self._provider_spawn_gate(run, agent)
             recall = await self._memory_prefetch(run, agent)  # graph memory: top-k fact vào TIN USER ĐẦU (không vào system prompt)
             await _refresh_pdftoppm(hub)  # dò pdftoppm (cache hết hạn → chạy `-v`) trong THREAD: `_prepare_spec` chỉ đọc cache
             acct = self._connector_account()  # đọc MỘT lần cho cả lượt khởi động (account.use giữa chừng không làm các bước lệch nhau)
@@ -1099,7 +1209,8 @@ class RunManager:
             if spec is not None and spec.system_prompt and ar.handle is None:
                 # spawn hỏng (vd WinError 206 vì prompt quá dài) → vẫn ghi hash để `doctor`/điều tra thấy đúng prompt đã dùng
                 hub.store.update_run(run_id, {"system_prompt_hash": prompt_hash(spec.system_prompt)})
-            self._finalize_error(ar, "failed", str(e))
+            fc = (e.data or {}).get("fail_code") if isinstance(e, HubError) and isinstance(getattr(e, "data", None), dict) else None
+            self._finalize_error(ar, "failed", str(e), fail_code=fc)
         except Exception as e:  # pragma: no cover - lỗi không lường trước
             rlog.exception("run %s lỗi", run_id)
             self._finalize_error(ar, "failed", f"lỗi nội bộ: {e!r}")
@@ -1346,10 +1457,26 @@ class RunManager:
         fin.task_id, fin.team_id = ar.task_id, ar.team_id
         self.hub.publish(fin)
         self._set_agent_after(ar.agent_id, ar.run_id, outcome)
+        if res is not None and h.spec.provider == "ollama":
+            self._check_truncation(ar, h, res)
         if res is not None or est_cost is not None:
             self._budget_warn(ar.agent_id, ar.team_id)
         if outcome in ("failed", "crashed"):
             self._check_repeated_failure(ar.agent_id, ar.run_id, error)
+
+    def _check_truncation(self, ar: ActiveRun, h: RunHandle, res: dict[str, Any]) -> None:
+        """PR2: Ollama cắt im lặng prompt vượt ngữ cảnh đang nạp còn ~một nửa → so input token từng lượt với ngữ cảnh THỰC (/api/ps) ở
+        nền (không chặn kết thúc run) → event `provider.context_truncated` (provider_health.check_truncation)."""
+        health = getattr(self.hub, "providers", None)
+        if health is None or not health.enabled():
+            return
+        inputs = [int(x) for x in (getattr(h.adapter, "call_inputs", None) or []) if isinstance(x, int)]
+        if not inputs:
+            u = res.get("usage") or {}
+            n = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            inputs = [n] if n else []
+        if inputs:
+            spawn(health.check_truncation(ar.run_id, ar.agent_id, h.spec.model, inputs), name=f"provider-truncation:{ar.run_id}")
 
     def _record_cost(self, h: RunHandle, res: dict[str, Any]) -> dict[str, Any]:
         """Chi phí run = luỹ kế session mới − luỹ kế đã ghi. Luỹ kế session KHÔNG BAO GIỜ đi lùi: `total_cost_usd` thiếu (lượt
@@ -1409,7 +1536,7 @@ class RunManager:
         if len(last) >= n and all(r.get("outcome") == "failed" for r in last):
             self.hub.publish(make_event("run.repeated_failure", agent_id, {"count": n, "error": (error or "")[:300]}, run_id=run_id))
 
-    def _finalize_error(self, ar: ActiveRun, outcome: str, error: str) -> None:
+    def _finalize_error(self, ar: ActiveRun, outcome: str, error: str, *, fail_code: str | None = None) -> None:
         run = self.store.get_run(ar.run_id)
         if run and (run["status"] in TERMINAL_STATUSES or run["status"] == "waiting_human"):
             return
@@ -1422,13 +1549,33 @@ class RunManager:
             self.hub.publish(make_event("run.waiting_human", ar.agent_id, {"outcome": "waiting_human", "approval_id": aid, "error": error}, run_id=ar.run_id))
             return
         data: dict[str, Any] = {"status": outcome, "outcome": outcome, "ended_at": now_iso(), "error": error}
+        if fail_code:
+            data["fail_code"] = fail_code  # PR2: provider_unavailable|model_not_found|context_too_small|model_unsupported (health lúc spawn)
         est = self._estimated_cost(ar.handle) if ar.handle is not None and ar.result is None else None
         if est is not None:  # cost-guardrails: tiến trình bị dừng giữa chừng vẫn đã tiêu tiền
             data.update({"cost_usd": est, "cost_basis": "local" if ar.handle.spec.provider != "cloud" else COST_BASIS_ESTIMATED})
         self.store.update_run(ar.run_id, data)
         etype = "run.interrupted" if outcome == "interrupted" else "run.failed"
-        self.hub.publish(make_event(etype, ar.agent_id, {"outcome": outcome, "error": error}, run_id=ar.run_id))
+        self.hub.publish(make_event(etype, ar.agent_id, {"outcome": outcome, "error": error, **({"fail_code": fail_code} if fail_code else {})},
+                                    run_id=ar.run_id))
         self._set_agent_after(ar.agent_id, ar.run_id, outcome)
+
+    async def _provider_spawn_gate(self, run: dict[str, Any], agent: dict[str, Any]) -> None:
+        """Run ollama ngay trước spawn: probe nếu kết quả đã cũ, rồi `problem` → HubError có `data.fail_code` (run failed nhanh, không chờ
+        CLI thử lại ~3 phút). Probe tắt / chưa biết → cho qua (adapter vẫn ra fail_code từ stream)."""
+        health = getattr(self.hub, "providers", None)
+        if health is None or not health.enabled():
+            return
+        from . import providers as _prov
+
+        try:
+            tag = _prov.ollama_model(run.get("model") or agent.get("model"), self.hub.config)
+        except HubError:
+            return  # spec_for báo lỗi model ngay sau đây
+        await health.ensure_fresh(tag)
+        p = health.problem(tag)
+        if p:
+            raise HubError(p[1], data={"fail_code": p[0], "provider": "ollama", "model": tag})
 
     def _ended_before_start(self, run_id: str) -> bool:
         """Run đã kết thúc (vd `stop` khi còn `queued`) trong lúc `_run` đang await phần khởi động."""

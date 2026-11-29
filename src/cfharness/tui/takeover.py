@@ -128,13 +128,19 @@ def prepare(hub: "Hub", ref: str) -> dict[str, Any]:
     system_prompt = build_system_prompt(agent["id"], soul_p.read_text(encoding="utf-8") if soul_p.exists() else "",
                                         pdf_note=system_note(hub.config))  # máy không có pdftoppm → nhắc đọc PDF chỉ với file_path
     tp = dict(agent.get("tool_policy") or {})
+    # plan-local-models PR2: session ghim provider ollama → phiên tiếp quản dùng CÙNG endpoint/model (không bao giờ resume chéo backend)
+    from ..providers import spec_for
+
+    sess = hub.store.get_session(run["session_id"]) or {}
+    provider = sess.get("provider") or run.get("provider") or "cloud"
+    pspec = spec_for(cfg, provider, run.get("model") or agent.get("model"))
     argv = build_takeover_argv(
         binary=str(claude_cfg.get("binary") or "claude"),
         session_id=run["session_id"],
         settings_path=settings_path,
         mcp_path=mcp_path,
         system_prompt=system_prompt,
-        model=run.get("model") or agent.get("model"),
+        model=pspec.model if pspec.local else (run.get("model") or agent.get("model")),
         tool_policy=tp,
         isolation=iso,
         plugin_dirs=_plugin_dirs(agent),
@@ -155,6 +161,9 @@ def prepare(hub: "Hub", ref: str) -> dict[str, Any]:
         "command": f"cd {shlex.quote(cwd)} && " + " ".join(shlex.quote(a) for a in shown),
         "env_strip": list(claude_cfg.get("env_strip") or []),
         "runtime_dir": str(rt),
+        # env provider (không bí mật: token Ollama cố định) — takeover_env dựng env như run headless, KHÔNG token OAuth
+        "provider": pspec.name,
+        "provider_env": pspec.env(),
     }
 
 
@@ -200,8 +209,12 @@ def takeover_env(info: dict[str, Any], paths: Any = None) -> dict[str, str]:
     secret store → đặt vào env (người cùng user OS đọc file secret trực tiếp — token KHÔNG đi qua RPC)."""
     import os
 
-    from ..runtime.claude_cli import OAUTH_TOKEN_SECRET, oauth_token
+    from ..runtime.claude_cli import OAUTH_TOKEN_SECRET, oauth_token, provider_child_env
 
+    if info.get("provider") == "ollama":
+        # session model local: env provider (ANTHROPIC_AUTH_TOKEN bắt buộc, gỡ OAuth/CLAUDE_CONFIG_DIR/ANTHROPIC_* kế thừa) — không bao
+        # giờ đặt token OAuth của hub (CLI sẽ gửi nó tới endpoint lạ); thiếu biến → ArgvError, không chạy
+        return provider_child_env({"env_strip": list(info.get("env_strip") or [])}, dict(info.get("provider_env") or {}))
     env = {k: v for k, v in os.environ.items() if k not in set(info.get("env_strip") or [])}
     if paths is None:
         from ..paths import HubPaths
