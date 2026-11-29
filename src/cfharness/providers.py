@@ -36,6 +36,8 @@ OLLAMA_KEYS: dict[str, Any] = {
     "enabled": bool, "base_url": str, "allow_lan": bool, "model": str, "small_model": (str, type(None)), "max_concurrent": int,
     "min_context": int, "timeout_ms": int, "max_retries": int, "keep_alive": (str, type(None)), "fallback": bool,
     "fallback_usd_per_day": (int, float, type(None)), "busy_overflow_s": (int, float),
+    # PR3 (fallback, provider_fallback.py): chờ Ollama tối đa trước khi bàn giao run đã có tác dụng phụ sang cloud; model cloud dự phòng
+    "fallback_after_s": (int, float), "fallback_model": (str, type(None)),
     # PR2 (vận hành, provider_health.py): ngữ cảnh tối thiểu theo model, bộ tool gọn, chu kỳ probe, chờ tối đa khi model KHÁC đang nạp
     "min_context_by_model": dict, "tools": (list, type(None)), "probe_interval_s": (int, float), "external_busy_max_wait_s": (int, float),
 }
@@ -152,6 +154,13 @@ def _ollama_value_problem(k: str, v: Any) -> str | None:
         return f"{key} phải > 0 hoặc null"
     if k == "busy_overflow_s" and v < 0:
         return f"{key} phải ≥ 0"
+    if k == "fallback_after_s" and v < 0:
+        return f"{key} phải ≥ 0"
+    if k == "fallback_model" and v is not None:
+        from .agents import is_claude_model
+
+        if not is_claude_model(v):
+            return f"{key} phải là model Claude (opus|sonnet|haiku|… hoặc claude-…) hoặc null"
     if k == "min_context_by_model":
         for tag, n in v.items():
             if not isinstance(tag, str) or not OLLAMA_TAG_RE.match(tag):

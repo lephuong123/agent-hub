@@ -6,6 +6,10 @@ Chính sách (`hub.auto_resume`, listener bus):
   `failed` có lỗi mạng/API 5xx (`NETWORK_PATTERNS`) → `network`. `interrupted` (daemon khởi động lại) do `recovery.py` lo
   (resume ngay khi khởi động, Q-09) nhưng dùng CHUNG trần số lần ở đây. Không bao giờ: `budget_exceeded`, `blocked`,
   `cancelled` (người dừng/ESTOP), `protocol_violation`, `failed` khác (guard chặn, chưa đăng nhập…).
+- Lỗi provider model local (plan-local-models PR3, `runs.fail_code` provider_unavailable|model_not_found) là nguyên nhân RIÊNG (không
+  gộp vào `network`): `provider_fallback.consider_adhoc` quyết — chưa có tool_use → run cloud mới với prompt gốc / chờ; đã có tool_use →
+  resume CÙNG provider, Ollama còn down thì HOÃN (không tạo run → không tiêu suất); hết trần hoặc down quá `runtime.ollama.fallback_after_s`
+  → session cloud MỚI (prompt bàn giao). local_only không bao giờ sang cloud.
 - Phạm vi: run không gắn task, `kind ∈ recovery.auto_resume_kinds` (mặc định `adhoc`). Run của task đã có retry `--resume`
   của dispatcher (FR-TK-05, circuit breaker) — không chạy hai cơ chế chồng nhau.
 - Trần: `recovery.auto_resume_max_attempts` lần liên tiếp theo chuỗi `parent_run_id` (đếm các run có `resume_reason`
@@ -50,6 +54,9 @@ NETWORK_PATTERNS = re.compile(
     re.I,
 )
 AUTO_REASON = "auto_resume:"
+# lỗi provider model local (runs.fail_code) — quyết định ở provider_fallback.consider_adhoc (fallback / chờ / resume cùng provider có hoãn)
+PROVIDER_CAUSES = ("provider_unavailable", "model_not_found")
+PROVIDER_DEFER_S = 30.0  # nhịp xét lại khi hoãn resume vì Ollama còn down (không tiêu suất tự resume)
 HANG_OUTCOMES = ("timed_out", "interrupted", "crashed")
 
 AUTO_RESUME_PROMPT = (
@@ -65,6 +72,9 @@ def transient_cause(run: dict[str, Any]) -> str | None:
         return "daemon_restart"
     if oc in OUTCOME_CAUSE:
         return OUTCOME_CAUSE[oc]
+    # plan-local-models PR3: lỗi provider (fail_code có cấu trúc) TÁCH khỏi lỗi mạng chung — không resume mù khi Ollama còn down
+    if oc == "failed" and run.get("fail_code") in PROVIDER_CAUSES:
+        return str(run["fail_code"])
     # chỉ lỗi do hub/CLI ghi (`error`: summary của result lỗi hoặc stderr khi không có result), KHÔNG `summary` — có thể là chữ của agent
     if oc == "failed" and NETWORK_PATTERNS.search(run.get("error") or ""):
         return "network"
@@ -111,6 +121,7 @@ class AutoResumer:
     def __init__(self, hub: "Hub") -> None:
         self.hub = hub
         self._handles: dict[str, asyncio.TimerHandle] = {}
+        self._deferred: set[str] = set()  # run đã phát event `deferred` (chỉ một lần, không spam mỗi nhịp hoãn)
         hub.bus.add_listener(self._on_bus)
 
     def cfg(self, key: str) -> Any:
@@ -158,7 +169,16 @@ class AutoResumer:
         cause = transient_cause(run)
         if cause is None or cause == "daemon_restart":
             return None
-        if self.exhausted(run, cause):
+        fb = getattr(self.hub, "fallback", None)
+        if cause in PROVIDER_CAUSES:
+            if fb is None or (run.get("provider") or "cloud") != "ollama":
+                return None
+            decision = fb.consider_adhoc(run, cause)
+            if decision != "resume":
+                return decision
+            if self.exhausted(run, cause):  # (c) hết trần resume cùng provider → session cloud MỚI (handoff) nếu được
+                return "fallback" if fb.handoff(run, cause) is not None else "exhausted"
+        elif self.exhausted(run, cause):
             return "exhausted"
         att = chain_attempts(self.hub.store, run)
         delay = min(float(self.cfg("auto_resume_backoff_s") or 0) * (2 ** att), float(self.cfg("auto_resume_backoff_max_s") or 0))
@@ -258,6 +278,8 @@ class AutoResumer:
         if reason:
             self._event(run, "skipped", cause=cause, reason=reason)
             return None
+        if cause in PROVIDER_CAUSES and self._provider_defer(run, cause):
+            return None
         att = chain_attempts(self.hub.store, run) + 1
         rr = f"{AUTO_REASON}{cause}"
         budget = chain_budget_left(self.hub.store, run)
@@ -280,6 +302,31 @@ class AutoResumer:
         self.hub.publish(make_event("run.resumed", run["agent_id"], {"from_run_id": run["id"], "run_id": nr["id"], "reason": rr, "attempt": att},
                                     run_id=run["id"], session_id=run.get("session_id")))
         return nr
+
+    def _provider_defer(self, run: dict[str, Any], cause: str) -> bool:
+        """(PR3 §4.3 c) Resume CÙNG provider chỉ khi Ollama dùng được. Còn down → hoãn (KHÔNG tạo run → không tiêu suất); down quá
+        `runtime.ollama.fallback_after_s` kể từ lúc run hỏng → session cloud MỚI (handoff) nếu không local_only và cloud nhận được.
+        True = đã xử lý (hoãn hoặc handoff), không resume lúc này."""
+        fb = getattr(self.hub, "fallback", None)
+        if fb is None:
+            return False
+        agent = self.hub.store.get_agent(run["agent_id"]) or {}
+        code = fb.ollama_unavailable(fb.tag_for(agent, run.get("model")))
+        if code is None:
+            return False
+        if fb.handoff_due(run):
+            nr = fb.handoff(run, cause)
+            if nr is not None:
+                self._event(run, "started", cause=cause, attempt=chain_attempts(self.hub.store, run) + 1, new_run_id=nr["id"], fallback=True)
+                return True
+        first = run["id"] not in self._deferred
+        self._deferred.add(run["id"])
+        delay = PROVIDER_DEFER_S
+        self._persist(run["id"], time.time() + delay)
+        self._arm(run["id"], delay)
+        if first:
+            self._event(run, "deferred", cause=cause, reason="model local chưa dùng được — hoãn, không tiêu lượt tự resume")
+        return True
 
     def _block_reason(self, run: dict[str, Any]) -> str | None:
         if not self.cfg("auto_resume_enabled"):

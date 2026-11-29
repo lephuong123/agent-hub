@@ -147,6 +147,10 @@ class Hub:
         from .provider_health import attach as _attach_providers
 
         _attach_providers(self)
+        # plan-local-models PR3: fallback Ollama → cloud + cầu dao provider (`hub.fallback`) — provider_fallback.py
+        from .provider_fallback import attach as _attach_fallback
+
+        _attach_fallback(self)
         self._bg: list[Any] = []
         # hardening SEC (H-02 lớp 3): toàn vẹn policy/ + config.yaml + hub.db (`hub.integrity`) — guard/integrity.py. GIỮ CUỐI __init__
         from .guard.integrity import attach as _attach_integrity
@@ -238,6 +242,7 @@ class Hub:
             log.debug("dò pdftoppm lỗi", exc_info=True)
         self.questions.start()  # UX: chuyển câu hỏi quá hạn của điều phối viên lên người + nhắc lại
         self.providers.start()  # type: ignore[attr-defined]  # plan-local-models PR2: vòng probe Ollama (chỉ chạy khi runtime.ollama.enabled)
+        self.fallback.start()  # type: ignore[attr-defined]  # PR3: vòng cầu dao + chuyển run chờ Ollama sang cloud
         self.compat.check_on_start()  # hardening H-10: phiên bản CLI → hub_state.cli_compat (header TUI)
         try:  # vòng nhắc approval + purge retention (cần event loop đang chạy)
             import asyncio
@@ -278,6 +283,7 @@ class Hub:
         await self.manager.stop()  # M7
         await self.questions.stop()
         self.providers.stop()  # type: ignore[attr-defined]
+        self.fallback.stop()  # type: ignore[attr-defined]
         await self.filehub.stop()  # type: ignore[attr-defined]  # SIGTERM tiến trình sync (dừng êm, không bỏ dở commit)
         await self.accounts.close_all_logins()  # type: ignore[attr-defined]  # kill tiến trình `claude setup-token` đang chờ code
         await self.runs.shutdown()

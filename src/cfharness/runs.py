@@ -280,7 +280,10 @@ class RunManager:
         manager_issue: bool = False,
         budget_exempt: bool = False,
         provider: str | None = None,
+        fallback: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """`fallback` (plan-local-models PR3, provider_fallback.py) = yêu cầu tường minh chạy việc của run Ollama hỏng/bận trên cloud
+        (`{code, from_run_id}`): session MỚI, không bao giờ local_only, qua đủ cổng cloud + trần `fallback_usd_per_day`."""
         if not prompt or not prompt.strip():
             raise HubError("prompt rỗng")
         mig = self.frozen
@@ -343,6 +346,12 @@ class RunManager:
 
         prov, model, run_opts = resolve_for_submit(self.hub, agent, provider=provider, model=model, run_opts=run_opts,
                                                    resume_session_id=resume_session_id, parent_run_id=parent_run_id)
+        # PR3: fallback Ollama → cloud (session mới, không local_only; info khác None = fallback MỚI → event + audit sau khi ghi run)
+        fb_info: dict[str, Any] | None = None
+        fb = getattr(self.hub, "fallback", None)
+        if fb is not None:
+            prov, model, run_opts, fb_info = fb.at_submit(agent, prov, model, run_opts, resume_session_id=resume_session_id,
+                                                          parent_run_id=parent_run_id, task_id=task_id, team_id=team_id, fallback=fallback)
         self._admin_gate(agent, model)
         es = self.estop
         if es.get("on"):
@@ -369,11 +378,19 @@ class RunManager:
             except PluginError as e:
                 raise HubError(str(e), data={"field": "plugins"}) from e
         if prov == "ollama":
-            self._provider_gate(agent, model)  # PR2: health đã biết chắc Ollama/model không dùng được → báo ngay (fail_code), không xếp hàng
+            self._provider_gate(agent, model, run_opts=run_opts, team_id=team_id)  # PR2: health đã biết chắc Ollama/model hỏng → báo ngay (fail_code)
             # model local không tốn tiền: không trần --max-budget-usd, không giữ chỗ/không bị chặn bởi ngân sách ngày (reserved_budget)
             max_budget = None
         else:
-            max_budget = self._budget_for(agent, budget_usd, team_id, exempt_day=budget_exempt)
+            fb_run = bool((run_opts or {}).get("fallback_from")) and fb is not None
+            try:
+                max_budget = self._budget_for(agent, budget_usd, team_id, exempt_day=budget_exempt)
+                if fb_run:  # PR3: run fallback còn chịu trần riêng `runtime.ollama.fallback_usd_per_day`
+                    max_budget = fb.budget_cap(max_budget)
+            except Blocked as e:
+                if fb_run and isinstance(e.data, dict):
+                    e.data.setdefault("wait_reason", "budget")
+                raise
         run_id = "r_" + uuid.uuid4().hex[:12]
         session_id = resume_session_id or str(uuid.uuid4())
         if resume_session_id and (run_opts or {}).get("fork"):  # M4-A: fork → session MỚI, session gốc không đổi
@@ -410,6 +427,8 @@ class RunManager:
             if task_id:
                 self.hub.dispatcher.on_run_submitted(task_id, run_id, parent_run_id)
             seq_before = self.hub.bus.last_seq
+            if fb_info is not None:
+                fb.emitted(row, fb_info)
             self.hub.publish(
                 make_event(
                     "run.queued",
@@ -432,9 +451,11 @@ class RunManager:
         out["epoch"] = self.hub.bus.epoch
         return out
 
-    def _provider_gate(self, agent: dict[str, Any], model: str | None) -> None:
+    def _provider_gate(self, agent: dict[str, Any], model: str | None, *, run_opts: dict[str, Any] | None = None,
+                       team_id: str | None = None) -> None:
         """Run ollama: kết quả probe CÒN MỚI cho thấy chắc chắn không chạy được (Ollama chết, thiếu model, model không có tool/model cloud,
-        ngữ cảnh nhỏ hơn tối thiểu) → Blocked với `data.fail_code` + lý do tiếng Việt. Chưa biết → cho qua (kiểm lại lúc spawn)."""
+        ngữ cảnh nhỏ hơn tối thiểu) → Blocked với `data.fail_code` + lý do tiếng Việt. Chưa biết → cho qua (kiểm lại lúc spawn).
+        PR3: tới đây nghĩa là KHÔNG fallback được (local_only / fallback tắt / cloud bị chặn) → `data.wait_reason` cho dispatcher."""
         from . import providers as _prov
 
         health = getattr(self.hub, "providers", None)
@@ -446,7 +467,14 @@ class RunManager:
             return  # model sai → spec_for lúc spawn báo lỗi
         p = health.problem(tag)
         if p:
-            raise Blocked(p[1], data={"fail_code": p[0], "provider": "ollama", "model": tag})
+            data: dict[str, Any] = {"fail_code": p[0], "provider": "ollama", "model": tag}
+            if (run_opts or {}).get("data_policy") == "local_only" or agent.get("data_policy") == "local_only":
+                data["wait_reason"] = "provider_down"
+            else:
+                fb = getattr(self.hub, "fallback", None)
+                block = fb.cloud_block(agent["id"], team_id) if fb is not None and fb.enabled() else None
+                data["wait_reason"] = fb.wait_reason(block) if block else "provider_down"
+            raise Blocked(p[1], data=data)
 
     def reserved_budget(self, scope: str, owner: str) -> float:
         """H-19: phần ngân sách ngày đang GIỮ CHỖ bởi run chưa kết thúc (queued/running) = Σ(max_budget_usd − cost đã ghi).
@@ -511,6 +539,11 @@ class RunManager:
                 self.queue_wait.pop(rid, None)
                 continue
             prov = run_provider(run)
+            fb = getattr(self.hub, "fallback", None)
+            if prov == "ollama" and fb is not None and fb.spawn_hold(run):  # PR3: Ollama down / cầu dao mở → chờ (không local_only: sang cloud)
+                self.queue_wait[rid] = "provider_down"
+                skipped.append(rid)
+                continue
             plim = prov_limit.get(prov)
             if plim is not None and prov_active.get(prov, 0) >= plim:
                 self.queue_wait[rid] = "provider_busy" if prov == "ollama" else "rate_limit"
@@ -544,6 +577,8 @@ class RunManager:
             ar.lock_key, ar.lock_keys = lock_key, lock_keys
             self.active[rid] = ar
             prov_active[prov] = prov_active.get(prov, 0) + 1
+            if prov == "ollama" and fb is not None:
+                fb.claimed(rid)  # PR3: cầu dao nửa mở → run này là run thử
             self.queue_wait.pop(rid, None)
             ar.task = asyncio.get_event_loop().create_task(self._run(ar, run, agent), name=f"run:{ar.run_id}")
             ar.task.add_done_callback(lambda _t, ar=ar, sid=run["session_id"]: self._release_unstarted(ar, sid))

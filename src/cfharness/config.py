@@ -210,6 +210,7 @@ DEFAULTS: dict[str, Any] = {
             "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
                        "budget.warning", "budget.exceeded",
+                       "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
                        "filehub.changed", "filehub.deleted", "filehub.conflict", "filehub.secret_warning", "filehub.blocked", "filehub.lane.roots"],  # M4-B: digest + nhắc chọn golden task (Q-23)
             "max_attempts": 5,
             "backoff_base_s": 2,
@@ -230,6 +231,7 @@ DEFAULTS: dict[str, Any] = {
             "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
                        "budget.warning", "budget.exceeded",
+                       "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
                        # thư mục chung Không gian số (filehub/): run đổi/xoá tệp, bản xung đột, tệp có thể chứa bí mật, chiều đẩy lên bị chặn
                        "filehub.changed", "filehub.deleted", "filehub.conflict", "filehub.secret_warning", "filehub.blocked", "filehub.lane.roots",
                        # vào/ra web + thiết bị tin cậy (web_events.py) — chỉ metadata, gửi vào nhóm chat riêng của hub nếu có
@@ -832,9 +834,11 @@ DEFAULTS: dict[str, Any] = {
             "timeout_ms": 1800000,  # → API_TIMEOUT_MS (rộng: có thể phải chờ lượt của hub khác trong Ollama)
             "max_retries": 2,  # → CLAUDE_CODE_MAX_RETRIES (mặc định CLI chờ ~3 phút khi server chết)
             "keep_alive": "30m",
-            "fallback": True,  # PR3: tự fallback sang cloud (không bao giờ với local_only)
-            "fallback_usd_per_day": None,
-            "busy_overflow_s": 600,
+            "fallback": True,  # PR3 (provider_fallback.py): tự fallback sang cloud — session MỚI, không bao giờ với local_only
+            "fallback_usd_per_day": None,  # trần riêng tiền cloud do fallback mỗi ngày (null = chỉ ngân sách thường)
+            "fallback_after_s": 600,  # run đã có tác dụng phụ: Ollama down quá chừng này (kể từ lúc hỏng) → session cloud mới + prompt bàn giao
+            "fallback_model": "sonnet",  # model cloud của run fallback khi model của agent không phải model Claude
+            "busy_overflow_s": 600,  # run của task chờ slot Ollama quá chừng này → chạy trên cloud (run người giao không tràn)
             # bộ tool gọn cho run ollama (vừa ngữ cảnh 16k — mô tả tool của Claude Code chiếm nhiều token); null = bộ tool của agent
             "tools": ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
             "probe_interval_s": 60,  # chu kỳ probe sức khoẻ (/api/version|tags|show|ps — provider_health.py)

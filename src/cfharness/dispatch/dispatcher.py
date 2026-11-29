@@ -28,6 +28,11 @@ Kết quả run (listener bus → `call_soon`, idempotent vì chỉ xử lý khi
   luôn là bản của tài khoản đang dùng. KHÔNG tự đổi tài khoản: chỉ phản ứng khi NGƯỜI đổi (event `account.switched`) —
   task chờ hạn mức reset chạy lại ngay, task `blocked` vì "claude chưa đăng nhập" về `ready`.
 - `budget_exceeded` / lỗi auth → `blocked` ngay.
+- Model local (plan-local-models PR3, provider_fallback.py): run Ollama hỏng vì provider (`fail_code` provider_unavailable, hoặc
+  model_not_found khi fallback được) → KHÔNG tính lỗi/`attempts`, task chờ `provider_down`; lượt sau: chưa có tool_use → session cloud MỚI
+  (prompt gốc); đã có tool_use → resume CÙNG provider khi Ollama dùng được, hết trần / quá `fallback_after_s` → session cloud mới + prompt
+  bàn giao. Retry chỉ resume khi run mới dùng CÙNG provider với session (`_same_provider`). Task chờ slot Ollama quá `busy_overflow_s` → cloud.
+  local_only (agent/session/run cha/task) → chờ, không bao giờ cloud; cloud đang bị chặn → chờ (`rate_limit_reset|auth|budget`).
 """
 
 from __future__ import annotations
@@ -165,6 +170,8 @@ class TaskDispatcher:
         from .integrate import Integrator
 
         self.integrator = Integrator(hub)  # luồng D: tự cô lập task con vào worktree + ghép về nhánh tích hợp
+        # plan-local-models PR3 (§4.3 d): task chờ slot Ollama (provider_busy|external_busy) từ lúc nào (RAM, đồng hồ đơn điệu)
+        self._busy_since: dict[str, float] = {}
         hub.bus.add_listener(self._on_bus)
 
     # ------------------------------------------------------------------ infra
@@ -677,15 +684,89 @@ class TaskDispatcher:
         left = self.hub.runs.capacity_left(provider)
         return float("inf") if left is None else left
 
-    def _provider_for(self, t: dict[str, Any], agent_id: str, retry: dict[str, Any] | None = None) -> str:
+    def _provider_for(self, t: dict[str, Any], agent_id: str, retry: dict[str, Any] | None = None, *,
+                      parent: dict[str, Any] | None = None) -> str:
         """Provider mà run của task SẼ dùng (plan-local-models PR2): retry resume → provider ghim của session; còn lại model override
-        (`ollama/<tag>`) → agent → `runtime.default_provider`. Cổng của cloud (rate limit, throttle, ngân sách) chỉ áp khi = cloud."""
+        (`ollama/<tag>`) → agent → `runtime.default_provider`. Cổng của cloud (rate limit, throttle, ngân sách) chỉ áp khi = cloud.
+        PR3: session MỚI mà chuỗi retry (`parent`) đã fallback sang cloud → ở lại cloud (chống dao động)."""
         from ..providers import planned_provider
 
         ag = self.store.get_agent(agent_id) or {}
         ov = t.get("overrides") or {}
+        fb = getattr(self.hub, "fallback", None)
+        if retry is None and parent is not None and fb is not None and fb.sticky(self.store, parent["id"]):
+            return "cloud"
         return planned_provider(self.hub, ag, model=ov.get("model"), session_id=(retry or {}).get("session_id"),
                                 parent_run_id=(retry or {}).get("id"))
+
+    # ------------------------------------------------------------------ PR3: fallback Ollama → cloud (provider_fallback.py)
+    def _same_provider(self, t: dict[str, Any], agent_id: str, retry: dict[str, Any]) -> bool:
+        """Retry chỉ RESUME session cũ khi run mới sẽ dùng CÙNG provider với session (không bao giờ resume chéo backend): provider của
+        session mới (agent/override, hoặc cloud khi chuỗi đã fallback) == provider ghim của session."""
+        return self._provider_for(t, agent_id, None, parent=retry) == self._provider_for(t, agent_id, retry)
+
+    def _provider_streak(self, run: dict[str, Any]) -> int:
+        """Số run `provider_unavailable` liên tiếp trong chuỗi retry kết thúc ở `run`."""
+        n, cur, seen = 0, run, set()
+        while cur is not None and cur.get("fail_code") == "provider_unavailable" and cur["id"] not in seen and n < 50:
+            seen.add(cur["id"])
+            n += 1
+            cur = self.store.get_run(cur["parent_run_id"]) if cur.get("parent_run_id") else None
+        return n
+
+    def _provider_route(self, t: dict[str, Any], agent_id: str, prov: str, retry: dict[str, Any] | None,
+                        resume: bool) -> tuple[str, dict[str, Any] | None, bool, str | None]:
+        """Ollama không dùng được (cầu dao / health / model_not_found của lần trước) → (provider, yêu cầu fallback, resume, wait_reason).
+        local_only / fallback tắt → chờ `provider_down`. Retry resume (đã có tool_use) → chờ cùng provider tới khi hết trần
+        (`recovery.auto_resume_max_attempts` lần provider_unavailable liên tiếp) hoặc quá `fallback_after_s` → session cloud MỚI (handoff).
+        Cloud bị chặn (rate limit / chưa đăng nhập / ngân sách) → chờ, không fallback."""
+        fb = getattr(self.hub, "fallback", None)
+        if fb is None or prov != "ollama":
+            return prov, None, resume, None
+        ag = self.store.get_agent(agent_id) or {}
+        live = fb.ollama_unavailable(fb.tag_for(ag, (t.get("overrides") or {}).get("model")))  # trạng thái HIỆN TẠI (cầu dao/health)
+        hist = None  # (§4.3 b) lần trước hỏng vì provider TRƯỚC tool_use đầu → chạy lại việc trên cloud ngay (chưa có tác dụng phụ)
+        if retry is not None and not resume and retry.get("provider") == "ollama" and retry.get("fail_code") in ("provider_unavailable", "model_not_found") \
+                and (retry.get("fail_code") == "model_not_found" or not fb.had_tool_use(retry["id"])):
+            hist = retry["fail_code"]
+        cap = int(self.hub.config.get("recovery.auto_resume_max_attempts") or 3)
+        if resume and retry is not None and self._provider_streak(retry) >= cap:
+            hist = "provider_unavailable"  # (§4.3 c) hết trần resume cùng provider → session cloud MỚI (handoff)
+        code = live or hist
+        if code is None:
+            return prov, None, resume, None
+        if not fb.enabled() or fb.local_only(agent=ag, session_id=retry.get("session_id") if (retry and resume) else None,
+                                             parent_run_id=(retry or {}).get("id"), task_id=t["id"]):
+            return prov, None, resume, ("provider_down" if live else None)  # không bao giờ cloud; Ollama có thể đã ổn → thử lại trên Ollama
+        if resume and retry is not None and not fb.handoff_due(retry) and self._provider_streak(retry) < cap:
+            return prov, None, resume, "provider_down"
+        block = fb.cloud_block(agent_id, t.get("team_id"))
+        if block:
+            return prov, None, resume, (fb.wait_reason(block) if live else None)
+        return "cloud", {"code": code, "from_run_id": (retry or {}).get("id"), "handoff": bool(resume)}, False, None
+
+    def _overflow(self, t: dict[str, Any], agent_id: str, kind: str, reason: str | None, resume: bool,
+                  parent: dict[str, Any] | None) -> dict[str, Any] | None:
+        """(§4.3 d) Task chờ slot Ollama quá `busy_overflow_s` → chạy trên cloud (session mới). Không bao giờ: resume (session ghim
+        ollama), local_only, run người giao (P0), cloud bị chặn/hết chỗ."""
+        from ..provider_fallback import BUSY_CODES
+
+        if reason not in BUSY_CODES:
+            self._busy_since.pop(t["id"], None)
+            return None
+        import time as _time
+
+        now = _time.monotonic()
+        since = self._busy_since.setdefault(t["id"], now)
+        fb = getattr(self.hub, "fallback", None)
+        if fb is None or resume or not fb.enabled() or not fb.overflow_allowed(kind) or now - since < fb.busy_overflow_s():
+            return None
+        ag = self.store.get_agent(agent_id) or {}
+        if fb.local_only(agent=ag, parent_run_id=(parent or {}).get("id"), task_id=t["id"]) or fb.cloud_block(agent_id, t.get("team_id")):
+            return None
+        if self._capacity_block("cloud", agent_id, t):
+            return None
+        return {"code": reason, "from_run_id": None}
 
     def _capacity_block(self, provider: str, agent_id: str, t: dict[str, Any]) -> str | None:
         """Hết slot cho run của `provider`: ollama → provider_busy (đủ `runtime.ollama.max_concurrent`) / external_busy (Ollama đang nạp
@@ -716,18 +797,30 @@ class TaskDispatcher:
                 self._set_wait(t, "rate_limit_reset" if gate is not None else "no_lead")
                 continue
             retry = self.store.get_run(t["retry_from_run_id"]) if t.get("retry_from_run_id") else None
-            prov = self._provider_for(t, lead, retry)
+            resume = bool(retry is not None and retry.get("outcome") in RESUMABLE and retry.get("session_id"))
+            if resume and not self._same_provider(t, lead, retry):  # PR3: không resume chéo backend
+                resume = False
+            prov = self._provider_for(t, lead, retry if resume else None, parent=retry)
+            prov, fbk, resume, wait = self._provider_route(t, lead, prov, retry, resume)
+            if wait:
+                self._set_wait(t, wait)
+                continue
             if gate is not None and prov == "cloud":  # cổng rate limit của tài khoản Claude không chặn lead chạy model local (PR2)
                 self._set_wait(t, "rate_limit_reset")
                 continue
             reason = self._estop_block(t) or self._agent_block(lead) or (self.budget_block(lead, t.get("team_id")) if prov == "cloud" else None)
             if reason is None:
                 reason = self._capacity_block(prov, lead, t)
+                ov = self._overflow(t, lead, "lead", reason, resume, retry) if prov == "ollama" else None
+                if ov is not None:
+                    prov, fbk, reason = "cloud", ov, None
             if reason:
                 self._set_wait(t, reason)
                 continue
-            self._start(t, lead, kind="lead", from_status="triage", to_status="running", json_schema=PLAN_SCHEMA, read_only=True, retry=retry,
-                        prompt=self.tasks.lead_prompt(t, lead), hub_self="lead")
+            self._busy_since.pop(t["id"], None)
+            self._start(t, lead, kind="lead", from_status="triage", to_status="running", json_schema=PLAN_SCHEMA, read_only=True,
+                        retry=retry if resume else None, parent_run=None if resume else retry,
+                        prompt=self.tasks.lead_prompt(t, lead), hub_self="lead", fallback=fbk)
 
     def _dispatch_review(self) -> None:
         gate = self.gate_until()
@@ -743,18 +836,28 @@ class TaskDispatcher:
                 self.tasks.set_status(t["id"], "done", reason="không có reviewer — bỏ qua bước review")
                 self._after_done(t)
                 continue
-            prov = self._provider_for(t, reviewer)
+            prev = self.store.get_run(t["retry_from_run_id"]) if t.get("retry_from_run_id") else None
+            prev = prev if prev is not None and prev.get("kind") == "review" else None  # PR3: lần review trước hỏng vì provider
+            prov = self._provider_for(t, reviewer, parent=prev)
+            prov, fbk, _, wait = self._provider_route(t, reviewer, prov, prev, False)
+            if wait:
+                self._set_wait(t, wait)
+                continue
             if gate is not None and prov == "cloud":  # PR2: reviewer chạy model local không bị cổng rate limit cloud chặn
                 self._set_wait(t, "rate_limit_reset")
                 continue
             reason = self._estop_block(t) or self._agent_block(reviewer) or (self.budget_block(reviewer, t.get("team_id")) if prov == "cloud" else None)
             if reason is None:
                 reason = self._capacity_block(prov, reviewer, t)
+                ov = self._overflow(t, reviewer, "review", reason, False, prev) if prov == "ollama" else None
+                if ov is not None:
+                    prov, fbk, reason = "cloud", ov, None
             if reason:
                 self._set_wait(t, reason)
                 continue
+            self._busy_since.pop(t["id"], None)
             self._start(t, reviewer, kind="review", from_status="review", to_status="review", json_schema=REVIEW_SCHEMA, read_only=True,
-                        prompt=self.tasks.review_prompt(t, reviewer), hub_self="reviewer")
+                        prompt=self.tasks.review_prompt(t, reviewer), hub_self="reviewer", parent_run=prev, fallback=fbk)
 
     def _dispatch_ready(self) -> None:
         rows = self._rows("SELECT * FROM tasks WHERE status='ready' AND current_run_id IS NULL AND deleted_at IS NULL ORDER BY priority DESC, created_at")
@@ -776,8 +879,19 @@ class TaskDispatcher:
                 self._set_wait(t, "rate_limit_reset" if gate is not None else "no_assignee")
                 continue
             retry = self.store.get_run(t["retry_from_run_id"]) if t.get("retry_from_run_id") else None
-            resume = retry is not None and retry.get("outcome") in RESUMABLE and retry.get("started_at") and retry.get("agent_id") == agent_id
-            prov = self._provider_for(t, agent_id, retry if resume else None)
+            resume = bool(retry is not None and retry.get("outcome") in RESUMABLE and retry.get("started_at") and retry.get("agent_id") == agent_id)
+            fb = getattr(self.hub, "fallback", None)
+            if retry is not None and not resume and fb is not None and retry.get("fail_code") == "provider_unavailable" \
+                    and retry.get("provider") == "ollama" and retry.get("started_at") and retry.get("agent_id") == agent_id \
+                    and fb.had_tool_use(retry["id"]):
+                resume = True  # PR3 (§4.3 c): đã có tác dụng phụ → resume CÙNG provider (hoãn khi còn down)
+            if resume and not self._same_provider(t, agent_id, retry):  # PR3: không bao giờ resume chéo backend
+                resume = False
+            prov = self._provider_for(t, agent_id, retry if resume else None, parent=retry)
+            prov, fbk, resume, wait = self._provider_route(t, agent_id, prov, retry, resume)
+            if wait:
+                self._set_wait(t, wait)
+                continue
             # PR2: cổng rate limit của tài khoản Claude chỉ chặn task chạy trên cloud — sắp lại: chọn agent → giải provider → cổng của provider
             if gate is not None and prov == "cloud":
                 self._set_wait(t, "rate_limit_reset")
@@ -807,15 +921,24 @@ class TaskDispatcher:
                 reason = self._lock_block(t, agent_id, retry["session_id"] if resume else None, read_only=False)
             if reason is None:
                 reason = self._capacity_block(prov, agent_id, t)
+                ov = self._overflow(t, agent_id, "task", reason, bool(resume), retry) if prov == "ollama" else None
+                if ov is not None:
+                    prov, fbk, reason = "cloud", ov, None
             if reason:
                 self._set_wait(t, reason)
                 continue
+            self._busy_since.pop(t["id"], None)
             if resume:
                 prompt = self.tasks.resume_prompt(t, retry["outcome"])
             else:
                 prompt = self.tasks.worker_prompt(t, agent_id, hub_self=bool(self.cfg("hub_self_mcp")))
+                if fbk and fbk.get("handoff"):  # session cloud MỚI sau khi run Ollama đã có tác dụng phụ: báo kiểm lại workspace
+                    from ..provider_fallback import HANDOFF_PROMPT
+
+                    prompt = HANDOFF_PROMPT.format(code=fbk.get("code"), prompt=prompt)
             self._start(t, agent_id, kind="task", from_status="ready", to_status="running", json_schema=t.get("result_schema"), read_only=False,
-                        prompt=prompt, retry=retry if resume else None, parent_run=retry, hub_self="lead" if self._is_lead(t, agent_id) else "worker")
+                        prompt=prompt, retry=retry if resume else None, parent_run=retry, hub_self="lead" if self._is_lead(t, agent_id) else "worker",
+                        fallback=fbk)
 
     def _is_lead(self, t: dict[str, Any], agent_id: str) -> bool:
         return bool(t.get("team_id")) and self.teams.lead(t["team_id"]) == agent_id
@@ -823,6 +946,7 @@ class TaskDispatcher:
     def _start(
         self, t: dict[str, Any], agent_id: str, *, kind: str, from_status: str, to_status: str, prompt: str, json_schema: dict | None,
         read_only: bool, retry: dict[str, Any] | None = None, parent_run: dict[str, Any] | None = None, hub_self: str = "worker",
+        fallback: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Claim nguyên tử rồi submit run. Trả run hoặc None (đã bị tick khác claim / submit bị chặn)."""
         now = now_iso()
@@ -836,7 +960,7 @@ class TaskDispatcher:
         try:
             return self._submit_claimed(t, agent_id, kind=kind, from_status=from_status, to_status=to_status, prompt=prompt,
                                         json_schema=json_schema, read_only=read_only, retry=retry, parent_run=parent_run,
-                                        hub_self=hub_self, now=now)
+                                        hub_self=hub_self, now=now, fallback=fallback)
         except Exception:
             # lỗi bất ngờ (OS/sqlite/bug) sau khi claim: trả claim lại, không để task kẹt '__claiming__' vĩnh viễn
             cur_row = self.tasks.maybe(t["id"])
@@ -851,6 +975,7 @@ class TaskDispatcher:
     def _submit_claimed(
         self, t: dict[str, Any], agent_id: str, *, kind: str, from_status: str, to_status: str, prompt: str, json_schema: dict | None,
         read_only: bool, retry: dict[str, Any] | None, parent_run: dict[str, Any] | None, hub_self: str, now: str,
+        fallback: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Phần sau claim của `_start`: dựng tuỳ chọn, submit run, ghi run vào task."""
         path, wkind = self._workspace(t)
@@ -869,22 +994,29 @@ class TaskDispatcher:
         budget = ov.get("budget_usd")
         if kind == "review" and self.cfg("review_budget_usd"):
             budget = float(self.cfg("review_budget_usd"))
+        fb_req = {k: v for k, v in fallback.items() if k in ("code", "from_run_id")} if fallback else None
+        if fb_req is not None:
+            retry = None  # PR3: fallback luôn mở session MỚI
+        rr = "provider_fallback" if fb_req else (f"task_retry:{retry['outcome']}" if retry else ("task_retry" if parent_run else None))
         try:
             run = self.hub.runs.submit(
-                agent_id, prompt, cwd=path, budget_usd=budget, model=ov.get("model"), kind=kind,
+                agent_id, prompt, cwd=path, budget_usd=budget, model=None if fb_req else ov.get("model"), kind=kind,
                 resume_session_id=retry["session_id"] if retry else None, parent_run_id=(parent_run or {}).get("id"),
-                resume_reason=f"task_retry:{retry['outcome']}" if retry else ("task_retry" if parent_run else None),
-                task_id=t["id"], team_id=t.get("team_id"), run_opts=opts, max_runtime_s=ov.get("max_runtime_s"),
+                resume_reason=rr, task_id=t["id"], team_id=t.get("team_id"), run_opts=opts, max_runtime_s=ov.get("max_runtime_s"),
+                fallback=fb_req,
             )
         except Blocked as e:
-            self.tasks.update(t["id"], {"status": from_status, "current_run_id": None, "wait_reason": "blocked:" + e.message[:80]})
+            wr = (e.data or {}).get("wait_reason") if isinstance(e.data, dict) else None  # PR3: provider_down|budget|rate_limit_reset|auth
+            self.tasks.update(t["id"], {"status": from_status, "current_run_id": None, "wait_reason": wr or "blocked:" + e.message[:80]})
             return None
         except HubError as e:
             self.tasks.update(t["id"], {"status": from_status, "current_run_id": None})
             self.tasks.set_status(t["id"], "blocked", reason=f"không khởi chạy được run: {e.message}")
             return None
         # lần chạy lại sau rate limit không phải một "lần thử" mới (không tính vào attempts)
-        counts = kind == "task" and (parent_run or {}).get("outcome") != "rate_limited"
+        # PR3: lần chạy lại sau lỗi provider model local (provider_unavailable|model_not_found) cũng không phải một "lần thử" mới
+        counts = kind == "task" and (parent_run or {}).get("outcome") != "rate_limited" \
+            and (parent_run or {}).get("fail_code") not in ("provider_unavailable", "model_not_found")
         data: dict[str, Any] = {"current_run_id": run["id"], "attempts": int(t.get("attempts") or 0) + (1 if counts else 0), "wait_reason": None,
                                 "retry_from_run_id": None, "lease_expires_at": _iso(_now() + timedelta(seconds=float(self.cfg("lease_ttl_s") or 120)))}
         if kind == "task":
@@ -956,6 +1088,8 @@ class TaskDispatcher:
         if oc == "rate_limited":
             self._on_rate_limited(t, run, "ready", retry_from_run_id=run["id"])
             return
+        if self._on_provider_failure(t, run, "ready"):
+            return
         if oc == "budget_exceeded":
             self.tasks.set_status(t["id"], "blocked", reason=f"run {run['id']} chạm trần chi phí (--max-budget-usd)", current_run_id=None)
             self._refresh_root(t)
@@ -982,6 +1116,20 @@ class TaskDispatcher:
             self._refresh_root(t)
             return
         self._on_failure(t, run, oc)
+
+    def _on_provider_failure(self, t: dict[str, Any], run: dict[str, Any], to_status: str) -> bool:
+        """PR3: run Ollama hỏng vì provider (`fail_code` provider_unavailable | model_not_found) → KHÔNG tính lỗi (không circuit breaker,
+        không tăng `attempts` — như rate_limited), chờ `provider_down`; lượt sau dispatcher quyết: resume cùng provider / fallback cloud /
+        chờ. model_not_found mà không fallback được (local_only, tắt) = lỗi cấu hình → tính lỗi như thường (không lặp vô hạn)."""
+        fc = run.get("fail_code")
+        if self._outcome(run) != "failed" or run.get("provider") != "ollama" or fc not in ("provider_unavailable", "model_not_found"):
+            return False
+        fb = getattr(self.hub, "fallback", None)
+        if fb is None or (fc == "model_not_found" and not fb.eligible(run)):
+            return False
+        self.tasks.set_status(t["id"], to_status, reason=f"model local không dùng được ({fc}) — chờ hoặc chuyển sang cloud", current_run_id=None,
+                              retry_from_run_id=run["id"], wait_reason="provider_down")
+        return True
 
     def _interrupted_exhausted(self, t: dict[str, Any], run: dict[str, Any]) -> bool:
         """cost-guardrails: run `interrupted` (daemon dừng) không tính lỗi nên trước đây được requeue MÃI. Quá
@@ -1011,8 +1159,10 @@ class TaskDispatcher:
             self._refresh_root(t)
             return
         to = back_to or ("triage" if run.get("kind") == "lead" else ("review" if run.get("kind") == "review" else "ready"))
+        # PR3: run đã fallback sang cloud giữ liên kết cha cho lần chạy lại (session mới) → chuỗi ở lại cloud (chống dao động)
+        keep_parent = oc in RESUMABLE or bool((run.get("run_opts") or {}).get("fallback_from"))
         self.tasks.set_status(t["id"], to, reason=f"{oc} — thử lại ({n}/{limit})", current_run_id=None, consecutive_failures=n,
-                              retry_from_run_id=run["id"] if oc in RESUMABLE else None)
+                              retry_from_run_id=run["id"] if keep_parent else None)
 
     def _after_done(self, t: dict[str, Any]) -> None:
         try:
@@ -1091,6 +1241,8 @@ class TaskDispatcher:
             if oc == "rate_limited":
                 self._on_rate_limited(t, run, "triage")
                 return
+            if self._on_provider_failure(t, run, "triage"):
+                return
             if oc in ("budget_exceeded", "cancelled"):
                 self.tasks.set_status(t["id"], "blocked", reason=f"run lead {oc}", current_run_id=None)
                 return
@@ -1165,6 +1317,8 @@ class TaskDispatcher:
         if oc != "completed":
             if oc == "rate_limited":  # trước đây rơi vào _on_failure → 2 lần là circuit open → task blocked oan
                 self._on_rate_limited(t, run, "review")
+                return
+            if self._on_provider_failure(t, run, "review"):
                 return
             if oc in ("budget_exceeded", "cancelled"):
                 self.tasks.set_status(t["id"], "blocked", reason=f"run review {oc}", current_run_id=None)

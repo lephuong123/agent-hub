@@ -12,6 +12,7 @@
   hold: bool              — giữ trước dòng result tới khi `release(run_id)`
   files: {rel: str|None}  — ghi/xoá file trong cwd của run lúc start (mô phỏng agent sửa repo)
   rate_limit: dict        — phát rate_limit_event với rate_limit_info này
+  tool_use: bool          — phát một tool_use (Bash) + tool_result trước result/crash (run đã có tác dụng phụ — plan-local-models PR3)
 """
 
 from __future__ import annotations
@@ -59,6 +60,11 @@ class ScriptedRuntime(FakeRuntime):
              "plugins": [], "memory_paths": None, "claude_code_version": "2.1.302"},
             {"type": "assistant", "session_id": sid, "message": {"id": "m1", "content": [{"type": "text", "text": b.get("text", "done")}]}},
         ]
+        if b.get("tool_use"):
+            out.append({"type": "assistant", "session_id": sid, "message": {"id": "m2", "content": [
+                {"type": "tool_use", "id": "tu_1", "name": "Bash", "input": {"command": "echo hi"}}]}})
+            out.append({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "tu_1", "content": "hi"}]}})
         if b.get("stream_usage"):
             u = b["stream_usage"]
             out.append({"type": "stream_event", "session_id": sid, "event": {"type": "message_start", "message": {

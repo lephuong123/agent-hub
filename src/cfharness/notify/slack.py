@@ -125,6 +125,24 @@ def format_message(ev: HubEvent) -> str | None:
         if ev.type == "budget.warning":
             return f"💰 {scope}{owner} đã dùng ${used:.2f}/${lim:.2f} ngân sách hôm nay ({p.get('pct')}%)."
         return f"💸 {scope}{owner} đã hết ngân sách hôm nay (${used:.2f}/${lim:.2f}) — run mới bị chặn tới ngày mai; việc đang chờ duyệt vẫn giữ."
+    # plan-local-models PR3: model local đổi trạng thái — chữ CỐ ĐỊNH, không đưa lỗi/đường dẫn/URL từ payload ra kênh ngoài
+    if ev.type == "provider.down":
+        return "🔌 Model local (Ollama) không phản hồi — việc không riêng tư tạm chạy trên Claude cloud (nếu bật fallback); việc local_only chờ."
+    if ev.type == "provider.up":
+        return "✅ Model local (Ollama) hoạt động lại."
+    if ev.type == "provider.breaker":
+        st = p.get("state")
+        if st == "open":
+            try:
+                mins = max(1, int(float(p.get("cooldown_s") or 0) // 60))
+            except (TypeError, ValueError):
+                mins = 5
+            return f"⛔ Model local lỗi liên tiếp — tạm ngừng gửi việc tới Ollama {mins} phút (việc không riêng tư chạy trên cloud)."
+        if st == "half_open":
+            return "🔁 Thử lại model local (Ollama) với một việc."
+        if st == "closed":
+            return "✅ Model local (Ollama) ổn định trở lại — việc chạy local như thường."
+        return None
     if ev.type == "learning.rolled_back":
         return f"↩️ Đã hoàn tác một thay đổi tự học của *{agent}*: {_clip(p.get('reason'), 200)}"
     # M4-B: digest hằng ngày (FR-LN-13) — nội dung do learning_ops/digest.py dựng (đã tóm tắt, không chứa dữ liệu MCP)

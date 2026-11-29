@@ -869,7 +869,7 @@ chú thích. Module chỉ stdlib (hook, `mcp_guard`, `observe_hook`, `hub_self`,
 Tác vụ "bắn rồi quên" dùng `aiotasks.spawn(coro, name=…)`; task giữ handle (huỷ/await theo vòng đời) đặt `name=`.
 
 ## Model local (Ollama) — provider của run `claude` (`providers.py`)
-Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" + PR2 "vận hành" xong). Migration **v38** (`runs.provider|fail_code`,
+Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" + PR2 "vận hành" + PR3 "fallback" xong). Migration **v38** (`runs.provider|fail_code`,
 `sessions.provider|data_policy`, `agents.provider|data_policy`). Test: `tests/test_providers.py` (`tests/fake_claude_provider.py` ghi env/argv/settings).
 - Provider chỉ đổi ENV của tiến trình `claude` (`ProviderSpec.env()` → `RunSpec.provider_env` → `claude_cli.provider_child_env`): run provider ollama luôn có
   `ANTHROPIC_AUTH_TOKEN` của hub và KHÔNG BAO GIỜ có token OAuth/`CLAUDE_CONFIG_DIR`/`ANTHROPIC_*` kế thừa (spike: thiếu AUTH_TOKEN thì CLI gửi token
@@ -900,3 +900,14 @@ Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-mode
 - Fail nhanh: health còn mới cho thấy run ollama chắc chắn hỏng → `submit` ném `Blocked{data.fail_code}`; lúc spawn `_provider_spawn_gate` probe theo nhu cầu
   → run `failed` + `fail_code` ∈ `provider_unavailable|model_not_found|model_unsupported|context_too_small` (không spawn). Ngữ cảnh so `min_context`
   (theo model: `min_context_by_model`) với ngữ cảnh THỰC ở `/api/ps` (`/v1/messages` không gửi được `num_ctx` → server `OLLAMA_CONTEXT_LENGTH`).
+- PR3 "fallback" (`provider_fallback.py`, `hub.fallback`; test `tests/test_provider_fallback.py`): Ollama → cloud chỉ cho run KHÔNG `local_only`
+  (`runtime.ollama.fallback`). Bất biến: (1) fallback LUÔN mở session MỚI — không bao giờ resume session chéo backend (dispatcher chỉ resume khi
+  `_same_provider`); (2) không bao giờ khi có nhãn `local_only` ở run_opts/agent/session/chuỗi run cha/task (task gốc, task cha, run local_only của
+  task — `ProviderFallback.local_only`) → chờ `provider_down`; (3) run fallback qua ĐỦ cổng cloud (`RunManager.submit`: ESTOP, `auth_block`,
+  `_budget_for` + `reserved_budget`, quản trị máy; dispatcher: cổng rate limit) + trần `fallback_usd_per_day`; cloud đang bị chặn → CHỜ
+  (`rate_limit_reset|auth|budget`), không fallback; (4) mọi đường tạo run fallback đi qua `submit(..., fallback={code, from_run_id})` hoặc giải
+  tự động trong `submit` (`at_submit`) — đánh dấu `run_opts.fallback_from|fallback_code`, event `provider.fallback` + audit actor `hub`; chuỗi
+  retry đã fallback ở lại cloud (`ProviderFallback.sticky`). `provider_unavailable` (và `model_not_found` khi fallback được) không tính circuit
+  breaker/`attempts` của task; auto_resume coi là nguyên nhân riêng (không resume mù khi Ollama còn down — hoãn không tiêu suất). Cầu dao ở
+  `hub_state providers.breaker` (3 lỗi/10 phút, nguội 5→60 phút, nửa mở = 1 probe + 1 run thử, đóng sau 2 lần ok có ít nhất một run). Run người
+  giao (P0) không tràn khi Ollama bận; việc nền (P2) là PR4 (`overflow_allowed`). Telegram/Slack chỉ nhận `provider.down|up|breaker` với chữ cố định.

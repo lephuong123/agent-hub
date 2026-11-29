@@ -1,6 +1,6 @@
 # Plan — chạy AI local (Ollama) song song với Claude cloud
 
-Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
+Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
 v2 = v1 + quyết định của chủ repo + rà soát của 5 chuyên gia (phần cứng/Ollama, spike CLI thật, kiến trúc runtime, bảo mật/riêng tư,
 vận hành/chi phí trên số liệu hub thật). Số liệu thô spike: §9.
 
@@ -398,3 +398,45 @@ Việc dở cho PR3+: fallback sang cloud (§4.3) — `provider_unavailable` ch�
 một lần thử; submit bị `Blocked` thì task chỉ chờ `blocked:…`); dispatcher retry/resume chưa kiểm cùng provider (nhánh RESUMABLE); cầu dao;
 `busy_overflow_s` chưa dùng; perf `provider.ollama.*` (TTFT, tok/s, thời gian chờ slot) chưa đo; `usage.tick` ước lượng vẫn dùng `contextWindow` 1.000.000 giả
 của CLI cho run ollama (nên lấy ngữ cảnh thực từ health); hiển thị `queue_wait`/huy hiệu provider trên web (PR6); `admin_policy models.allow` chưa hiểu tag Ollama (PR6).
+
+## Đã làm (PR3 — fallback, nhánh `feat/ollama-fallback`, xếp chồng trên PR2)
+
+Module mới `src/cfharness/provider_fallback.py` (`hub.fallback`: `Breaker` + `ProviderFallback`); test `tests/test_provider_fallback.py`
+(ScriptedRuntime thêm `tool_use`). Không migration: đánh dấu ở `runs.run_opts.fallback_from|fallback_code` (đủ cho trần ngày qua `json_extract`, cho
+chống dao động và huy hiệu PR6 — không cần cột). Cấu hình mới `runtime.ollama.fallback_after_s` (600), `runtime.ollama.fallback_model` (sonnet).
+
+Đã làm theo §4.3:
+- (a) `RunManager.submit` → `at_submit` ngay sau `resolve_for_submit`: session mới + không local_only + fallback bật + (cầu dao chặn | health còn mới
+  báo `provider_unavailable|model_not_found`) + cloud nhận được → provider cloud, model = model Claude của agent hoặc `fallback_model`.
+- (b) run ollama hỏng `provider_unavailable|model_not_found` mà chưa có `tool.start` (bảng events): ad-hoc → `consider_adhoc` (từ auto_resume) tạo run
+  cloud MỚI với prompt gốc (`parent_run_id`, `resume_reason=provider_fallback`, run cũ `continued_in_run_id`); task → dispatcher chạy lại trên cloud.
+- (c) đã có tool_use: auto_resume/dispatcher resume CÙNG provider khi Ollama dùng được; còn down → hoãn (auto_resume: không tạo run, event
+  `run.auto_resume{status: deferred}` một lần; task: `wait_reason=provider_down`) — không tiêu suất; hết trần (`recovery.auto_resume_max_attempts` lần
+  `provider_unavailable` liên tiếp) hoặc quá `fallback_after_s` kể từ lúc run hỏng → session cloud mới + `HANDOFF_PROMPT` (tiếng Anh, kèm prompt gốc).
+- (d) task (task/lead/review) chờ `provider_busy|external_busy` quá `busy_overflow_s` → cloud (`fallback_code` = lý do bận). Run người giao không tràn.
+- Run còn trong hàng đợi khi cầu dao mở / health down: `RunManager.tick` giữ `queue_wait=provider_down` (cả local_only); `sweep_queued` chuyển run session
+  mới không local_only sang cloud (run cũ `cancelled` + `continued_in_run_id`, task theo run mới qua `on_run_submitted`).
+- Cầu dao như §4.3; trạng thái `hub_state providers.breaker`; event `provider.breaker{state, cooldown_s, failures}`; đổi trạng thái → tick + kick (hoãn qua
+  `call_soon` vì `state()` được gọi từ trong `tick`). Run lỗi `provider_unavailable` → `providers.mark_down` (khi probe bật) + `down_since`.
+- Dispatcher: `provider_unavailable` (và `model_not_found` khi fallback được) không tính `consecutive_failures`/`attempts`; retry chỉ resume khi provider
+  của session mới == provider ghim của session (`_same_provider`, cả lead); `Blocked{data.wait_reason}` từ submit → `tasks.wait_reason` thay `blocked:…`.
+- auto_resume: `transient_cause` trả `provider_unavailable|model_not_found` TRƯỚC khi so `NETWORK_PATTERNS` (ECONNREFUSED không còn thành `network`).
+- Telegram/Slack: `provider.down|up|breaker` thêm vào `notify.<kênh>.events` mặc định, chữ cố định (không đưa lỗi/URL trong payload); `provider.fallback`
+  không báo từng run (để digest/PR6).
+
+Lệch so với kế hoạch:
+- Nửa mở = 1 probe + 1 run thử bất kỳ (kể cả run người giao/local_only) — chưa có job P2 (PR4); "đóng sau 2 lần ok" = probe ok (tối đa tính 1) + ≥ 1 run ok,
+  nên probe lặp lại không bao giờ tự đóng. Probe tắt (bộ test chung) → bỏ qua bước probe, tính một lần ok. Cầu dao chỉ đếm `provider_unavailable` của RUN
+  (cả lỗi lúc spawn), không đếm lượt probe định kỳ.
+- `fallback_after_s` tính từ lúc run hỏng (không từ `down_since` của health — health không có khi probe tắt). `down_since` vẫn được ghi cho doctor/PR6.
+- `model_not_found` cũng kích fallback (b) (§4.3 chỉ ghi "health down/thiếu model" cho (a)); lỗi cấu hình khác (`model_unsupported`, `context_too_small`)
+  vẫn fail nhanh như PR2. `model_not_found` mà không fallback được (local_only/tắt) tính lỗi như thường (không lặp vô hạn).
+- Ad-hoc không fallback được (cloud bị chặn / local_only) → `hub_state providers.fallback_pending` (`ProviderFallback.waiting()`), vòng nền 5 s xét lại:
+  Ollama dùng được → chạy lại trên Ollama (session mới, `resume_reason=provider_recovered`), cloud mở → fallback. Chưa có bề mặt RPC/web (PR6).
+- `_on_failure` giữ `retry_from_run_id` cho run đã fallback (kể cả `failed` không resume được) để lần chạy lại biết chuỗi đã ở cloud; lead (triage) giờ chỉ
+  resume khi outcome ∈ RESUMABLE (trước dùng `retry_from_run_id` bất kể).
+- Nhãn task: chưa có trường nhãn trên task (PR5) — "task cha local_only" = `overrides.data_policy` của task/task gốc/task cha hoặc có run local_only.
+
+Việc dở cho PR4–PR6: P2 việc nền (định tuyến, half-open bằng job P2, `overflow_allowed`); huy hiệu "cloud (dự phòng)", số fallback trong digest/`report`,
+hiển thị `queue_wait`/`fallback_pending`/trạng thái cầu dao trên web/TUI, RPC `provider.*` (PR6); nhãn dính `local_only` đầy đủ + `egress_ok` (PR5 — PR3
+chỉ dùng các nguồn nhãn đang có); perf `provider.ollama.*`.
