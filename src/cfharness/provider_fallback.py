@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -230,6 +231,7 @@ class ProviderFallback:
         self.breaker = Breaker(hub)
         self._task: asyncio.Task | None = None
         self._sweep_armed = False
+        self._seen_ended: OrderedDict[str, None] = OrderedDict()  # run đã ghi vào cầu dao (bus + dispatcher gọi chung, chỉ ghi một lần)
         hub.bus.add_listener(self._on_bus)
 
     # -- cấu hình
@@ -474,7 +476,17 @@ class ProviderFallback:
         except RuntimeError:
             self._ended(ev.run_id)
 
+    def note_ended(self, run_id: str) -> None:
+        """Ghi kết thúc run vào cầu dao NGAY (idempotent theo run_id). Dispatcher gọi trước khi quyết định retry: event kết thúc đi tới cả
+        hai listener qua `call_soon`, thứ tự không cố định — không có lời gọi này, dispatcher có thể retry trên Ollama khi cầu dao lẽ ra đã mở."""
+        self._ended(run_id)
+
     def _ended(self, run_id: str) -> None:
+        if run_id in self._seen_ended:
+            return
+        self._seen_ended[run_id] = None
+        while len(self._seen_ended) > 512:
+            self._seen_ended.popitem(last=False)
         try:
             run = self.hub.store.get_run(run_id)
             if run is None or run_provider(run) != "ollama":

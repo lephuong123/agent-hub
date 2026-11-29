@@ -404,7 +404,8 @@ async def test_task_midrun_waits_then_handoff(make_hub):
         hub.fallback.breaker.record({"id": f"x{i}", "fail_code": "provider_unavailable"})
     t = hub.tasks.create({"team": "t", "assignee": "w", "title": "local", "body": "sửa repo"})
     await settle(lambda: len(task_runs(hub, t["id"])) >= 1 and runs_of(hub, t["id"])[0]["status"] == "failed")
-    assert hub.fallback.breaker.state()["state"] == "open"
+    # status ghi DB trước khi phát event; cầu dao ghi nhận qua call_soon ở nhịp loop sau → chờ, không kiểm ngay
+    await settle(lambda: hub.fallback.breaker.state()["state"] == "open")
     await settle(lambda: hub.tasks.row(t["id"])["wait_reason"] == "provider_down")
     await asyncio.sleep(0.2)
     assert len(task_runs(hub, t["id"])) == 1  # chờ resume cùng provider, không tạo run

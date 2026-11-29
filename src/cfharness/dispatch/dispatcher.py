@@ -260,6 +260,12 @@ class TaskDispatcher:
             self.kick()
 
     def _safe_terminal(self, run_id: str) -> None:
+        fb = getattr(self.hub, "fallback", None)
+        if fb is not None:  # PR3: cầu dao ghi nhận run này TRƯỚC khi quyết định retry (thứ tự listener không cố định)
+            try:
+                fb.note_ended(run_id)
+            except Exception:  # best-effort: listener của fallback vẫn ghi sau qua bus
+                self._rlog(run_id).debug("note_ended lỗi", exc_info=True)
         try:
             self.on_run_terminal(run_id)
         except Exception:  # pragma: no cover
