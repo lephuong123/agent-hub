@@ -201,7 +201,7 @@ def test_served_island_js_gzip_budget():
     total = sum(len(gzip.compress(f.read_bytes(), 9)) for f in files)
     total += sum(len(gzip.compress(jsmin.minify(f.read_text(encoding="utf-8")).encode(), 9)) for f in (STATIC / "coord").glob("*.js"))
     # 2026-11-28: +3 KB cho lệnh trực tiếp @agent/@team (popup combobox ARIA + chip + thẻ direct_*, plan-mention-direct PR2) → 48 KB.
-    # VƯỢT ngân sách người dùng chốt (45 KB) — chờ chủ repo quyết: giữ 48 KB, hoặc tách popup thành module nạp lười / thu gọn chỗ khác.
+    # Chủ repo chốt 2026-11-29: nâng ngân sách 45 → 48 KB cho tính năng này (không tách module nạp lười).
     assert total < 48_000, total
 
 
