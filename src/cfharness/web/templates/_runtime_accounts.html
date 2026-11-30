@@ -84,7 +84,10 @@
         <label class="span2">Đường dẫn CLI <input name="binary" value="{{ c.configured or c.kind }}" list="rt-cand-{{ c.kind }}" spellcheck="false">
           <datalist id="rt-cand-{{ c.kind }}">{% for x in c.candidates or [] %}<option value="{{ x }}">{% endfor %}</datalist>
           <span class="hint">{% if c.candidates %}Tìm thấy: {% for x in c.candidates %}<code>{{ x }}</code>{{ ', ' if not loop.last }}{% endfor %}{% else %}tên lệnh trong PATH hoặc đường dẫn đầy đủ (để <code>{{ c.kind }}</code> = tự dò){% endif %}</span></label>
-        <label>Model mặc định <input name="model" value="{{ c.model or '' }}" placeholder="trống = theo tài khoản" spellcheck="false"></label>
+        <label>Model mặc định <select name="model">
+          <option value="" disabled selected>Chọn model</option><option value="">Theo tài khoản</option>
+          {% for tag in c.model_options %}<option value="{{ tag }}">{{ tag }}</option>{% endfor %}
+        </select></label>
         <label>Effort mặc định <select name="effort"><option value="">(mặc định)</option>{% for x in efforts %}<option value="{{ x }}" {{ 'selected' if c.effort == x }}>{{ x }}</option>{% endfor %}</select></label>
       </div>
       <div class="row end gap"><button class="btn sm" type="submit">Lưu</button></div>

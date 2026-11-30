@@ -436,3 +436,15 @@ async def test_web_endpoint_and_secret(web):
         r = await web.post(f"/do/provider_key_{action}", {})
         assert r.status_code == 303 and web.hub.config.get("runtime.ollama.require_api_key") is required
         assert web.hub.secrets.get("OLLAMA_API_KEY") == keys[-1]
+
+
+async def test_model_selects_start_empty(web):
+    web.hub.providers.data = {"base_url": web.hub.config.get("runtime.ollama.base_url"),
+                              "available_models": ["another:7b", "qwen2.5:14b"]}
+    for path in ("/partials/provider", "/provider/qualify"):
+        html = (await web.client.get(path)).text
+        assert '<input name="model"' not in html
+        select = html.split('<select name="model"', 1)[1].split("</select>", 1)[0]
+        assert '<option value="" selected disabled>Chọn model</option>' in select
+        assert '<option value="another:7b">another:7b</option>' in select
+        assert select.count("selected") == 1

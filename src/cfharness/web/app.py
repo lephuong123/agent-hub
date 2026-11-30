@@ -899,7 +899,13 @@ async def _agent_form_ctx(request: Request, agent: dict[str, Any] | None, values
     opt_slugs = {o["slug"] for o in conn["connector_options"]}
     if values is None or "connectors_extra" not in v:
         v["connectors_extra"] = ", ".join(x for x in v["connector_slugs"] if x not in opt_slugs)
-    return {"nav": "agents", "agent": agent, "templates": templates_, "v": v, "error": error, "models": MODELS, "efforts": EFFORTS,
+    models = list(MODELS)
+    try:
+        local = (await rpc(request, "provider.status")) or {}
+        models.extend("ollama/" + tag for tag in (local.get("config") or {}).get("model_options", []))
+    except RpcError:
+        pass
+    return {"nav": "agents", "agent": agent, "templates": templates_, "v": v, "error": error, "models": models, "efforts": EFFORTS,
             "modes": PERMISSION_MODES, "browsers": BROWSERS, "runtimes": RUNTIME_CHOICES, "providers": PROVIDER_CHOICES,
             "data_policies": DATA_POLICY_CHOICES, **conn}
 

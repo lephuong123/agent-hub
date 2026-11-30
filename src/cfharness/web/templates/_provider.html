@@ -68,9 +68,13 @@
     {% endif %}
     <form method="post" action="/do/provider_model" class="row gap wrap-row">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
-      <label class="small">Đổi model <input name="model" value="{{ c.model or '' }}" placeholder="vd qwen2.5:14b" spellcheck="false" autocomplete="off"></label>
+      <label class="small">Đổi model <select name="model" required>
+          <option value="" selected disabled>Chọn model</option>
+          {% for tag in c.model_options %}<option value="{{ tag }}">{{ tag }}</option>{% endfor %}
+        </select></label>
       <button class="btn sm" type="submit">Lưu model</button>
     </form>
+    {% if not h.available_models %}<p class="small muted">Bấm Kiểm tra ngay để lấy danh sách model từ endpoint.</p>{% endif %}
     <p class="small muted">Chi tiết + chẩn đoán máy chung (ngữ cảnh khác nhau → Ollama nạp lại model): <code>cfharness hub doctor --probe</code>,
       <code>cfharness provider status</code>.</p>
   {% endif %}

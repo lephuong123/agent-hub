@@ -101,6 +101,8 @@ def status(hub: "Hub") -> dict[str, Any]:
     cfg = _config_summary(hub)
     prov = getattr(hub, "providers", None)
     health = prov.summary() if prov is not None else {}
+    available = (health.get("available_models") or []) if health.get("base_url") == cfg["base_url"] else []
+    cfg["model_options"] = sorted(set(available) | ({cfg["model"]} if cfg["model"] else set()))
     prob = prov.problem(cfg["model"] or None, require_fresh=False) if prov is not None and cfg["enabled"] else None
     fb = getattr(hub, "fallback", None)
     breaker: dict[str, Any] = {}

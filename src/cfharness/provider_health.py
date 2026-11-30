@@ -37,6 +37,7 @@ from .providers import (
     FAIL_MODEL_NOT_FOUND,
     FAIL_MODEL_UNSUPPORTED,
     FAIL_PROVIDER_UNAVAILABLE,
+    OLLAMA_TAG_RE,
     min_context_for,
     normalize_tag,
     ollama_cfg,
@@ -110,11 +111,16 @@ def probe_sync(base_url: str, tags: list[str], timeout: float = PROBE_TIMEOUT_S,
         out["version"] = safe_text(ver.get("version"))[:40] if isinstance(ver, dict) else ""
         tag_list = _http(base_url, "/api/tags", timeout=timeout, token=token)
         names = set()
+        available = set()
         for m in (tag_list or {}).get("models") or [] if isinstance(tag_list, dict) else []:
             if isinstance(m, dict):
                 for k in ("name", "model"):
                     if isinstance(m.get(k), str):
                         names.add(normalize_tag(m[k]))
+                tag = m.get("name") or m.get("model")
+                if isinstance(tag, str) and OLLAMA_TAG_RE.fullmatch(tag) and safe_text(tag) == tag:
+                    available.add(tag)
+        out["available_models"] = sorted(available)
         ps = _http(base_url, "/api/ps", timeout=timeout, token=token)
         for m in ((ps or {}).get("models") or [])[:20] if isinstance(ps, dict) else []:
             if not isinstance(m, dict):
