@@ -264,7 +264,10 @@ def test_review_team_graph_change_canaries_with_synthetic_path_and_pins_others(h
     c = hub.learning.canary.get(r["canary_id"])
     assert c["path"] == "graph://team/t1" and c["blob_kind"] == "graph"
     v = hub.knowledge.versions
-    assert v.graph_hidden("a1") == set() and v.graph_hidden("a2") == {r["ledger_entry_id"]}
+    # PR5 (privacy.HIDE_LABELLED): agent cloud luôn mang mốc che fact có nhãn local_only
+    from cfharness.privacy import HIDE_LABELLED
+
+    assert v.graph_hidden("a1") == {HIDE_LABELLED} and v.graph_hidden("a2") == {r["ledger_entry_id"], HIDE_LABELLED}
     assert [f["fact"] for f in gs(hub).facts([("team", "t1")], hidden=v.graph_hidden("a1"))] == ["Team staging is kestrel."]
     assert gs(hub).facts([("team", "t1")], hidden=v.graph_hidden("a2")) == []
     # một đích một canary: review khác cùng tầng phải chờ
@@ -272,7 +275,7 @@ def test_review_team_graph_change_canaries_with_synthetic_path_and_pins_others(h
     assert r2["status"] == "deferred_rate_limited" and "canary" in r2["reason"]
     # promote → bỏ ghim
     hub.learning.canary.promote(r["canary_id"], "test")
-    assert hub.knowledge.versions.graph_hidden("a2") == set()
+    assert hub.knowledge.versions.graph_hidden("a2") == {HIDE_LABELLED}
 
 
 def test_canary_hidden_invalidation_is_undone_for_pinned_agents(hub):
