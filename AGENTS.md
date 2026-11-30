@@ -869,7 +869,7 @@ chú thích. Module chỉ stdlib (hook, `mcp_guard`, `observe_hook`, `hub_self`,
 Tác vụ "bắn rồi quên" dùng `aiotasks.spawn(coro, name=…)`; task giữ handle (huỷ/await theo vòng đời) đặt `name=`.
 
 ## Model local (Ollama) — provider của run `claude` (`providers.py`)
-Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" + PR2 "vận hành" + PR3 "fallback" xong). Migration **v38** (`runs.provider|fail_code`,
+Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" + PR2 "vận hành" + PR3 "fallback" + PR4 "việc nền" xong). Migration **v38** (`runs.provider|fail_code`,
 `sessions.provider|data_policy`, `agents.provider|data_policy`). Test: `tests/test_providers.py` (`tests/fake_claude_provider.py` ghi env/argv/settings).
 - Provider chỉ đổi ENV của tiến trình `claude` (`ProviderSpec.env()` → `RunSpec.provider_env` → `claude_cli.provider_child_env`): run provider ollama luôn có
   `ANTHROPIC_AUTH_TOKEN` của hub và KHÔNG BAO GIỜ có token OAuth/`CLAUDE_CONFIG_DIR`/`ANTHROPIC_*` kế thừa (spike: thiếu AUTH_TOKEN thì CLI gửi token
@@ -911,3 +911,8 @@ Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-mode
   breaker/`attempts` của task; auto_resume coi là nguyên nhân riêng (không resume mù khi Ollama còn down — hoãn không tiêu suất). Cầu dao ở
   `hub_state providers.breaker` (3 lỗi/10 phút, nguội 5→60 phút, nửa mở = 1 probe + 1 run thử, đóng sau 2 lần ok có ít nhất một run). Run người
   giao (P0) không tràn khi Ollama bận; việc nền (P2) là PR4 (`overflow_allowed`). Telegram/Slack chỉ nhận `provider.down|up|breaker` với chữ cố định.
+- PR4 "việc nền" (`provider_routing.py`, `hub.routing`; test `tests/test_provider_routing.py`): MỘT chỗ quyết định `route(kind, …)` cho graph_extract/
+  graph_mirror/eval_judge/curator/review-digest (`runtime.ollama.jobs.<kind>` auto|local|cloud, `peak_hours`, `quota_invert[_agents]`, `p2_*`). Việc nền một
+  lượt mới → gọi qua `routed_oneshot` (không `runtime.oneshot` thẳng); việc nền bằng run → `route` + `submit(provider=…, run_opts.priority="p2")`.
+  Nguồn `local_only` → local hoặc bỏ lượt, KHÔNG BAO GIỜ cloud (PR5 móc `egress_ok` vào `route`). P2 không chiếm slot khi P0/P1 chờ Ollama; lời gọi local đang
+  chạy tính vào trần `max_concurrent` (`RunManager.tick`/`capacity_left`). Điều phối viên, lead, eval gate, second opinion, review fork/resume không gọi `route`.

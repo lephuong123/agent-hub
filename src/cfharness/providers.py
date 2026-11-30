@@ -40,6 +40,9 @@ OLLAMA_KEYS: dict[str, Any] = {
     "fallback_after_s": (int, float), "fallback_model": (str, type(None)),
     # PR2 (vận hành, provider_health.py): ngữ cảnh tối thiểu theo model, bộ tool gọn, chu kỳ probe, chờ tối đa khi model KHÁC đang nạp
     "min_context_by_model": dict, "tools": (list, type(None)), "probe_interval_s": (int, float), "external_busy_max_wait_s": (int, float),
+    # PR4 (việc nền, provider_routing.py): chế độ theo loại việc, giờ cao điểm, đảo chiều khi cloud bị khoá hạn mức, hàng đợi P2
+    "jobs": dict, "peak_hours": list, "quota_invert": bool, "quota_invert_agents": list, "p2_max_wait_s": (int, float),
+    "p2_max_runtime_s": (int, float),
 }
 # lý do run ollama không chạy được (`runs.fail_code`; adapter tính provider_unavailable|model_not_found từ stream, health tính cả 4)
 FAIL_PROVIDER_UNAVAILABLE = "provider_unavailable"
@@ -174,6 +177,20 @@ def _ollama_value_problem(k: str, v: Any) -> str | None:
         return f"{key} phải ≥ 5"
     if k == "external_busy_max_wait_s" and v < 0:
         return f"{key} phải ≥ 0"
+    if k == "jobs":
+        from .provider_routing import validate_jobs
+
+        return validate_jobs(v)
+    if k == "peak_hours":
+        from .provider_routing import validate_peak
+
+        return validate_peak(v)
+    if k == "quota_invert_agents" and not all(isinstance(a, str) and re.match(r"^[a-z0-9][a-z0-9_-]{0,62}$", a) for a in v):
+        return f"{key} phải là danh sách id agent"
+    if k == "p2_max_wait_s" and v < 0:
+        return f"{key} phải ≥ 0"
+    if k == "p2_max_runtime_s" and v < 30:
+        return f"{key} phải ≥ 30"
     return None
 
 

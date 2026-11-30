@@ -357,8 +357,17 @@ class GraphExtractor:
 
         t0 = time.monotonic()
         started = now_iso()
-        r = await self._runtime().oneshot(OneShotRequest(prompt=prompt, schema=EXTRACT_SCHEMA, system=EXTRACT_SYSTEM, model=model,
-                                                         budget_usd=budget, timeout_s=timeout, label=f"graph_extract:{agent_id}"))
+        from ..provider_routing import routed_oneshot
+
+        # plan-local-models PR4: định tuyến (local khi khoẻ / cloud giờ cao điểm / nguồn local_only không bao giờ cloud)
+        r, route = await routed_oneshot(self.hub, "graph_extract", self._runtime(),
+                                        OneShotRequest(prompt=prompt, schema=EXTRACT_SCHEMA, system=EXTRACT_SYSTEM, model=model,
+                                                       budget_usd=budget, timeout_s=timeout, label=f"graph_extract:{agent_id}"),
+                                        agent=self.hub.store.get_agent(agent_id), source_run=run)
+        if r is None:  # bỏ lượt (nguồn local_only mà model local không dùng được): không tiến con trỏ — trigger sau thử lại
+            return {"status": "skipped", "reason": f"định tuyến việc nền: {route.reason}"}
+        if route.local and route.model:
+            model = route.model
         cost = float(r.cost_usd or 0.0)
         xrun = "r_" + uuid.uuid4().hex[:12]
         out = r.output if r.ok and isinstance(r.output, dict) else None

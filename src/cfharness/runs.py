@@ -187,9 +187,17 @@ class RunManager:
         act: dict[str, int] = {}
         for a in self.active.values():
             act[a.provider] = act.get(a.provider, 0) + 1
+        routing = getattr(self.hub, "routing", None)
+        if routing is not None and routing.active_local():  # PR4: lời gọi local của việc nền chiếm cùng slot Ollama
+            act["ollama"] = act.get("ollama", 0) + routing.active_local()
+        from .provider_routing import is_p2
+
         q: dict[str, int] = {}
         for rid in self.queue:
-            p = run_provider(self.store.get_run(rid))
+            r = self.store.get_run(rid)
+            p = run_provider(r)
+            if p == "ollama" and is_p2(r):
+                continue  # PR4: việc nền (P2) xếp hàng nhường slot — không làm task (P1) tưởng hết chỗ
             q[p] = q.get(p, 0) + 1
         return act, q
 
@@ -531,6 +539,13 @@ class RunManager:
         prov_active: dict[str, int] = {}
         for a in self.active.values():
             prov_active[a.provider] = prov_active.get(a.provider, 0) + 1
+        routing = getattr(self.hub, "routing", None)
+        if routing is not None and routing.active_local():  # PR4: lời gọi local (việc nền) đang chạy chiếm slot Ollama — không ngắt
+            prov_active["ollama"] = prov_active.get("ollama", 0) + routing.active_local()
+        from .provider_routing import is_p2
+
+        # chụp TRƯỚC vòng lặp: run bị bỏ qua trong tick này rời `self.queue` tạm thời (danh sách `skipped`)
+        p01_waiting = bool(routing is not None and self.queue and routing.enabled() and routing.p01_waiting())
         skipped: list[str] = []
         while self.queue and (limit is None or len(self.active) < limit):
             rid = self.queue.popleft()
@@ -544,6 +559,12 @@ class RunManager:
                 self.queue_wait[rid] = "provider_down"
                 skipped.append(rid)
                 continue
+            if prov == "ollama" and routing is not None and is_p2(run):
+                # PR4 (§4.2): việc nền (P2) chỉ lấy slot khi không có P0/P1 nào đang chờ Ollama
+                if p01_waiting:
+                    self.queue_wait[rid] = "provider_busy"
+                    skipped.append(rid)
+                    continue
             plim = prov_limit.get(prov)
             if plim is not None and prov_active.get(prov, 0) >= plim:
                 self.queue_wait[rid] = "provider_busy" if prov == "ollama" else "rate_limit"

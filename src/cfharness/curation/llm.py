@@ -42,8 +42,10 @@ def build_argv(binary: str, *, schema: dict[str, Any], system: str, model: str, 
 
 
 async def structured_call(hub: "Hub", *, agent_id: str, prompt: str, schema: dict[str, Any], system: str, label: str,
-                          budget_usd: float | None, curation_id: str | None = None) -> tuple[dict[str, Any] | None, float, str]:
-    """→ (structured_output | None, cost_usd, run_id)."""
+                          budget_usd: float | None, curation_id: str | None = None,
+                          agent_ids: list[str] | None = None) -> tuple[dict[str, Any] | None, float, str]:
+    """→ (structured_output | None, cost_usd, run_id). `agent_ids` = mọi agent có nội dung trong prompt (gộp liên agent) — một agent
+    local_only là đủ để lượt này chỉ được chạy local (plan-local-models PR4)."""
     cc = hub.config.get("curation")
     claude_cfg = hub.config.get("runtime.claude")
     binary = str(cc.get("binary") or claude_cfg.get("binary") or "claude")
@@ -54,10 +56,20 @@ async def structured_call(hub: "Hub", *, agent_id: str, prompt: str, schema: dic
     # hardening H-20 (NFR-22): gọi model qua AgentRuntime.oneshot (ClaudeCliRuntime, binary = curation.binary nếu đặt)
     from ..runtime import ClaudeCliRuntime, OneShotRequest
 
-    rt = ClaudeCliRuntime({**claude_cfg, "binary": binary}, secrets=getattr(hub, "secrets", None))
-    r = await rt.oneshot(OneShotRequest(prompt=prompt, schema=schema, system=system, model=model, budget_usd=budget_usd, timeout_s=timeout, label=label))
+    from ..provider_routing import routed_oneshot
+
+    rt = getattr(hub, "curation_runtime", None) or ClaudeCliRuntime({**claude_cfg, "binary": binary}, secrets=getattr(hub, "secrets", None))
+    r, route = await routed_oneshot(hub, "curator", rt, OneShotRequest(prompt=prompt, schema=schema, system=system, model=model,
+                                                                       budget_usd=budget_usd, timeout_s=timeout, label=label),
+                                    agent_ids=list(dict.fromkeys([agent_id, *(agent_ids or [])])))
+    if r is None:  # bỏ lượt (nguồn local_only, model local không dùng được) → curation rơi về gộp tất định, không ghi dòng run
+        log.info("curation LLM bỏ lượt: %s", route.reason)
+        return None, 0.0, run_id
+    if route.local and route.model:
+        model = route.model
     if not r.ok and not r.raw and r.error:
-        _record(hub, run_id, agent_id, model, started, 0.0, "failed", f"curation LLM lỗi: {r.error}"[:300], label, curation_id)
+        _record(hub, run_id, agent_id, model, started, 0.0, "failed", f"curation LLM lỗi: {r.error}"[:300], label, curation_id,
+                provider=getattr(r, "provider", "cloud") or "cloud")
         return None, 0.0, run_id
     ok, res, cost, err = r.ok, r.output, r.cost_usd, r.error
     _record(hub, run_id, agent_id, model, started, cost, "completed" if ok else "failed", (res or {}).get("reason", "")[:300] if ok else err,

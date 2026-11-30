@@ -266,7 +266,8 @@ class CurationService:
                     from .llm import structured_call
 
                     res, cost, rid = await structured_call(self.hub, agent_id=c["members"][0]["agent_id"], prompt=P.render_merge_prompt(c["team_id"], c["members"], merged["name"]),
-                                                           schema=P.MERGE_SCHEMA, system=P.MERGE_SYSTEM, label=f"merge {c['key']}", budget_usd=budget, curation_id=rec["id"])
+                                                           schema=P.MERGE_SCHEMA, system=P.MERGE_SYSTEM, label=f"merge {c['key']}", budget_usd=budget, curation_id=rec["id"],
+                                                           agent_ids=[m["agent_id"] for m in c["members"]])
                     rec["cost_usd"] = round(rec["cost_usd"] + cost, 8)
                     item["llm_run_id"] = rid
                     if res is not None and res.get("same_class") is False:
@@ -434,10 +435,22 @@ class CurationService:
         budget = self.run_budget()
         if budget is not None and budget < 0.01:
             raise HubError(f"hết ngân sách curation hôm nay (curation.daily_budget_usd, đã dùng ${self.spent_today():.4f})", code=-32003)
+        # plan-local-models PR4: định tuyến (local khi khoẻ = việc nền P2; nguồn local_only không bao giờ cloud)
+        opts: dict[str, Any] = {"learning_review": True, "read_only": True, "curator_pass": True, "curation_id": rec["id"]}
+        model, provider, max_rt = self.cfg("model") or None, None, float(self.cfg("timeout_s") or 600)
+        routing = getattr(self.hub, "routing", None)
+        if routing is not None:
+            route = routing.route("curator", agent=self.hub.store.get_agent(agent_id))
+            routing.record_route("curator", route)
+            if route.skip:
+                raise HubError(f"curator pha 2 bỏ lượt: {route.reason} (agent local_only — model local chưa dùng được)", code=-32003)
+            if route.local:
+                provider, model = "ollama", route.model
+                max_rt = min(max_rt, routing.p2_max_runtime_s())
+                opts.update(priority="p2", job_kind="curator", cloud_model=self.cfg("model") or "haiku")
         rec["snapshot"] = self.bulk_snapshot(agent_id)
-        run = self.hub.runs.submit(agent_id, prompt, budget_usd=budget, model=self.cfg("model") or None, kind="curator",
-                                   run_opts={"learning_review": True, "read_only": True, "curator_pass": True, "curation_id": rec["id"]},
-                                   max_runtime_s=float(self.cfg("timeout_s") or 600))
+        run = self.hub.runs.submit(agent_id, prompt, budget_usd=budget, model=model, kind="curator", run_opts=opts, max_runtime_s=max_rt,
+                                   provider=provider)
         rec["run_id"] = run["id"]
         rec["proposals"] = []
         self.save(rec)

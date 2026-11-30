@@ -68,7 +68,8 @@ class FakeRuntime(AgentRuntime):
         out = src(req) if callable(src) else (src.pop(0) if isinstance(src, list) and src else None)
         if not isinstance(out, dict):
             return OneShotResult(False, None, 0.0, 0, "FakeRuntime: chưa cấu hình oneshot_results")
-        return OneShotResult(True, out, float(out.pop("_cost_usd", 0.0)) if "_cost_usd" in out else 0.0, 0, "", {"structured_output": out})
+        return OneShotResult(True, out, float(out.pop("_cost_usd", 0.0)) if "_cost_usd" in out else 0.0, 0, "", {"structured_output": out},
+                             provider=getattr(req, "provider", "cloud") or "cloud")
 
     def release(self, run_id: str | None = None) -> None:
         for rid, g in self.gates.items():

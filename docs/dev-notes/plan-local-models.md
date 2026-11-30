@@ -1,6 +1,6 @@
 # Plan — chạy AI local (Ollama) song song với Claude cloud
 
-Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
+Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR4 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
 v2 = v1 + quyết định của chủ repo + rà soát của 5 chuyên gia (phần cứng/Ollama, spike CLI thật, kiến trúc runtime, bảo mật/riêng tư,
 vận hành/chi phí trên số liệu hub thật). Số liệu thô spike: §9.
 
@@ -440,3 +440,55 @@ Lệch so với kế hoạch:
 Việc dở cho PR4–PR6: P2 việc nền (định tuyến, half-open bằng job P2, `overflow_allowed`); huy hiệu "cloud (dự phòng)", số fallback trong digest/`report`,
 hiển thị `queue_wait`/`fallback_pending`/trạng thái cầu dao trên web/TUI, RPC `provider.*` (PR6); nhãn dính `local_only` đầy đủ + `egress_ok` (PR5 — PR3
 chỉ dùng các nguồn nhãn đang có); perf `provider.ollama.*`.
+
+## Đã làm (PR4 — việc nền, nhánh `feat/ollama-background`, xếp chồng trên PR3)
+
+Module mới `src/cfharness/provider_routing.py` (`hub.routing`: `route`, `oneshot`, hàng đợi slot P2, `sweep_p2`, số đo); test
+`tests/test_provider_routing.py`. Không migration: cấu hình dưới `runtime.ollama` (đã ∈ `integrity.SECURITY_KEYS`), đánh dấu run ở `run_opts`
+(`priority: "p2"`, `job_kind`, `cloud_model`, `quota_inverted`), số đo ở `hub_state providers.jobs`.
+
+Đã làm theo §4.1–4.2:
+- MỘT chỗ quyết định `ProviderRouting.route(kind, agent|agent_ids, source_run, session_id) → Route(cloud|ollama|skip, reason, model, local_only)` —
+  chỗ PR5 móc `egress_ok`. Nguồn `local_only` (agent — một agent trong cụm curator là đủ —, session, run nguồn + chuỗi cha/task qua
+  `ProviderFallback.local_only`) → local, hoặc `skip` khi Ollama tắt / không có slot trong hạn chờ — không bao giờ cloud, kể cả chế độ `cloud`.
+- Năm chỗ gọi đi qua `routed_oneshot(hub, kind, runtime, req, …)`: `graph_extract`, `graph_mirror`, `eval_judge` (`evals/judge.runtime_for`),
+  `curator` (`curation/llm.structured_call`, nhận `agent_ids` của cả cụm). Curator pha 2 + review digest là RUN: gọi `route` rồi `submit(provider=…)`
+  với `run_opts.priority="p2"` và `max_runtime_s ≤ p2_max_runtime_s`. Review fork/resume không đổi (provider ghim theo session); `jobs.review`
+  = auto|local → ép đường digest (session MỚI) khi session nguồn là cloud; không dựng được digest → cloud như cũ (nguồn local_only → chờ).
+- Cấu hình (mặc định): `runtime.ollama.jobs` `{graph_extract: auto, graph_mirror: auto, eval_judge: auto, curator: auto, review: cloud}`,
+  `peak_hours: []`, `quota_invert: true`, `quota_invert_agents: []`, `p2_max_wait_s: 21600`, `p2_max_runtime_s: 600`. `auto` = local khi
+  Ollama dùng được (cầu dao/health) và ngoài giờ cao điểm; `local` = local kể cả giờ cao điểm (Ollama hỏng → chờ như P2 rồi cloud); `cloud`.
+  `enabled=false` → mọi việc nền như trước PR4. Model local của việc nền = `small_model` hoặc `model`; lượt local không trần tiền.
+- Hạn mức (§4.1 dòng cuối): "cloud bị khoá" = cổng rate limit của tài khoản đang dùng đang đóng (`dispatcher.gate_peek`, không bộ phát hiện mới)
+  → việc nền `auto|local` chạy local (`quota_inverted`, thắng giờ cao điểm); task worker (P1) của agent trong `quota_invert_agents` chạy local
+  (session MỚI, `run_opts.quota_inverted`) thay vì chờ `rate_limit_reset` — không bao giờ khi resume / chuỗi đã fallback sang cloud.
+- Slot (§4.2): lời gọi local đang chạy được tính vào trần Ollama của `RunManager.tick`/`capacity_left` (một slot dùng chung, không ngắt run).
+  P2 chỉ lấy slot khi không có P0/P1 chờ Ollama (run ollama không-P2 trong hàng đợi, task `wait_reason=provider_busy|external_busy`); run P2
+  xếp hàng nhường run sau nó và không tính vào chỗ của task (dispatcher không thấy "hết chỗ" vì P2). Lời gọi P2 chờ (Condition, đánh thức khi run
+  kết thúc / lời gọi local xong) tối đa `p2_max_wait_s` rồi cloud (model của việc, mặc định haiku); nguồn local_only → bỏ lượt + ghi lý do.
+  Run P2 trong hàng đợi quá hạn → `sweep_p2` (vòng của `hub.fallback`): cloud qua `submit(fallback={code: "p2_wait"})` với model `cloud_model`,
+  hoặc local_only → `cancelled` + số đo `local_only_wait`. `overflow_allowed(kind, run_opts)` nhận P2.
+- Cầu dao nửa mở (dở của PR3): lượt thử ưu tiên việc P2 — khi có P2 chờ slot, `Breaker.blocks(priority≠p2)` giữ run P0/P1; lời gọi P2 nhận lượt
+  thử bằng token `os_…` (sống trong `hub.routing._active`), kết quả ghi qua `ProviderFallback.record_oneshot` (cùng `Breaker.record`, `mark_down`).
+- JSON của lượt local: kiểm là object + khớp schema (`jsonschema`); sai → `ok=False` (người gọi giữ ngữ nghĩa thử lại sẵn có: graph_extract không
+  tiến con trỏ, judge trả điểm 0 + lỗi, curator rơi về gộp tất định). Đếm `json_ok|json_bad` theo loại việc cùng `local|cloud|skipped`,
+  `last_skip{reason, at}` trong `hub_state providers.jobs` (cho PR6/PR7 hiển thị và rollback tự động §4.6).
+
+Lệch so với kế hoạch:
+- Một nhánh khoá `runtime.ollama.jobs.<kind>` thay cho 5 khoá rải rác `learning.graph_extract_provider`, `evals.judge.provider`… (§3.1) — một chỗ
+  đọc, đã nằm trong `runtime` (toàn vẹn + HUMAN_ONLY). `guard.second_opinion.provider` không tạo: second opinion không bao giờ local.
+- Không có factory chung `runtime_for(hub, provider)` cho mọi chỗ: runtime giữ nguyên (test gán được), định tuyến đổi `OneShotRequest`
+  (`provider`, `provider_env`, `model`, `budget_usd=None`, `timeout_s=p2_max_runtime_s`) — `ClaudeCliRuntime.oneshot` đã dựng env theo `req.provider`
+  từ PR1. Judge có `runtime_for(hub, binary)` (để test gán `hub.judge_runtime`); curator có `hub.curation_runtime` tương tự.
+- `eval_judge` chờ slot tối đa `eval.judge.timeout_s` (không 6 h) — eval gate đang chờ judge.
+- Lượt cloud do giờ cao điểm / quá hạn chờ dùng model ĐÃ cấu hình của việc đó (`graph_extract_model`, `eval.judge.model`, `curation.model`, đều mặc
+  định haiku) — không có khoá `peak_model` riêng.
+- Run cloud của curator pha 2 / review digest giữ `provider=None` (agent → mặc định) như trước PR4, không ép `cloud`.
+- Đảo chiều P1 chỉ cho task worker (không lead/reviewer) và chỉ agent người liệt kê — chưa có cờ "đã qualify" (PR7).
+- "Hỏng giữa chừng" của lượt local một lượt: lượt hỏng (người gọi thử lại ở trigger sau), không fallback ngay trong lượt — lượt sau `auto` thấy
+  cầu dao/health và tự chọn cloud.
+
+Việc dở cho PR5–PR7: PR5 thay `source_local_only` bằng nhãn dính + `egress_ok` (một chỗ: `ProviderRouting.route`); digest review/judge vẫn chỉ kiểm
+nhãn theo nguồn hiện có. PR6: hiển thị `providers.jobs` (local/cloud/bỏ, JSON hợp lệ), run `quota_inverted`/`priority=p2` trên web/TUI, RPC
+`provider.*`; `report`/doctor tỉ lệ JSON. PR7: rollback tự động khi JSON < 90%/50 lượt (đặt `jobs.<kind>=cloud` tạm thời), cờ qualify thay
+`quota_invert_agents`. Chưa đo perf `provider.ollama.*` (thời gian chờ slot P2).
