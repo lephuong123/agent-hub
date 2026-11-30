@@ -52,6 +52,10 @@ EDITABLE = (
     "plugins",
     # runtime chạy agent: claude (mặc định) | codex (gói ChatGPT) | grok (Grok Build) — plan-codex-grok-runtime; chỉ người đặt
     "runtime",
+    # provider model của runtime claude (plan-local-models PR1, providers.py): null = runtime.default_provider | cloud | ollama — chỉ người
+    "provider",
+    # chính sách dữ liệu: null | local_only (không bao giờ chạy trên provider cloud; PR5 làm nhãn dính đầy đủ) — chỉ người
+    "data_policy",
 )
 RUNTIMES = ("claude", "codex", "grok")
 NATIVE_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
@@ -71,7 +75,13 @@ Role: {role}
 """
 
 
-def _valid_model(m: str) -> bool:
+def _valid_model(m: str, provider: str | None = None) -> bool:
+    """Model hợp lệ theo provider: cloud (mặc định) = alias Claude hoặc `claude-…`; ollama = tag Ollama an toàn (providers.OLLAMA_TAG_RE)
+    hoặc 'default' (= runtime.ollama.model)."""
+    if provider == "ollama":
+        from .providers import OLLAMA_TAG_RE
+
+        return m == "default" or bool(OLLAMA_TAG_RE.match(m))
     return m in MODEL_ALIASES or m.startswith("claude-")
 
 
@@ -144,6 +154,9 @@ class AgentConfig(BaseModel):
     description: str = ""
     # khai báo TRƯỚC `model`: kiểm model theo runtime (Claude: alias/claude-…; codex/grok: id model của nhà cung cấp hoặc "default")
     runtime: Literal["claude", "codex", "grok"] = "claude"
+    # khai báo TRƯỚC `model`: model hiểu trong provider (ollama: tag Ollama; 'default' = runtime.ollama.model)
+    provider: Literal["cloud", "ollama"] | None = None
+    data_policy: Literal["local_only"] | None = None
     model: str = "sonnet"
     effort: str | None = None
     fallback_model: str | None = None
@@ -176,10 +189,25 @@ class AgentConfig(BaseModel):
             raise ValueError("id phải là slug: chữ thường, số, '-' hoặc '_', bắt đầu bằng chữ/số, ≤ 63 ký tự")
         return v
 
+    @model_validator(mode="before")
+    @classmethod
+    def _ollama_shorthand(cls, data: Any) -> Any:
+        """Cú pháp tắt `model: ollama/<tag>` → provider=ollama + model=<tag> (chuẩn hoá khi lưu)."""
+        if isinstance(data, dict) and isinstance(data.get("model"), str) and data["model"].startswith("ollama/"):
+            if data.get("provider") not in (None, "", "ollama"):
+                raise ValueError(f"model '{data['model']}' mâu thuẫn với provider '{data.get('provider')}'")
+            data = {**data, "provider": "ollama", "model": data["model"][len("ollama/"):] or "default"}
+        return data
+
     @field_validator("runtime", mode="before")
     @classmethod
     def _runtime(cls, v: Any) -> str:
         return "claude" if v in (None, "") else v
+
+    @field_validator("provider", "data_policy", mode="before")
+    @classmethod
+    def _empty_none(cls, v: Any) -> Any:
+        return None if v in ("", "none", "null") else v
 
     @field_validator("model")
     @classmethod
@@ -191,6 +219,12 @@ class AgentConfig(BaseModel):
             if not NATIVE_MODEL_RE.match(v):
                 raise ValueError(f"model không hợp lệ cho runtime {rt}: id model của nhà cung cấp (vd gpt-5.6-luna, grok-4.7) hoặc 'default'")
             return v
+        if info.data.get("provider") == "ollama":
+            if v in MODEL_ALIASES or v.startswith("claude-"):  # model Claude (mặc định "sonnet") = runtime.ollama.model
+                return "default"
+            if not _valid_model(v, "ollama"):
+                raise ValueError("model không hợp lệ cho provider ollama: tag Ollama (chữ, số, . _ : / -, ≤ 128 ký tự) hoặc 'default'")
+            return v
         if v == "default":  # đổi runtime codex/grok → claude: model mặc định của runtime cũ = sonnet
             return "sonnet"
         if not _valid_model(v):
@@ -201,7 +235,11 @@ class AgentConfig(BaseModel):
     def _runtime_features(self) -> "AgentConfig":
         """Tính năng chỉ Claude Code có — từ chối rõ ràng thay vì lặng lẽ bỏ qua khi agent chạy trên runtime khác."""
         if self.runtime == "claude":
+            if self.provider == "ollama" and _valid_model(self.model) and self.model != "default":
+                self.model = "default"  # giá trị mặc định "sonnet" không đi qua field validator
             return self
+        if self.provider == "ollama":
+            raise ValueError(f"provider ollama chỉ dùng với runtime claude (agent đang runtime {self.runtime})")
         if _valid_model(self.model):  # giá trị mặc định "sonnet" không đi qua field validator
             self.model = "default"
         bad =[n for n, on in (("subagents", bool(self.subagents)), ("result_schema", bool(self.result_schema)),

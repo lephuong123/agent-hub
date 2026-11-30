@@ -867,3 +867,23 @@ hoặc `log.exception`), (b) ném lại, hoặc (c) có chú thích `# fail-clos
 metadata (id, tên lớp lỗi) — không payload; lỗi của client Telegram/Slack/webhook/HTTP không `exc_info` (traceback có thể mang URL chứa token) → dùng
 chú thích. Module chỉ stdlib (hook, `mcp_guard`, `observe_hook`, `hub_self`, `update_helper`, `transport`, `oscompat`, `cron`) chỉ thêm chú thích.
 Tác vụ "bắn rồi quên" dùng `aiotasks.spawn(coro, name=…)`; task giữ handle (huỷ/await theo vòng đời) đặt `name=`.
+
+## Model local (Ollama) — provider của run `claude` (`providers.py`)
+Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" xong). Migration **v38** (`runs.provider|fail_code`,
+`sessions.provider|data_policy`, `agents.provider|data_policy`). Test: `tests/test_providers.py` (`tests/fake_claude_provider.py` ghi env/argv/settings).
+- Provider chỉ đổi ENV của tiến trình `claude` (`ProviderSpec.env()` → `RunSpec.provider_env` → `claude_cli.provider_child_env`): run provider ollama luôn có
+  `ANTHROPIC_AUTH_TOKEN` của hub và KHÔNG BAO GIỜ có token OAuth/`CLAUDE_CONFIG_DIR`/`ANTHROPIC_*` kế thừa (spike: thiếu AUTH_TOKEN thì CLI gửi token
+  Keychain tới base URL lạ) — thiếu → `ArgvError`, không spawn. Đây là ngoại lệ thứ hai với `env_strip` (docstring `child_env`). Không connector, không
+  MCP tài khoản (strict), không `--fallback-model`/`--max-budget-usd`, không `account_id`, chi phí 0 + `cost_basis="local"`.
+- Ghim provider ở MỘT chỗ: `RunManager.submit` → `providers.resolve_for_submit` (session đã có → `sessions.provider`, NULL = cloud; không bao giờ resume
+  chéo backend). Đường tạo run mới phải đi qua `submit`, không tự đặt `runs.provider`.
+- Mọi khoá chọn provider nằm dưới `runtime` (∈ `integrity.SECURITY_KEYS`, `config.set` HUMAN_ONLY); `runtime.ollama.base_url` chỉ IP literal (loopback; RFC1918
+  khi `allow_lan`); `runtime.claude.env_extra` cấm `ANTHROPIC_*`; `extra_args` của run ollama/`local_only` cấm `--settings|--setting-sources|--model|
+  --fallback-model` kể cả guard tắt. Provider/`data_policy` của agent và `--provider` của run là việc của NGƯỜI (điều phối viên: `check_rpc`/`check_agent_spec` chặn
+  `provider`, `model: ollama/…`). Khoá provider của việc nền (PR4) cũng phải ∈ `SECURITY_KEYS`.
+- Agent không bao giờ nói chuyện thẳng với endpoint model: classifier `model_endpoint` (forbidden, ∈ `TRUST_NEVER_RULES` + `STICKY_FORBIDDEN_RULES`) — CLI
+  `ollama` trừ `list|ls|show|ps|--version`, mọi URL tới loopback:11434 hoặc host:cổng của `base_url`; sandbox denyWrite `~/.ollama/models`, denyRead
+  `~/.ollama/id_ed25519`. Probe HTTP `/api/*` của daemon (PR2) là ngoại lệ có chủ đích với "không gọi API model trực tiếp" (chỉ đọc trạng thái).
+- `local_only` (PR1 = sàn tối thiểu, PR5 = nhãn dính + `egress_ok`): không bao giờ provider cloud (`Blocked`), strict MCP, sandbox `allowedDomains=[]`, không
+  WebFetch/WebSearch/Chrome; nhãn ghi vào `sessions.data_policy` và không bao giờ tự mất.
+- Adapter: `result` có `is_error: true` là LỖI kể cả `subtype: success`; `runs.fail_code` = `provider_unavailable|model_not_found` (không dò regex chữ ở nơi khác).

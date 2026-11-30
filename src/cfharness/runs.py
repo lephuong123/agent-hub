@@ -240,6 +240,7 @@ class RunManager:
         max_runtime_s: float | None = None,
         manager_issue: bool = False,
         budget_exempt: bool = False,
+        provider: str | None = None,
     ) -> dict[str, Any]:
         if not prompt or not prompt.strip():
             raise HubError("prompt rỗng")
@@ -298,6 +299,11 @@ class RunManager:
         if est is not None:
             raise Blocked(f"agent '{agent_id}' thuộc team '{est[0]}' đang ESTOP — không khởi chạy run nào của agent này. Lý do: {est[1] or '(không ghi)'}",
                           data={"team_estop": est[0]})
+        # plan-local-models PR1: GHIM provider ở MỘT chỗ — session đã có giữ provider/nhãn của nó (mọi đường gọi submit tự kế thừa)
+        from .providers import resolve_for_submit
+
+        prov, model, run_opts = resolve_for_submit(self.hub, agent, provider=provider, model=model, run_opts=run_opts,
+                                                   resume_session_id=resume_session_id, parent_run_id=parent_run_id)
         self._admin_gate(agent, model)
         es = self.estop
         if es.get("on"):
@@ -349,6 +355,7 @@ class RunManager:
             "team_id": team_id,
             "run_opts": run_opts or None,
             "max_runtime_s": max_runtime_s,
+            "provider": prov,
             # L2: mã yêu cầu của lệnh tạo run (resume/continue = lệnh mới → mã mới); tạo ngoài mọi lượt (khôi phục…) → mã riêng
             "req_id": current_req_id() or new_req_id(),
         }
@@ -363,7 +370,8 @@ class RunManager:
                 make_event(
                     "run.queued",
                     agent_id,
-                    {"kind": kind, "session_id": session_id, "max_budget_usd": max_budget, "prompt_preview": prompt[:200], "resume": bool(resume_session_id), "parent_run_id": parent_run_id, "resume_reason": resume_reason},
+                    {"kind": kind, "session_id": session_id, "max_budget_usd": max_budget, "prompt_preview": prompt[:200], "resume": bool(resume_session_id), "parent_run_id": parent_run_id, "resume_reason": resume_reason,
+                     "provider": prov},
                     run_id=run_id,
                     session_id=session_id,
                 )
@@ -487,6 +495,11 @@ class RunManager:
         home = Path(agent["home_path"])
         run_id = run["id"]
         opts = dict(run.get("run_opts") or {})
+        # plan-local-models PR1: provider đã ghim lúc submit (NULL = cloud); kiểm LẠI lúc spawn (ollama tắt/base_url sai → lỗi, không spawn)
+        from . import providers as _prov
+
+        pspec = _prov.spec_for(cfg, run.get("provider") or "cloud", run.get("model") or agent.get("model"))
+        local_only = _prov.is_local_only(run)
         if run.get("cwd"):
             cwd, wkind = Path(run["cwd"]), ("worktree" if opts.get("workspace_kind") == "worktree" else "dir")
             if _in_agent_workspaces(cwd, home) and not opts.get("filehub_lane"):  # M7: thư mục cố định trong workspaces/ của agent = scratch
@@ -533,7 +546,7 @@ class RunManager:
         # connector claude.ai (manager.capabilities.connectors) — run dùng phiên claude.ai + nguồn setting user (manager/connectors.py)
         # + connector theo agent (tool_policy.connectors, chỉ người đặt) cho run thường
         conn: dict[str, Any] | None = None
-        if guard_on:
+        if guard_on and not pspec.local and not local_only:  # model local / local_only: không connector claude.ai
             conns = run_connectors(hub, agent, is_mgr)
             if not conns and auto_connectors:
                 conns = ("*",)  # connectors.auto: mọi connector tài khoản claude.ai (/login) đã Connect (cả điều phối viên chưa đặt riêng)
@@ -588,6 +601,11 @@ class RunManager:
             trust_full=trusted,
             confine=_confine.of_hub(hub),  # P2: giam trong workspace W — giữ cả khi trust full (Q4)
         )
+        if local_only and isinstance(settings.get("sandbox"), dict):
+            # local_only (sàn tối thiểu PR1): Bash trong sandbox không ra mạng ngoài (allowedDomains rỗng)
+            net = dict(settings["sandbox"].get("network") or {})
+            net["allowedDomains"] = []
+            settings["sandbox"] = {**settings["sandbox"], "network": net}
         # hardening H-11 (FR-RT-17): hook QUAN SÁT fail-OPEN (PostToolUse/UserPromptSubmit/Stop) — hàm riêng, không đụng
         # phần guard (fail-closed) của settings; tắt bằng runtime.claude.observe_hooks.enabled=false
         from .observe_hook import add_observe_hooks
@@ -632,6 +650,8 @@ class RunManager:
         from .browser import CHROME_MODES, CHROME_SERVER, effective_mode, is_playwright_server
 
         browser = effective_mode(agent, hub.config)
+        if local_only:
+            browser = "none"  # local_only: không Claude in Chrome (trang web thấy nội dung)
         web_allow = tp.get("web_allow_domains") is not None  # allowlist domain theo agent: Playwright không áp được luật URL → gỡ
         if web_allow and not guard_on and browser in CHROME_MODES:
             browser = "none"  # guard tắt = không hook lọc URL/hành động Chrome → tắt Chrome (fail-closed), như WebFetch bên dưới
@@ -705,6 +725,13 @@ class RunManager:
             env_extra = {**env_extra, "CFHARNESS_RUN_ID": run_id}
         if opts.get("disallowed_tools"):
             tp["disallowed_tools"] = list(dict.fromkeys(list(tp.get("disallowed_tools") or []) + list(opts["disallowed_tools"])))
+        if local_only:  # WebFetch nhét dữ liệu vào URL; WebSearch chạy phía Anthropic → tắt (plan-local-models §5.2)
+            web = ("WebFetch", "WebSearch")
+            tp["allowed_tools"] = [x for x in tp.get("allowed_tools") or [] if not str(x).startswith(web)]
+            tp["disallowed_tools"] = list(dict.fromkeys(list(tp.get("disallowed_tools") or []) + list(web)))
+            static = list(dict.fromkeys(static + list(web)))
+            if tp.get("tools") is not None:
+                tp["tools"] = [t for t in tp["tools"] if t not in web]
         if trusted and not opts.get("read_only") and tp.get("permission_mode") != "plan":
             tp["permission_mode"] = "bypassPermissions"
         if is_mgr and (agent.get("runtime") or "claude") != "claude":
@@ -779,9 +806,9 @@ class RunManager:
             stderr_log_path=hub.paths.runs_dir / f"{run_id}.stderr.log",
             resume_session_id=run.get("resumed_from_session"),
             fork=bool(opts.get("fork")),  # M4-A: review fork (FR-LN-03) — --resume <gốc> --fork-session --session-id <mới>
-            model=run.get("model") or agent.get("model"),
+            model=pspec.model if pspec.local else (run.get("model") or agent.get("model")),
             effort=agent.get("effort"),
-            fallback_model=agent.get("fallback_model"),
+            fallback_model=None if pspec.local else agent.get("fallback_model"),
             system_prompt=system_prompt,
             system_prompt_path=sp_path,
             tool_policy=tp,
@@ -810,6 +837,9 @@ class RunManager:
             trust_full=trusted and tp.get("permission_mode") == "bypassPermissions",
             persist_thinking=bool(claude_cfg.get("persist_thinking", True)),
             thinking_max_chars=int(claude_cfg.get("thinking_max_chars") or 8000),
+            provider=pspec.name,
+            provider_env=pspec.env(),
+            local_only=local_only,
         )
 
     def _refresh_claude_redact(self, config_dir: Path | None) -> None:
@@ -828,6 +858,10 @@ class RunManager:
         opts = run.get("run_opts") or {}
         from .learning.review import NON_WORK_KINDS
 
+        if (run.get("provider") or "cloud") != "cloud" or opts.get("data_policy") == "local_only":
+            # model local: MCP của tài khoản nằm trong CLAUDE_CONFIG_DIR của tài khoản Claude (bị gỡ) + connector cần OAuth claude.ai;
+            # local_only: connector/MCP HTTP mang nội dung ra ngoài → giữ --strict-mcp-config, chỉ MCP stdio của hub
+            return False
         return not (run.get("kind") in NON_WORK_KINDS or opts.get("learning_review") or opts.get("eval_overlay"))
 
     def _account_mcp_dir(self, run: dict[str, Any], acct: tuple[str | None, Path | None]) -> Path | None:
@@ -976,7 +1010,9 @@ class RunManager:
                 raise HubError(f"thư mục {', '.join(ar.lock_keys)} đang bị khoá bởi run khác (workspace_locked)")
             runtime = self.runtime(agent.get("runtime"))
             ar.runtime = runtime
-            claude_rt = runtime.name in ("claude", "fake")  # connector claude.ai / phiên /login chỉ có ở Claude Code
+            # connector claude.ai / phiên /login chỉ có ở Claude Code — và chỉ provider cloud (model local: auth luôn bằng token provider)
+            local_provider = (run.get("provider") or "cloud") != "cloud"
+            claude_rt = runtime.name in ("claude", "fake") and not local_provider
             ropts = run.get("run_opts") or {}
             if ropts.get("workspace_kind") == "filehub" and not ropts.get("filehub_lane"):
                 # run tạo trước H5 trên bản sao của đồng bộ 2 chiều cũ (đã bỏ): không chạy trong bản sao cũ nữa
@@ -998,13 +1034,15 @@ class RunManager:
             spec.control_handler = functools.partial(self._control_request, ar)  # CLI 2.1.303+: control_request can_use_tool → guard
             if not claude_rt:  # codex/grok: mọi lần hỏi quyền đi qua control_handler (không hook/permission-prompt-tool của Claude)
                 spec.connectors = None
+            if local_provider:  # model local: auth_mode token (ANTHROPIC_AUTH_TOKEN của hub), không thư mục cấu hình tài khoản
+                spec.connectors, spec.auth_mode, spec.claude_config_dir = None, "token", None
             if spec.connectors:
                 spec.auth_mode, spec.claude_config_dir = await self._connector_auth(runtime, agent_id, run_id, acct)
                 if spec.auth_mode == "login":
                     from .accounts.service import MACHINE
 
                     ar.claude_session = acct[0] if spec.claude_config_dir is not None else MACHINE
-            if ar.open_mcp and mcp_dir is not None and spec.claude_config_dir is None:
+            if ar.open_mcp and mcp_dir is not None and spec.claude_config_dir is None and not local_provider:
                 spec.claude_config_dir = mcp_dir  # MCP của tài khoản theo thư mục cấu hình của nó (cả auth_mode token)
                 ar.claude_session = acct[0]
             await self._checkpoint(ar, run, spec)
@@ -1032,11 +1070,13 @@ class RunManager:
                     "model": spec.model,
                     "raw_log_path": str(spec.raw_log_path) + ".gz",
                     "stderr_log_path": str(spec.stderr_log_path),
-                    # tài khoản Claude đang dùng lúc spawn (accounts/; None = chưa cấu hình) — rate-limit/chi phí theo tài khoản
-                    "account_id": hub.store.state_get("claude_account_active"),
+                    # tài khoản Claude đang dùng lúc spawn (accounts/; None = chưa cấu hình) — rate-limit/chi phí theo tài khoản.
+                    # Run model local KHÔNG ghi (không tính rate limit oan cho tài khoản Claude)
+                    "account_id": None if local_provider else hub.store.state_get("claude_account_active"),
                 },
             )
-            hub.store.upsert_session(spec.session_id, agent_id, run_id, forked_from=spec.resume_session_id if spec.fork else None)
+            hub.store.upsert_session(spec.session_id, agent_id, run_id, forked_from=spec.resume_session_id if spec.fork else None,
+                                     provider=spec.provider, data_policy="local_only" if spec.local_only else None)
             hub.agents.set_status(agent_id, "working", current_run_id=run_id)
             max_rt = run.get("max_runtime_s") or (agent.get("limits") or {}).get("max_runtime_s")
             if max_rt:
@@ -1225,7 +1265,7 @@ class RunManager:
         elif res is not None:
             outcome = res["outcome"]
             raw = getattr(h.adapter, "result", None) or {}
-            if outcome == "failed" and (raw.get("api_error_status") in (429, 529) or RATE_LIMIT_PATTERNS.search(f"{res.get('summary') or ''} {res.get('errors') or ''}")):
+            if outcome == "failed" and h.spec.provider == "cloud" and (raw.get("api_error_status") in (429, 529) or RATE_LIMIT_PATTERNS.search(f"{res.get('summary') or ''} {res.get('errors') or ''}")):
                 outcome = "rate_limited"  # FR-RT-16: không tính lỗi, requeue có backoff
         elif h.stop_requested:
             outcome = "cancelled"
@@ -1241,12 +1281,13 @@ class RunManager:
         if outcome == "completed" and sig.get("op") == "block":
             outcome = "blocked"  # agent gọi hub-self task_block (FR-TK-03)
         error = None
-        est_cost = estimated_run_cost(h) if res is None else None  # cost-guardrails: không có result → ước lượng, không bỏ trống
+        est_cost = self._estimated_cost(h) if res is None else None  # cost-guardrails: không có result → ước lượng, không bỏ trống
         if res is None and outcome in ("failed", "crashed"):
             error = f"tiến trình kết thúc (exit={h.exit_code}) không có event result. stderr: {h.stderr_tail[-800:]}"
         elif res is not None and outcome != "completed":
             error = res.get("summary") or "; ".join(str(x) for x in res.get("errors") or []) or res.get("subtype")
-        await self._detect_auth(ar, (res or {}).get("summary") or "", h.stderr_tail, outcome)
+        if h.spec.provider == "cloud":  # lỗi của endpoint model local không bao giờ khoá "chưa đăng nhập" của tài khoản Claude
+            await self._detect_auth(ar, (res or {}).get("summary") or "", h.stderr_tail, outcome)
         data: dict[str, Any] = {
             "status": outcome,
             "outcome": outcome,
@@ -1257,7 +1298,9 @@ class RunManager:
             "raw_log_path": str(h.raw_log_final) if h.raw_log_final else None,
         }
         if est_cost is not None:
-            data.update({"cost_usd": est_cost, "cost_basis": COST_BASIS_ESTIMATED})
+            data.update({"cost_usd": est_cost, "cost_basis": "local" if h.spec.provider != "cloud" else COST_BASIS_ESTIMATED})
+        if res is not None and outcome != "completed" and res.get("fail_code"):
+            data["fail_code"] = res["fail_code"]  # provider_unavailable | model_not_found (adapter — plan-local-models §3.4)
         if res is not None:
             # total_cost_usd luỹ kế theo session (spike A-03) → chi phí run = chênh lệch so với mốc trước
             c = self._record_cost(h, res)
@@ -1297,7 +1340,7 @@ class RunManager:
             "exit_code": h.exit_code,
         }
         if est_cost is not None:
-            payload.update({"cost_usd": est_cost, "cost_basis": COST_BASIS_ESTIMATED})
+            payload.update({"cost_usd": est_cost, "cost_basis": data.get("cost_basis")})
         etype = {"completed": "run.completed", "blocked": "run.completed", "cancelled": "run.cancelled"}.get(outcome, "run.failed")
         fin = make_event(etype, ar.agent_id, payload, run_id=ar.run_id, session_id=h.spec.session_id)
         fin.task_id, fin.team_id = ar.task_id, ar.team_id
@@ -1312,6 +1355,11 @@ class RunManager:
         """Chi phí run = luỹ kế session mới − luỹ kế đã ghi. Luỹ kế session KHÔNG BAO GIỜ đi lùi: `total_cost_usd` thiếu (lượt
         lỗi sớm) hoặc nhỏ hơn luỹ kế đã ghi → run tính 0 và giữ nguyên luỹ kế (trước đây ghi đè bằng số nhỏ hơn làm lượt sau
         bị cộng lại phần đã tính)."""
+        if getattr(h.spec, "provider", "cloud") != "cloud":
+            # model local: total_cost_usd của CLI là giá GIẢ (model lạ tính như Opus, costBasis "unknown") → run 0, luỹ kế session không đổi
+            res["cost_basis"] = "local"
+            sess = self.store.get_session(h.spec.session_id)
+            return {"cost_usd": 0.0, "session_cost_total_usd": float((sess or {}).get("cumulative_cost_usd") or 0.0)}
         raw = res.get("cost_usd")
         sess = self.store.get_session(h.spec.resume_session_id if h.spec.fork else h.spec.session_id)  # M4-A: fork luỹ kế từ session gốc
         prev = float(sess["cumulative_cost_usd"] or 0.0) if sess and h.spec.resume_session_id else 0.0
@@ -1322,6 +1370,13 @@ class RunManager:
         run_cost = round(total - prev, 8)
         self.store.set_session_cost(h.spec.session_id, total)
         return {"cost_usd": run_cost, "session_cost_total_usd": total}
+
+    @staticmethod
+    def _estimated_cost(h: RunHandle) -> float:
+        """Ước lượng chi phí run không có `result`. Model local = 0 (bảng giá ước lượng chỉ dành cho model Claude)."""
+        if getattr(h.spec, "provider", "cloud") != "cloud":
+            return 0.0
+        return estimated_run_cost(h)
 
     def _finalize_paused(self, ar: ActiveRun) -> None:
         """Tiến trình dừng vì thao tác phá huỷ chờ người (FR-SG-04): run → waiting_human, nhả slot, giữ khoá thư mục."""
@@ -1367,9 +1422,9 @@ class RunManager:
             self.hub.publish(make_event("run.waiting_human", ar.agent_id, {"outcome": "waiting_human", "approval_id": aid, "error": error}, run_id=ar.run_id))
             return
         data: dict[str, Any] = {"status": outcome, "outcome": outcome, "ended_at": now_iso(), "error": error}
-        est = estimated_run_cost(ar.handle) if ar.handle is not None and ar.result is None else None
+        est = self._estimated_cost(ar.handle) if ar.handle is not None and ar.result is None else None
         if est is not None:  # cost-guardrails: tiến trình bị dừng giữa chừng vẫn đã tiêu tiền
-            data.update({"cost_usd": est, "cost_basis": COST_BASIS_ESTIMATED})
+            data.update({"cost_usd": est, "cost_basis": "local" if ar.handle.spec.provider != "cloud" else COST_BASIS_ESTIMATED})
         self.store.update_run(ar.run_id, data)
         etype = "run.interrupted" if outcome == "interrupted" else "run.failed"
         self.hub.publish(make_event(etype, ar.agent_id, {"outcome": outcome, "error": error}, run_id=ar.run_id))

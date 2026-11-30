@@ -10,6 +10,9 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+### Model local (Ollama)
+- **Chạy agent bằng model local (Ollama) — phần lõi, mặc định TẮT.** Người bật `runtime.ollama.enabled` rồi chọn provider cho agent (`cfharness agent create|edit --provider ollama`, hoặc `--model ollama/<tag>`) hoặc cho một run (`cfharness run … --provider ollama`). Run local không bao giờ mang token Claude (luôn có token riêng của hub cho Ollama; thiếu → không chạy), chi phí ghi 0 (`cost_basis` "local"), session đã chạy local luôn tiếp tục local khi resume/continue. Agent có `--data-policy local_only` không bao giờ chạy trên cloud và không dùng MCP/connector tài khoản, WebFetch/WebSearch, mạng ngoài trong sandbox. Lỗi endpoint ghi rõ `fail_code` (`provider_unavailable` / `model_not_found`). Agent không được gọi thẳng Ollama (`ollama create|pull|rm…`, URL tới cổng 11434). **Lưu ý khi cập nhật:** migration v38; `runtime.claude.env_extra` không còn nhận biến `ANTHROPIC_*`. Chưa có: kiểm sức khoẻ, tự fallback sang cloud, giao diện web (PR sau).
+
 ### Giảm hạn mức Claude
 - **Review học mặc định chạy bằng sonnet** (`learning.review_model: sonnet`, trước là "cùng model với run gốc"): review của run opus chiếm ~17% hạn mức tuần; nay chạy trên DIGEST bằng sonnet, rẻ hơn ~4 lần. Run gốc dùng sonnet vẫn review kiểu fork như cũ. Muốn quay lại cách cũ: `cfharness config set learning.review_model null`.
 - **Điều phối viên bớt tick định kỳ vô ích**: khi không có sự kiện mới và việc đang theo dõi (task điều phối viên giao chưa xong) không đổi gì so với lần tick trước, tick định kỳ được bỏ qua (lý do `no_change`) thay vì chạy một run tốn hạn mức để kết luận "không có gì". Vẫn tick ít nhất mỗi 4 giờ (`manager.periodic_max_unchanged_s`, 0 = luôn tick); tắt bằng `manager.skip_unchanged_ticks false`. Sự kiện và `manager tick` ép tay luôn chạy.

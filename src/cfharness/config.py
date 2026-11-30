@@ -814,6 +814,25 @@ DEFAULTS: dict[str, Any] = {
     "runtime": {
         # "claude" (thật) hoặc "fake" (phát lại fixture JSONL, cho test/demo không tốn tiền)
         "kind": "claude",
+        # provider model của run `claude` (plan-local-models §3.1, providers.py): cloud (tài khoản Claude) | ollama (model local).
+        # Thứ tự giải: run (--provider) → agent `provider` → khoá này; session đã có giữ provider của nó (sessions.provider).
+        "default_provider": "cloud",
+        # Ollama qua `/v1/messages` (Anthropic API) — CHỈ người bật (nhánh runtime ∈ integrity.SECURITY_KEYS)
+        "ollama": {
+            "enabled": False,
+            "base_url": "http://127.0.0.1:11434",  # IP literal; loopback, hoặc RFC1918 khi allow_lan (không hostname — DNS rebinding)
+            "allow_lan": False,  # bật = prompt đi trên LAN dạng HTTP thường
+            "model": "cc-qwen35",  # model làm việc (tạo từ Modelfile có num_ctx ≥ min_context — /v1/messages không truyền được num_ctx)
+            "small_model": None,  # null = model — ánh xạ ANTHROPIC_DEFAULT_HAIKU_MODEL
+            "max_concurrent": 2,
+            "min_context": 32768,
+            "timeout_ms": 600000,  # → API_TIMEOUT_MS
+            "max_retries": 2,  # → CLAUDE_CODE_MAX_RETRIES (mặc định CLI chờ ~3 phút khi server chết)
+            "keep_alive": "30m",
+            "fallback": True,  # PR3: tự fallback sang cloud (không bao giờ với local_only)
+            "fallback_usd_per_day": None,
+            "busy_overflow_s": 600,
+        },
         # runtime theo agent (`agent.runtime`: claude|codex|grok — plan-codex-grok-runtime, docs/spikes/codex-grok-spike-report.md).
         # Mỗi người dùng đăng nhập TÀI KHOẢN CỦA CHÍNH HỌ (`codex login` / `grok login`); hub không giữ token của hai CLI này.
         "codex": {
@@ -1085,6 +1104,10 @@ class HubConfig:
             from .manager.sandbox_gate import check_set
 
             check_set(key, deep_merge(DEFAULTS, over))
+        if key == "runtime" or key.startswith("runtime.ollama"):  # base_url LAN cần allow_lan (kiểm trên cấu hình đã gộp)
+            from .providers import check_merged
+
+            check_merged(deep_merge(DEFAULTS, over))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".yaml.tmp")
         tmp.write_text(yaml.safe_dump(over, allow_unicode=True, sort_keys=True), encoding="utf-8")
@@ -1149,6 +1172,11 @@ def validate_setting(key: str, value: Any) -> None:
         from .web.public import validate_setting as _validate_web_public
 
         _validate_web_public(key, value)
+    if key in ("runtime", "runtime.default_provider", "runtime.ollama", "runtime.claude", "runtime.claude.env_extra") or key.startswith(
+            ("runtime.ollama.", "runtime.claude.env_extra.")):  # plan-local-models PR1: provider + cấm ANTHROPIC_* trong env_extra
+        from .providers import validate_setting as _validate_provider
+
+        _validate_provider(key, value)
     if key == "runtime.claude.chrome" or key.startswith("runtime.claude.chrome."):
         from .browser import validate_setting as _validate_chrome
 

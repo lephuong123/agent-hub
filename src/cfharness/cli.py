@@ -467,6 +467,10 @@ def _agent_payload(a: argparse.Namespace, *, creating: bool) -> dict[str, Any]:
         eprint("lưu ý: --mcp đã bỏ — mọi agent dùng mọi MCP của tài khoản Claude (`cfharness mcp list`); bỏ qua cờ này")
     if getattr(a, "runtime", None) is not None:
         d["runtime"] = a.runtime
+    if getattr(a, "provider", None) is not None:
+        d["provider"] = None if a.provider == "default" else a.provider
+    if getattr(a, "data_policy", None) is not None:
+        d["data_policy"] = None if a.data_policy == "none" else a.data_policy
     if getattr(a, "plugin", None) is not None:  # "none" = bỏ hết plugin
         d["plugins"] = [] if [x.strip() for x in a.plugin] == ["none"] else _split_list(a.plugin)
     lim: dict[str, Any] = {}
@@ -686,6 +690,8 @@ def cmd_run(ctx: Ctx) -> int:
         params["budget_usd"] = a.budget
     if a.model:
         params["model"] = a.model
+    if getattr(a, "provider", None):
+        params["provider"] = a.provider
     if run is None:
         run = ctx.call("run.start", params)
     if not a.follow:
@@ -811,6 +817,11 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--runtime", choices=["claude", "codex", "grok"],
                         help="runtime chạy agent: claude (mặc định), codex (gói ChatGPT — `codex login`), grok (Grok Build — `grok login`)")
         sp.add_argument("--model", help="claude: opus|sonnet|haiku|fable hoặc id 'claude-…'; codex/grok: id model của nhà cung cấp hoặc 'default'")
+        sp.add_argument("--provider", choices=["cloud", "ollama", "default"],
+                        help="provider model (runtime claude): cloud = tài khoản Claude, ollama = model local (runtime.ollama), "
+                             "default = theo runtime.default_provider. Cú pháp tắt: --model ollama/<tag>")
+        sp.add_argument("--data-policy", choices=["local_only", "none"],
+                        help="local_only = không bao giờ chạy trên provider cloud (nội dung không rời máy); none = gỡ")
         sp.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
         sp.add_argument("--fallback-model")
         sp.add_argument("--permission-mode", choices=["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan", "default"])
@@ -869,7 +880,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--continue", dest="continue_from", metavar="RUN", help="tiếp tục session của run này (= run continue <run> \"<prompt>\")")
     r.add_argument("--cwd", help="thư mục làm việc (mặc định: workspace của agent hoặc scratch)")
     r.add_argument("--budget", type=float, help="ngân sách USD cho run (--max-budget-usd)")
-    r.add_argument("--model", help="ghi đè model cho run này")
+    r.add_argument("--model", help="ghi đè model cho run này (ollama/<tag> = model local)")
+    r.add_argument("--provider", choices=["cloud", "ollama"], help="provider model cho run này (session đã có giữ provider của nó)")
     r.set_defaults(fn=cmd_run)
 
     rs = sub.add_parser("runs", help="xem/điều khiển run", parents=[common])

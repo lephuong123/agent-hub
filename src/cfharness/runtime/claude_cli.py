@@ -184,11 +184,12 @@ def build_argv(spec: RunSpec,claude_cfg: dict[str, Any], cli_version: str | None
         argv += ["--model", spec.model]
     if spec.effort:
         argv += ["--effort", spec.effort]
-    if spec.fallback_model:
+    local = spec.provider == "ollama"
+    if spec.fallback_model and not local:  # provider ollama: không fallback sang model cloud (plan-local-models §3.3)
         argv += ["--fallback-model", spec.fallback_model]
 
-    # Ngân sách (FR-RT-08)
-    if spec.max_budget_usd is not None:
+    # Ngân sách (FR-RT-08) — run ollama: CLI tính giá model lạ như Opus (giá giả) → không --max-budget-usd
+    if spec.max_budget_usd is not None and not local:
         if spec.max_budget_usd <= 0:
             raise ArgvError("max_budget_usd phải > 0")
         argv += ["--max-budget-usd", _fmt_usd(spec.max_budget_usd)]
@@ -246,7 +247,8 @@ def build_argv(spec: RunSpec,claude_cfg: dict[str, Any], cli_version: str | None
         raise ArgvError("runtime.claude.isolation.extra_args phải là danh sách chuỗi")
     from ..guard.runtime import check_extra_args  # H-18 (SEC): mọi biến thể bypass + cờ ghi đè cấu hình an toàn
 
-    why = check_extra_args(extra, spec.workspace_kind, guard_on=spec.permission_prompt_tool is not None or bool(spec.allowed_hooks))
+    why = check_extra_args(extra, spec.workspace_kind, guard_on=spec.permission_prompt_tool is not None or bool(spec.allowed_hooks),
+                           provider_locked=local or spec.local_only)
     if why:
         raise ArgvError(why)
     argv += extra
@@ -275,7 +277,7 @@ def oneshot_argv(req: "OneShotRequest", claude_cfg: dict[str, Any], *, mcp_path:
         "--settings", settings_path,
         "--strict-mcp-config", "--mcp-config", mcp_path,
     ]
-    if req.budget_usd:
+    if req.budget_usd and getattr(req, "provider", "cloud") != "ollama":
         argv += ["--max-budget-usd", _fmt_usd(float(req.budget_usd))]
     argv += ["--tools", ""]
     check_flag_matrix(argv, claude_cfg, cli_version)
@@ -367,8 +369,10 @@ def with_loopback_no_proxy(env: dict[str, str]) -> dict[str, str]:
 
 def child_env(claude_cfg: dict[str, Any], base: dict[str, str] | None = None, *, oauth_token: str | None = None) -> dict[str, str]:
     """Env của tiến trình `claude`: bỏ `env_strip` (biến phiên Claude Code bao ngoài), thêm `env_extra`; có `oauth_token` (secret
-    store) → đặt `CLAUDE_CODE_OAUTH_TOKEN` — ngoại lệ DUY NHẤT với env_strip, và ghi đè giá trị cùng tên trong env daemon/env_extra.
-    Token chỉ đi qua env (không argv/DB/log; giá trị bị che theo giá trị — redact.py, SecretStore.preload)."""
+    store) → đặt `CLAUDE_CODE_OAUTH_TOKEN` — ngoại lệ thứ nhất với env_strip, và ghi đè giá trị cùng tên trong env daemon/env_extra.
+    Token chỉ đi qua env (không argv/DB/log; giá trị bị che theo giá trị — redact.py, SecretStore.preload).
+    Ngoại lệ thứ hai: biến PROVIDER của run ollama (`provider_child_env`, plan-local-models §3.3) — gỡ token OAuth/CLAUDE_CONFIG_DIR/
+    ANTHROPIC_* kế thừa rồi đặt ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN (bắt buộc) + model + biến tắt lưu lượng phụ; thắng env_extra."""
     env = dict(os.environ if base is None else base)
     for k in claude_cfg.get("env_strip") or []:
         env.pop(k, None)
@@ -376,6 +380,32 @@ def child_env(claude_cfg: dict[str, Any], base: dict[str, str] | None = None, *,
         env[str(k)] = str(v)
     if oauth_token:
         env[OAUTH_TOKEN_SECRET] = oauth_token
+    return with_loopback_no_proxy(env)
+
+
+# plan-local-models PR1: biến BẮT BUỘC của env provider ollama — thiếu ANTHROPIC_AUTH_TOKEN thì CLI gửi token OAuth (kể cả token
+# claude.ai trong Keychain) tới ANTHROPIC_BASE_URL (spike #7) → không spawn
+PROVIDER_REQUIRED_ENV = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL")
+# gỡ khỏi env của run provider ollama trước khi đặt env provider (nguồn token/cấu hình của tài khoản Claude)
+PROVIDER_STRIP_ENV = (OAUTH_TOKEN_SECRET, "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
+
+
+def provider_child_env(claude_cfg: dict[str, Any], provider_env: dict[str, str], extra: dict[str, str] | None = None,
+                       base: dict[str, str] | None = None) -> dict[str, str]:
+    """Env của tiến trình `claude` cho provider ollama (ngoại lệ THỨ HAI với env_strip, sau token OAuth — xem `child_env`):
+    gỡ token OAuth, CLAUDE_CONFIG_DIR và MỌI biến ANTHROPIC_* kế thừa (env daemon/env_extra), rồi đặt env provider (thắng mọi nguồn).
+    Thiếu ANTHROPIC_AUTH_TOKEN/BASE_URL/MODEL → ArgvError (fail-closed: không bao giờ spawn để CLI tự tìm token Keychain)."""
+    env = {**child_env(claude_cfg, base), **(extra or {})}
+    for k in list(env):
+        if k in PROVIDER_STRIP_ENV or k.upper().startswith("ANTHROPIC_"):
+            env.pop(k, None)
+    env.update({str(k): str(v) for k, v in (provider_env or {}).items()})
+    missing = [k for k in PROVIDER_REQUIRED_ENV if not env.get(k)]
+    if missing:
+        raise ArgvError(f"run provider ollama thiếu biến môi trường {', '.join(missing)} — từ chối spawn (claude sẽ gửi token OAuth "
+                        "của tài khoản Claude tới endpoint lạ)")
+    if env.get(OAUTH_TOKEN_SECRET):  # phòng hờ: không bao giờ tới đây
+        raise ArgvError("run provider ollama còn CLAUDE_CODE_OAUTH_TOKEN — từ chối spawn")
     return with_loopback_no_proxy(env)
 
 
@@ -518,6 +548,14 @@ class ClaudeCliRuntime(AgentRuntime):
         return child_env(self.cfg, oauth_token=oauth_token(self.secrets))
 
     def _run_env(self, spec: RunSpec) -> dict[str, str]:
+        if getattr(spec, "provider", "cloud") == "ollama":
+            # model local: auth luôn qua ANTHROPIC_AUTH_TOKEN của hub — không token OAuth, không phiên /login, không CLAUDE_CONFIG_DIR
+            env = provider_child_env(self.cfg, spec.provider_env, spec.env_extra)
+            if getattr(spec, "path_extra", None):
+                from ..pdf_support import append_path
+
+                append_path(env, list(spec.path_extra))
+            return env
         env = {**child_env(self.cfg), **(spec.env_extra or {})}
         if getattr(spec, "auth_mode", "token") == "login":
             # run có connector claude.ai: token `setup-token` không nạp connector → dùng phiên `claude /login` của user OS;
@@ -673,11 +711,12 @@ class ClaudeCliRuntime(AgentRuntime):
             argv = exec_argv(oneshot_argv(req, self.cfg, mcp_path=mcp_path, settings_path=settings_path, cli_version=version))
             proc = None
             try:
+                env = (provider_child_env(self.cfg, req.provider_env) if getattr(req, "provider", "cloud") == "ollama" else self.env())
                 proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                                                            stderr=asyncio.subprocess.PIPE, cwd=td, env=self.env(), **no_window_kwargs())
+                                                            stderr=asyncio.subprocess.PIPE, cwd=td, env=env, **no_window_kwargs())
                 out_b, err_b = await asyncio.wait_for(proc.communicate(req.prompt.encode("utf-8")), req.timeout_s)
                 rc = proc.returncode or 0
-            except (asyncio.TimeoutError, OSError) as e:
+            except (asyncio.TimeoutError, OSError, ArgvError) as e:
                 if proc is not None:
                     try:
                         proc.kill()
@@ -685,7 +724,8 @@ class ClaudeCliRuntime(AgentRuntime):
                         pass
                 return OneShotResult(False, None, 0.0, int((time.monotonic() - t0) * 1000), f"lỗi gọi {binary}: {e!r}"[:300])
         data = parse_oneshot_output(out_b)
-        cost = float(data.get("total_cost_usd") or 0.0)
+        # model local: total_cost_usd của CLI là giá giả (model lạ tính như Opus) → 0
+        cost = 0.0 if getattr(req, "provider", "cloud") == "ollama" else float(data.get("total_cost_usd") or 0.0)
         res = data.get("structured_output")
         if not isinstance(res, dict) and isinstance(data.get("result"), str):
             try:
@@ -702,6 +742,7 @@ class ClaudeCliRuntime(AgentRuntime):
         argv = exec_argv(argv)
         if IS_WINDOWS:
             check_cmdline_length(argv)
+        env = self._run_env(spec)  # TRƯỚC khi mở file/spawn: env provider thiếu token → ArgvError, run failed, không spawn
         spec.cwd.mkdir(parents=True, exist_ok=True)
         spec.stderr_log_path.parent.mkdir(parents=True, exist_ok=True)
         stderr_f = open(spec.stderr_log_path, "ab")
@@ -712,7 +753,7 @@ class ClaudeCliRuntime(AgentRuntime):
                 stdin=asyncio.subprocess.PIPE if stdin_bytes is not None else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=stderr_f,
-                env=self._run_env(spec),
+                env=env,
                 # process group riêng → dừng cả tiến trình con (MCP stdio). Windows: spawn treo, gán Job Object rồi mới chạy
                 **new_group_kwargs(suspended=IS_WINDOWS),
                 limit=STREAM_LIMIT,

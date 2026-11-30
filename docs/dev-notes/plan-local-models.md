@@ -1,0 +1,342 @@
+# Plan — chạy AI local (Ollama) song song với Claude cloud
+
+Trạng thái: **kế hoạch v2** (2026-11-28). Chưa có code. Migration dự kiến **v37** (hiện có 36).
+v2 = v1 + quyết định của chủ repo + rà soát của 5 chuyên gia (phần cứng/Ollama, spike CLI thật, kiến trúc runtime, bảo mật/riêng tư,
+vận hành/chi phí trên số liệu hub thật). Số liệu thô spike: §9.
+
+## 0. Quyết định đã chốt (chủ repo, 2026-11-28)
+
+| # | Câu hỏi | Chốt |
+|---|---|---|
+| Q1 | Mục tiêu | **Cả hai**: giảm áp lực hạn mức/chi phí VÀ riêng tư (`local_only`) |
+| Q2 | Server | **Chỉ Ollama** (bỏ thiết kế đa server `anthropic_compat`) |
+| Q3 | Endpoint LAN | Có, nhưng là **công tắc, mặc định TẮT** |
+| Q4 | Tự fallback local → cloud | **Có** (cho agent không `local_only`) |
+
+## 1. Kết luận chính
+
+1. **Cơ chế chạy được, giữ nguyên nguyên tắc gốc.** `claude` 2.1.332 + Ollama 0.30.11 (`/v1/messages`) chạy stream-json, tool use,
+   hook PreToolUse, `--resume`, `--json-schema` (qua tool `StructuredOutput`); sandbox KHÔNG chặn lời gọi API của chính CLI tới
+   127.0.0.1:11434 nhưng chặn `curl` của agent. Hub chỉ cần dựng env khác cho từng run.
+2. **Ba bẫy bắt buộc xử lý trước khi dùng thật** (spike):
+   - **Prompt bị cắt im lặng**: `/v1/messages` nạp model với ngữ cảnh mặc định 4096 → Ollama cắt prompt ~10,6k token của Claude Code
+     còn 2050 mà CLI không biết, trả lời vô nghĩa. `num_ctx` KHÔNG truyền được qua Anthropic API → phải dùng model tạo từ Modelfile có
+     `num_ctx` (hoặc `OLLAMA_CONTEXT_LENGTH` phía server).
+   - **Rò token OAuth**: thiếu `ANTHROPIC_AUTH_TOKEN` → CLI gửi `CLAUDE_CODE_OAUTH_TOKEN`, hoặc nếu không có thì **token claude.ai thật
+     trong Keychain**, tới `ANTHROPIC_BASE_URL`. Token provider là BẮT BUỘC; thiếu → không spawn.
+   - **Chi phí giả**: CLI tính model lạ theo giá ~Opus (`costBasis:"unknown"`), `contextWindow=1000000` (auto-compact sai). Hub bỏ
+     `total_cost_usd` của run local, tự canh ngữ cảnh.
+3. **Số liệu hub thật (30 ngày, 4.974 run) đảo ưu tiên về chi phí**: ràng buộc là **hạn mức tuần của gói** (chạm 100% ngày 13, 14, 26, 28/11;
+   131 run `rate_limited`), không phải tiền. Việc nền một lượt (graph_extract + judge) chỉ chiếm **0,2%**; task 53%, manager 22%, review 20%.
+   Local trên máy này (1–2 slot, ~10–28 tok/s) chỉ đỡ được **~5–9%** hạn mức. Giá trị chi phí thật của local là **chạy tiếp khi cloud bị
+   khoá hạn mức** (4–5 ngày/tháng) + việc ban đêm. Hai đòn bẩy lớn hơn, không cần local, tách thành PR riêng (§6 PR-Q).
+4. **Riêng tư phải làm bằng NHÃN DÍNH, không vá từng chỗ**: có ~20 đường nội dung của session có thể rời máy (connector/MCP HTTP, Bash
+   được ra `api.anthropic.com`, review/graph/judge dùng cloud, tri thức tầng team/global nạp vào agent cloud, điều phối viên cloud đọc kết
+   quả, Telegram/Slack…). Mọi dữ liệu sinh từ session `local_only` mang nhãn, và mọi chỗ đẩy dữ liệu ra ngoài qua MỘT cổng `egress_ok`.
+5. **Các cổng của cloud đang chặn luôn run local** (`auth_block` chặn mọi submit, throttle giảm đồng thời toàn hub, dispatcher kiểm cổng
+   rate limit trước khi biết agent) — không sửa thì local vô dụng đúng lúc cần nhất.
+
+## 2. Máy chạy hub (đo 2026-11-28)
+
+| Hạng mục | Giá trị | Hệ quả |
+|---|---|---|
+| Máy | Mac mini M4 (4P+6E CPU, GPU 10 nhân), RAM 24 GB, macOS 26.2, đĩa trống 64 GB | Metal dùng được ~16 GB mặc định (`iogpu.wired_limit_mb=0`) |
+| Ollama | 0.30.11, Homebrew launchd, `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` | Đủ mới (có `/v1/messages`) |
+| Model có sẵn | `qwen2.5:14b` (9 GB), `bge-m3`, `nomic-embed-text` | qwen2.5:14b **yếu** cho agent (spike: ghi sai nội dung, chữ lẫn tiếng Thái/Trung), ctx tối đa 32k |
+| Người dùng chung | job `com.sangkien.md-ollama` (mỗi 900 s) gọi `qwen2.5:14b` với ctx 16384 | Ctx khác → **22 lần nạp lại model trong 27 phút** khi spike chạy song song |
+| Tải khác | Docker VM ~2 GB, bge-m3 của hub (fastembed, trong tiến trình) ~1,5 GB, RAM trống ~20% | Không giữ được 2 model 9–14B cùng lúc |
+| Tốc độ đo (qwen2.5:14b, bị tranh chấp) | đọc prompt ~100 tok/s, sinh ~10 tok/s, lượt 31 s – 3 phút 43 s | Prompt 11–20k token = 2–3 phút chỉ để đọc |
+
+### Cấu hình Ollama đề xuất (người áp, ngoài hub)
+
+Model: **`qwen3.5:9b`** (6,6 GB, lai linear-attention → KV nhỏ: ~8,5 GB ở 64k; ~25 tok/s trên M4 24 GB theo đo cộng đồng; có báo cáo chạy
+trọn Claude Code). Dự phòng `gpt-oss:20b` (13,8 GB — chỉ khi nâng wired limit và dừng model khác). Không vừa máy: `qwen3-coder:30b`,
+`devstral-small-2` ở 64k. **Chốt sau khi qualify (PR0b)**, không chốt theo tài liệu.
+
+```bash
+ollama pull qwen3.5:9b
+printf 'FROM qwen3.5:9b\nPARAMETER num_ctx 65536\n' > Modelfile && ollama create cc-qwen35 -f Modelfile
+# server (plist riêng ~/Library/LaunchAgents/local.ollama.plist thay brew services — tránh bị brew ghi đè):
+OLLAMA_FLASH_ATTENTION=1  OLLAMA_KV_CACHE_TYPE=q8_0
+OLLAMA_NUM_PARALLEL=2  OLLAMA_MAX_LOADED_MODELS=1  OLLAMA_KEEP_ALIVE=30m   # KHÔNG đặt OLLAMA_CONTEXT_LENGTH toàn cục
+# tuỳ chọn: sudo sysctl iogpu.wired_limit_mb=18432  (mất khi khởi động lại; >19 GB dễ swap)
+```
+
+- **Một model cho mọi việc** (agent + JSON nền + việc phụ của CLI): khác model hoặc khác `num_ctx` = Ollama nạp bản thứ hai / đổi qua lại.
+- **Khuyến nghị cho job sang-kien**: đổi `OLLAMA_MODEL` sang `cc-qwen35` để dùng chung bản đã nạp (quyết định của repo kia — hub không sửa).
+  Không đổi được → hub coi slot là `external_busy` khi `/api/ps` thấy model lạ (§4.4).
+- Không bao giờ `OLLAMA_HOST=0.0.0.0` trừ khi bật LAN có chủ đích; `OLLAMA_ORIGINS` hẹp (doctor cảnh báo).
+
+## 3. Kiến trúc
+
+### 3.1 Cấu hình (chỉ người)
+
+Không tạo nhánh mới: đặt dưới `runtime` (đã ∈ `integrity.SECURITY_KEYS`, `config.set` HUMAN_ONLY).
+
+```yaml
+runtime:
+  default_provider: cloud           # cloud | ollama
+  ollama:
+    enabled: false
+    base_url: http://127.0.0.1:11434   # IP literal; loopback, hoặc RFC1918 khi allow_lan
+    allow_lan: false                   # Q3 — bật = bước 2 web: "prompt đi trên LAN dạng HTTP thường"
+    model: cc-qwen35                   # model làm việc (phải có capability `tools`, ctx ≥ min_context)
+    small_model: null                  # null = model (khuyên trên 24 GB) — ánh xạ ANTHROPIC_DEFAULT_HAIKU_MODEL
+    max_concurrent: 2
+    min_context: 32768
+    timeout_ms: 600000                 # → API_TIMEOUT_MS
+    max_retries: 2                     # → CLAUDE_CODE_MAX_RETRIES (mặc định CLI chờ ~3 phút khi server chết)
+    keep_alive: 30m
+    fallback: true                     # Q4 — chỉ cho run không local_only
+    fallback_usd_per_day: null         # trần riêng tiền cloud do fallback (null = chỉ ngân sách thường)
+    busy_overflow_s: 600               # P1 chờ slot quá ngưỡng → tràn sang cloud
+```
+
+- Khoá chọn provider cho việc nền (`learning.graph_extract_provider`, `learning.review_provider`, `evals.judge.provider`,
+  `curation.provider`, `guard.second_opinion.provider`) và nhánh `data_policy` cũng vào `SECURITY_KEYS`.
+- `base_url`: chỉ IP literal (không hostname → chống DNS rebinding); loopback mặc định; RFC1918 chỉ khi `allow_lan`; từ chối IP public,
+  link-local. Không có "external"/gateway trả tiền ở đợt này.
+- Token: `ANTHROPIC_AUTH_TOKEN=ollama` cố định (Ollama không xác thực) — bỏ secret `LOCAL_PROVIDER_*` của v1.
+
+### 3.2 Chọn provider và ghim
+
+- Agent thêm trường `provider: cloud|ollama|null`. `model` hiểu trong provider: cloud = luật cũ; ollama = `runtime.ollama.model` hoặc
+  tag an toàn `[A-Za-z0-9._:/-]{1,128}` có trong `/api/tags`. Cú pháp tắt `model: ollama/<tag>` chuẩn hoá khi lưu, rồi **kiểm quyền
+  lại sau chuẩn hoá** (đường hạ riêng tư qua trường `model` của manager).
+- Thứ tự giải: `run_opts.provider` (người) → task/team policy → agent → `runtime.default_provider`. Chính sách riêng tư (§5) được áp SAU và thắng.
+- **Ghim một chỗ trong `RunManager.submit`**: có `resume_session_id` → provider + nhãn lấy từ `sessions.provider`/`sessions.data_policy`.
+  Mọi chỗ gọi submit (recovery, approvals, continue, review, curation, eval gate, manager, schedules — 9 chỗ) tự kế thừa.
+- Không bao giờ resume chéo backend (khối thinking có chữ ký Anthropic). Review muốn provider khác → đường DIGEST (đã có, `learning/review.py:333`).
+- `tui/takeover.py` dựng env cùng provider.
+
+### 3.3 Env của tiến trình `claude` (`runtime/claude_cli._run_env`, `oneshot`)
+
+Provider `ollama`:
+- GỠ: `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` (đặt rỗng), `CLAUDE_CONFIG_DIR` của tài khoản.
+- ĐẶT: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN=ollama` (**không có → `ArgvError`, không spawn**), `ANTHROPIC_MODEL`,
+  `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`, `API_TIMEOUT_MS`, `CLAUDE_CODE_MAX_RETRIES`,
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
+- `auth_mode` luôn `token`; không connector; không `--fallback-model` cloud (`runs.py:777`); không `--max-budget-usd`.
+- Biến provider = ngoại lệ thứ hai với `env_strip` (ghi docstring `child_env`). `env_extra` của người KHÔNG được chứa `ANTHROPIC_*`
+  (kiểm ở `config.set`). `extra_args` của run provider ollama/`local_only` cấm `--settings`, `--setting-sources`, `--model`,
+  `--fallback-model` **kể cả khi guard tắt** (hiện `_OVERRIDE_FLAGS` chỉ kiểm khi guard bật — `guard/runtime.py:626`).
+- `OneShotRequest` thêm `provider`; bỏ việc `oneshot` tự lấy `self.env()`. Năm chỗ tạo runtime/oneshot (`evals/judge.py:100`,
+  `curation/llm.py:57`, `learning/graph_extract.py:308`, `learning/graph_mirror.py:323`, `guard/second_opinion.py:183`) đi qua factory
+  `runtime_for(hub, provider)`.
+
+### 3.4 Kết quả run, lỗi, chi phí
+
+- Adapter: `is_error=true` đi kèm `subtype=success` là LỖI (spike 8a). Phân loại: chuỗi `system/api_retry` + `error=server_error` /
+  `ECONNREFUSED` → `fail_code=provider_unavailable`; `error=model_not_found` (404) → `failed` + hướng dẫn, không resume.
+- Migration v37: `runs.provider`, `runs.fail_code` (hiện không có cột lý do — đừng dò regex chữ), `sessions.provider`, `sessions.data_policy`.
+- Chi phí run ollama = 0, `cost_basis="local"`, bỏ qua `total_cost_usd`/`modelUsage` của CLI; vẫn ghi token. Sửa `claude_adapter.py:68`
+  (model lạ đang tính theo giá sonnet cho ước lượng khi run chết; dùng ở `:174`, `:226`, `:421`, `cost_guard.py:48`).
+- Run ollama không ghi `account_id` (`runs.py:1021` — tránh tính rate limit oan cho tài khoản Claude); lỗi Ollama không khớp
+  `RATE_LIMIT_PATTERNS` (`runs.py:1211`, có `overloaded`).
+- Phát hiện cắt prompt sau run: `usage.input_tokens` ≈ một nửa ctx đang nạp → event `provider.context_truncated` + đánh dấu health.
+- `oneshot` ghi `usage` (hiện rỗng cho graph_extract/judge) — cần cho số đo §4.5.
+
+### 3.5 Tách cổng cloud khỏi run local
+
+| Chỗ | Hiện tại | Sửa |
+|---|---|---|
+| `runs.py:309-316` `auth_block` | chặn MỌI submit | chỉ chặn run provider cloud |
+| `runs.py:1500` `_detect_auth` | `claude auth status` | chỉ cho cloud; ollama dùng health |
+| `runs.py:153` `effective_limit` | throttle cloud giảm đồng thời toàn hub | trần riêng theo provider |
+| `dispatcher.py:681,703,727` `gate_until()` | kiểm trước khi chọn agent | sắp lại: chọn agent → giải provider → kiểm cổng của provider đó |
+| Cổng rate limit | theo tài khoản | cloud: như cũ; ollama: không có cổng, có trần đồng thời |
+
+Rủi ro race cao (`dispatcher` + `RunManager.tick`) — không nới `settle` trong test để che race.
+
+### 3.6 Sức khoẻ (`hub.providers.ollama`)
+
+Probe HTTP chỉ đọc (không phải gọi model làm việc → không vi phạm "không gọi API trực tiếp"; ghi rõ ngoại lệ vào AGENTS.md):
+`/api/version` (sống), `/api/tags` (model có), `/api/show` (`capabilities` phải có `tools`; `context_length`; **`remote_host` có → từ chối**
+— model đuôi `-cloud` chạy trên ollama.com; ghim digest), `/api/ps` (ctx THỰC đang nạp, VRAM, model lạ → `external_busy`).
+Ctx thực của đường `/v1/messages` chỉ biết sau request đầu → kiểm ở run đầu sau khi model nạp. `provider test` (CLI/web) chạy một
+`claude -p` oneshot thật, không gọi thẳng `/v1/messages`. Preload: chỉ khi `keep_alive` cần, qua oneshot ngắn (không `/api/generate`).
+Kết quả ở `hub_state providers.health`; event `provider.down|up|context_truncated|fallback` (∈ `EVENT_LEVELS`, sinh lại `event.v1.json`).
+
+## 4. Vận hành
+
+### 4.1 Định tuyến mặc định theo loại việc
+
+| Việc | Mặc định | Không bao giờ local |
+|---|---|---|
+| graph_extract, graph_mirror, eval_judge, curator | local khi khoẻ; ban ngày giờ cao điểm → cloud haiku | — |
+| review | cloud (digest sonnet); local theo từng agent đã qualify | review dạng fork/resume |
+| task worker | cloud; local theo agent sau qualify | repo lớn / prompt dự kiến > 24k token |
+| manager, lead, eval gate, guard second opinion | cloud (`manager_config_problem` từ chối ollama) | luôn |
+| run/session `local_only` | local | — |
+| **Khi cloud bị khoá hạn mức** | đảo chiều: P1/P2 đủ điều kiện → local | — |
+
+### 4.2 Hàng đợi slot local
+
+| Ưu tiên | Ví dụ | Slot bận |
+|---|---|---|
+| P0 | `local_only`, run người giao | chờ, không tràn |
+| P1 | task local đã qualify | tràn sang cloud khi chờ dự kiến > `busy_overflow_s` hoặc ≥ 2 run xếp trước |
+| P2 | việc nền | chờ ≤ 6 h rồi cloud haiku; `local_only` → bỏ lượt + ghi lý do |
+
+Không ngắt run đang chạy. P2 có trần thời gian 10 phút. Trần đồng thời `max_concurrent` trong `RunManager.tick` (`wait_reason=provider_busy|external_busy`).
+
+### 4.3 Fallback tự động (Q4)
+
+| Điểm | Hành vi |
+|---|---|
+| **Lúc giải provider** (chính) | health down + session chưa ghim + không `local_only` → giải thẳng `cloud` |
+| **Hỏng lúc spawn / trước tool_use đầu** | `fail_code=provider_unavailable`, health down, submit lại ngay trên cloud với prompt gốc (chưa có tác dụng phụ) |
+| **Hỏng giữa chừng** | `auto_resume` cùng provider (health down → hoãn, không tiêu suất); hết trần hoặc down quá `fallback_after_s` → session cloud MỚI + prompt bàn giao kiểu `AUTO_RESUME_PROMPT`; dispatcher chỉ resume khi cùng provider (`dispatcher.py:753`) |
+| Cầu dao | 3 lỗi / 10 phút → mở; cooldown 5 phút ×2 tới 60 phút; half-open = 1 probe + 1 job P2; đóng sau 2 lần ok; probe định kỳ không tự đóng |
+| Chống dao động | run đã fallback và chuỗi retry ở lại cloud |
+| Không bao giờ | nhãn `local_only` (run/session/task cha) → chờ `provider_down` + "N run riêng tư đang chờ"; cloud đang khoá hạn mức → chờ |
+| Ngân sách | run fallback qua ĐỦ cổng cloud (`_budget_for`, `reserved_budget`, `auth_block`, rate limit) + `fallback_usd_per_day`; gắn `fallback_from=ollama`. `provider_unavailable` không tính circuit breaker/`attempts` (như `rate_limited`) |
+| Người thấy | event `provider.fallback{run_id,new_run_id,fail_code}` + audit actor `hub`; huy hiệu "cloud (dự phòng)"; Telegram chỉ khi đổi trạng thái + số fallback trong digest |
+
+Fallback luôn mở session MỚI chỉ với prompt gốc — không mang ngữ cảnh/digest của session local.
+
+### 4.4 Chung Ollama với tiến trình khác
+
+`/api/ps` thấy model không phải `runtime.ollama.model` → `external_busy` (không khởi run dài); cảnh báo trong doctor + thẻ web
+"endpoint dùng chung, ctx khác → nạp lại liên tục" kèm gợi ý §2.
+
+### 4.5 Số đo
+
+Token vào/ra theo provider (`cost --by provider`, `report`); "% hạn mức tuần đã đỡ" (token local quy giá niêm yết — `report kpi`, Tổng
+quan); TTFT, tok/s đọc/sinh, thời gian chờ slot, % slot bận (`perf`, khoá `provider.ollama.*`); số fallback theo `fail_code`, thời gian
+cầu dao mở; tỉ lệ JSON hợp lệ theo job nền (`report`, doctor); kết quả run (failed/revert/correction) theo provider (`report kpi`).
+
+### 4.6 Qualify model (PR0b, rồi mỗi lần đổi model)
+
+1. Doctor: ctx ≥ 32k, đo tốc độ trên prompt 20k. 2. JSON: 50 mẫu job nền, hợp lệ ≥ 95%. 3. Golden M4-B: mỗi task 3 lần, điểm ≥ 90% cloud,
+lỗi tool ≤ 5%, p50 ≤ 20 phút. 4. `selftest --live --provider ollama` không ca đỏ. 5. Canary 7 ngày / shadow 10% việc nền.
+Rollback tự động (tạm ngưng tuyến local của loại việc, không sửa cấu hình agent, báo người): JSON < 90%/50 lượt; failed/revert cao hơn
+cloud > 10 điểm; regression monitor báo; fallback > 30%/ngày; p95 chờ > 30 phút.
+
+## 5. Riêng tư — nhãn `local_only`
+
+### 5.1 Nguyên tắc
+
+- **Nhãn dính**: mọi dữ liệu sinh từ session `local_only` mang nhãn — `session_messages`, `runs.summary`, `tasks.result_summary|result_json`,
+  comment, mục memory, skill, fact graph, câu hỏi, preview approval. Nhãn không bao giờ tự mất; chưa rõ nhãn → coi là `local_only`.
+- **Một cổng**: `policy.egress_ok(label, sink)` — mọi chỗ đẩy dữ liệu tới `claude` cloud, notifier, MCP server, tầng tri thức đều gọi.
+- **Chính sách thực tế** = chặt nhất của agent, team, workspace, thư mục filehub, nhãn task cha, nhãn session; tính lại LÚC SPAWN;
+  `RunManager.submit` + `tick` là điểm chặn duy nhất.
+- Nâng mức (thêm `local_only`): manager được; session cloud cũ thôi dùng. Hạ mức: chỉ người (HUMAN_ONLY, ngoài `MANAGER_ALLOWED`,
+  bước 2, audit, guard học `self_escalation`); **nhãn cũ giữ nguyên**; hộp thoại bắt chọn giải mật từng phần hoặc đặt lại tri thức agent
+  (MEMORY/skill/graph của agent sẽ vào prompt cloud).
+
+### 5.2 Đường rò và biện pháp
+
+| Mức | Đường | Chỗ | Biện pháp |
+|---|---|---|---|
+| Nghiêm trọng | Run làm việc bỏ `--strict-mcp-config` → connector claude.ai + MCP HTTP | `runs.py:799,818` | `local_only` giữ strict, chỉ MCP stdio hub, `ENABLE_CLAUDEAI_MCP_SERVERS=false` |
+| Nghiêm trọng | CLI tự gọi ra ngoài (telemetry, lỗi, update, Keychain) | `claude_cli.py:521` | biến tắt §3.3 + PR0c đo lưu lượng: 0 byte tới `*.anthropic.com`; ca trong `selftest --live` |
+| Nghiêm trọng | Bash sandbox được ra `api.anthropic.com`/npm/pypi; WebFetch nhét dữ liệu vào URL; WebSearch là tool phía Anthropic | `guard/runtime.py:426`, `runs.py:50` | `allowedDomains=[]`, tắt WebFetch/WebSearch/Chrome; ngoại lệ theo agent qua bước 2 |
+| Nghiêm trọng | Review fork/digest | `learning/review.py:248` | provider của session nguồn; không có → bỏ lượt |
+| Nghiêm trọng | graph_extract, graph_mirror | `graph_extract.py:221,308`, `graph_mirror.py:323` | local hoặc bỏ lượt |
+| Nghiêm trọng | Tri thức tầng team/global/USER nạp vào agent cloud | `learning/service.py:252`, `pipeline._continue_tier`, `curation/service.py`, `knowledge/graph/provider.py:131` | nhãn theo mục; tầng chung chỉ cho agent cloud thấy mục không nhãn |
+| Nghiêm trọng | Luồng task (kết quả cha → worker/reviewer/tổng hợp, `task_show`, `session_search` cùng team) | `tasks.py:590,682`, `dispatcher.py:51,1182`, `session_search.py:513` | chặn ở dispatch; `Visibility` lọc session có nhãn khi người gọi là cloud |
+| Nghiêm trọng | Điều phối viên cloud: `run_get`, `run_events`, `task_get`, tóm tắt tick, báo task, approval/câu hỏi giao manager | `manager/ops.py:227-259`, `manager/service.py:951,984,1069`, `approvals.py:262` | chỉ metadata; approval/câu hỏi có nhãn → thẳng người |
+| Cao | Telegram/Slack (kết quả, preview, câu hỏi, digest) | `chat/base.py:835`, `notify/slack.py:41,134`, `digest.py:204` | metadata + link web; nội dung chỉ khi người bật `data_policy.notify: content` (bước 2) |
+| Cao | Eval gate/judge/canary, `golden from-run` | `evals/judge.py:100`, `gate.py:382`, `golden.py:166` | judge local hoặc bỏ eval |
+| Cao | Curator gộp + pha 2 | `curation/llm.py:57`, `service.py:438` | loại skill có nhãn; pha 2 local |
+| Cao | Second opinion | `guard/second_opinion.py:183` | local hoặc `needs_human` |
+| Cao | MCP `hub_*` từ phiên Claude Code ngoài | `mcp_server/surface_rpc.py:283` | metadata mặc định |
+| Cao | Manager `task.reassign`/`team.member_set`/`task.create`/`run.start` vào workspace `local_only` | `manager/permissions.py:718,773` | luật `check_rpc` 2 lớp + chặn ở `submit` |
+| TB | Giọng đọc web ưu tiên giọng online | `web/static/voice.js:174` | nội dung có nhãn → chỉ `localService` |
+| TB | Filehub lane `flush_run` | `filehub/lane/` | `local_only` không ghi lane trừ thư mục đánh dấu |
+| TB | Gói chẩn đoán `include_raw`, `hub export` phần `claude/`, `agent.clone/export` | `support_bundle.py:317`, `transfer_sessions.py` | loại session có nhãn mặc định; bản sao giữ nhãn |
+
+Team: lead cloud + worker `local_only` → chặn ở `team.member_set`/`task.reassign`/dispatch, trừ khi cả team `local_only` (lead/reviewer local).
+
+### 5.3 Agent không được nói chuyện thẳng với Ollama
+
+`/api/create`/`/api/copy` ghi đè tag model bằng Modelfile có `SYSTEM` độc = **prompt injection bền cho mọi run local**; `/api/pull` đầy đĩa;
+`/api/delete` DoS. Rule classifier mới `model_endpoint` (forbidden): CLI `ollama` (trừ `list|show`), mọi URL tới host:port provider —
+thêm vào `TRUST_NEVER_RULES` + `STICKY_FORBIDDEN_RULES`. Sandbox: denyWrite `~/.ollama/models`, denyRead `~/.ollama/id_ed25519`.
+`local_only` → `nested_claude` forbidden (hiện chỉ `write`, `classifier.py:1837`; `env -u ANTHROPIC_BASE_URL claude -p` chạy bằng Keychain).
+Endpoint LAN vừa đọc toàn bộ prompt vừa điều khiển agent qua tool_use → guard KHÔNG nới vì "là local".
+
+## 6. Lộ trình PR
+
+| PR | Nội dung | Cỡ | Phụ thuộc |
+|---|---|---|---|
+| **PR-Q** (ngoài phạm vi local, làm ngay) | `review_model` opus → sonnet cho 580 review/tháng (~−13% hạn mức); bỏ tick điều phối viên khi không có event mới (321 tick < $0,05, ~−5–6%) | S | — |
+| **PR0b** qualify model | Người áp §2; chạy §4.6 bước 1–3 bằng script spike (không code hub) trên `qwen3.5:9b` và `gpt-oss:20b`; chốt model; ghi `docs/spikes/local-models.md` + fixture `tests/fixtures/local/*.jsonl` (spike v1 đã có: §9) | S | — |
+| **PR0c** lưu lượng ra | Proxy ghi host, chạy run `local_only` mẫu đủ biến tắt → chứng minh 0 byte ra Anthropic; ca vào `selftest` | S | — |
+| **PR1** lõi | `runtime.ollama`, `ProviderSpec`, `_run_env`/`oneshot` env (token bắt buộc, gỡ OAuth/Keychain), cấm `ANTHROPIC_*` trong `env_extra` + cờ trong `extra_args`, v37, ghim trong `submit`, trường `provider` của agent, `_valid_model`, adapter `is_error`/`fail_code`, **chặn tối thiểu `local_only`** (không cloud, không fallback, strict MCP, `allowedDomains=[]`) + rule `model_endpoint` | M | PR0b |
+| **PR2** vận hành | cost basis local + sửa giá adapter, bỏ `account_id`, tách `auth_block`/throttle/sắp lại cổng dispatcher, `max_concurrent`/`external_busy`, `ProviderHealth` + event, phát hiện cắt prompt, oneshot ghi usage | M–L (race) | PR1 |
+| **PR3** fallback | §4.3 + cầu dao | M | PR2 |
+| **PR4** việc nền | `runtime_for`, 5 chỗ oneshot + review digest, khoá `*_provider`, định tuyến theo giờ/hạn mức §4.1–4.2 | S–M | PR1 (song song PR2) |
+| **PR5** riêng tư | Nhãn dính + `egress_ok` + mọi dòng §5.2 + hạ mức/giải mật | L, rủi ro cao nhất | PR1 (song song PR2–4); XONG trước khi gọi `local_only` là "không rời máy" |
+| **PR6** bề mặt | CLI `provider status|test|qualify`, RPC `provider.*` (ghi HUMAN_ONLY), web thẻ "Model local" (bật LAN bước 2) + form agent + huy hiệu, doctor (§2 cảnh báo), hub_transfer (cấu hình đi theo gói; máy đích không có model → agent `paused`), admin `models.allow`/`providers.allow` (sửa so khớp tiền tố `admin_policy.py:212`), bước tuỳ chọn trong `scripts/setup-hub-user.sh` | M | PR2 |
+| **PR7** qualify trong hub | `provider qualify` qua eval golden, bảng so sánh web, rollback tự động §4.6 | S | PR6 |
+
+Tối thiểu dùng được: PR1 + PR2 (+ PR3 cho Q4). Mỗi PR có thay đổi người dùng thấy → một dòng "Chưa phát hành" ở `CHANGELOG.md`.
+Nâng phiên bản CLI: chạy lại fixture local, thêm vào `tested_versions`.
+
+## 7. Test đỏ → xanh bắt buộc
+
+- `tests/test_providers.py` (fake_claude ghi env/argv): không bao giờ có token OAuth / thiếu `ANTHROPIC_AUTH_TOKEN` khi provider ollama;
+  alias được ánh xạ; resume giữ provider; `extra_args`/`env_extra` đổi endpoint bị từ chối kể cả guard tắt; base_url hostname/IP public bị từ chối.
+- `tests/test_provider_ops.py` (server giả `tests/fake_ollama.py`: `/api/{version,tags,show,ps}` + `/v1/messages`, bật/tắt, ctx nhỏ): cổng cloud
+  không chặn run local; `is_error`+`success` → `provider_unavailable`; cắt prompt bị phát hiện; fallback + cầu dao + ngân sách; `external_busy`.
+- `tests/test_local_only.py`: MỘT ca cho MỖI dòng §5.2; argv/env `local_only` (strict MCP, không OAuth, domain rỗng, không Web*); fallback
+  không bao giờ khi có nhãn (resume, task giao lại, worker team); nhãn sống qua hạ mức.
+- `tests/test_guard_classifier.py`: `ollama create|cp|pull|rm`, `curl 127.0.0.1:11434/api/*`, `nested_claude` khi `local_only` → forbidden.
+- `tests/test_manager_security.py` + `test_sec_auth.py`: manager hạ mức (cả trường `model` tắt) bị từ chối lớp 1 + 2.
+
+## 8. Bổ sung cho AGENTS.md (khi làm PR1/PR5)
+
+- Nội dung nhãn `local_only` chỉ ra ngoài qua `policy.egress_ok`; chỗ mới đọc transcript/kết quả/memory/graph rồi gửi tới `claude` hay kênh ngoài
+  → gọi hàm này + một ca trong `tests/test_local_only.py`.
+- Nhãn dính theo session và mục; hạ mức chỉ người và không giải mật dữ liệu cũ.
+- Fallback sang cloud luôn mở session mới, không bao giờ khi có nhãn.
+- Run provider ollama luôn có `ANTHROPIC_AUTH_TOKEN` của hub và không bao giờ có token OAuth (spike: CLI gửi token Keychain tới base URL lạ).
+- Agent không bao giờ nói chuyện thẳng với endpoint model (`model_endpoint` ∈ `TRUST_NEVER_RULES`). Probe HTTP `/api/*` của daemon là ngoại lệ
+  có chủ đích với "không gọi API model trực tiếp" (chỉ đọc trạng thái, không làm việc).
+- Mọi khoá chọn provider ∈ `SECURITY_KEYS`.
+
+## 9. Spike v1 (2026-11-28, `claude` 2.1.332, Ollama 0.30.11, `qwen2.5:14b`, $0)
+
+| # | Thử | Kết quả |
+|---|---|---|
+| 1 | `Reply OK` | xong, `apiKeySource=none`, `total_cost_usd=0.013625` (giá giả), input bị cắt 10.596 → 2.050 token, trả lời vô nghĩa |
+| 2 | Read + Write (prompt rút gọn) | gọi đúng tool, 3 lượt, 167 s; nội dung ghi sai |
+| 3 | Hook PreToolUse qua `--settings` | chạy, nhận đủ JSON |
+| 4 | `--resume` | chạy; cost luỹ kế theo session |
+| 5 | `--json-schema` + stream-json input | `structured_output` hợp lệ; chữ tự do lẫn ngôn ngữ |
+| 6 | Việc phụ alias haiku | không thấy lời gọi haiku trong `-p` (system prompt ngắn) — vẫn ánh xạ phòng hờ |
+| 7 | Thứ tự xác thực | `AUTH_TOKEN` thắng OAuth; chỉ OAuth → gửi OAuth tới base URL lạ; không gì → **gửi token Keychain thật** (chỉ tới proxy giả cục bộ; đã xoá log) |
+| 8a | Server chết | 10 lần `api_retry`, 178 s, `subtype=success` + `is_error=true`, rc=1; `CLAUDE_CODE_MAX_RETRIES=1` → 0,6 s |
+| 8b | Model sai | 0,7 s, `model_not_found`, 404 |
+| 9 | Sandbox bật | API của CLI tới 11434 chạy; `curl` của Bash bị chặn |
+| 10 | Hiệu năng | ~100 tok/s đọc, ~10 tok/s sinh; 22 lần nạp lại model/27 phút do job khác dùng ctx khác |
+
+## Đã làm (PR1 — lõi, nhánh `feat/ollama-provider-core`)
+
+Module mới `src/cfharness/providers.py` (`ProviderSpec`, `resolve_for_submit`, kiểm `base_url`/khoá `runtime.ollama.*`, `split_model`);
+test `tests/test_providers.py` + `tests/fake_claude_provider.py`, ca `DESTRUCTIVE_MODEL_ENDPOINT` trong `tests/test_guard_classifier.py`.
+
+Lệch so với kế hoạch:
+- **Migration v38, không phải v37**: v37 đã dùng cho `agents.runtime` (multi-runtime #237). v38 là migration Python (idempotent) và thêm cả
+  `agents.provider`, `agents.data_policy` (trường agent là cột của bảng `agents`).
+- **Model "null"** của agent ollama được lưu là `"default"` (giống codex/grok) = `runtime.ollama.model` lúc chạy; alias Claude (`sonnet`…) trên agent/run
+  provider ollama cũng hiểu là `default`. Tag chưa kiểm có trong `/api/tags` (cần probe — PR2).
+- **Thứ tự giải** chưa có tầng task/team policy (chưa có khoá đó) — hiện: `--provider`/`model: ollama/<tag>` của run → agent → `runtime.default_provider`.
+  Resume/continue/fork lấy `sessions.provider`; chưa có hàng session (run hỏng trước spawn) → provider của run cha. Đòi provider khác trên session đã ghim → `HubError`.
+- **Run ollama không nạp MCP của tài khoản** (giữ `--strict-mcp-config`, chỉ MCP stdio của hub), không chỉ "không connector": MCP user-scope nằm trong
+  `CLAUDE_CONFIG_DIR` của tài khoản Claude, mà run ollama gỡ biến này. Mở lại cần thiết kế riêng (MCP stdio thuần không cần OAuth).
+- Làm sớm vài mục của PR2 vì là hiểm hoạ đúng đắn, rẻ: run ollama không ghi `account_id`, không bị đổi thành `rate_limited`, không kích `_detect_auth`
+  (chữ "unauthorized" từ endpoint local có thể khoá "chưa đăng nhập" toàn hub); chi phí ước lượng khi run chết = 0 (`_estimated_cost`). Ước lượng giữa lượt
+  của adapter (`usage.tick` estimated, `_price_for`) vẫn theo giá sonnet — PR2.
+- `system/api_retry` giờ map sang `status.update{status:"api_retry"}` (trước là `raw.unknown`, làm tăng tỉ lệ `cli.unknown_rate_alert`). Không có loại event mới.
+- `fail_code` do adapter tính (`classify_fail_code`) cho MỌI provider khi result lỗi và nhận ra dấu hiệu (không đoán); outcome vẫn là `failed`.
+- `local_only` tối thiểu: thêm tắt Claude in Chrome (ngoài WebFetch/WebSearch). `nested_claude` forbidden khi `local_only` (§5.3) CHƯA làm — classifier chưa biết
+  nhãn của run (PR5). Điều phối viên bị chặn đặt `provider`/`model: ollama/…` (agent + run.start); `data_policy` không thuộc `AGENT_FIELDS` (chỉ người).
+- `OneShotRequest` có `provider`/`provider_env` và `oneshot` dùng chúng (không spawn khi thiếu token, chi phí 0), nhưng factory `runtime_for` + 5 chỗ gọi là PR4.
+
+Việc dở cho PR2: `reserved_budget`/`_budget_for` vẫn giữ chỗ ngân sách ngày cho run ollama (chi phí 0 nhưng `max_budget_usd` vẫn tính); `auth_block` và throttle
+cloud vẫn chặn run local; trần `max_concurrent`/`external_busy`; health probe + kiểm tag tồn tại; sửa `_price_for`/`cost_guard` cho model lạ; phát hiện cắt prompt;
+`tui/takeover.py` dựng env cùng provider; `admin_policy` `models.allow` chưa biết tag Ollama (PR6).
