@@ -75,6 +75,18 @@ class FakeRuntime(AgentRuntime):
             if run_id is None or rid == run_id:
                 g.set()
 
+    async def release_held(self, *run_ids: str, timeout: float = 10.0) -> None:
+        """Test: chờ từng run TỚI cổng giữ rồi mới thả. Run vào `RunManager.active` (tick) trước khi task `_run` gọi `start()` tạo cổng —
+        `release()` gọi trong khe đó không có tác dụng và run giữ mãi (hay gặp trên CI chậm)."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        for rid in run_ids:
+            while rid not in self.gates:
+                if loop.time() > end:
+                    raise TimeoutError(f"run {rid} chưa tới cổng giữ")
+                await asyncio.sleep(0.01)
+            self.gates[rid].set()
+
     def _lines(self, spec: RunSpec, fixture: Path | None = None) -> list[str]:
         lines = [ln for ln in (fixture or self.fixture).read_text(encoding="utf-8").splitlines() if ln.strip()]
         if not self.rewrite_session:

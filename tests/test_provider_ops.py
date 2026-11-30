@@ -210,7 +210,7 @@ async def test_external_busy_only_for_other_model(make_hub, fake_ollama, probe_o
     fake_ollama.loaded = [{"name": "qwen2.5:14b", "context_length": 32768}]
     await hub.providers.probe()  # trạng thái đổi → hàng đợi được đánh thức
     await settle(lambda: r["id"] in hub.runs.active)
-    rt.release()
+    await rt.release_held(r["id"])
     await hub.runs.wait(r["id"], 10)
 
 
