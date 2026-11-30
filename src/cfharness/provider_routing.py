@@ -241,12 +241,18 @@ class ProviderRouting:
             return Route("skip", "not_routable", local_only=True) if lo else Route("cloud", "not_routable")
         on = self.enabled()
         tag = self.local_tag() if on else None
+        # PR7: tuyến local của loại việc này đang bị tạm ngưng (qualify / giám sát tự động) → cloud; local_only → bỏ lượt
+        paused = self.paused(kind) if on and tag is not None else None
         if lo:
             if not on or tag is None:
                 return Route("skip", "local_only_no_local", local_only=True)
+            if paused is not None:
+                return Route("skip", "route_paused", local_only=True)
             return Route("ollama", "local_only", tag, local_only=True)
         if not on or tag is None:
             return Route("cloud", "local_off")
+        if paused is not None:
+            return Route("cloud", "route_paused")
         mode = self.mode(kind)
         if mode == "cloud":
             return Route("cloud", "job_cloud")
@@ -260,6 +266,16 @@ class ProviderRouting:
             return Route("ollama", "auto", tag)
         return Route("ollama", "local", tag)
 
+    def paused(self, kind: str) -> dict[str, Any] | None:
+        """Cờ tạm ngưng tuyến local của PR7 (`provider_qualify.route_paused`) cho `kind`; lỗi đọc → coi như đang ngưng (an toàn: về cloud)."""
+        try:
+            from .provider_qualify import route_paused
+
+            return route_paused(self.hub, kind)
+        except Exception:  # fail-closed: không đọc được cờ → không chọn local cho lượt này
+            log.warning("không đọc được cờ tạm ngưng tuyến local (%s)", kind, exc_info=True)
+            return {"route": kind, "code": "unreadable"}
+
     # -- P1: đảo chiều khi cloud bị khoá hạn mức
     def invert_task(self, agent_id: str) -> bool:
         """Task (P1) của agent người đã chọn (`quota_invert_agents`) chạy local khi cổng hạn mức cloud đang đóng và Ollama dùng được."""
@@ -270,6 +286,8 @@ class ProviderRouting:
         if not isinstance(allow, list) or agent_id not in allow:
             return False
         if not self.quota_locked():
+            return False
+        if self.paused("work") is not None:  # PR7: tuyến `work` đang ngưng → không đảo chiều task sang local
             return False
         return self.unusable(priority="p1") is None
 

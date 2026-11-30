@@ -608,7 +608,7 @@ Lệch so với kế hoạch:
 - Dispatcher vẫn chọn cổng theo `planned_provider` (ollama) cho task khi tuyến `work` ngưng; `at_submit` mới đổi sang cloud (task có thể chờ slot
   Ollama trước rồi chạy cloud). Tuyến `work` ngưng chỉ có tác dụng khi `runtime.ollama.fallback` bật.
 
-Việc dở cho PR4 (`provider_routing.py`): trước khi chọn provider ollama cho job nền, gọi `provider_qualify.route_paused(hub, kind)` với
+**Đã nối (nhánh `feat/ollama-integration`)**: `ProviderRouting.route` gọi `route_paused(hub, kind)` (qua `ProviderRouting.paused`, lỗi đọc → coi như ngưng) — tuyến ngưng → `cloud` lý do `route_paused`, local_only → bỏ lượt; `invert_task` không đảo chiều khi tuyến `work` ngưng. Test `test_route_pause_*` trong `tests/test_provider_routing.py`. Ghi chú gốc: trước khi chọn provider ollama cho job nền, gọi `provider_qualify.route_paused(hub, kind)` với
 `kind ∈ BACKGROUND_KINDS` (`graph_extract|graph_mirror|eval_judge|curator|review`) — trả mục `{route, code, since, auto, detail}` khi chính loại đó,
 nhóm `background` hoặc `all` đang ngưng → dùng cloud (local_only → bỏ lượt). Run `kind=review` đi qua `RunManager.submit` nên `at_submit` hiện KHÔNG
 áp tuyến review (chỉ `work`) — PR4 quyết định. Nếu PR4 thêm loại job nền mới → thêm vào `BACKGROUND_KINDS` (+ `JSON_KINDS` nếu là oneshot JSON).
