@@ -30,6 +30,18 @@
     </dl>
     {% if w.private_waiting %}<p class="banner warn">{{ m.icon('shield') }}<span><b>{{ w.private_waiting }} run riêng tư đang chờ</b> — nhãn local_only: không bao giờ chuyển sang cloud, sẽ chạy khi model local hoạt động lại.</span></p>{% endif %}
     {% if s.problem %}<p class="small"><span class="pill danger">{{ s.problem.code }}</span> {{ s.problem.reason }}</p>{% endif %}
+    {% set q = s.qualify or {} %}
+    {% for r, p in (q.pauses or {})|dictsort %}
+      <div class="banner warn">{{ m.icon('alert') }}<span><b>Tạm ngưng model local cho {{ route_vi.get(r, r) }}</b> — {{ code_vi.get(p.code, p.code) }}
+        (từ {{ m.rel(p.since) }}). Việc không riêng tư chạy trên Claude cloud; cấu hình agent không đổi.</span>
+        {{ m.act("provider_route_resume", "Bật lại", {"route": r}, "btn sm", next=next) }}</div>
+    {% endfor %}
+    <p class="small">Qualify:
+      {% if q.job and q.job.status == 'running' %}<span class="pill info">đang chạy · {{ q.job.step }} {{ (q.job.progress or {}).done or 0 }}/{{ (q.job.progress or {}).total or 0 }}</span>
+      {% elif q.last %}<span class="pill {{ 'ok' if q.last.verdict == 'pass' else ('danger' if q.last.verdict == 'fail' else 'warn') }}">{{ verdict_vi.get(q.last.verdict, q.last.verdict) }}</span>
+        <code>{{ q.last.model }}</code> · {{ m.rel(q.last.finished_at) }}
+      {% else %}<span class="muted">chưa kiểm định model nào</span>{% endif %}
+      · <a href="/provider/qualify">bảng so sánh local vs cloud</a></p>
     <div class="row gap wrap-row">
       {{ m.act("provider_test", "Kiểm tra ngay", {}, "btn", next=next, ic="refresh") }}
       {% if c.enabled %}{{ m.act("provider_disable", "Tắt model local", {}, "btn ghost", next=next, ic="power") }}

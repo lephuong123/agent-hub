@@ -49,6 +49,7 @@ STATE_KEY = "providers.breaker"
 PENDING_KEY = "providers.fallback_pending"
 FALLBACK_CODES = (FAIL_PROVIDER_UNAVAILABLE, FAIL_MODEL_NOT_FOUND)  # lỗi của provider mà fallback xử lý (lỗi cấu hình khác: fail nhanh như PR2)
 BUSY_CODES = ("provider_busy", "external_busy")
+ROUTE_PAUSED = "route_paused"  # PR7 (provider_qualify.py): `fallback_code` của run chuyển sang cloud vì tuyến local đang tạm ngưng
 FAIL_WINDOW_S = 600.0
 FAIL_THRESHOLD = 3
 COOLDOWN_S = 300.0
@@ -407,7 +408,7 @@ class ProviderFallback:
     # -- submit
     def at_submit(self, agent: dict[str, Any], prov: str, model: Any, run_opts: dict[str, Any] | None, *, resume_session_id: str | None,
                   parent_run_id: str | None, task_id: str | None, team_id: str | None,
-                  fallback: dict[str, Any] | None) -> tuple[str, Any, dict[str, Any] | None, dict[str, Any] | None]:
+                  fallback: dict[str, Any] | None, kind: str | None = None) -> tuple[str, Any, dict[str, Any] | None, dict[str, Any] | None]:
         """Gọi trong `RunManager.submit` ngay sau `resolve_for_submit`. Trả (provider, model, run_opts, info) — info khác None = run này
         là fallback MỚI (phát event + audit sau khi ghi run). `fallback` = yêu cầu tường minh của dispatcher/auto_resume/sweep."""
         opts = dict(run_opts or {})
@@ -427,6 +428,8 @@ class ProviderFallback:
                                   {"from_run_id": fallback.get("from_run_id"), "code": fallback.get("code")})
         if prov != "ollama" or resume_session_id or not self.enabled():
             return prov, model, run_opts, None
+        if opts.get("no_fallback"):  # PR7 qualify: đo CHÍNH model local — không bao giờ chuyển sang cloud
+            return prov, model, run_opts, None
         if self.sticky(self.hub.store, parent_run_id):
             if lo():
                 return prov, model, run_opts, None
@@ -436,6 +439,14 @@ class ProviderFallback:
                               data={"wait_reason": self.wait_reason(block), "fallback_blocked": block})
             parent_opts = (self.hub.store.get_run(parent_run_id) or {}).get("run_opts") or {} if parent_run_id else {}
             p, m, o, _ = self._to_cloud(agent, opts, str(parent_opts.get("fallback_code") or FAIL_PROVIDER_UNAVAILABLE), None)
+            return p, m, o, None
+        from .provider_qualify import route_of_kind, route_paused
+
+        route = route_of_kind(kind)
+        if route and route_paused(self.hub, route) and not lo() and not self.cloud_block(agent["id"], team_id):
+            # PR7: tuyến local đang tạm ngưng (rollback tự động §4.6) — session mới sang cloud, không sửa cấu hình agent; không phát
+            # event từng run (đã có `provider.route_paused`); local_only / cloud bị chặn → ở lại local
+            p, m, o, _ = self._to_cloud(agent, opts, ROUTE_PAUSED, None)
             return p, m, o, None
         code = self.ollama_unavailable(self.tag_for(agent, model))
         if code is None or lo() or self.cloud_block(agent["id"], team_id):
@@ -562,7 +573,7 @@ class ProviderFallback:
         for rid in [r for r, why in list(rm.queue_wait.items()) if why == "provider_down"]:
             run = self.hub.store.get_run(rid)
             if run is None or run["status"] != "queued" or run_provider(run) != "ollama" or run.get("resumed_from_session") \
-                    or run.get("continued_in_run_id"):
+                    or run.get("continued_in_run_id") or (run.get("run_opts") or {}).get("no_fallback"):
                 continue
             agent = self.hub.store.get_agent(run["agent_id"]) or {}
             code = self.ollama_unavailable(self.tag_for(agent, run.get("model")))
@@ -596,7 +607,7 @@ class ProviderFallback:
 
     # -- ad-hoc (gọi từ auto_resume: nguyên nhân provider_unavailable|model_not_found)
     def eligible(self, run: dict[str, Any]) -> bool:
-        if not self.enabled():
+        if not self.enabled() or (run.get("run_opts") or {}).get("no_fallback"):
             return False
         agent = self.hub.store.get_agent(run["agent_id"]) or {}
         return not self.local_only(agent=agent, run_opts=run.get("run_opts"), session_id=run.get("session_id"), parent_run_id=run.get("id"),

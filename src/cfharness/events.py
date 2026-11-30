@@ -263,6 +263,10 @@ EVENT_LEVELS: dict[str, str] = {
     # PR3 (provider_fallback.py): fallback Ollama → cloud (session mới) + cầu dao provider — chỉ metadata, source=hub
     "provider.fallback": "summary",  # run_id (run Ollama gốc|null), new_run_id, from, to, fail_code (provider_unavailable|model_not_found|provider_busy|external_busy)
     "provider.breaker": "summary",  # provider, state (open|half_open|closed), cooldown_s, failures
+    # PR7 (provider_qualify.py): qualify model local + rollback tự động (tạm ngưng tuyến) — chỉ metadata (số, mã), source=hub
+    "provider.qualify": "summary",  # provider, state (started|completed|failed|cancelled), job_id, model, verdict (pass|fail|incomplete)
+    "provider.route_paused": "summary",  # provider, route (all|work|background|<loại việc nền>), code, auto, số đo vượt ngưỡng (rate, samples, threshold…)
+    "provider.route_resumed": "summary",  # provider, route — người bật lại tuyến local
 }
 
 # Không ghi vào bảng `events` (chỉ ring buffer + stdout thô) — FR-OB-01.

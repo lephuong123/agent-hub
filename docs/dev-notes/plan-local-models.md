@@ -2,6 +2,7 @@
 
 Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR4 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
 Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR6 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
+Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR6 + PR7 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
 v2 = v1 + quyết định của chủ repo + rà soát của 5 chuyên gia (phần cứng/Ollama, spike CLI thật, kiến trúc runtime, bảo mật/riêng tư,
 vận hành/chi phí trên số liệu hub thật). Số liệu thô spike: §9.
 
@@ -549,3 +550,66 @@ Lệch so với kế hoạch:
 
 Việc dở cho PR7: `provider qualify` (golden eval, bảng so sánh web, rollback tự động §4.6) — chỗ móc: `provider_rpc.add_parsers` (lệnh con),
 `provider_rpc.register_rpc` (RPC mới ∈ `HUMAN_ONLY_PROVIDER`/`MUTATING_PROVIDER`), thẻ `_provider.html` (nút + bảng). Perf `provider.ollama.*`.
+
+## Đã làm (PR7 — qualify trong hub + rollback tự động, nhánh `feat/ollama-qualify`, xếp chồng trên PR6)
+
+Module mới `src/cfharness/provider_qualify.py` (`hub.qualify` = `Qualifier`; cờ tạm ngưng tuyến `route_paused`/`pause_route`/`resume_route`),
+trang web `/provider/qualify` (`web/provider_pages.py` + `templates/provider_qualify.html`); test `tests/test_provider_qualify.py` + ca trong
+`test_sec_auth.py`, `test_manager_security.py`, `test_hub_transfer_secrets.py` (vòng nền bỏ lượt khi xuất gói). Không migration.
+
+Đã làm theo §4.6:
+- **Qualify** = job nền trong daemon (một job một lúc), RPC `provider.qualify {model?, runs?, json_samples?, agent?, golden?}` (ghi, audit) +
+  `provider.qualify_status|qualify_results` (đọc) + `provider.qualify_cancel`; CLI `cfharness provider qualify [--model] [--runs] [--json-samples]
+  [--agent] [--no-golden] [--wait]`, `qualify-status`, `qualify-cancel`. Ba bước:
+  1. doctor = probe chỉ đọc (`ProviderHealth.probe` + `problem(force=True)`): sống, model có, `tools`, không `remote_host`, ngữ cảnh ≥ tối thiểu.
+     Hỏng → dừng. Probe tắt → `skipped` (kết luận tối đa `incomplete`).
+  2. JSON = N lượt `oneshot` (mặc định 50) qua `hub.runs.runtime().oneshot` với `provider="ollama"` + `ProviderSpec.env()` (token `ollama`, không
+     OAuth); 5 dạng job nền tiếng Anh (trích fact kiểu graph_extract, judge, curator gộp skill, review đề xuất memory, phân loại) × 5 đoạn văn;
+     hợp lệ = `ok` + khớp schema (`jsonschema`). Ghi theo loại job + p50.
+  3. golden = máy eval M4-B: `EvalGate._eval_variant` nhận thêm `run_extra {provider, model, run_opts}`, `timeout_s`, `deadline`; biến thể
+     `qualify_local` (provider ollama, tag đang kiểm, `run_opts.no_fallback`) và `qualify_cloud` (provider cloud, model = `fallback.cloud_model`),
+     K lần mỗi task (mặc định 3), không dùng/không ghi cache baseline của gate (biến thể khác). Một dòng `eval_runs` kind `qualify` /
+     status `qualify_passed|qualify_failed` mỗi agent. Đo: điểm local/cloud theo task, tỉ lệ (trên các task có cả hai), lỗi tool (`tool.complete.
+     is_error` của run local), p50 thời lượng run local (`ended_at − started_at`).
+- Ngưỡng `runtime.ollama.qualify.*` (nhánh `runtime` ∈ `SECURITY_KEYS`; kiểm ở `providers._ollama_value_problem` → `qualify_problem`):
+  `json_min_valid` 0.95, `golden_min_ratio` 0.90, `tool_error_max` 0.05, `p50_max_s` 1200, cùng `json_samples`, `golden_runs`, `json_timeout_s`,
+  `run_timeout_s` (1800 — mỗi run golden local), `max_wall_s` (4 h cả job). Kết luận `pass` (mọi kiểm đạt) | `fail` (có kiểm hỏng) | `incomplete`.
+- Kết quả ở `hub_state providers.qualify_results` (10 lần) + `providers.qualify_job`; daemon khởi động lại giữa job → `interrupted`. Event
+  `provider.qualify{state, job_id, model, verdict}` + audit actor `hub` `provider.qualify_result`.
+- **Rollback tự động**: vòng nền `monitor.interval_s` (600 s, chỉ khi Ollama bật, bỏ lượt khi `export_quiesced`) + listener `regression.detected`.
+  Luật và tuyến: JSON việc nền (`graph_extract|graph_mirror|eval_judge|curator` provider ollama, bỏ `fail_code` lỗi provider) < 90 % trên 50 lượt
+  (tối thiểu 20) → `background`; run làm việc (`adhoc|task|lead|schedule`) hỏng/`reverted_at` local − cloud > 10 điểm trong 7 ngày (mỗi bên ≥ 10)
+  → `work`; `regression.detected` trên agent có provider hiệu lực ollama → `work`; fallback hôm nay (trừ mã `route_paused`) / (run local + fallback)
+  > 30 % (≥ 10) → `all`; p95 (started_at − queued_at) của run ollama 24 h > 30 phút (≥ 5) → `background`. Ngưỡng ở `runtime.ollama.qualify.monitor.*`.
+  Số đo lượt gần nhất ở `hub_state providers.qualify_monitor`.
+- Cờ `hub_state providers.route_pause` = `{route: {paused, code, since, auto, detail, resumed_at}}`; event `provider.route_paused|route_resumed`
+  (∈ `EVENT_LEVELS`, `event.v1.json` sinh lại; mặc định trong `notify.<kênh>.events`, nhãn ở nhóm "Model local" của `notify_events`, chữ Telegram/
+  Slack cố định + từ vựng `ROUTE_VI`/`CODE_VI`) + audit actor `hub`. Không bao giờ sửa cấu hình agent. Người bật lại: RPC `provider.route_resume
+  {route|"*"}` (CLI `provider route-resume`, nút "Bật lại" trên thẻ/trang web) hoặc `provider.enable` (bật lại mọi tuyến). Sau khi bật lại, luật chỉ
+  xét số liệu SAU `resumed_at` của tuyến.
+- Người đọc cờ: `ProviderFallback.at_submit(kind=)` — tuyến `work` đang ngưng → run session mới không local_only, cloud nhận được → cloud
+  (`fallback_code=route_paused`, huy hiệu "cloud (dự phòng)", không phát `provider.fallback` từng run). local_only / cloud bị chặn → ở lại local.
+- `run_opts.no_fallback` (chỉ qualify đặt): `at_submit`, `sweep_queued`, `eligible` không bao giờ chuyển run đó sang cloud.
+- Bảo mật: mọi RPC mới ∈ `auth.HUMAN_ONLY` (`HUMAN_ONLY_PROVIDER`), ghi ∈ `MUTATING_PROVIDER` (audit), không ∈ `MANAGER_ALLOWED`; CLI đã chặn với
+  agent (`HUB_HUMAN_ONLY_CLI["provider"] = None`). Trạng thái qualify/cờ/giám sát ∈ `hub_transfer.MACHINE_STATE` (đo trên Ollama của máy cũ).
+- Web: thẻ "Model local" thêm banner mỗi tuyến đang ngưng (nút Bật lại, xác nhận), dòng kết luận qualify gần nhất + link; trang `/provider/qualify`
+  (form "Chạy qualify" → ACTIONS `provider_qualify` có xác nhận nêu chi phí cloud; `provider_qualify_cancel`; bảng kiểm + bảng golden theo agent/task
+  local vs cloud; autoescape).
+- `selftest --live --provider ollama [--ollama-url] [--ollama-model]`: hub tạm bật `runtime.ollama` (fallback tắt, `min_context_by_model` lấy từ hub
+  hiện tại), agent đỏ `provider: ollama`. Chỉ thêm tuỳ chọn + cấu hình (test dùng claude giả); chưa chạy thật.
+
+Lệch so với kế hoạch:
+- Doctor không "đo tốc độ trên prompt 20k" (cần gọi model) — tốc độ thể hiện qua p50 của bước JSON và p50 run golden local.
+- Bước 5 (canary 7 ngày / shadow 10 %) không làm: thay bằng giám sát liên tục + tạm ngưng tự động.
+- Qualify đòi `runtime.ollama.enabled` (bật chỉ cho phép, không tự định tuyến gì — agent vẫn theo provider của mình).
+- Agent `local_only`: không có baseline cloud → so điểm local với `eval.min_score_abs` (0.5).
+- "JSON hợp lệ" của luật giám sát = run job nền `completed` (job nền ghi `failed` khi không có structured output hợp lệ) — xấp xỉ; lỗi provider bị loại.
+- Ngân sách: một `_Budget` theo agent cho cả hai biến thể (run local cộng 0; judge LLM của mẫu local vẫn tính); local chạy trước.
+- Dispatcher vẫn chọn cổng theo `planned_provider` (ollama) cho task khi tuyến `work` ngưng; `at_submit` mới đổi sang cloud (task có thể chờ slot
+  Ollama trước rồi chạy cloud). Tuyến `work` ngưng chỉ có tác dụng khi `runtime.ollama.fallback` bật.
+
+Việc dở cho PR4 (`provider_routing.py`): trước khi chọn provider ollama cho job nền, gọi `provider_qualify.route_paused(hub, kind)` với
+`kind ∈ BACKGROUND_KINDS` (`graph_extract|graph_mirror|eval_judge|curator|review`) — trả mục `{route, code, since, auto, detail}` khi chính loại đó,
+nhóm `background` hoặc `all` đang ngưng → dùng cloud (local_only → bỏ lượt). Run `kind=review` đi qua `RunManager.submit` nên `at_submit` hiện KHÔNG
+áp tuyến review (chỉ `work`) — PR4 quyết định. Nếu PR4 thêm loại job nền mới → thêm vào `BACKGROUND_KINDS` (+ `JSON_KINDS` nếu là oneshot JSON).
+AGENTS.md chưa thêm mục PR7 (ngoài phạm vi sửa tài liệu của nhánh) — nội dung trên là nguồn.

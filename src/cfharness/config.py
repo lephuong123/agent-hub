@@ -211,6 +211,7 @@ DEFAULTS: dict[str, Any] = {
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
                        "budget.warning", "budget.exceeded",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
+                       "provider.route_paused", "provider.route_resumed",  # PR7: rollback tự động tạm ngưng / người bật lại tuyến local
                        "filehub.changed", "filehub.deleted", "filehub.conflict", "filehub.secret_warning", "filehub.blocked", "filehub.lane.roots"],  # M4-B: digest + nhắc chọn golden task (Q-23)
             "max_attempts": 5,
             "backoff_base_s": 2,
@@ -232,6 +233,7 @@ DEFAULTS: dict[str, Any] = {
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
                        "budget.warning", "budget.exceeded",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
+                       "provider.route_paused", "provider.route_resumed",  # PR7: rollback tự động tạm ngưng / người bật lại tuyến local
                        # thư mục chung Không gian số (filehub/): run đổi/xoá tệp, bản xung đột, tệp có thể chứa bí mật, chiều đẩy lên bị chặn
                        "filehub.changed", "filehub.deleted", "filehub.conflict", "filehub.secret_warning", "filehub.blocked", "filehub.lane.roots",
                        # vào/ra web + thiết bị tin cậy (web_events.py) — chỉ metadata, gửi vào nhóm chat riêng của hub nếu có

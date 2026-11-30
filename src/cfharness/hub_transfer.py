@@ -122,6 +122,8 @@ MACHINE_STATE = ("repo_locks", "repo_locks_shared", "browser_locks", "rate_limit
                  "migrated_to", "import_paused", "import_repos",
                  # PR6 model local: agent provider ollama tạm dừng ở lần nhập trước của chính nguồn (Ollama/model của máy đó)
                  "import_ollama",
+                 # PR7 model local: kết quả qualify / job / cờ tạm ngưng tuyến / số đo giám sát — đo trên Ollama của MÁY cũ
+                 "providers.qualify_job", "providers.qualify_results", "providers.route_pause", "providers.qualify_monitor",
                  # filehub (Không gian số): tạm dừng đồng bộ là của MÁY cũ; lần nhập trước của chính nguồn (cần đăng nhập lại)
                  "filehub.paused", "import_filehub",
                  # cổng cfharness (filehub/lane/): cursor luồng sự kiện + cây mồ côi của MÁY cũ
