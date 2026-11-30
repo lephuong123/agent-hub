@@ -365,11 +365,11 @@ async def test_breaker_half_open_one_trial_run(make_hub):
     assert br._load()["trial_run_id"] == a["id"]
     b = hub.runs.submit("priv", "b")
     await settle(lambda: hub.runs.queue_wait.get(b["id"]) in ("provider_down", "provider_busy"))
-    rt.release(a["id"])
+    await rt.release_held(a["id"])
     await hub.runs.wait(a["id"], 10)
     await settle(lambda: br.state()["state"] == "closed")
     await settle(lambda: b["id"] in hub.runs.active)
-    rt.release()
+    await rt.release_held(b["id"])
     await hub.runs.wait(b["id"], 10)
 
 
@@ -555,7 +555,7 @@ async def test_busy_overflow_task_goes_cloud(make_hub):
     rt.release()
     await hub.runs.wait(hold["id"], 10)
     await settle(lambda: second["id"] in hub.runs.active)
-    rt.release()
+    await rt.release_held(second["id"])
     await hub.runs.wait(second["id"], 10)
 
 
