@@ -334,6 +334,9 @@ DEFAULTS: dict[str, Any] = {
         "tick_interval_s": 1800,  # tick định kỳ dự phòng (chỉ chạy khi có việc đáng xử lý)
         "check_s": 10,  # chu kỳ vòng nền kiểm sự kiện gom được
         "event_debounce_s": 45,  # gom sự kiện trong cửa sổ này rồi mới tick (một tick cho nhiều sự kiện)
+        # tick định kỳ (không sự kiện, không ép) bỏ qua `no_change` khi việc mở y hệt lần tick gần nhất đã chạy (dấu vân tay id+trạng thái+updated_at)
+        "skip_unchanged_ticks": True,
+        "periodic_max_unchanged_s": 14400,  # van an toàn: lần tick đã chạy cũ hơn N giây → vẫn tick dù không đổi (0 = không bao giờ bỏ vì không đổi)
         # task người giao xong → hub TỰ gửi báo cáo (Đã làm / Còn mở / Cần bạn) về hội thoại đã giao việc, không chờ điều phối viên
         # quyết có notify_owner hay không (task_report.py). Tắt = như cũ: chỉ điều phối viên báo.
         "auto_report_tasks": True,
@@ -407,7 +410,7 @@ DEFAULTS: dict[str, Any] = {
         "review_rate_limit_retries": 5,  # review kết thúc rate_limited → xếp lại (Signal giữ nguyên), tối đa N lần
         "review_retry_backoff_s": 300,  # backoff lần đầu sau rate_limited, nhân đôi mỗi lần (≤ 1 giờ)
         "review_budget_retries": 1,  # budget_exceeded khi CHƯA có proposal → thử lại N lần với trần review_budget_max_usd
-        "review_model": None,  # null = cùng model với run gốc (giữ cache, A-12); model khác → review chạy trên DIGEST (không fork)
+        "review_model": "sonnet",  # null = cùng model với run gốc (giữ cache, A-12); model khác → review chạy trên DIGEST (không fork). Mặc định sonnet (2026-11-29): review của run opus là ~17% hạn mức tuần — digest sonnet rẻ hơn ~4 lần
         # digest (như auxiliary.background_review của Hermes): session nguồn có ngữ cảnh > N token → review KHÔNG fork (nạp lại cả
         # session rất đắt) mà chạy session mới với digest các tin gần nhất của session từ chỉ mục session_search (null = luôn fork)
         "review_digest_over_tokens": 150_000,

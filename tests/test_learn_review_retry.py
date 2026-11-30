@@ -148,6 +148,7 @@ async def test_review_budget_scales_with_parent_context(hub):
 
 
 async def test_review_run_gets_scaled_budget(hub):
+    hub.config.set("learning.review_model", None)  # trần theo cache của session nguồn = chỉ đường FORK
     signal(hub, "sg_1")
     src_run(hub, model_usage={"claude-opus": {"inputTokens": 10, "cacheCreationInputTokens": 40000}})
     hub.learning.reviews.enqueue("r1", "signal", signal_ids=["sg_1"], source_run_id="r_src", delay_s=0)

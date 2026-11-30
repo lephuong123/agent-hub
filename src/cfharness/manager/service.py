@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import os
@@ -1229,6 +1230,26 @@ class ManagerService:
         r = self.conn.execute("SELECT COUNT(*) FROM tasks WHERE created_by LIKE 'manager:%' AND status NOT IN ('done','archived','blocked') AND deleted_at IS NULL").fetchone()
         return int(r[0])
 
+    def _open_work_fp(self) -> str:
+        """Dấu vân tay ổn định của đúng tập việc `_open_work` đếm: id + trạng thái + updated_at (không chữ tự do). Heartbeat/lease
+        của task không đổi `updated_at` → run đang chạy không làm đổi dấu."""
+        rows = self.conn.execute("SELECT id, status, updated_at FROM tasks WHERE created_by LIKE 'manager:%' AND status NOT IN ('done','archived','blocked') "
+                                 "AND deleted_at IS NULL ORDER BY id").fetchall()
+        h = hashlib.sha256()
+        for r in rows:
+            h.update(f"{r[0]}\x1f{r[1]}\x1f{r[2]}\x1e".encode())
+        return h.hexdigest()[:32]
+
+    def _unchanged_skip(self, tk: dict[str, Any], now: datetime, fp: str) -> bool:
+        """Tick thuần định kỳ có bỏ được vì việc mở y hệt lần tick gần nhất đã chạy không (van an toàn `periodic_max_unchanged_s`)."""
+        if not self.cfg("skip_unchanged_ticks", True) or not tk.get("open_fp") or tk.get("open_fp") != fp:
+            return False
+        max_s = float(self.cfg("periodic_max_unchanged_s", 14400) or 0)
+        last = _parse(tk.get("open_fp_at") or tk.get("last_tick"))
+        if max_s <= 0 or last is None:
+            return False
+        return (now - last).total_seconds() < max_s
+
     def _skip(self, reason: str) -> dict[str, Any]:
         tk = dict(self.hub.store.state_get("manager_tick") or {})
         if tk.get("last_skip") != reason:
@@ -1265,6 +1286,13 @@ class ManagerService:
                 self.hub.store.state_set("manager_tick", tk)
                 self.hub.publish(make_event("manager.tick", aid, {"status": "skipped", "reason": "nothing_to_do"}))
                 return {"run_id": None, "skipped": "nothing_to_do"}
+            fp = self._open_work_fp()
+            if not self.pending and not force and self._unchanged_skip(tk, now, fp):
+                tk.update({"last_check": iso(now), "last_skip": "no_change"})
+                self.hub.store.state_set("manager_tick", tk)
+                self.hub.publish(make_event("manager.tick", aid, {"status": "skipped", "reason": "no_change"}))
+                return {"run_id": None, "skipped": "no_change"}
+            tk.update({"open_fp": fp, "open_fp_at": iso(now)})
             return self._tick(aid, tk, reason="events" if self.pending else ("forced" if force else "periodic"), open_work=work)
 
     def _heartbeat_conv(self, aid: str, wid: str | None) -> dict[str, Any]:
