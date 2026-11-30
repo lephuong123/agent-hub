@@ -114,7 +114,12 @@ class DigestService:
         for t_id, a in conn.execute("SELECT team_id, agent_id FROM team_members"):
             teams.setdefault(a, []).append(t_id)
         golden_counts = self.hub.evals.golden.counts()
-        return {"period_start": start, "period_end": end, "agents": agents, "hub": hub_items, "costs": costs, "teams": teams, "golden_counts": golden_counts}
+        # plan-local-models PR6 (§4.3 "Người thấy"): số run chuyển sang cloud dự phòng trong kỳ, theo fail_code (không báo từng run)
+        fb_sql = ("SELECT COALESCE(json_extract(run_opts, '$.fallback_code'), '?'), COUNT(*) FROM runs WHERE queued_at>? AND queued_at<=? "
+                  "AND json_extract(run_opts, '$.fallback_from') IS NOT NULL" + (" AND agent_id=?" if agent_id else "") + " GROUP BY 1")
+        fallbacks = {str(c): int(n) for c, n in conn.execute(fb_sql, (start, end, *([agent_id] if agent_id else [])))}
+        return {"period_start": start, "period_end": end, "agents": agents, "hub": hub_items, "costs": costs, "teams": teams, "golden_counts": golden_counts,
+                "fallbacks": fallbacks}
 
     def counts(self, data: dict[str, Any]) -> dict[str, int]:
         c = {"applied": 0, "rolled_back": 0, "eval_failed": 0, "deferred": 0, "blocked": 0, "canary": 0, "golden_suggested": 0, "regressions": 0, "human_warnings": 0}
@@ -141,6 +146,10 @@ class DigestService:
         head = (f"*cfharness — digest học* ({_fmt_ts(start)} → {_fmt_ts(end)})\n"
                 f"Áp dụng {cnt['applied']} · rollback {cnt['rolled_back']} · eval_failed {cnt['eval_failed']} · hoãn {cnt['deferred']} · "
                 f"bị chặn {cnt['blocked']} · gợi ý golden {cnt['golden_suggested']} · chi phí học ${cnt['learning_cost_usd']:.4f}")
+        fb = data.get("fallbacks") or {}
+        if fb:
+            head += (f"\nModel local: {sum(fb.values())} run chuyển sang cloud dự phòng ("
+                     + ", ".join(f"{k} {v}" for k, v in sorted(fb.items())) + ") — `cfharness provider status`")
         agent_ids = sorted(set(data["agents"]) | set(data["costs"]))
         if not agent_ids and not data["hub"]:
             return head + "\n_Không có thay đổi học nào trong kỳ._"

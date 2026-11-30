@@ -436,3 +436,68 @@ async def test_web_banner_when_frozen(hub_home):
         assert 'id="migrated-banner"' not in (await env.client.get("/costs")).text
     finally:
         await _stop(env)
+
+
+
+def test_import_pauses_ollama_agents_when_target_lacks_ollama_or_model(tmp_path, monkeypatch):
+    """plan-local-models PR6: cấu hình `runtime.ollama` đi theo gói; máy đích (probe CHỈ ĐỌC endpoint trong cấu hình) thiếu model của agent →
+    agent đó `paused` + lý do ở `import_paused` + tóm tắt `import_ollama` (doctor); agent có model vẫn chạy; Ollama không phản hồi → mọi agent
+    provider ollama bị tạm dừng; người `agent resume` gỡ lý do."""
+    from cfharness import transfer_ollama as TOL
+    from cfharness.hub import Hub
+    from cfharness.runtime.fake import FakeRuntime
+    from fake_ollama import FakeOllama
+
+    fo = FakeOllama(model="qwen2.5:14b")
+    try:
+        src, _proj = make_source(tmp_path, monkeypatch)
+        h = Hub(src, runtime=FakeRuntime())
+        try:
+            h.config.set("runtime.ollama.enabled", True)
+            h.config.set("runtime.ollama.base_url", fo.base_url)
+            h.agents.update("w1", {"provider": "ollama"})  # model mặc định = runtime.ollama.model (có ở máy đích)
+            h.agents.create({"id": "o2", "name": "O2", "provider": "ollama", "model": "qwen3:8b"})  # máy đích KHÔNG có
+            h.integrity.rebaseline("test")
+        finally:
+            h.store.close()
+        pkg = Path(T.export_offline(src, profile="core")["path"])
+        dst, _userb = _dst(tmp_path, monkeypatch)
+        monkeypatch.delenv("CFHARNESS_PROVIDER_PROBE", raising=False)
+        fo.down = True
+        plan = T.import_plan(dst, pkg)
+        assert plan["ollama"]["status"] == "down" and {"w1", "o2"} <= set(plan["ollama_paused"])
+        fo.down = False
+        plan = T.import_plan(dst, pkg)
+        assert plan["ollama"]["status"] == "up" and plan["ollama"]["missing_models"] == ["qwen3:8b"] and plan["ollama_paused"] == ["o2"]
+        assert any("dùng model local (Ollama)" in w and "qwen3:8b" in w for w in plan["warnings"]), plan["warnings"]
+        assert not any(c.split()[1] in ("/api/generate", "/api/chat", "/api/pull") for c in fo.calls)  # chỉ probe chỉ đọc
+        rep = T.import_package(dst, pkg)
+        assert "o2" in rep["agents_paused"] and "w1" not in rep["agents_paused"]
+        h = Hub(dst, runtime=FakeRuntime())
+        try:
+            assert h.config.get("runtime.ollama.enabled") is True and h.config.get("runtime.ollama.base_url") == fo.base_url
+            assert h.store.get_agent("o2")["status"] == "paused" and h.store.get_agent("w1")["status"] != "paused"
+            why = h.store.state_get("import_paused")["o2"]
+            assert why["reason"] == TOL.PAUSE_REASON and why["model"] == "qwen3:8b"
+            assert h.store.state_get("import_ollama")["agents"] == ["o2"]
+            with pytest.raises(Blocked, match=r"model local \(Ollama\) chưa sẵn"):
+                h.runs.submit("o2", "x")
+            h.agents.set_paused("o2", False)
+            assert "o2" not in (h.store.state_get("import_paused") or {})
+        finally:
+            h.store.close()
+        from cfharness import hub_doctor
+
+        by = {c["id"]: c for c in hub_doctor.run(dst)["checks"]}
+        assert "o2" in by["ollama_import"]["detail"]
+        # `--clone-repos` (unpause_present) không gỡ nhầm lý do model local (mục không có workspace)
+        from cfharness import transfer_repos as TR
+
+        _db = sqlite3.connect(str(dst.db))
+        _db.execute("INSERT INTO hub_state(key, value, updated_at) VALUES ('import_paused', ?, 't') ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps({"o2": {"reason": TOL.PAUSE_REASON, "model": "qwen3:8b", "was": "idle"}}),))
+        _db.commit()
+        _db.close()
+        assert TR.unpause_present(dst.db, "t") == []
+    finally:
+        fo.close()

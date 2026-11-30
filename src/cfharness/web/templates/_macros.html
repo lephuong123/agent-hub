@@ -115,6 +115,11 @@
 <span class="pill danger strong lh-badge" title="Ngoại lệ sandbox: agent được mở cổng và gọi dịch vụ trên máy này (127.0.0.1/::1). Chỉ người tắt được.">{{ icon('alert') }}localhost</span>
 {%- endmacro %}
 
+{#- plan-local-models PR6: huy hiệu provider ("local" / "cloud (dự phòng)") + nhãn riêng tư local_only — present.provider_badge -#}
+{% macro provider_pill(row, dp=None) -%}
+{% set b = provider_badge(row, default_provider=dp) %}{% if b %}<span class="pill {{ b[1] }} outline prov-badge" title="{{ b[2] }}">{{ b[0] }}</span>{% endif %}{% if privacy_badge(row) %} <span class="pill outline prov-badge" title="Chính sách dữ liệu local_only: nội dung không được chạy trên cloud">riêng tư</span>{% endif %}
+{%- endmacro %}
+
 {% macro empty(text, ic="inbox", tone="", title=None) -%}<div class="empty {{ tone }}">{{ icon(ic) }}{% if title %}<b>{{ title }}</b>{% endif %}<span>{{ text }}</span></div>{%- endmacro %}
 
 {% macro more_menu(label="Thêm thao tác") -%}

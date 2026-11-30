@@ -1023,6 +1023,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_logs_parsers(sub, common)
 
+    # model local (Ollama): cfharness provider status|test|enable|disable|set (provider_rpc.py, plan-local-models PR6) — chỉ người
+    from .provider_rpc import add_parsers as _add_provider_parsers
+
+    _add_provider_parsers(sub, common)
+
     # đo hiệu năng: cfharness perf (perf.py) — chỉ người
     from .perf import add_parsers as _add_perf_parsers
 

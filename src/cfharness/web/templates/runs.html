@@ -21,7 +21,7 @@
     <thead><tr><th>Việc</th><th>Agent</th><th>Trạng thái</th><th>Bắt đầu</th><th>Thời gian</th><th class="num">Chi phí</th></tr></thead>
     <tbody>
     {% for r in runs %}<tr>
-      <td data-label="Việc" class="title-cell"><a class="t" href="/runs/{{ r.id }}" title="Mã lượt chạy: {{ r.id }}">{{ run_title(r, titles) }}</a>{% if run_kind(r.kind) %}<span class="s">{{ run_kind(r.kind) }}</span>{% endif %}</td>
+      <td data-label="Việc" class="title-cell"><a class="t" href="/runs/{{ r.id }}" title="Mã lượt chạy: {{ r.id }}">{{ run_title(r, titles) }}</a>{% if run_kind(r.kind) %}<span class="s">{{ run_kind(r.kind) }}</span>{% endif %}{{ m.provider_pill(r) }}</td>
       <td data-label="Agent"><a href="/agents/{{ r.agent_id }}">{{ r.agent_id }}</a></td>
       <td data-label="Trạng thái">{{ m.run_pill(run_state(r, idx)) }}</td>
       <td data-label="Bắt đầu">{{ m.rel(r.started_at or r.queued_at) }}</td>

@@ -40,14 +40,44 @@ def _table_exists(conn, name: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
+# plan-local-models PR6 (§4.5): nhóm theo provider — "cloud_fallback" = run cloud do fallback từ model local (`run_opts.fallback_from`)
+PROVIDER_KEY = ("CASE WHEN provider = 'ollama' THEN 'ollama' WHEN json_extract(run_opts, '$.fallback_from') IS NOT NULL THEN 'cloud_fallback' "
+                "ELSE 'cloud' END")
+
+
 def cost_breakdown(conn, since: datetime, by: str = "agent") -> list[dict[str, Any]]:
-    col = {"agent": "agent_id", "team": "COALESCE(team_id, '(adhoc)')", "day": "substr(ended_at, 1, 10)", "kind": "kind", "model": "COALESCE(model, '-')"}.get(by)
+    col = {"agent": "agent_id", "team": "COALESCE(team_id, '(adhoc)')", "day": "substr(ended_at, 1, 10)", "kind": "kind", "model": "COALESCE(model, '-')",
+           "provider": PROVIDER_KEY}.get(by)
     if col is None:
-        raise HubError("--by phải là agent|team|day|kind|model")
+        raise HubError("--by phải là agent|team|day|kind|model|provider")
+    if by == "provider":  # token vào/ra theo provider (run local tốn 0 USD — token mới là thước đo "hạn mức đã đỡ")
+        rows = conn.execute(
+            f"SELECT {col} AS k, COUNT(*), COALESCE(SUM(cost_usd),0), COALESCE(SUM(json_extract(usage, '$.input_tokens')),0), "
+            "COALESCE(SUM(json_extract(usage, '$.output_tokens')),0) FROM runs WHERE ended_at >= ? GROUP BY k ORDER BY 2 DESC", (_iso(since),)
+        ).fetchall()
+        return [{by: r[0], "runs": r[1], "cost_usd": round(float(r[2]), 8), "input_tokens": int(r[3] or 0), "output_tokens": int(r[4] or 0)}
+                for r in rows]
     rows = conn.execute(
         f"SELECT {col} AS k, COUNT(*), COALESCE(SUM(cost_usd),0) FROM runs WHERE ended_at >= ? GROUP BY k ORDER BY 3 DESC", (_iso(since),)
     ).fetchall()
     return [{by: r[0], "runs": r[1], "cost_usd": round(float(r[2]), 8)} for r in rows]
+
+
+def provider_report(conn, since: datetime) -> dict[str, Any]:
+    """§4.5 tối thiểu: run/chi phí/token theo provider + số fallback theo `fail_code` (run cloud mới tạo từ run local hỏng) + kết quả run
+    theo provider (để so tỉ lệ lỗi local vs cloud)."""
+    s = _iso(since)
+    fb = {str(r[0]): int(r[1]) for r in conn.execute(
+        "SELECT COALESCE(json_extract(run_opts, '$.fallback_code'), '?'), COUNT(*) FROM runs "
+        "WHERE json_extract(run_opts, '$.fallback_from') IS NOT NULL AND queued_at >= ? GROUP BY 1 ORDER BY 2 DESC", (s,))}
+    outcomes: dict[str, dict[str, int]] = {}
+    for p, o, n in conn.execute(f"SELECT {PROVIDER_KEY}, COALESCE(outcome, status), COUNT(*) FROM runs WHERE queued_at >= ? GROUP BY 1, 2", (s,)):
+        outcomes.setdefault(str(p), {})[str(o)] = int(n)
+    fail_codes = {str(r[0]): int(r[1]) for r in conn.execute(
+        "SELECT fail_code, COUNT(*) FROM runs WHERE provider='ollama' AND fail_code IS NOT NULL AND queued_at >= ? GROUP BY 1", (s,))} \
+        if "fail_code" in {c[1] for c in conn.execute("PRAGMA table_info(runs)")} else {}
+    return {"by_provider": cost_breakdown(conn, since, "provider"), "fallbacks": {"total": sum(fb.values()), "by_code": fb},
+            "outcomes": outcomes, "ollama_fail_codes": fail_codes}
 
 
 def outcome_counts(conn, since: datetime) -> dict[str, int]:
@@ -89,6 +119,7 @@ def report(conn, since: datetime, *, top: int = 10) -> dict[str, Any]:
         "by_team": cost_breakdown(conn, since, "team"),
         "by_day": cost_breakdown(conn, since, "day"),
     }
+    out["providers"] = provider_report(conn, since)
     inp = cr = cc = 0
     for (u,) in conn.execute("SELECT usage FROM runs WHERE ended_at >= ? AND usage IS NOT NULL", (s,)):
         try:
@@ -120,6 +151,13 @@ def render_text(r: dict[str, Any]) -> str:
         if c[k]:
             key = k.split("_")[1]
             lines.append(f"  theo {key}: " + ", ".join(f"{x[key]}=${x['cost_usd']:.4f}" for x in c[k][:8]))
+    pv = r.get("providers") or {}
+    if any(x.get("provider") != "cloud" for x in pv.get("by_provider") or []) or (pv.get("fallbacks") or {}).get("total"):
+        lines.append("Provider: " + ", ".join(f"{x['provider']} {x['runs']} run/${x['cost_usd']:.4f}/{x.get('input_tokens', 0)}+{x.get('output_tokens', 0)} token"
+                                              for x in pv.get("by_provider") or []))
+        fb = pv.get("fallbacks") or {}
+        if fb.get("total"):
+            lines.append(f"  fallback sang cloud: {fb['total']} (" + ", ".join(f"{k} {v}" for k, v in (fb.get("by_code") or {}).items()) + ")")
     ca = r["cache"]
     lines.append(f"Cache: hit_ratio={ca['hit_ratio']} (read {ca['cache_read_tokens']}, creation {ca['cache_creation_tokens']}, input {ca['input_tokens']})")
     if r["top_tools"]:

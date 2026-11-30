@@ -446,7 +446,7 @@ def attach(hub: "Hub") -> None:
     hub.admin_control = AdminControl(hub)  # type: ignore[attr-defined]
 
 
-def submit_gate(hub: "Hub", agent: dict[str, Any], model: str | None) -> None:
+def submit_gate(hub: "Hub", agent: dict[str, Any], model: str | None, provider: str | None = None) -> None:
     """Gọi từ `RunManager.submit` TRƯỚC ESTOP của user: ESTOP admin (đọc lại cờ ngay) rồi chính sách root (admin_policy.py)."""
     ctl: AdminControl | None = getattr(hub, "admin_control", None)
     st = ctl.check() if ctl is not None else read_flags()
@@ -455,7 +455,7 @@ def submit_gate(hub: "Hub", agent: dict[str, Any], model: str | None) -> None:
                       data={"admin_estop": {k: st.get(k) for k in ("on", "scope", "reason_code", "since")}})
     from .admin_policy import submit_gate as _policy_gate
 
-    _policy_gate(hub, agent, model)
+    _policy_gate(hub, agent, model, provider)
 
 
 __all__ = ["ADMIN_GROUP", "USERS_GROUP", "SHARED_ROOT", "REASON_CODES", "AdminControl", "attach", "admin_log_append", "admin_log_read",

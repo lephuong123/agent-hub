@@ -40,7 +40,8 @@ POLICY_SPEC: dict[str, Any] = {
     "budget": {"usd_per_day": "num", "usd_per_run_max": "num"},
     "runs": {"max_concurrent": "int"},
     "require": {"sandbox": "bool", "confine": "bool", "export": "bool"},
-    "models": {"allow": "list:model"},
+    "models": {"allow": "list:modelref"},  # PR6: + `ollama/<tag>` / `ollama/*` (model Claude: alias hoặc id claude-…)
+    "providers": {"allow": "list:provider"},  # PR6: cloud | ollama
     "min_version": "version",
 }
 
@@ -82,10 +83,11 @@ def _stricter(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     for key in ("sandbox", "confine", "export"):
         if any((x.get("require") or {}).get(key) for x in (a, b)):
             out.setdefault("require", {})[key] = True
-    allows = [list((x.get("models") or {}).get("allow") or []) for x in (a, b) if (x.get("models") or {}).get("allow")]
-    if allows:
-        s = allows[0] if len(allows) == 1 else [m for m in allows[0] if m in allows[1]]
-        out["models"] = {"allow": s}
+    for sec in ("models", "providers"):  # danh sách cho phép → giao (chặt hơn)
+        allows = [list((x.get(sec) or {}).get("allow") or []) for x in (a, b) if (x.get(sec) or {}).get("allow")]
+        if allows:
+            s = allows[0] if len(allows) == 1 else [m for m in allows[0] if m in allows[1]]
+            out[sec] = {"allow": s}
     vers = [x["min_version"] for x in (a, b) if x.get("min_version")]
     if vers:
         out["min_version"] = max(vers, key=_vtuple)
@@ -209,13 +211,39 @@ def require_export(hub: "Hub") -> bool:
     return bool((_pol(hub).get("require") or {}).get("export"))
 
 
-def _model_allowed(model: str | None, allow: list[str]) -> bool:
-    if not allow or not model:
+def model_ref(hub: "Hub | None", provider: str | None, model: str | None) -> str | None:
+    """Tên model ĐÃ GIẢI để so với `models.allow`: provider ollama → `ollama/<tag chuẩn hoá>` (model trống/alias/`default` = tag thật của
+    `runtime.ollama.model` — không lách được bằng cách để trống); cloud → model như cũ (None = mặc định của CLI)."""
+    if provider == "ollama":
+        from .providers import normalize_tag, ollama_model
+
+        try:
+            tag = ollama_model(model, hub.config) if hub is not None else str(model or "")
+        except Exception:  # fail-closed: tag không giải được → tên lạ, không khớp danh sách nào
+            log.debug("admin_policy: không giải được model ollama", exc_info=True)
+            tag = str(model or "?")
+        return "ollama/" + normalize_tag(tag)
+    return model
+
+
+def _model_allowed(model: str | None, allow: list[str], provider: str | None = None) -> bool:
+    """`model` = kết quả `model_ref`. Mục `ollama/<tag>` chỉ khớp model Ollama (so tag chuẩn hoá, `ollama/*` = mọi model Ollama); mục khác
+    chỉ khớp model Claude: bằng nhau, hoặc tiền tố + "-" (hậu tố phiên bản: "claude-sonnet-4" ⊇ "claude-sonnet-4-5"). Trước PR6 mọi mục
+    so tiền tố với mọi model và run Ollama so tag thô ("default"/trống → cho qua) → tag Ollama đặt tên `claude-sonnet-4-x` hoặc model mặc
+    định của Ollama lọt qua danh sách chỉ cho Claude."""
+    if not allow:
+        return True
+    if provider == "ollama" or (model or "").startswith("ollama/"):
+        from .providers import normalize_tag
+
+        tag = (model or "ollama/")[len("ollama/"):]
+        return any(a == "ollama/*" or (a.startswith("ollama/") and normalize_tag(a[len("ollama/"):]) == normalize_tag(tag)) for a in allow)
+    if not model:
         return True  # model mặc định của CLI (không đặt) — không biết tên, cho qua (docs: giới hạn)
-    return any(model == a or model.startswith(a + "-") for a in allow)  # "claude-sonnet-4" cho cả "claude-sonnet-4-5"
+    return any(not a.startswith("ollama/") and (model == a or model.startswith(a + "-")) for a in allow)
 
 
-def submit_gate(hub: "Hub", agent: dict[str, Any], model: str | None) -> None:
+def submit_gate(hub: "Hub", agent: dict[str, Any], model: str | None, provider: str | None = None) -> None:
     from . import __version__
 
     try:
@@ -239,9 +267,14 @@ def submit_gate(hub: "Hub", agent: dict[str, Any], model: str | None) -> None:
     if mv and _vtuple(__version__) < _vtuple(mv):
         raise Blocked(f"chính sách quản trị máy yêu cầu cfharness ≥ {mv} (đang {__version__}) — `cfharness update`",
                       data={"reason": "admin_min_version", "min_version": mv})
+    prov = provider or "cloud"
+    pallow = list((pol.get("providers") or {}).get("allow") or [])
+    if pallow and prov not in pallow:
+        raise Blocked(f"chính sách quản trị máy không cho provider '{prov}' (cho phép: {', '.join(pallow)})",
+                      data={"reason": "admin_provider_not_allowed", "provider": prov})
     allow = list((pol.get("models") or {}).get("allow") or [])
-    m = model or agent.get("model")
-    if not _model_allowed(m, allow):
+    m = model_ref(hub, prov, model or agent.get("model"))
+    if not _model_allowed(m, allow, prov):
         raise Blocked(f"chính sách quản trị máy không cho model '{m}' (cho phép: {', '.join(allow)})", data={"reason": "admin_model_not_allowed"})
 
 

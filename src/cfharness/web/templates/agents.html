@@ -12,7 +12,7 @@
       <tr>
         <td data-label="Agent"><div class="row gap">{{ m.avatar(a.name or a.id) }}<div class="title-cell"><a class="t" href="/agents/{{ a.id }}">{{ a.name or a.id }}</a><span class="s">{{ a.role or a.id }}{% if a.name and a.name != a.id %} · <span class="id">{{ a.id }}</span>{% endif %}</span></div>{% if (a.sandbox_overrides or {}).allow_localhost %} {{ m.localhost_badge() }}{% endif %}</div></td>
         <td data-label="Trạng thái">{{ m.agent_pill(lv.status or a.status) }}</td>
-        <td data-label="Model"><code>{{ a.model }}</code></td>
+        <td data-label="Model"><code>{{ a.model }}</code> {{ m.provider_pill(a) }}</td>
         <td data-label="Hôm nay" class="num">{{ a.cost_today_usd|cost }}</td>
         <td class="actions"><a class="btn sm" href="/agents/{{ a.id }}">Mở</a> <a class="btn sm ghost icon" href="/agents/{{ a.id }}/edit" title="Sửa" aria-label="Sửa {{ a.id }}">{{ m.icon('edit') }}</a></td>
       </tr>

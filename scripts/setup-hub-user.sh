@@ -14,6 +14,9 @@
 #   Hub ĐÃ có, chỉ nâng cfharness + nối connector (không đụng token/tunnel/TOTP):
 #     sudo ONLY_CONNECTORS=1 CONNECTORS=auto bash scripts/setup-hub-user.sh cchcadmin      # mọi agent tự dùng connector tài khoản đã Connect
 #     sudo ONLY_CONNECTORS=1 CONNECTORS="Google Drive" CONNECTOR_AGENTS="dieu-phoi" bash scripts/setup-hub-user.sh cchcadmin
+#   Kèm model local (Ollama dùng chung của máy — KHÔNG tải model mới, plan-local-models §2): thêm OLLAMA=1 (mặc định TẮT);
+#   tuỳ chọn OLLAMA_MODEL=qwen2.5:14b OLLAMA_CTX=16384 OLLAMA_URL=http://127.0.0.1:11434. Script IN các lệnh sẽ đặt rồi mới chạy.
+#   Hub ĐÃ có, chỉ bật model local: sudo ONLY_OLLAMA=1 OLLAMA=1 bash scripts/setup-hub-user.sh vanha
 # MỘT lệnh làm hết: user, cài đặt, token, cấu hình, LaunchDaemon, tunnel + DNS, thư mục chung (nếu có KGS), TOTP.
 # Đừng `| tee` ra file: màn hình có token Claude (bước 3) và link đăng ký TOTP (bước 8).
 # Chạy lại được (bỏ qua bước đã xong).
@@ -33,6 +36,11 @@ CONNECTOR_AGENTS="${CONNECTOR_AGENTS:-}"  # agent bật connector, cách nhau d�
 ONLY_CONNECTORS="${ONLY_CONNECTORS:-}"    # 1 = hub đã có: chỉ bước 2 (nâng cfharness) + nối connector, rồi dừng
 ONLY_KGS="${ONLY_KGS:-}"                  # 1 = hub đã có: chỉ bước 10 (nối Không gian số qua cổng cfharness), rồi dừng
 KGS="${KGS:-}"          # URL Không gian số để nối thư mục chung (trống = bỏ qua bước 10)
+OLLAMA="${OLLAMA:-}"                      # 1 = bật model local (Ollama dùng chung) cho hub này; trống = bỏ qua (mặc định)
+OLLAMA_MODEL="${OLLAMA_MODEL:-qwen2.5:14b}"   # model ĐÃ nạp sẵn trên máy (`ollama list`) — không tải model mới
+OLLAMA_CTX="${OLLAMA_CTX:-16384}"         # ngữ cảnh chung của server (OLLAMA_CONTEXT_LENGTH) — mọi người dùng phải khớp, tránh nạp lại model
+OLLAMA_URL="${OLLAMA_URL:-http://127.0.0.1:11434}"  # chỉ IP literal (loopback; LAN cần allow_lan — bật tay ở web, bước 2)
+ONLY_OLLAMA="${ONLY_OLLAMA:-}"            # 1 = hub đã có: chỉ bật model local, rồi dừng
 # Cổng cfharness (docs/dev-notes/plan-filehub-lane.md): nhập khoá cổng (người dùng tạo ở Không gian số › Hồ sơ › Cổng cfharness cho tài
 # khoản của mình — script hỏi bằng getpass, không in); hub tự thêm mọi gốc khoá được cấp. Chỉ khi Không gian số chạy CÙNG máy (loopback).
 # KGS_MODE / KGS_SCOPE / KGS_FOLDER / KGS_WS: biến của đồng bộ 2 chiều cũ (đã bỏ) — vẫn nhận (script cũ không lỗi), bỏ qua.
@@ -130,6 +138,28 @@ kgs_step() {
   cfh filehub status || true
 }
 
+# Model local (plan-local-models PR6, tuỳ chọn — mặc định TẮT): in rồi đặt runtime.ollama.* cho hub (nhánh runtime chỉ người), kiểm bằng
+# `provider test` (probe chỉ đọc /api/*). Người vận hành server Ollama tự đặt OLLAMA_CONTEXT_LENGTH (ngoài hub, xem plan §2).
+ollama_step() {
+  step "Model local (Ollama)${OLLAMA:+: $OLLAMA_MODEL @ $OLLAMA_URL}"
+  if [ "$OLLAMA" != 1 ]; then ok "bỏ qua (không đặt OLLAMA=1)"; return 0; fi
+  CTXJSON="{\"$OLLAMA_MODEL\": $OLLAMA_CTX}"
+  echo "  Sẽ đặt cho hub của $U:"
+  echo "    cfharness config set runtime.ollama.base_url $OLLAMA_URL"
+  echo "    cfharness config set runtime.ollama.model $OLLAMA_MODEL"
+  echo "    cfharness config set runtime.ollama.min_context_by_model '$CTXJSON'"
+  echo "    cfharness provider enable"
+  echo "  (server Ollama: người vận hành đặt OLLAMA_CONTEXT_LENGTH=$OLLAMA_CTX — launchctl setenv / plist — rồi khởi động lại Ollama)"
+  for _ in $(seq 1 30); do cfh daemon status >/dev/null 2>&1 && break; sleep 1; done
+  cfh config set runtime.ollama.base_url "$OLLAMA_URL" >/dev/null || { warn "base_url không hợp lệ (chỉ IP literal loopback/LAN)"; return 0; }
+  cfh config set runtime.ollama.model "$OLLAMA_MODEL" >/dev/null || { warn "tag model không hợp lệ: $OLLAMA_MODEL"; return 0; }
+  cfh config set runtime.ollama.min_context_by_model "$CTXJSON" >/dev/null || warn "không đặt được min_context_by_model"
+  cfh provider enable >/dev/null && ok "đã bật model local" || { warn "không bật được model local (cần cfharness có lệnh provider)"; return 0; }
+  if cfh provider test; then ok "Ollama + model $OLLAMA_MODEL dùng được"; else
+    warn "model local CHƯA dùng được — xem: sudo -u $U -i cfharness provider status (hoặc cfharness hub doctor --probe)"; fi
+  echo "  Gán agent chạy local: sudo -u $U -i cfharness agent edit <id> --provider ollama"
+}
+
 [ "$(id -u)" = 0 ] || { echo "Chạy bằng sudo: sudo bash $0"; exit 1; }
 [ -n "$ADMIN" ] && [ "$ADMIN" != root ] || { echo "Chạy bằng 'sudo' từ user admin (không chạy trực tiếp bằng root)"; exit 1; }
 cd /
@@ -139,6 +169,14 @@ if [ "$ONLY_KGS" = 1 ]; then
   [ -n "$KGS" ] || { echo "ONLY_KGS=1 cần KGS=<URL Không gian số>"; exit 1; }
   kgs_step
   printf '\n\033[1;32mXONG.\033[0m Thư mục chung: sudo -u %s -i cfharness filehub status\n' "$U"
+  exit 0
+fi
+
+if [ "$ONLY_OLLAMA" = 1 ]; then
+  id "$U" >/dev/null 2>&1 && [ -x "$H/.local/bin/cfharness" ] || { echo "Chưa có hub của $U — chạy script đủ (không ONLY_OLLAMA) trước"; exit 1; }
+  OLLAMA=1
+  ollama_step
+  printf '\n\033[1;32mXONG.\033[0m Trạng thái: sudo -u %s -i cfharness provider status\n' "$U"
   exit 0
 fi
 
@@ -296,6 +334,8 @@ fi
 kgs_step
 
 connectors_step
+
+ollama_step
 
 step "11/11 Mã đăng nhập web (TOTP) cho $U"
 cfh web totp enroll

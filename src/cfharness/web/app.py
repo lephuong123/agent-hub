@@ -57,6 +57,12 @@ HEARTBEAT_S = 15.0
 CHANNEL = "web"
 MODELS = ("sonnet", "opus", "haiku", "fable")
 RUNTIME_CHOICES = (("claude", "claude (mặc định)"), ("codex", "codex — gói ChatGPT"), ("grok", "grok — Grok Build"))
+# plan-local-models PR6: provider model của runtime claude + chính sách dữ liệu (agents.provider / agents.data_policy — chỉ người đặt)
+PROVIDER_CHOICES = (("cloud", "cloud — Claude"), ("ollama", "ollama — model local"))
+DATA_POLICY_CHOICES = (("local_only", "local_only — chỉ chạy trên máy"),)
+DATA_POLICY_LOWER_TEXT = ("Gỡ nhãn local_only của agent {aid}: run MỚI của agent có thể chạy trên Claude cloud (và tự fallback sang cloud khi "
+                          "model local hỏng). Tri thức của agent (MEMORY, skill, graph) học từ các session riêng tư trước đây sẽ được nạp vào prompt "
+                          "gửi lên cloud. Session/run cũ vẫn giữ nhãn local_only (không bao giờ resume trên cloud).")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "manual")
 BROWSERS = ("none", "playwright", "auto", "chrome")  # tool_policy.browser (Claude in Chrome — browser.py)
@@ -883,6 +889,7 @@ async def _agent_form_ctx(request: Request, agent: dict[str, Any] | None, values
             "max_budget_usd_per_run": lim.get("max_budget_usd_per_run") or "", "budget_usd_per_day": lim.get("budget_usd_per_day") or "",
             "max_runtime_s": lim.get("max_runtime_s") or "", "max_concurrent_runs": lim.get("max_concurrent_runs") or "",
             "workspace_default": agent.get("workspace_default") or "", "soul": agent.get("soul") or "",
+            "provider": agent.get("provider") or "", "data_policy": agent.get("data_policy") or "",
         }
     conn = await _connector_hints(request, agent)
     from ..manager.permissions import connector_slug
@@ -893,7 +900,8 @@ async def _agent_form_ctx(request: Request, agent: dict[str, Any] | None, values
     if values is None or "connectors_extra" not in v:
         v["connectors_extra"] = ", ".join(x for x in v["connector_slugs"] if x not in opt_slugs)
     return {"nav": "agents", "agent": agent, "templates": templates_, "v": v, "error": error, "models": MODELS, "efforts": EFFORTS,
-            "modes": PERMISSION_MODES, "browsers": BROWSERS, "runtimes": RUNTIME_CHOICES, **conn}
+            "modes": PERMISSION_MODES, "browsers": BROWSERS, "runtimes": RUNTIME_CHOICES, "providers": PROVIDER_CHOICES,
+            "data_policies": DATA_POLICY_CHOICES, **conn}
 
 
 _CONNECTOR_TOOL_RE = re.compile(r"^mcp__claude_ai_([A-Za-z0-9_-]+?)__")
@@ -991,6 +999,14 @@ def agent_changes(form: FormData, *, creating: bool, from_template: bool) -> dic
     eff = str(form.get("effort") or "").strip()
     if eff or not sparse:
         ch["effort"] = eff or None
+    for k, choices in (("provider", PROVIDER_CHOICES), ("data_policy", DATA_POLICY_CHOICES)):  # PR6 — form không có ô (client cũ) → giữ nguyên
+        if k not in form:
+            continue
+        val = str(form.get(k) or "").strip()
+        if val and val not in dict(choices):
+            raise ValueError(f"{k} '{val}' không hợp lệ (chỉ {', '.join(dict(choices))})")
+        if val or not sparse:
+            ch[k] = val or None
     tp: dict[str, Any] = {}
     pm = str(form.get("permission_mode") or "").strip()
     if pm and pm not in PERMISSION_MODES:
@@ -1085,9 +1101,23 @@ async def agent_update(request: Request) -> Response:
                 tp_new.pop("connectors")  # không đổi → không ghi lại
         if (tp_new.get("tools") or None) != (tp_old.get("tools") or None):
             risky.append(f"tool: {', '.join(tp_old.get('tools') or []) or 'mặc định'} → {', '.join(tp_new.get('tools') or []) or 'mặc định'}")
+        if "provider" in ch and (ch["provider"] or None) == (cur.get("provider") or None):
+            ch.pop("provider")  # không đổi → không ghi lại
+        elif "provider" in ch:
+            risky.append(f"provider model: {cur.get('provider') or 'mặc định hub'} → {ch['provider'] or 'mặc định hub'}")
+        lowering = False
+        if "data_policy" in ch and (ch["data_policy"] or None) == (cur.get("data_policy") or None):
+            ch.pop("data_policy")
+        elif "data_policy" in ch and cur.get("data_policy") == "local_only":
+            lowering = True  # HẠ mức riêng tư = nới → bước 2 bắt buộc (plan-local-models §5.1); nâng lên local_only là sửa thường
+            risky.append(f"chính sách dữ liệu: local_only → {ch['data_policy'] or 'không giới hạn'} (GỠ nhãn riêng tư)")
         if risky and form.get("confirm") != "yes":
             return await render(request, "confirm.html", {"message": f"Đổi quyền của agent {aid}?\n" + "\n".join(risky), "fields": carry(form),
                                                           "action": f"/agents/{aid}/save", "danger": True, "back": f"/agents/{aid}/edit", "note": None})
+        if lowering and form.get("confirm2") != "yes":
+            return await render(request, "confirm.html", {"message": DATA_POLICY_LOWER_TEXT.format(aid=aid), "fields": [*carry(form), ("confirm2", "yes")],
+                                                          "action": f"/agents/{aid}/save", "danger": True, "back": f"/agents/{aid}/edit", "note": None,
+                                                          "heading": "Xác nhận lần 2 — gỡ nhãn riêng tư"})
         soul = str(form.get("soul") or "")
         params: dict[str, Any] = {"id": aid, "changes": ch}
         if soul.strip() and soul.replace("\r\n", "\n").strip() != (cur.get("soul") or "").strip():
@@ -1144,6 +1174,11 @@ async def runs_page(request: Request) -> Response:
         runs = await rpc(request, "run.list", params)
     agents = [a["id"] for a in await rpc(request, "agent.list", {})]
     idx = await need_idx(request) if any(P.is_live_run(r) for r in runs or []) else {}
+    if any(r.get("status") == "queued" for r in runs or []):  # PR6: run xếp hàng vì model local (RAM của daemon) → "Chờ model local"
+        try:
+            idx = {**idx, "wait_run": (await rpc(request, "provider.waits") or {}).get("queue_wait") or {}}
+        except RpcError:
+            pass
     if want == "waiting_human":
         runs = [r for r in runs if P.run_state(r, idx) == "waiting_human"]
     return await render(request, "runs.html", {"nav": "runs", "runs": runs, "agents": agents, "q": dict(q), "statuses": P.RUN_STATUS,
@@ -2418,7 +2453,7 @@ def make_templates() -> Jinja2Templates:
                         "is_live_run": P.is_live_run, "action_view": P.action_view, "wait_reason": P.wait_reason, "tokens_of": P.tokens_of, "TASK_COLUMNS": P.TASK_COLUMNS,
                         "question_view": P.question_view, "run_title": P.run_title, "static": static_url, "cut_note": P.cut_note,
                         "run_state": P.run_state, "agent_state": P.agent_state, "board_columns": P.board_columns, "run_kind": P.run_kind,
-                        "destructive_why": P.destructive_why})
+                        "destructive_why": P.destructive_why, "provider_badge": P.provider_badge, "privacy_badge": P.privacy_badge})
     env.filters.update({"cost": P.fmt_cost, "tok": P.fmt_tokens, "dur": P.fmt_dur, "ts": P.fmt_ts, "ago": P.ago, "first": P.first_line,
                         "tool": P.short_tool, "md": lambda s: Markup(P.md(s)), "usd": lambda v: "—" if v is None else f"${float(v):.4f}",
                         "j": lambda v: json.dumps(v, ensure_ascii=False, indent=2, default=str), "iso": P.iso_ts, "avatar": P.avatar_tone,
@@ -2489,6 +2524,7 @@ def create_app(paths: HubPaths, *, auth: WebAuth | None = None, host: str = "127
         *_rt_account_pages.routes(),  # /partials/runtime-accounts — thẻ tài khoản ChatGPT (Codex) / Grok
         *_filehub_pages.routes(),  # /partials/filehub[/lane] + /filehub/open — thẻ "Không gian số" ở Cài đặt (filehub/)
         *_backup_pages.routes(),  # /partials/backup — thẻ "Sao lưu" ở Cài đặt (backup.py)
+        *_provider_pages.routes(),  # /partials/provider — thẻ "Model local" (Ollama) ở Cài đặt → Tài khoản AI (provider_rpc.py)
         *_support_pages.routes(),  # /partials/support + /support + tải gói một lần — "Gói chẩn đoán" (support_bundle.py, L7)
         *_transfer_pages.routes(),  # /hub-transfer — xuất/nhập toàn bộ hub (hub_transfer_web.py, web/transfer_pages.py)
         *_inbox_pages.routes(),  # /team-inbox — "Việc được giao" từ Team user (team_inbox.py)
@@ -2545,6 +2581,11 @@ _update_pages.register_actions(ACTIONS, Action, _req)
 from . import backup_pages as _backup_pages  # noqa: E402
 
 _backup_pages.register_actions(ACTIONS, Action, _req)
+
+# Thẻ "Model local" (plan-local-models PR6): provider_test / enable / disable / model / lan_on (bước 2) / lan_off + /partials/provider
+from . import provider_pages as _provider_pages  # noqa: E402
+
+_provider_pages.register_actions(ACTIONS, Action, _req)
 
 # Thẻ "Gói chẩn đoán" (support_bundle.py, L7): support_create / support_create_raw (bước 2) + tải về bằng link một lần
 from . import support_pages as _support_pages  # noqa: E402

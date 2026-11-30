@@ -152,3 +152,46 @@ def test_require_export_forces_exporter(hub_home, pol, tmp_path):
         assert data["policy"]["rev_applied"] == 5 and data["policy"]["valid"] is True
     finally:
         hub.store.close()
+
+
+
+def test_models_allow_provider_aware_and_providers_allow_merge(pol):
+    """plan-local-models PR6: `models.allow` nhận `ollama/<tag>` / `ollama/*`; mục Claude không khớp tag Ollama (kể cả tag đặt tên
+    `claude-…`), mục Ollama không khớp model Claude; `providers.allow` gộp theo giao (chặt hơn); mục lạ bị lọc."""
+    _w(pol, "_machine.json", {"rev": 1, "providers": {"allow": ["cloud", "ollama", "gpt"]}, "models": {"allow": ["sonnet", "ollama/qwen2.5:14b"]}})
+    _w(pol, f"{ME}.json", {"rev": 1, "providers": {"allow": ["ollama"]}, "models": {"allow": ["ollama/qwen2.5:14b", "ollama/*", "haiku"]}})
+    p = ap.effective(ME)["policy"]
+    assert p["providers"] == {"allow": ["ollama"]} and p["models"] == {"allow": ["ollama/qwen2.5:14b"]}
+    assert ap._model_allowed("ollama/qwen2.5:14b", ["ollama/qwen2.5:14b"], "ollama")
+    assert ap._model_allowed("ollama/qwen3:latest", ["ollama/qwen3"], "ollama")  # tag không ghi = :latest
+    assert ap._model_allowed("ollama/x:1b", ["ollama/*"], "ollama")
+    assert not ap._model_allowed("ollama/claude-sonnet-4-evil:latest", ["claude-sonnet-4", "sonnet"], "ollama")
+    assert not ap._model_allowed("sonnet", ["ollama/*"], "cloud")
+    assert ap._model_allowed("claude-sonnet-4-5", ["claude-sonnet-4"], "cloud") and ap._model_allowed(None, ["sonnet"], "cloud")
+
+
+async def test_runmanager_enforces_providers_and_ollama_models(hub_home, pol):
+    from m7_fake import close, make_daemon
+
+    d = await make_daemon(hub_home)
+    try:
+        hub = d.hub
+        hub.config.set("runtime.ollama.enabled", True)
+        hub.agents.create({"id": "loc", "name": "loc", "provider": "ollama"})  # model "default" = runtime.ollama.model (qwen2.5:14b)
+        hub.agents.create({"id": "cl", "name": "cl", "model": "sonnet"})
+        _w(pol, "_default.json", {"rev": 1, "models": {"allow": ["sonnet"]}})
+        hub.admin_policy.invalidate()
+        with pytest.raises(Blocked) as ei:  # trước PR6: model "default" của run Ollama lọt qua danh sách chỉ cho Claude
+            hub.runs.submit("loc", "x")
+        assert ei.value.data["reason"] == "admin_model_not_allowed" and "ollama/qwen2.5:14b" in str(ei.value)
+        _w(pol, "_default.json", {"rev": 2, "models": {"allow": ["sonnet", "ollama/qwen2.5:14b"]}})
+        hub.admin_policy.invalidate()
+        assert hub.runs.submit("loc", "x")["provider"] == "ollama"
+        _w(pol, "_default.json", {"rev": 3, "providers": {"allow": ["cloud"]}})
+        hub.admin_policy.invalidate()
+        with pytest.raises(Blocked) as ei:
+            hub.runs.submit("loc", "y")
+        assert ei.value.data["reason"] == "admin_provider_not_allowed"
+        assert hub.runs.submit("cl", "y")["status"] in ("queued", "running")
+    finally:
+        await close(d)

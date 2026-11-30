@@ -1,6 +1,7 @@
 # Plan — chạy AI local (Ollama) song song với Claude cloud
 
 Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR4 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
+Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR6 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
 v2 = v1 + quyết định của chủ repo + rà soát của 5 chuyên gia (phần cứng/Ollama, spike CLI thật, kiến trúc runtime, bảo mật/riêng tư,
 vận hành/chi phí trên số liệu hub thật). Số liệu thô spike: §9.
 
@@ -492,3 +493,59 @@ Việc dở cho PR5–PR7: PR5 thay `source_local_only` bằng nhãn dính + `eg
 nhãn theo nguồn hiện có. PR6: hiển thị `providers.jobs` (local/cloud/bỏ, JSON hợp lệ), run `quota_inverted`/`priority=p2` trên web/TUI, RPC
 `provider.*`; `report`/doctor tỉ lệ JSON. PR7: rollback tự động khi JSON < 90%/50 lượt (đặt `jobs.<kind>=cloud` tạm thời), cờ qualify thay
 `quota_invert_agents`. Chưa đo perf `provider.ollama.*` (thời gian chờ slot P2).
+## Đã làm (PR6 — bề mặt, nhánh `feat/ollama-surfaces`, xếp chồng trên PR3)
+
+Module mới `src/cfharness/provider_rpc.py` (RPC + CLI), `src/cfharness/web/provider_pages.py` (+ `templates/_provider.html`),
+`src/cfharness/transfer_ollama.py` (nhập hub); test `tests/test_provider_surfaces.py` + ca trong `test_sec_auth.py`, `test_manager_security.py`,
+`test_admin_policy.py`, `test_hub_transfer_move.py`. Không migration, không event mới.
+
+Đã làm:
+- RPC `provider.status|waits` (đọc) + `provider.test|enable|disable|set` (bọc audit, `MUTATING_PROVIDER`). MỌI method ∈ `HUMAN_ONLY` (kể cả
+  status — lộ endpoint + id run chờ), không ∈ `MANAGER_ALLOWED`. `status` = cấu hình tóm tắt + `hub.providers.summary()` + vấn đề chặn run
+  (`problem`) + cầu dao + `fallback_pending` (kèm cờ local_only) + `queue_wait` theo lý do + "N run riêng tư đang chờ" + fallback hôm nay theo
+  `fallback_code` + agent dùng Ollama. `test` = probe chỉ đọc theo nhu cầu (`/api/*`, chạy cả khi chưa bật — `ProviderHealth.problem(force=True)`);
+  probe tắt bằng env → `skipped`. `set` chỉ nhận `SET_KEYS` (→ `runtime.ollama.*` / `runtime.default_provider`) qua `daemon._config_set`
+  (kiểm hợp lệ + toàn vẹn + event `hub.config_changed` như `config.set`); `allow_lan: true` cần `confirm_lan: true` (web bước 2, CLI `--confirm-lan`).
+- CLI `cfharness provider status|test|enable|disable|set` (client mỏng); `provider` ∈ `HUB_HUMAN_ONLY_CLI` = None (mọi lệnh con chặn với agent).
+- `run.get` trả `queue_wait` (RAM của `RunManager`) khi run còn `queued`; `present.display_state(..., queue_wait=)` → khoá hiển thị mới
+  `provider_down|provider_busy|external_busy` (chỉ đè "queued"; chờ duyệt/câu hỏi vẫn thắng); danh sách run lấy `provider.waits` khi có run queued.
+  `present.provider_badge` ("local" / "cloud (dự phòng)" từ `run_opts.fallback_from`) + `privacy_badge` ("riêng tư") → macro `provider_pill` ở
+  /runs, đầu trang run, /agents. TUI `top`: nhãn `·local` / `·riêng tư` ở cột tên, chi tiết ghi `model ollama/<tag>` (snapshot thêm `provider`,
+  `data_policy` cho dòng agent).
+- Web: thẻ "Model local (Ollama)" ở Cài đặt → Tài khoản AI (`/partials/provider`, neo `#local-model`): trạng thái, endpoint, model, ngữ cảnh tối
+  thiểu, model đang nạp, cầu dao, fallback hôm nay, run, banner "N run riêng tư đang chờ"; ACTIONS `provider_test`, `provider_enable|disable`
+  (xác nhận), `provider_model`, `provider_lan_off`, `provider_lan_on` (xác nhận + `Action.step2` nêu hệ quả LAN). Form agent: ô `provider`
+  (mặc định hub | cloud | ollama) + `data_policy` (không giới hạn | local_only); đổi provider = thay đổi quyền (xác nhận); nâng lên local_only =
+  sửa thường; HẠ local_only = xác nhận + bước 2 (`DATA_POLICY_LOWER_TEXT`: run mới có thể lên cloud, tri thức agent vào prompt cloud, nhãn cũ giữ).
+- Doctor (mở rộng, không lặp PR2): `ollama_ctx_churn` (model của ta đang nạp với ngữ cảnh ≠ `min_context_by_model` đã thống nhất → có client gọi
+  ngữ cảnh khác, Ollama nạp lại liên tục), chữ `ollama_shared` nói rõ hai model lớn trên máy RAM chật; `_ollama_fallback` (chạy cả khi Ollama tắt):
+  cầu dao mở/nửa mở, run chờ (`providers.fallback_pending`, đếm run local_only), agent bị tạm dừng khi nhập (`import_ollama`).
+- Số đo (§4.5 tối thiểu): `reports.cost_breakdown(by="provider")` (khoá `ollama|cloud|cloud_fallback` + token vào/ra) → `cfharness cost --by provider`;
+  `report` thêm `providers {by_provider, fallbacks{total, by_code}, outcomes theo provider, ollama_fail_codes}` + dòng trong `render_text`; digest học
+  thêm dòng "Model local: N run chuyển sang cloud dự phòng (…)" khi kỳ có fallback (`collect()["fallbacks"]`).
+- hub_transfer: `runtime.ollama` đi theo gói (config.yaml, như trước). `transfer_ollama.plan(stage)` (trong `_stage_work`, cả dry-run): agent
+  provider ollama (hoặc theo `default_provider`) của gói + probe CHỈ ĐỌC endpoint trong cấu hình ở máy đích → Ollama tắt / không phản hồi / thiếu
+  tag → `apply_pause` trên DB của stage (agent `paused`, mục `import_paused[id] = {reason: "[hub] model local (Ollama) chưa sẵn…", model, detail}`)
+  + `hub_state import_ollama` (∈ `MACHINE_STATE`) cho doctor; cảnh báo riêng trong kế hoạch nhập. Probe tắt → "unknown" → không tạm dừng.
+  `transfer_repos.unpause_present` (`--clone-repos`) giờ chỉ gỡ mục có lý do workspace (trước đây `Path("")` = "." → gỡ nhầm mọi mục không workspace).
+- Chính sách quản trị máy: `models.allow` kiểu `modelref` (+ `ollama/<tag>`, `ollama/*`), `providers.allow` (cloud|ollama) gộp theo giao;
+  `submit_gate(..., provider)` (RunManager truyền provider đã giải SAU fallback). So khớp: run Ollama so `ollama/<tag chuẩn hoá>` của model ĐÃ GIẢI
+  (`default`/alias/trống = `runtime.ollama.model`) — trước đây model "default" của run Ollama → `_model_allowed` thấy model lạ/None và cho qua, và
+  tag Ollama đặt tên `claude-sonnet-4-x` khớp tiền tố `claude-sonnet-4`. Mục Claude chỉ khớp model Claude (bằng nhau hoặc tiền tố + "-", giữ như cũ).
+- `scripts/setup-hub-user.sh`: bước tuỳ chọn `OLLAMA=1` (mặc định tắt; `OLLAMA_MODEL`, `OLLAMA_CTX`, `OLLAMA_URL`, `ONLY_OLLAMA=1`) — in các lệnh sẽ
+  đặt, rồi `config set runtime.ollama.{base_url,model,min_context_by_model}` + `provider enable` + `provider test`.
+- Sửa kèm (lỗi có sẵn từ PR3): `provider.down|up|breaker` có trong `notify.<kênh>.events` mặc định nhưng thiếu trong danh mục `notify_events`
+  → `notify_events.normalize` ném lỗi (test_digest đỏ). Đã thêm vào nhóm "Lỗi & ngân sách".
+
+Lệch so với kế hoạch:
+- `provider test` là probe chỉ đọc (theo yêu cầu PR6), không phải `claude -p` oneshot thật như §3.6 — không tốn lượt model; kiểm "trả lời đúng"
+  để `provider qualify` (PR7).
+- `provider.status` cũng HUMAN_ONLY (kế hoạch chỉ đòi method ghi) — lộ endpoint LAN + id run; agent/điều phối viên không cần.
+- Không có `provider qualify` (PR7 thêm vào `provider_rpc.add_parsers`).
+- Office 3D: không thêm (danh sách trắng `office.ALLOWED`/`/office/state` chỉ mang trạng thái agent; huy hiệu provider cần thêm trường vào hợp
+  đồng 3D — để sau). Perf `provider.ollama.*` (TTFT, tok/s, thời gian chờ slot): chưa làm.
+- Huy hiệu agent ở /agents chỉ theo `agents.provider` đặt rõ (không suy từ `runtime.default_provider` để khỏi thêm RPC đọc config mỗi trang).
+- Hạ `data_policy` trên web chưa có hộp "giải mật từng phần / đặt lại tri thức" (§5.1) — PR5 (nhãn dính) làm; hiện chỉ cảnh báo bằng chữ ở bước 2.
+
+Việc dở cho PR7: `provider qualify` (golden eval, bảng so sánh web, rollback tự động §4.6) — chỗ móc: `provider_rpc.add_parsers` (lệnh con),
+`provider_rpc.register_rpc` (RPC mới ∈ `HUMAN_ONLY_PROVIDER`/`MUTATING_PROVIDER`), thẻ `_provider.html` (nút + bảng). Perf `provider.ollama.*`.

@@ -1,0 +1,48 @@
+{#- Thẻ "Model local" (web/provider_pages.py, plan-local-models PR6) — RPC đọc provider.status; ghi qua ACTIONS provider_*. -#}
+{% import "_macros.html" as m with context %}
+<section class="card" id="local-model">
+  <div class="card-head"><h2>{{ m.icon('zap') }} Model local (Ollama)</h2>
+    {% if s %}{% set c = s.config %}{% set h = s.health or {} %}
+      {% if not c.enabled %}<span class="pill muted">tắt</span>
+      {% elif h.status == 'up' and not s.problem %}<span class="pill ok">{{ m.icon('check') }}hoạt động</span>
+      {% elif h.status == 'down' %}<span class="pill danger">{{ m.icon('x') }}không phản hồi</span>
+      {% elif s.problem %}<span class="pill warn">{{ m.icon('alert') }}chưa dùng được</span>
+      {% else %}<span class="pill info">chưa kiểm</span>{% endif %}
+    {% endif %}
+  </div>
+  {% if down %}
+    <p class="muted">Daemon không trả lời — không đọc được trạng thái model local.</p>
+  {% elif error %}
+    <p class="muted">Không đọc được trạng thái model local: {{ error }}</p>
+  {% else %}
+    {% set c = s.config %}{% set h = s.health or {} %}{% set w = s.waiting or {} %}{% set fb = s.fallback_today or {} %}{% set b = s.breaker or {} %}
+    <p class="small muted">Agent đặt provider <code>ollama</code> chạy trên model của máy này qua <code>claude</code> CLI — không tốn hạn mức Claude.
+      Hub chỉ đọc trạng thái Ollama (<code>/api/*</code>), không bao giờ tải hay sửa model.</p>
+    <dl class="kv">
+      <dt>Endpoint</dt><dd><code>{{ c.base_url }}</code>{% if c.allow_lan %} <span class="pill warn">LAN</span>{% endif %}</dd>
+      <dt>Model</dt><dd><code>{{ c.model or '—' }}</code> · ngữ cảnh tối thiểu {{ c.min_context }}{% if c.max_concurrent %} · tối đa {{ c.max_concurrent }} run đồng thời{% endif %}</dd>
+      <dt>Provider mặc định</dt><dd>{{ c.default_provider }}</dd>
+      <dt>Sức khoẻ</dt><dd>{% if h.status == 'up' %}Ollama {{ h.version or '?' }}{% elif h.status == 'down' %}{{ h.error or 'không kết nối được' }}{% if s.down_since %} (từ {{ m.rel(s.down_since) }}){% endif %}{% else %}chưa có kết quả probe{% endif %}{% if h.checked_at %} <span class="muted small">· kiểm {{ m.rel(h.checked_at) }}</span>{% endif %}</dd>
+      {% if h.loaded %}<dt>Đang nạp</dt><dd>{% for x in h.loaded[:6] %}<code>{{ x.name }}</code> (ctx {{ x.context_length or '?' }}){% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+      <dt>Cầu dao</dt><dd>{% set bv = breaker_vi.get(b.state or 'closed', (b.state, 'muted')) %}<span class="pill {{ bv[1] }}">{{ bv[0] }}</span>{% if b.failures %} <span class="small muted">{{ b.failures }} lỗi gần đây</span>{% endif %}</dd>
+      <dt>Fallback hôm nay</dt><dd>{{ fb.count or 0 }} lượt chuyển sang cloud{% if fb.by_code %} <span class="small muted">({% for k, v in fb.by_code|dictsort %}{{ k }} {{ v }}{% if not loop.last %}, {% endif %}{% endfor %})</span>{% endif %}{% if fb.cost_usd %} · {{ fb.cost_usd|usd }}{% endif %}</dd>
+      <dt>Run</dt><dd>{{ s.runs.running }} đang chạy · {{ s.runs.queued }} xếp hàng{% if w.queued_waiting %} · {{ w.queued_waiting }} chờ model local{% endif %}{% if s.agents %} · agent: {{ s.agents|join(', ') }}{% endif %}</dd>
+    </dl>
+    {% if w.private_waiting %}<p class="banner warn">{{ m.icon('shield') }}<span><b>{{ w.private_waiting }} run riêng tư đang chờ</b> — nhãn local_only: không bao giờ chuyển sang cloud, sẽ chạy khi model local hoạt động lại.</span></p>{% endif %}
+    {% if s.problem %}<p class="small"><span class="pill danger">{{ s.problem.code }}</span> {{ s.problem.reason }}</p>{% endif %}
+    <div class="row gap wrap-row">
+      {{ m.act("provider_test", "Kiểm tra ngay", {}, "btn", next=next, ic="refresh") }}
+      {% if c.enabled %}{{ m.act("provider_disable", "Tắt model local", {}, "btn ghost", next=next, ic="power") }}
+      {% else %}{{ m.act("provider_enable", "Bật model local", {}, "btn primary", next=next, ic="power") }}{% endif %}
+      {% if c.allow_lan %}{{ m.act("provider_lan_off", "Tắt endpoint LAN", {}, "btn ghost", next=next) }}
+      {% else %}{{ m.act("provider_lan_on", "Cho phép endpoint LAN…", {}, "btn ghost", next=next, ic="alert") }}{% endif %}
+    </div>
+    <form method="post" action="/do/provider_model" class="row gap wrap-row">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+      <label class="small">Đổi model <input name="model" value="{{ c.model or '' }}" placeholder="vd qwen2.5:14b" spellcheck="false" autocomplete="off"></label>
+      <button class="btn sm" type="submit">Lưu model</button>
+    </form>
+    <p class="small muted">Chi tiết + chẩn đoán máy chung (ngữ cảnh khác nhau → Ollama nạp lại model): <code>cfharness hub doctor --probe</code>,
+      <code>cfharness provider status</code>.</p>
+  {% endif %}
+</section>

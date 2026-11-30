@@ -1,9 +1,10 @@
 {% extends "settings/_layout.html" %}
 {% block title %}Tài khoản AI · Cài đặt{% endblock %}
 {% block h1 %}Tài khoản AI{% endblock %}
-{% block sub %}Tài khoản agent dùng để chạy: Claude (connector claude.ai theo từng tài khoản), ChatGPT (Codex), Grok.{% endblock %}
+{% block sub %}Tài khoản agent dùng để chạy: Claude (connector claude.ai theo từng tài khoản), ChatGPT (Codex), Grok, model local (Ollama).{% endblock %}
 {% block body %}{% include "_accounts.html" %}
 {% include "_runtime_accounts.html" %}
+<div id="local-model" hx-get="/partials/provider" hx-trigger="load" hx-swap="outerHTML"></div>
 {% import "settings/_cfg.html" as C with context %}
 <section class="card" id="rt-settings"><h2>Cấu hình ChatGPT (Codex) &amp; Grok</h2>
   <p class="muted small">Sandbox, chế độ hỏi duyệt, cô lập — khoá bảo vệ: {% if cfg_local %}đổi cần xác nhận 2 lần.{% else %}chỉ xem qua link public.{% endif %}

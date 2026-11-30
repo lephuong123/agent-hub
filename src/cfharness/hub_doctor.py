@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import os
 import re
 import shutil
@@ -27,6 +28,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+log = logging.getLogger("cfharness.hub_doctor")
 
 if TYPE_CHECKING:
     from .daemon import Daemon
@@ -112,6 +115,7 @@ def run(paths: "HubPaths", *, probe: bool = False, claude_binary: str | None = N
         _vector(ck, cfg)
         _poppler(ck, cfg)
         _ollama(ck, cfg, c, probe=probe)
+        _ollama_fallback(ck, c)
         _perms(ck, paths)
         hk = _housekeeping(ck, paths, c)
         recent = _recent_errors(ck, paths)
@@ -589,8 +593,17 @@ def _ollama(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, *, p
                    "nếu ngữ cảnh đó đủ cho bộ tool gọn (runtime.ollama.tools)")
     else:
         ck.add("ollama_ctx", "ngữ cảnh model đang nạp", True, f"{ours.get('context_length') or '?'} (tối thiểu {need})")
+    by_model = oc.get("min_context_by_model") if isinstance(oc.get("min_context_by_model"), dict) else {}
+    agreed = next((v for k, v in by_model.items() if isinstance(v, int) and normalize_tag(str(k)) == normalize_tag(tag)), None)
+    if ours is not None and isinstance(agreed, int) and isinstance(ours.get("context_length"), int) and ours["context_length"] != agreed:
+        # PR6 (§2 máy chung): ngữ cảnh đang nạp khác ngữ cảnh chung đã thống nhất → có client gọi model với ngữ cảnh khác → Ollama nạp lại liên tục
+        ck.add("ollama_ctx_churn", "ngữ cảnh chung của model", False,
+               f"{tag} đang nạp với ngữ cảnh {ours['context_length']} ≠ ngữ cảnh chung {agreed} (runtime.ollama.min_context_by_model) — có "
+               "người dùng/job khác gọi model với ngữ cảnh khác, Ollama sẽ nạp lại model mỗi lần đổi (chậm, tốn RAM)", "warning",
+               fix=f"{hint}; job khác gọi model này phải dùng cùng num_ctx {agreed}")
     if others:
-        ck.add("ollama_shared", "Ollama dùng chung", False, f"đang nạp model khác: {', '.join(others[:5])} — run local chờ (external_busy)", "warning",
+        ck.add("ollama_shared", "Ollama dùng chung", False, f"đang nạp model khác: {', '.join(others[:5])} — run local chờ (external_busy); "
+               "hai model lớn cùng lúc trên máy RAM chật = Ollama đẩy model ra/nạp lại liên tục", "warning",
                fix="thống nhất MỘT model cho mọi người dùng trên máy (plan-local-models §2)")
     tr = h.get("truncated")
     if isinstance(tr, dict):
@@ -603,6 +616,35 @@ def _ollama(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, *, p
                    "trong mạng đọc/điều khiển được model", "warning", fix="đặt OLLAMA_HOST=127.0.0.1 cho server Ollama (trừ khi bật LAN có chủ đích)")
         elif lan is False:
             ck.add("ollama_bind", "Ollama chỉ nghe loopback", True, "không nhận kết nối từ địa chỉ LAN")
+
+
+def _ollama_fallback(ck: _Checks, c: sqlite3.Connection | None) -> None:
+    """PR6: cầu dao provider (`providers.breaker`), run chờ không fallback được (`providers.fallback_pending`, đếm run local_only)."""
+    br = _state(c, "providers.breaker")
+    st = (br.get("ollama") if isinstance(br, dict) and isinstance(br.get("ollama"), dict) else {}) or {}
+    if st.get("state") == "open":
+        ck.add("ollama_breaker", "cầu dao model local", False, "đang MỞ — run mới tạm chạy trên cloud (nếu được phép) sau nhiều lỗi Ollama liên tiếp",
+               "warning", fix="kiểm Ollama (`cfharness provider test`); cầu dao tự thử lại sau thời gian nguội")
+    elif st.get("state") == "half_open":
+        ck.add("ollama_breaker", "cầu dao model local", False, "nửa mở — đang thử lại Ollama", "info")
+    pend = _state(c, "providers.fallback_pending")
+    if isinstance(pend, dict) and pend and c is not None:
+        ids = [str(k) for k in pend][:500]
+        private = 0
+        try:
+            q = f"SELECT COUNT(*) FROM runs WHERE id IN ({','.join('?' * len(ids))}) AND json_extract(run_opts, '$.data_policy') = 'local_only'"
+            private = int(c.execute(q, ids).fetchone()[0])
+        except sqlite3.Error:
+            log.debug("doctor: không đếm được run local_only đang chờ", exc_info=True)
+        ck.add("ollama_pending", "run chờ model local", False, f"{len(pend)} run đang chờ chạy lại" + (f", trong đó {private} run riêng tư "
+               "(local_only — không bao giờ chuyển sang cloud)" if private else ""), "warning",
+               fix="khôi phục Ollama — hub tự chạy lại; run không riêng tư tự chuyển sang cloud khi cloud nhận được")
+    imp = _state(c, "import_ollama")
+    if isinstance(imp, dict) and imp.get("agents"):
+        ck.add("ollama_import", "agent dùng model local sau khi nhập hub", False,
+               f"{len(imp['agents'])} agent provider ollama tạm dừng khi nhập ({imp.get('reason') or 'Ollama/model chưa có'}): "
+               + ", ".join(sorted(imp["agents"])[:8]), "warning",
+               fix="bật Ollama + có model trên máy này (`cfharness provider test`), rồi `cfharness agent resume <id>`")
 
 
 def _perms(ck: _Checks, paths: "HubPaths") -> None:

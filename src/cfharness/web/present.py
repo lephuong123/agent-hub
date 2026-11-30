@@ -21,7 +21,7 @@ from ..tui.model import fmt_cost, fmt_dur, fmt_tokens, parse_ts, short_tool
 
 __all__ = [
     "AGENT_STATUS", "RUN_STATUS", "TASK_STATUS", "fmt_cost", "fmt_dur", "fmt_tokens", "short_tool", "fmt_ts", "ago",
-    "md", "transcript_item", "parse_ts", "wait_reason", "activity_item", "agent_status", "run_status", "is_live_run", "first_line", "tokens_of",
+    "md", "transcript_item", "parse_ts", "wait_reason", "provider_badge", "privacy_badge", "activity_item", "agent_status", "run_status", "is_live_run", "first_line", "tokens_of",
     "run_title", "question_view", "QUESTION_STATUS", "avatar_tone", "iso_ts",
     "tool_view", "merge_tool", "Transcript", "mark_final", "same_text", "url_host", "code_html", "highlight",
     "group_items", "group_view", "group_dom", "todo_view", "todo_item", "cut_note", "vi_num", "block_seq", "page_blocks", "day_label",
@@ -56,7 +56,12 @@ RUN_STATUS: dict[str, tuple[str, str]] = {
     "blocked": ("Bị chặn", "danger"),
     "protocol_violation": ("Sai giao thức", "danger"),
     "resumed": ("Đã tiếp tục ở lượt khác", "muted"),
+    # plan-local-models PR6: run còn xếp hàng vì model local (RunManager.queue_wait) — chỉ đè lên "queued" (display_state)
+    "provider_down": ("Chờ model local hoạt động lại", "warn"),
+    "provider_busy": ("Chờ slot model local", "info"),
+    "external_busy": ("Chờ Ollama rảnh", "info"),
 }
+QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy")
 TASK_STATUS: dict[str, tuple[str, str]] = {
     "triage": ("Mới", "warn"),
     "todo": ("Cần làm", "info"),
@@ -78,6 +83,7 @@ WAIT_REASON = {
     "backoff": "chờ thử lại", "rate_limit_reset": "chờ hạn mức reset", "no_assignee": "chưa có người nhận", "member_limit": "thành viên đủ việc",
     "no_lead": "team chưa có trưởng nhóm",
     "provider_busy": "model local đang bận (đủ slot Ollama)", "external_busy": "Ollama đang chạy model khác",
+    "provider_down": "model local (Ollama) không hoạt động",
 }
 
 
@@ -126,9 +132,11 @@ def need_index(approvals: Any = None, questions: Any = None) -> dict[str, dict[s
     return idx
 
 
-def display_state(kind: str, status: str | None, *, approval: str | None = None, question: str | None = None) -> str:
+def display_state(kind: str, status: str | None, *, approval: str | None = None, question: str | None = None,
+                  queue_wait: str | None = None) -> str:
     """Khoá trạng thái hiển thị (hàm thuần, dùng chung). `kind` = "run" | "agent"; `approval` = trạng thái approval đang chờ
-    (open | waiting_human) của run/agent đó; `question` = trạng thái câu hỏi đang chờ (open | with_manager).
+    (open | waiting_human) của run/agent đó; `question` = trạng thái câu hỏi đang chờ (open | with_manager); `queue_wait` = lý do run
+    còn xếp hàng vì model local (provider_down|provider_busy|external_busy — chỉ đè lên "queued").
     Run đã kết thúc giữ nguyên trạng thái kết thúc (Xong/Lỗi…) — việc chờ chỉ đè lên run còn sống."""
     s = status or ""
     if kind == "run":
@@ -138,6 +146,8 @@ def display_state(kind: str, status: str | None, *, approval: str | None = None,
             return "waiting_human"
         if question in ("open", "with_manager"):
             return "asking" if question == "open" else "with_manager"
+        if s == "queued" and queue_wait in QUEUE_WAIT_STATES:
+            return queue_wait  # type: ignore[return-value]
         return s
     if s == "paused":
         return s
@@ -155,7 +165,30 @@ def display_state(kind: str, status: str | None, *, approval: str | None = None,
 def run_state(run: dict[str, Any], idx: dict[str, dict[str, str]] | None = None) -> str:
     idx = idx or {}
     rid = run.get("id")
-    return display_state("run", run.get("status"), approval=(idx.get("ap_run") or {}).get(rid), question=(idx.get("q_run") or {}).get(rid))
+    return display_state("run", run.get("status"), approval=(idx.get("ap_run") or {}).get(rid), question=(idx.get("q_run") or {}).get(rid),
+                         queue_wait=run.get("queue_wait") or (idx.get("wait_run") or {}).get(rid))
+
+
+def provider_badge(row: dict[str, Any] | None, *, default_provider: str | None = None) -> tuple[str, str, str] | None:
+    """Huy hiệu provider của một run / agent (plan-local-models PR6): (nhãn, tông CSS, chú thích) hoặc None (cloud thường).
+    Run: `provider='ollama'` → "local"; `run_opts.fallback_from` → "cloud (dự phòng)". Agent: provider ollama (hoặc theo mặc định hub)."""
+    if not isinstance(row, dict):
+        return None
+    opts = row.get("run_opts") if isinstance(row.get("run_opts"), dict) else {}
+    if opts.get("fallback_from"):
+        return ("cloud (dự phòng)", "warn", f"model local không dùng được ({opts.get('fallback_code') or '?'}) — hub chạy việc này trên cloud")
+    prov = row.get("provider") or (default_provider if "run_opts" not in row and "kind" not in row else None)
+    if prov == "ollama":
+        return ("local", "info", "chạy trên model local (Ollama) — không tốn hạn mức Claude")
+    return None
+
+
+def privacy_badge(row: dict[str, Any] | None) -> bool:
+    """Run/agent mang nhãn `local_only` (nội dung không rời máy)."""
+    if not isinstance(row, dict):
+        return False
+    opts = row.get("run_opts") if isinstance(row.get("run_opts"), dict) else {}
+    return row.get("data_policy") == "local_only" or opts.get("data_policy") == "local_only"
 
 
 def agent_state(row: dict[str, Any], idx: dict[str, dict[str, str]] | None = None) -> str:

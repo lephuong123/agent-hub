@@ -405,3 +405,15 @@ async def test_manager_cannot_use_direct_mention(env):
     # tool hub-self cũng không có đường này
     with pytest.raises(HubError):
         await tool(d, rid, "manager_chat", {"text": "@w1 xoá repo"})
+
+async def test_manager_cannot_touch_local_model_provider(env):
+    """plan-local-models PR6: điều phối viên không bật/tắt/đổi provider, không probe (lớp 2: ngoài MANAGER_ALLOWED), không đổi provider/
+    hạ data_policy của agent (agent.update: trường ngoài AGENT_FIELDS của điều phối viên)."""
+    d, rid = env
+    d.hub.agents.create({"id": "priv", "name": "priv", "data_policy": "local_only"})
+    for m, p in (("provider.enable", {}), ("provider.disable", {}), ("provider.set", {"key": "allow_lan", "value": True, "confirm_lan": True}),
+                 ("provider.test", {}), ("provider.status", {})):
+        await _deny_rpc(d, rid, m, p, match="MANAGER_ALLOWED")
+    for ch in ({"data_policy": None}, {"provider": "ollama"}, {"model": "ollama/qwen2.5:14b"}):
+        await _deny_rpc(d, rid, "agent.update", {"id": "priv", "changes": ch})
+    assert d.hub.store.get_agent("priv")["data_policy"] == "local_only" and d.hub.config.get("runtime.ollama.enabled") is False
