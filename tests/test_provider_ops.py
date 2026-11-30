@@ -411,3 +411,22 @@ def test_doctor_ollama_section(hub_home, fake_ollama, probe_on):
     # không --probe, daemon chưa probe → chỉ cảnh báo "chưa có kết quả" (RPC hub.doctor không probe mạng)
     rep2 = hub_doctor.run(hub_home)
     assert {c["id"]: c for c in rep2["checks"]}["ollama"]["level"] == "warning"
+
+
+def test_authenticated_probe(fake_ollama, tmp_path):
+    from cfharness.provider_health import probe_configured
+    from cfharness.secrets import SecretStore
+
+    cfg = {"base_url": fake_ollama.base_url, "require_api_key": True}
+    store = SecretStore(tmp_path / "secrets")
+    tags = ["qwen2.5:14b"]
+    fake_ollama.required_key = "test-probe-token"
+    assert probe_configured(cfg, tags, store)["status"] == "down"
+    assert not fake_ollama.calls
+    store.set("OLLAMA_API_KEY", "incorrect")
+    assert probe_configured(cfg, tags, store)["error"] == "HTTP 401"
+    store.set("OLLAMA_API_KEY", fake_ollama.required_key)
+    fake_ollama.version = fake_ollama.required_key  # endpoint phản chiếu khoá trong metadata
+    result = probe_configured(cfg, tags, store)
+    assert result["models"][tags[0]]["tools"]
+    assert fake_ollama.required_key not in str(result)

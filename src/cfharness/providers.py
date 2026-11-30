@@ -2,7 +2,7 @@
 
 Hub vẫn chỉ chạy `claude` CLI; provider chỉ đổi ENV của tiến trình con:
 - `cloud` (mặc định): như cũ — token OAuth của hub (`CLAUDE_CODE_OAUTH_TOKEN`) / phiên `claude /login`.
-- `ollama`: `ANTHROPIC_BASE_URL` trỏ Ollama (`/v1/messages`), `ANTHROPIC_AUTH_TOKEN=ollama` BẮT BUỘC (spike: thiếu biến này CLI gửi
+- `ollama`: `ANTHROPIC_BASE_URL` trỏ Ollama (`/v1/messages`), `ANTHROPIC_AUTH_TOKEN` BẮT BUỘC (spike: thiếu biến này CLI gửi
   token OAuth — kể cả token claude.ai trong Keychain — tới base URL lạ), gỡ OAuth + `CLAUDE_CONFIG_DIR`, tắt lưu lượng phụ của CLI.
 
 Thứ tự giải provider của run: `run_opts.provider` (người) → agent `provider` → `runtime.default_provider`. Session đã có → provider GHIM
@@ -28,12 +28,24 @@ OLLAMA_PREFIX = "ollama/"
 OLLAMA_TAG_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 # token cố định cho Ollama (không xác thực) — CÓ MẶT là điều kiện spawn (spike #7)
 OLLAMA_AUTH_TOKEN = "ollama"
+OLLAMA_KEY_SECRET = "OLLAMA_API_KEY"
+OLLAMA_KEY_REF = "${OLLAMA_API_KEY}"
+
+
+def ollama_api_key(secrets: Any) -> str:
+    """Đọc khoá ngay trước khi dùng, chỉ nhận giá trị hợp lệ cho header Bearer."""
+    value = secrets.get(OLLAMA_KEY_SECRET) if secrets is not None else None
+    if not value or not re.fullmatch(r"[!-~]+", value):
+        raise HubError("thiếu hoặc sai định dạng OLLAMA_API_KEY — đặt lại bằng cfharness secret set OLLAMA_API_KEY")
+    return value
+
+
 DEFAULT_OLLAMA_PORT = 11434
 # alias Claude trong model của agent/run không có nghĩa với Ollama → dùng `runtime.ollama.model`
 _CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable", "default")
 
 OLLAMA_KEYS: dict[str, Any] = {
-    "enabled": bool, "base_url": str, "allow_lan": bool, "model": str, "small_model": (str, type(None)), "max_concurrent": int,
+    "enabled": bool, "base_url": str, "allow_lan": bool, "require_api_key": bool, "model": str, "small_model": (str, type(None)), "max_concurrent": int,
     "min_context": int, "timeout_ms": int, "max_retries": int, "keep_alive": (str, type(None)), "fallback": bool,
     "fallback_usd_per_day": (int, float, type(None)), "busy_overflow_s": (int, float),
     # PR3 (fallback, provider_fallback.py): chờ Ollama tối đa trước khi bàn giao run đã có tác dụng phụ sang cloud; model cloud dự phòng
@@ -284,6 +296,7 @@ class ProviderSpec:
     small_model: str | None = None
     timeout_ms: int = 600000
     max_retries: int = 2
+    require_api_key: bool = False
 
     @property
     def local(self) -> bool:
@@ -296,7 +309,7 @@ class ProviderSpec:
         small = self.small_model or self.model or ""
         return {
             "ANTHROPIC_BASE_URL": str(self.base_url or ""),
-            "ANTHROPIC_AUTH_TOKEN": OLLAMA_AUTH_TOKEN,
+            "ANTHROPIC_AUTH_TOKEN": OLLAMA_KEY_REF if self.require_api_key else OLLAMA_AUTH_TOKEN,
             "ANTHROPIC_API_KEY": "",
             "ANTHROPIC_MODEL": str(self.model or ""),
             "ANTHROPIC_DEFAULT_OPUS_MODEL": str(self.model or ""),
@@ -327,7 +340,8 @@ def spec_for(config: Any, name: str, model: Any = None) -> ProviderSpec:
     if small is not None and not OLLAMA_TAG_RE.match(str(small)):
         raise HubError("runtime.ollama.small_model không hợp lệ")
     return ProviderSpec("ollama", str(oc["base_url"]).rstrip("/"), tag, str(small) if small else None,
-                        int(oc.get("timeout_ms") or 600000), int(oc.get("max_retries") if oc.get("max_retries") is not None else 2))
+                        int(oc.get("timeout_ms") or 600000), int(oc.get("max_retries") if oc.get("max_retries") is not None else 2),
+                        require_api_key=bool(oc.get("require_api_key")))
 
 
 def ollama_disabled_text() -> str:

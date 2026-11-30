@@ -18,6 +18,7 @@ class FakeOllama:
         self.version = "0.30.11"
         self.models: dict[str, dict[str, Any]] = {model: {"tools": True, "remote": False, "max_context": max_context}}
         self.loaded: list[dict[str, Any]] = [] if loaded_ctx is None else [{"name": model, "context_length": loaded_ctx}]
+        self.required_key: str | None = None
         self.down = False
         self.calls: list[str] = []
         self.lock = threading.Lock()
@@ -33,6 +34,9 @@ class FakeOllama:
                 self.wfile.write(raw)
 
             def _down(self) -> bool:
+                if outer.required_key and self.headers.get("Authorization") != f"Bearer {outer.required_key}":
+                    self._send(401, {})
+                    return True
                 if outer.down:
                     self.close_connection = True
                     try:

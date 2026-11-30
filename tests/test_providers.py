@@ -308,3 +308,47 @@ def test_local_only_resume_onto_cloud_session_blocked(hub):
     hub.agents.update("q", {"data_policy": "local_only"})
     with pytest.raises(Blocked):
         hub.runs.submit("q", "hi", resume_session_id="sess-cloud")
+
+
+async def test_keyed_run_and_takeover(hub, dump):
+    from cfharness.tui.takeover import prepare, takeover_env
+
+    hub.config.set("runtime.ollama.require_api_key", True)
+    hub.agents.create({"id": "keyed", "name": "L", "provider": "ollama"})
+    run = hub.runs.submit("keyed", "thiếu khoá")
+    failed = await hub.runs.wait(run["id"], 15)
+    assert "OLLAMA_API_KEY" in failed["error"] and not _calls(dump)
+
+    key = "local-test-key-123"
+    hub.secrets.set("OLLAMA_API_KEY", key)
+    run = hub.runs.submit("keyed", "có khoá")
+    final = await hub.runs.wait(run["id"], 15)
+    assert final["outcome"] == "completed", final["error"]
+    (call,) = _calls(dump)
+    assert call["env"]["ANTHROPIC_AUTH_TOKEN"] == key
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in call["env"]
+    info = prepare(hub, run["id"])
+    assert key not in json.dumps([call["argv"], call["settings"], final, info])
+    hub.secrets.set("OLLAMA_API_KEY", "rotated-test-key")
+    assert takeover_env(info, hub.paths)["ANTHROPIC_AUTH_TOKEN"] == "rotated-test-key"
+
+
+async def test_keyed_oneshot(hub, tmp_path):
+    from cfharness.runtime import OneShotRequest
+
+    script = tmp_path / "oneshot.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "sys.stdin.read()\n"
+        "ok = os.environ['ANTHROPIC_AUTH_TOKEN'] == 'test-oneshot-key' and 'CLAUDE_CODE_OAUTH_TOKEN' not in os.environ\n"
+        "print(json.dumps({'structured_output': {'authenticated': ok}}))\n",
+        encoding="utf-8",
+    )
+    rt = ClaudeCliRuntime({"binary": str(fake_cli(tmp_path, script, "oneshot"))}, secrets=hub.secrets)
+    spec = ProviderSpec("ollama", "http://127.0.0.1:11434", "local", require_api_key=True)
+    req = OneShotRequest("test", {}, "", "local", provider="ollama", provider_env=spec.env())
+    missing = await rt.oneshot(req)
+    assert not missing.ok and "OLLAMA_API_KEY" in missing.error
+    hub.secrets.set("OLLAMA_API_KEY", "test-oneshot-key")
+    result = await rt.oneshot(req)
+    assert result.ok and result.output == {"authenticated": True}

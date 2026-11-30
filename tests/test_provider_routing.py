@@ -467,3 +467,38 @@ async def test_review_digest_routes_local_and_fork_never_crosses(make_hub):
 def test_route_dataclass():
     r = Route("skip", "x", local_only=True)
     assert r.skip and not r.local
+
+
+# ============================================================================ nối PR7: cờ tạm ngưng tuyến local
+async def test_route_pause_from_qualify_sends_background_to_cloud(make_hub):
+    from cfharness.provider_qualify import pause_route, resume_route
+
+    hub, _ = make_hub()
+    hub.agents.create({"id": "a", "name": "a"})
+    hub.agents.create({"id": "p", "name": "p", "provider": "ollama", "data_policy": "local_only"})
+    ag, lo = hub.store.get_agent("a"), hub.store.get_agent("p")
+    assert hub.routing.route("graph_extract", agent=ag).provider == "ollama"
+    pause_route(hub, "graph_extract", "json_invalid")  # đúng loại việc
+    assert (lambda r: (r.provider, r.reason))(hub.routing.route("graph_extract", agent=ag)) == ("cloud", "route_paused")
+    assert hub.routing.route("eval_judge", agent=ag).provider == "ollama"  # loại khác không bị ảnh hưởng
+    r = hub.routing.route("graph_extract", agent=lo)
+    assert r.skip and r.local_only and r.reason == "route_paused"  # local_only: bỏ lượt, KHÔNG cloud
+    resume_route(hub, every=True)
+    pause_route(hub, "background", "json_invalid")  # nhóm việc nền
+    assert {hub.routing.route(k, agent=ag).provider for k in ("graph_extract", "graph_mirror", "eval_judge", "curator")} == {"cloud"}
+    resume_route(hub, every=True)
+    pause_route(hub, "all", "fallback_rate")
+    assert hub.routing.route("curator", agent=ag).reason == "route_paused"
+    resume_route(hub, every=True)
+    assert hub.routing.route("graph_extract", agent=ag).provider == "ollama"
+
+
+async def test_route_pause_work_blocks_quota_inversion(make_hub):
+    from cfharness.provider_qualify import pause_route
+
+    hub, _ = make_hub(**{"runtime.ollama.quota_invert_agents": ["w"]})
+    hub.agents.create({"id": "w", "name": "w"})
+    hub.routing.quota_locked = lambda: True
+    assert hub.routing.invert_task("w")
+    pause_route(hub, "work", "failure_gap")
+    assert not hub.routing.invert_task("w")

@@ -25,7 +25,10 @@
       {% if j.status and j.status != 'completed' %}<p class="small muted">Job gần nhất: {{ j.status }}{% if j.error %} — {{ j.error }}{% endif %}</p>{% endif %}
       <form method="post" action="/do/provider_qualify" class="row gap wrap-row">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
-        <label class="small">Model <input name="model" value="{{ cfg.model or '' }}" placeholder="vd qwen2.5:14b" spellcheck="false" autocomplete="off"></label>
+        <label class="small">Model <select name="model" required>
+          <option value="" selected disabled>Chọn model</option>
+          {% for tag in cfg.model_options %}<option value="{{ tag }}">{{ tag }}</option>{% endfor %}
+        </select></label>
         <label class="small">Số lần mỗi golden task <input name="runs" inputmode="numeric" placeholder="3" size="3"></label>
         <label class="small">Số lượt JSON <input name="json_samples" inputmode="numeric" placeholder="50" size="4"></label>
         <label class="small">Chỉ agent <input name="agent" placeholder="(mọi agent dùng Ollama)" spellcheck="false" autocomplete="off"></label>

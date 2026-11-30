@@ -16,6 +16,14 @@
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ s.key }}"><input type="hidden" name="next" value="{{ next }}#cfg-{{ g.id }}">
       {% if s.kind == 'bool' %}
         <select name="value" aria-label="{{ s.label }}">{% if s.nullable %}<option value="" {{ 'selected' if r.value == '' }}>{{ s.null_label }}</option>{% endif %}<option value="true" {{ 'selected' if r.value == 'true' }}>Bật</option><option value="false" {{ 'selected' if r.value == 'false' }}>Tắt</option></select>
+      {% elif s.kind == 'choice' and (s.key.endswith('.model') or s.key.endswith('_model')) %}
+        <span class="muted small">Đang dùng: {{ r.value or s.null_label }}</span>
+        <select name="value" aria-label="{{ s.label }}" required>
+          <option value="" selected disabled>Chọn model</option>
+          {% if s.nullable %}<option value="">{{ s.null_label }}</option>{% endif %}
+          {% for c in s.choices %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+          {% if r.value and r.value not in s.choices %}<option value="{{ r.value }}">{{ r.value }}</option>{% endif %}
+        </select>
       {% elif s.kind == 'choice' %}
         <select name="value" aria-label="{{ s.label }}">{% if s.nullable %}<option value="">{{ s.null_label }}</option>{% endif %}
           {% for c in s.choices %}<option value="{{ c }}" {{ 'selected' if r.value == c }}>{{ c }}</option>{% endfor %}

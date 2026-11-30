@@ -116,7 +116,7 @@ runtime:
   `curation.provider`, `guard.second_opinion.provider`) và nhánh `data_policy` cũng vào `SECURITY_KEYS`.
 - `base_url`: chỉ IP literal (không hostname → chống DNS rebinding); loopback mặc định; RFC1918 chỉ khi `allow_lan`; từ chối IP public,
   link-local. Không có "external"/gateway trả tiền ở đợt này.
-- Token: `ANTHROPIC_AUTH_TOKEN=ollama` cố định (Ollama không xác thực) — bỏ secret `LOCAL_PROVIDER_*` của v1.
+- Endpoint có xác thực: bật `runtime.ollama.require_api_key` và lưu Bearer token bằng `cfharness secret set OLLAMA_API_KEY`. Hub chỉ giải tham chiếu khi dựng env hoặc gửi probe. Endpoint không yêu cầu xác thực dùng `ANTHROPIC_AUTH_TOKEN=ollama`.
 
 ### 3.2 Chọn provider và ghim
 
@@ -608,7 +608,7 @@ Lệch so với kế hoạch:
 - Dispatcher vẫn chọn cổng theo `planned_provider` (ollama) cho task khi tuyến `work` ngưng; `at_submit` mới đổi sang cloud (task có thể chờ slot
   Ollama trước rồi chạy cloud). Tuyến `work` ngưng chỉ có tác dụng khi `runtime.ollama.fallback` bật.
 
-Việc dở cho PR4 (`provider_routing.py`): trước khi chọn provider ollama cho job nền, gọi `provider_qualify.route_paused(hub, kind)` với
+**Đã nối (nhánh `feat/ollama-integration`)**: `ProviderRouting.route` gọi `route_paused(hub, kind)` (qua `ProviderRouting.paused`, lỗi đọc → coi như ngưng) — tuyến ngưng → `cloud` lý do `route_paused`, local_only → bỏ lượt; `invert_task` không đảo chiều khi tuyến `work` ngưng. Test `test_route_pause_*` trong `tests/test_provider_routing.py`. Ghi chú gốc: trước khi chọn provider ollama cho job nền, gọi `provider_qualify.route_paused(hub, kind)` với
 `kind ∈ BACKGROUND_KINDS` (`graph_extract|graph_mirror|eval_judge|curator|review`) — trả mục `{route, code, since, auto, detail}` khi chính loại đó,
 nhóm `background` hoặc `all` đang ngưng → dùng cloud (local_only → bỏ lượt). Run `kind=review` đi qua `RunManager.submit` nên `at_submit` hiện KHÔNG
 áp tuyến review (chỉ `work`) — PR4 quyết định. Nếu PR4 thêm loại job nền mới → thêm vào `BACKGROUND_KINDS` (+ `JSON_KINDS` nếu là oneshot JSON).

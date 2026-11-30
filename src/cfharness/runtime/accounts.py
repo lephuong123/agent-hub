@@ -286,6 +286,12 @@ class RuntimeAccounts:
                     st["rate_limits"] = _rate_view(rl.get("rateLimits") or rl)
                 except RpcError:
                     pass
+                try:
+                    catalog = await sess.rpc.request("model/list", {"limit": 100}, timeout=10)
+                    st["models"] = [item["model"] for item in (catalog or {}).get("data", [])
+                                    if isinstance(item, dict) and isinstance(item.get("model"), str)]
+                except (RpcError, asyncio.TimeoutError):
+                    pass
         except (RpcError, asyncio.TimeoutError) as e:
             st["error"] = f"đọc tài khoản lỗi: {getattr(e, 'message', e)}"
         finally:

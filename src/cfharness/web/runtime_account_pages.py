@@ -78,6 +78,11 @@ def _acct_view(a: dict[str, Any]) -> dict[str, Any]:
 
 def _card(c: dict[str, Any]) -> dict[str, Any]:
     c["accounts"] = [_acct_view(a) for a in c.get("accounts") or []]
+    active = next((a for a in c["accounts"] if a.get("active")), {})
+    models = set(active.get("models") or [])
+    if c.get("model"):
+        models.add(c["model"])
+    c["model_options"] = sorted(models)
     lg = c.get("login") or {}
     err = str(lg.get("error") or "")
     c["device_disabled"] = lg.get("state") == "failed" and "device" in err.lower()
@@ -118,6 +123,8 @@ async def _configure(request: Request, p: dict[str, Any]) -> Any:
         if not is_local_request(request):  # đổi chương trình hub sẽ chạy — như khoá bảo vệ: chỉ trên máy chạy hub
             raise RpcError(-32003, "Đường dẫn CLI chỉ đổi được khi dùng web trên chính máy chạy hub (không qua link public).")
     for key in ("binary", "model", "effort"):
+        if key not in p:
+            continue
         await rpc(request, "config.set", {"key": f"runtime.{k}.{key}", "value": p[key]}, audit=True)
     return await rpc(request, "runtime_account.refresh", {"kind": k}) or {}
 
@@ -131,7 +138,10 @@ def _cfg_params(f: FormData) -> dict[str, Any]:
         raise ValueError(f"effort phải là một trong {', '.join(EFFORTS)}")
     if model and (len(model) > 80 or any(c.isspace() for c in model)):
         raise ValueError("model không hợp lệ")
-    return {"kind": k, "binary": b or k, "model": model or None, "effort": eff or None}
+    params = {"kind": k, "binary": b or k, "effort": eff or None}
+    if "model" in f:
+        params["model"] = model or None
+    return params
 
 
 def _login_params(f: FormData) -> dict[str, Any]:

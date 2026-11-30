@@ -40,7 +40,7 @@ MUTATING_PROVIDER = ("provider.test", "provider.enable", "provider.disable", "pr
 READ_PROVIDER = ("provider.status", "provider.waits", "provider.qualify_status", "provider.qualify_results")
 HUMAN_ONLY_PROVIDER = (*READ_PROVIDER, *MUTATING_PROVIDER)
 # khoá `provider set` nhận (→ runtime.ollama.<khoá>; `default_provider` → runtime.default_provider). Không có `enabled` (dùng enable/disable).
-SET_KEYS = ("default_provider", "base_url", "allow_lan", "model", "small_model", "max_concurrent", "min_context", "min_context_by_model",
+SET_KEYS = ("default_provider", "base_url", "allow_lan", "require_api_key", "model", "small_model", "max_concurrent", "min_context", "min_context_by_model",
             "timeout_ms", "max_retries", "keep_alive", "fallback", "fallback_usd_per_day", "busy_overflow_s", "fallback_after_s",
             "fallback_model", "tools", "probe_interval_s", "external_busy_max_wait_s")
 LAN_CONFIRM_TEXT = ("Bật endpoint LAN cho model local: toàn bộ prompt, nội dung file agent đọc và kết quả tool sẽ đi trên mạng LAN dạng HTTP "
@@ -53,6 +53,7 @@ def _config_summary(hub: "Hub") -> dict[str, Any]:
     oc = ollama_cfg(hub.config)
     model = str(oc.get("model") or "")
     return {"enabled": bool(oc.get("enabled")), "default_provider": default_provider(hub.config), "base_url": oc.get("base_url"),
+            "require_api_key": bool(oc.get("require_api_key")), "api_key_set": hub.secrets.exists("OLLAMA_API_KEY"),
             "allow_lan": bool(oc.get("allow_lan")), "model": model, "small_model": oc.get("small_model"),
             "max_concurrent": oc.get("max_concurrent"), "min_context": min_context_for(hub.config, model) if model else oc.get("min_context"),
             "fallback": bool(oc.get("fallback")), "fallback_usd_per_day": oc.get("fallback_usd_per_day"), "fallback_model": oc.get("fallback_model"),
@@ -100,6 +101,8 @@ def status(hub: "Hub") -> dict[str, Any]:
     cfg = _config_summary(hub)
     prov = getattr(hub, "providers", None)
     health = prov.summary() if prov is not None else {}
+    available = (health.get("available_models") or []) if health.get("base_url") == cfg["base_url"] else []
+    cfg["model_options"] = sorted(set(available) | ({cfg["model"]} if cfg["model"] else set()))
     prob = prov.problem(cfg["model"] or None, require_fresh=False) if prov is not None and cfg["enabled"] else None
     fb = getattr(hub, "fallback", None)
     breaker: dict[str, Any] = {}
@@ -284,6 +287,8 @@ def status_text(r: dict[str, Any]) -> str:
              f"{c.get('base_url')}{' (LAN)' if c.get('allow_lan') else ''}",
              f"Model: {c.get('model') or '—'} · ngữ cảnh tối thiểu {c.get('min_context')} · tối đa {c.get('max_concurrent')} run đồng thời · "
              f"fallback {'bật' if c.get('fallback') else 'tắt'}"]
+    if c.get("require_api_key"):
+        lines.append("OLLAMA_API_KEY đã lưu" if c.get("api_key_set") else "Thiếu secret OLLAMA_API_KEY")
     if h.get("status") == "up":
         lines.append(f"Sức khoẻ: hoạt động (Ollama {h.get('version') or '?'}) · kiểm lúc {h.get('checked_at') or '?'}")
     elif h.get("status") == "down":

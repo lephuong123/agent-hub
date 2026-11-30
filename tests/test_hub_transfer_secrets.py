@@ -89,6 +89,8 @@ def test_classify_secret_kinds_per_mode():
     assert kinds["TELEGRAM_BOT_TOKEN"] == kinds["SLACK_APP_TOKEN"] == "channel" and kinds[OAUTH] == "oauth"
     assert kinds["MCP_SRV_AUTHORIZATION"] == "mcp_static" and kinds["CLAUDE_ACCT_WORK"] == kinds["CLAUDE_CODE_OAUTH_TOKEN"] == "claude_account"
     assert S.classify("MCP_SRV_OAUTH_CLIENT_SECRET") == "mcp_static"  # client secret người nhập — tĩnh, giữ
+    assert S.classify("OLLAMA_API_KEY") == "model_provider"
+    assert not S.skipped_in("OLLAMA_API_KEY", "clone")
     assert kinds["API_KEY"] == "other"
     assert {n for n in VALUES if S.skipped_in(n, "clone")} == CLONE_DROPPED
     assert not any(S.skipped_in(n, "move") for n in VALUES)
