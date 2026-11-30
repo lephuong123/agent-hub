@@ -163,6 +163,10 @@ def test_install_daemon_system_install(tmp_path):
     cmds = p.commands()
     assert any("uv tool install" in c and "UV_TOOL_BIN_DIR=/opt/cfharness/bin" in c for c in cmds)
     assert any("chown -R root:wheel /opt/cfharness" in c for c in cmds)
+    # python + package phải đọc được bởi user chạy LaunchDaemon (vd _cfh_sac): uv giải nén vài package 0700 từ cache của root
+    inst = next(i for i, c in enumerate(cmds) if "uv tool install" in c)
+    assert "UV_PYTHON_INSTALL_DIR=/opt/cfharness/python" in cmds[inst]
+    assert any("chmod -R" in c and "a+rX" in c for c in cmds[inst + 1:])
     q = LaunchDaemonPlan("an", user_home=tmp_path / "an")
     assert q.argv()[0].endswith(".local/bin/cfharness") and not any("uv tool install" in c for c in q.commands())
 
