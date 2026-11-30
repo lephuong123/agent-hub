@@ -199,9 +199,20 @@ class ProviderHealth:
                 log.warning("probe Ollama lỗi bất ngờ", exc_info=True)
         return self.data
 
+    def mark_down(self, reason: str) -> None:
+        """PR3: run vừa báo `provider_unavailable` → coi Ollama down NGAY (không chờ lượt probe sau). Lượt probe kế tiếp sửa lại nếu sai."""
+        self._apply({**{k: v for k, v in self.data.items() if k not in ("status", "error", "checked_at")}, "status": "down",
+                     "error": reason[:200], "checked_at": now_iso(), "base_url": self.data.get("base_url") or self.cfg().get("base_url")})
+
+    def down_since(self) -> str | None:
+        """Lúc Ollama chuyển sang down (ISO) khi hiện đang down; None = không down / chưa biết."""
+        return self.data.get("down_since") if self.data.get("status") == "down" else None
+
     def _apply(self, res: dict[str, Any]) -> None:
         prev = self.data.get("status")
         keep = {k: self.data[k] for k in ("truncated",) if k in self.data}
+        if res.get("status") == "down":
+            keep["down_since"] = self.data.get("down_since") if prev == "down" and self.data.get("down_since") else now_iso()
         self.data = {**res, **keep}
         self.checked_mono = time.monotonic()
         status = res.get("status")

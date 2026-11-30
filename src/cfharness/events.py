@@ -260,6 +260,9 @@ EVENT_LEVELS: dict[str, str] = {
     "provider.down": "summary",  # provider, error (lớp lỗi + lý do ngắn), base_url — Ollama không phản hồi probe /api/*
     "provider.up": "summary",  # provider, version — hồi phục sau provider.down
     "provider.context_truncated": "summary",  # provider, model, input_tokens, context, hint — Ollama đã cắt prompt (input ≈ ctx/2)
+    # PR3 (provider_fallback.py): fallback Ollama → cloud (session mới) + cầu dao provider — chỉ metadata, source=hub
+    "provider.fallback": "summary",  # run_id (run Ollama gốc|null), new_run_id, from, to, fail_code (provider_unavailable|model_not_found|provider_busy|external_busy)
+    "provider.breaker": "summary",  # provider, state (open|half_open|closed), cooldown_s, failures
 }
 
 # Không ghi vào bảng `events` (chỉ ring buffer + stdout thô) — FR-OB-01.

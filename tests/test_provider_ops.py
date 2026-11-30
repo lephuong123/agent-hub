@@ -253,7 +253,8 @@ def test_probe_sync_reads_only(fake_ollama):
 
 
 async def test_health_down_fails_fast_with_fail_code(make_hub, fake_ollama, probe_on):
-    hub, rt = make_hub(base_url=fake_ollama.base_url)
+    # fallback tắt: PR2 fail nhanh (PR3 bật fallback → run cloud mới, xem tests/test_provider_fallback.py)
+    hub, rt = make_hub(base_url=fake_ollama.base_url, **{"runtime.ollama.fallback": False})
     hub.agents.create({"id": "loc", "name": "L", "provider": "ollama"})
     fake_ollama.down = True
     # chưa có kết quả probe → submit nhận; probe theo nhu cầu lúc spawn → failed ngay với fail_code
@@ -281,7 +282,7 @@ async def test_health_down_fails_fast_with_fail_code(make_hub, fake_ollama, prob
     (lambda f: setattr(f, "loaded", [{"name": "qwen2.5:14b", "context_length": 16384}]), "context_too_small"),
 ])
 async def test_health_model_problems(make_hub, fake_ollama, probe_on, setup, code):
-    hub, rt = make_hub(base_url=fake_ollama.base_url)
+    hub, rt = make_hub(base_url=fake_ollama.base_url, **{"runtime.ollama.fallback": False})
     hub.agents.create({"id": "loc", "name": "L", "provider": "ollama"})
     setup(fake_ollama)
     r = hub.runs.submit("loc", "việc")

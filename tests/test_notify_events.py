@@ -51,7 +51,7 @@ def test_every_renderable_event_has_label():
 def test_labels_vietnamese_and_groups_cover_exactly():
     assert len(set(NE.KNOWN_EVENTS)) == len(NE.KNOWN_EVENTS)
     assert set(NE.GROUP_OF) == set(NE.EVENT_LABELS)
-    assert [g for g in NE.EVENT_GROUPS] == ["needs_you", "errors", "learning", "security", "filehub"]
+    assert [g for g in NE.EVENT_GROUPS] == ["needs_you", "errors", "learning", "security", "filehub", "local_model"]
     for e, label in NE.EVENT_LABELS.items():
         assert label and label != e and "." not in label, e
 
