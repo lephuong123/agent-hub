@@ -29,10 +29,6 @@ _GROUPS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
         ("run.repeated_failure", "Run lỗi nhiều lần liên tiếp"),
         ("budget.warning", "Sắp chạm ngân sách"),
         ("budget.exceeded", "Đã vượt ngân sách"),
-        # plan-local-models PR3/PR6: chỉ khi ĐỔI trạng thái (chữ cố định, không lỗi/URL trong tin)
-        ("provider.down", "Model local (Ollama) ngừng phản hồi"),
-        ("provider.up", "Model local (Ollama) hoạt động lại"),
-        ("provider.breaker", "Cầu dao model local đổi trạng thái"),
     )),
     ("learning", "Học & digest", "agent tự học, bản tin hằng ngày", (
         ("learning.digest", "Bản tin học hằng ngày"),

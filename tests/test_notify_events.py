@@ -94,8 +94,7 @@ def test_needs_me_and_all():
 
 def test_from_selection_group_plus_items_and_rejects_unknown():
     out = NE.from_selection(["errors"], ["guard.blocked", "budget.warning"])
-    assert out == ["run.repeated_failure", "budget.warning", "budget.exceeded", "provider.down", "provider.up", "provider.breaker",
-                   "guard.blocked"]  # thứ tự chuẩn, không trùng
+    assert out == ["run.repeated_failure", "budget.warning", "budget.exceeded", "guard.blocked"]  # thứ tự chuẩn, không trùng
     with pytest.raises(ValueError):
         NE.from_selection(["khong_co"])
     with pytest.raises(ValueError):
@@ -164,8 +163,7 @@ async def test_preset_sets_both_channels_with_audit(env):
 async def test_custom_groups_and_items(env):
     r = await env.post("/do/notify_events", {"preset": "custom", "grp": "errors", "ev": ["approval.open", "guard.blocked"]})
     assert r.status_code == 303
-    want = ["approval.open", "run.repeated_failure", "budget.warning", "budget.exceeded", "provider.down", "provider.up", "provider.breaker",
-            "guard.blocked"]
+    want = ["approval.open", "run.repeated_failure", "budget.warning", "budget.exceeded", "guard.blocked"]
     assert _ev(env, "slack") == want == _ev(env, "telegram")
     html = (await env.client.get("/settings/notifications")).text
     assert re.search(r'name="preset" value="custom" checked', html)
