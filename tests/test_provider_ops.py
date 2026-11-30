@@ -183,7 +183,8 @@ async def test_ollama_concurrency_cap_provider_busy(make_hub):
     hub.agents.create({"id": "cl", "name": "C"})
     a, b = hub.runs.submit("loc", "a"), hub.runs.submit("loc", "b")
     c = hub.runs.submit("cl", "cloud không bị trần Ollama chặn")
-    await settle(lambda: a["id"] in hub.runs.active and c["id"] in hub.runs.active)
+    # chờ cả cổng giữ của runtime giả: run vào `active` trước khi `start()` tạo cổng → release sớm sẽ rơi vào khoảng trống
+    await settle(lambda: a["id"] in hub.runs.active and c["id"] in hub.runs.active and a["id"] in rt.gates)
     assert b["id"] not in hub.runs.active and hub.runs.queue_wait[b["id"]] == "provider_busy"
     rt.release(a["id"])
     await settle(lambda: b["id"] in hub.runs.active)
