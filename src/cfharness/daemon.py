@@ -228,6 +228,10 @@ class Daemon:
         from .perf import register_rpc as _register_perf
 
         _register_perf(self)
+        # Model local (plan-local-models PR6): provider.status|waits (đọc) + test|enable|disable|set (tự bọc audit) — HUMAN_ONLY (provider_rpc.py)
+        from .provider_rpc import register_rpc as _register_provider
+
+        _register_provider(self)
         # M1 luồng A: thêm mcp.*/secret.*/audit.*/feedback.* và bọc audit các method thay đổi trạng thái.
         # GIỮ Ở CUỐI __init__ — method thêm sau dòng này sẽ không được audit tự động.
         from .mcp_server.rpc import register_rpc
@@ -343,6 +347,9 @@ class Daemon:
             raise HubError(f"không tìm thấy run '{p['id']}'", code=-32004)
         if p.get("events"):
             run["events"] = [e.to_wire() for e in self.hub.store.query_events(run_id=run["id"])]
+        qw = self.hub.runs.queue_wait.get(run["id"]) if run.get("status") == "queued" else None
+        if qw:  # plan-local-models PR6: lý do run còn xếp hàng (RAM) — trạng thái hiển thị "Chờ model local" (present.display_state)
+            run["queue_wait"] = qw
         return run
 
     def _events_query(self, p: dict[str, Any]) -> list[dict[str, Any]]:

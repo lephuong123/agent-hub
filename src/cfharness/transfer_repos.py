@@ -324,6 +324,8 @@ def unpause_present(db: Path, now: str) -> list[str]:
             return done
         c.execute("BEGIN IMMEDIATE")
         for aid, info in list(paused.items()):
+            if (info or {}).get("reason") != PAUSE_REASON or not (info or {}).get("workspace"):
+                continue  # lý do khác (vd model local thiếu — transfer_ollama) không gỡ được bằng clone repo
             if Path(str((info or {}).get("workspace") or "")).expanduser().is_dir():
                 if (info or {}).get("was") != "paused":
                     c.execute("UPDATE agents SET status='idle', updated_at=? WHERE id=? AND status='paused'", (now, aid))

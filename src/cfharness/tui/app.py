@@ -159,7 +159,8 @@ class HtopScreen(Screen):
         return [
             Text(r.id, style=th.MUTED),
             Text.assemble((r["name"] or r.id, th.HEAD), (" ⚠lo" if r["sandbox_localhost"] else "", th.ERR_STRONG),
-                          (" ⚠net" if r["sandbox_domains"] else "", th.ERR_STRONG), (" ⚠TRUST" if r["trust"] else "", th.ERR_STRONG)),  # SEC: ngoại lệ sandbox loopback / domain mở thêm
+                          (" ⚠net" if r["sandbox_domains"] else "", th.ERR_STRONG), (" ⚠TRUST" if r["trust"] else "", th.ERR_STRONG),
+                          (" ·local" if r["provider"] == "ollama" else "", th.MUTED), (" ·riêng tư" if r["data_policy"] == "local_only" else "", th.MUTED)),  # SEC: ngoại lệ sandbox loopback / domain mở thêm
             Text(r["team"] or "—", style=th.MUTED),
             status_text(r["status"]),
             task_cell(r),
@@ -210,7 +211,7 @@ class HtopScreen(Screen):
             return
         t = Text()
         t.append(f" {r['name']}", style=th.HEAD)
-        t.append(f" · {r['role'] or '—'} · model {r['model']}", style=th.MUTED)
+        t.append(f" · {r['role'] or '—'} · model {'ollama/' if r['provider'] == 'ollama' else ''}{r['model']}", style=th.MUTED)
         if r["current_run_id"]:
             t.append(f" · run {r['current_run_id']}", style=th.MUTED)
         elif r["last_run_id"]:

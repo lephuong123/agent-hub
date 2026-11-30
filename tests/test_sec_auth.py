@@ -631,3 +631,29 @@ async def test_agent_with_stolen_web_or_mcp_token_still_denied(home):
             proc.kill()
     finally:
         await _stop(d, srv)
+
+
+
+async def test_provider_rpcs_human_only_from_agent_run(home):
+    """Model local (provider_rpc.py, plan-local-models PR6): agent trong run — kể cả đọc trộm token người — không bật/tắt/đổi endpoint
+    (bật LAN = prompt đi trên mạng), không probe, không đọc trạng thái; người thì được. CLI `provider …` bị classifier chặn."""
+    from cfharness.guard.classifier import HUB_HUMAN_ONLY_CLI
+    from cfharness.provider_rpc import HUMAN_ONLY_PROVIDER, MUTATING_PROVIDER
+
+    for m in HUMAN_ONLY_PROVIDER:
+        assert m in auth.HUMAN_ONLY and m not in auth.MANAGER_ALLOWED, m
+    assert set(MUTATING_PROVIDER) <= auth.all_mutating() and HUB_HUMAN_ONLY_CLI["provider"] is None
+    d, srv = await _start(home)
+    try:
+        for m, prm in (("provider.enable", {}), ("provider.set", {"key": "allow_lan", "value": True, "confirm_lan": True}),
+                       ("provider.set", {"key": "base_url", "value": "http://10.0.0.5:11434"}), ("provider.test", {}), ("provider.status", {})):
+            run_n, proc_n, go_n = await _start_run(d)
+            rr = await _in_run(go_n, _client_py(home, m, prm, steal_token=True))
+            resp = json.loads(rr["out"].strip().splitlines()[-1])
+            assert resp.get("error", {}).get("code") == -32003, (m, resp)
+            proc_n.wait(5)
+        assert d.hub.config.get("runtime.ollama.enabled") is False and d.hub.config.get("runtime.ollama.allow_lan") is False
+        r = await asyncio.to_thread(RpcClient(home.socket).call, "provider.enable", {})  # người (client có token) bật được
+        assert r["config"]["enabled"] is True
+    finally:
+        await _stop(d, srv)

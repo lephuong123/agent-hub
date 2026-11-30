@@ -7,6 +7,7 @@
       <a class="who" href="/agents/{{ run.agent_id }}">{{ run.agent_id }}</a>
       {{ m.run_pill(run_disp or run.status) }}
       {% if run_kind(run.kind) %}<span class="pill outline">{{ run_kind(run.kind) }}</span>{% endif %}
+      {{ m.provider_pill(run) }}
       {% if run.task_id %}<a class="pill info" href="/tasks/{{ run.task_id }}">{{ m.icon('task') }}{{ (run.task_title or ('task ' ~ run.task_id))|first(50) }}</a>{% endif %}
     </div>
     <div class="btn-row">

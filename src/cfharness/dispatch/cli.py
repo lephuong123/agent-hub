@@ -303,6 +303,10 @@ def cmd_cost(ctx: Any) -> int:
 
     a = ctx.args
     r = ctx.call("report.cost", {"since": a.since, "by": a.by})
+    if a.by == "provider" and r["rows"]:  # PR6: + token vào/ra (run local 0 USD)
+        ctx.out(r, _table([[x["provider"], x["runs"], _usd(x["cost_usd"]), x.get("input_tokens", 0), x.get("output_tokens", 0)] for x in r["rows"]],
+                          ["PROVIDER", "RUN", "COST", "TOKEN VÀO", "TOKEN RA"]) + f"\ntổng: {_usd(r['total_usd'])}")
+        return 0
     ctx.out(r, _table([[x[a.by], x["runs"], _usd(x["cost_usd"])] for x in r["rows"]], [a.by.upper(), "RUN", "COST"]) + f"\ntổng: {_usd(r['total_usd'])}" if r["rows"] else "(chưa có chi phí)")
     return 0
 
@@ -431,8 +435,8 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     rp = sub.add_parser("report", help="báo cáo insights (FR-OB-06)", parents=[common])
     rp.add_argument("--since", help="7d (mặc định), 24h, 2026-10-01")
     rp.set_defaults(fn=cmd_report)
-    co = sub.add_parser("cost", help="chi phí theo agent|team|day|kind|model", parents=[common])
-    co.add_argument("--by", default="agent", choices=["agent", "team", "day", "kind", "model"])
+    co = sub.add_parser("cost", help="chi phí theo agent|team|day|kind|model|provider", parents=[common])
+    co.add_argument("--by", default="agent", choices=["agent", "team", "day", "kind", "model", "provider"])
     co.add_argument("--since", help="1d (mặc định), 7d, 2026-10-01")
     co.set_defaults(fn=cmd_cost)
 

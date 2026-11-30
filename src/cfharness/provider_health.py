@@ -258,9 +258,10 @@ class ProviderHealth:
         loaded = [m for m in self.data.get("loaded") or [] if not m.get("embed")]
         return bool(loaded) and all(m.get("name") != nt for m in loaded)
 
-    def problem(self, model: str | None, *, require_fresh: bool = True) -> tuple[str, str] | None:
-        """(fail_code, lý do tiếng Việt) khi run ollama với `model` CHẮC CHẮN không chạy được theo kết quả probe; None = được/chưa biết."""
-        if not self.enabled() or not self.data or (require_fresh and not self.fresh()):
+    def problem(self, model: str | None, *, require_fresh: bool = True, force: bool = False) -> tuple[str, str] | None:
+        """(fail_code, lý do tiếng Việt) khi run ollama với `model` CHẮC CHẮN không chạy được theo kết quả probe; None = được/chưa biết.
+        `force` = đánh giá cả khi provider chưa bật / probe tắt (PR6 `provider.test` — người bấm "Kiểm tra" trước khi bật)."""
+        if (not force and not self.enabled()) or not self.data or (require_fresh and not self.fresh()):
             return None
         tag = model or self.default_model()
         base = self.data.get("base_url") or self.cfg().get("base_url")

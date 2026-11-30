@@ -66,6 +66,9 @@ _RE = {
     "version": re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}([.+-][0-9A-Za-z.]{1,32})?$"),
     "iso": re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$"),
     "model": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,63}$"),
+    # chính sách quản trị `models.allow` (plan-local-models PR6): thêm dạng `ollama/<tag>` (tag Ollama có `/`, ≤ 128) và `ollama/*`
+    "modelref": re.compile(r"^(ollama/(\*|[A-Za-z0-9._:/-]{1,128})|[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,63})$"),
+    "provider": re.compile(r"^(cloud|ollama)$"),
 }
 LIST_MAX = 32
 _INT_MAX = 10**12

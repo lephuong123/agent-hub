@@ -209,6 +209,8 @@ def _agent_row(hub: "Hub", a: dict[str, Any], *, now: float, pend: list[dict[str
         "trust": trust,
         "role": a.get("role") or "",
         "model": a.get("model"),
+        "provider": a.get("provider"),  # plan-local-models PR6: huy hiệu "local" ở bảng agent (TUI top)
+        "data_policy": a.get("data_policy"),
         "team": team,
         "status": disp,
         "raw_status": raw,

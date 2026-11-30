@@ -140,6 +140,9 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "account.login_start", "account.login_finish", "account.login_cancel", "account.add_token", "account.use", "account.rename",
         "account.rm", "account.check", "account.claudeai_status", "account.claudeai_login_start", "account.claudeai_login_finish",
         "account.claudeai_logout",
+        # Model local (provider_rpc.py, plan-local-models PR6): bật/tắt/đổi endpoint + model (bật LAN = prompt đi trên LAN), probe theo nhu cầu,
+        # trạng thái lộ endpoint/id run chờ — chỉ người (không MANAGER_ALLOWED: điều phối viên không bao giờ đặt provider)
+        "provider.status", "provider.waits", "provider.test", "provider.enable", "provider.disable", "provider.set",
         # Tổng quan máy (admin_overview.py): CHỈ ĐỌC nhưng lộ hoạt động của user OS khác trên máy (chi phí, số run) — chỉ người
         "admin.overview",
         # Hộp thư "Việc được giao" từ Team user của Super Admin Console (team_inbox.py): nhận/từ chối/nộp = quyết định của NGƯỜI (BR-SA-02)
@@ -270,7 +273,8 @@ def all_mutating() -> frozenset[str]:
                       ("cfharness.hub_freeze", "MUTATING_FREEZE"), ("cfharness.hub_transfer_web", "MUTATING_TRANSFER_WEB"),
                       ("cfharness.admin_rpc", "MUTATING_ADMIN"), ("cfharness.admin_directory", "MUTATING_DIRECTORY"),
                       ("cfharness.fileview", "MUTATING_FILES"), ("cfharness.filehub.rpc", "MUTATING_FILEHUB"), ("cfharness.accounts.rpc", "MUTATING_ACCOUNTS"),
-                      ("cfharness.team_inbox", "MUTATING_INBOX"), ("cfharness.housekeeping", "MUTATING_WORKTREE")):
+                      ("cfharness.team_inbox", "MUTATING_INBOX"), ("cfharness.housekeeping", "MUTATING_WORKTREE"),
+                      ("cfharness.provider_rpc", "MUTATING_PROVIDER")):
         try:
             import importlib
 

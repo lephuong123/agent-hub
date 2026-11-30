@@ -243,11 +243,12 @@ class RunManager:
 
         return admin_policy
 
-    def _admin_gate(self, agent: dict[str, Any], model: str | None) -> None:
-        """Quản trị máy (admin_control.py/admin_policy.py): ESTOP admin + chính sách root (require.*, min_version, models.allow)."""
+    def _admin_gate(self, agent: dict[str, Any], model: str | None, provider: str | None = None) -> None:
+        """Quản trị máy (admin_control.py/admin_policy.py): ESTOP admin + chính sách root (require.*, min_version, models.allow,
+        providers.allow — PR6: so model ĐÃ GIẢI theo provider, `ollama/<tag>`)."""
         from .admin_control import submit_gate
 
-        submit_gate(self.hub, agent, model)
+        submit_gate(self.hub, agent, model, provider)
 
     def _budget_warn(self, agent_id: str, team_id: str | None) -> None:
         pct = float(self.hub.config.get("budget.warn_pct") or 80) / 100.0
@@ -360,7 +361,7 @@ class RunManager:
         if fb is not None:
             prov, model, run_opts, fb_info = fb.at_submit(agent, prov, model, run_opts, resume_session_id=resume_session_id,
                                                           parent_run_id=parent_run_id, task_id=task_id, team_id=team_id, fallback=fallback)
-        self._admin_gate(agent, model)
+        self._admin_gate(agent, model, prov)
         es = self.estop
         if es.get("on"):
             raise Blocked(f"ESTOP đang bật — không khởi chạy run mới. Lý do: {es.get('reason') or '(không ghi)'}", data={"estop": es})
@@ -374,7 +375,11 @@ class RunManager:
             )
         if agent["status"] == "paused" and check_paused:
             why = (self.store.state_get("import_paused") or {}).get(agent_id) or {}  # hub import: workspace chưa có ở máy này (transfer_repos)
-            extra = f" ({why.get('reason')}: {why.get('workspace')} — tạo/clone repo trước)" if isinstance(why, dict) and why.get("reason") else ""
+            extra = ""
+            if isinstance(why, dict) and why.get("reason") and why.get("workspace"):
+                extra = f" ({why.get('reason')}: {why.get('workspace')} — tạo/clone repo trước)"
+            elif isinstance(why, dict) and why.get("reason"):  # PR6: model local thiếu ở máy này (transfer_ollama)
+                extra = f" ({why.get('reason')}: {why.get('detail') or why.get('model') or ''} — `cfharness provider test` trước)"
             raise Blocked(f"agent '{agent_id}' đang paused{extra} — `cfharness agent resume {agent_id}` trước")
         if cwd is not None and not Path(cwd).expanduser().is_dir():
             raise HubError(f"cwd không tồn tại: {cwd}")

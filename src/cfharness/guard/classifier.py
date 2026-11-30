@@ -162,6 +162,8 @@ HUB_HUMAN_ONLY_CLI: dict[str, set[str] | None] = {
     "filehub": {"setup", "login", "add", "remove", "rm", "rename", "pause", "resume", "switch-to-workspace", "lane", "switch"},
     # tự kiểm bảo mật (selftest.py): bật daemon riêng + gọi claude thật (tốn tiền), lộ cách dò guard — agent gõ, kể cả --dry-run, đều chặn
     "selftest": None,
+    # model local (provider_rpc.py, PR6): bật/tắt/đổi endpoint + model Ollama, probe — provider.* ∈ HUMAN_ONLY (kể cả status) — agent gõ đều chặn
+    "provider": None,
 }
 
 # H-03: API dạng phương thức (`Path(..).unlink()`) đứng sau `)`/`]` nên KHÔNG dùng `\b` trước dấu chấm

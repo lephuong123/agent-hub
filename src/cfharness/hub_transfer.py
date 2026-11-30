@@ -73,6 +73,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Iterable, Iterator
 
 from . import __version__
 from . import backup as B
+from . import transfer_ollama as TOL
 from . import transfer_os as TO
 from . import transfer_repos as TR
 from . import transfer_sessions as TS
@@ -119,6 +120,8 @@ MACHINE_STATE = ("repo_locks", "repo_locks_shared", "browser_locks", "rate_limit
                  "systems.registry", "systems.paused", "telegram.offset", "slack.seen",
                  # PR5: đóng băng chuyển nhà của máy NGUỒN (gói xuất lại từ hub đã đóng băng) + kết quả lần nhập trước của chính nguồn
                  "migrated_to", "import_paused", "import_repos",
+                 # PR6 model local: agent provider ollama tạm dừng ở lần nhập trước của chính nguồn (Ollama/model của máy đó)
+                 "import_ollama",
                  # filehub (Không gian số): tạm dừng đồng bộ là của MÁY cũ; lần nhập trước của chính nguồn (cần đăng nhập lại)
                  "filehub.paused", "import_filehub",
                  # cổng cfharness (filehub/lane/): cursor luồng sự kiện + cây mồ côi của MÁY cũ
@@ -790,7 +793,7 @@ def mcp_claude_relogin(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 def _adjust_db(db: Path, *, mode: str, apply: bool, manifest: dict[str, Any], followups: dict[str, Any] | None = None,
                extra: dict[str, Any] | None = None, repos: list[dict[str, Any]] | None = None, pm: PathMap | None = None,
-               filehub: dict[str, Any] | None = None) -> dict[str, Any]:
+               filehub: dict[str, Any] | None = None, ollama: dict[str, Any] | None = None) -> dict[str, Any]:
     """Dọn trạng thái máy cũ + áp chế độ trên DB của STAGE (daemon chưa chạy). `apply=False` chỉ đếm (dry-run).
 
     `clone`: run `running|queued|waiting_human` → `interrupted` (không tự resume — `pending_resume` bị xoá); approval đang chờ
@@ -864,6 +867,10 @@ def _adjust_db(db: Path, *, mode: str, apply: bool, manifest: dict[str, Any], fo
                                  [(CLONE_SCHEDULE_NOTE, now, r[0]) for r in rows])
         if "agents" in tabs:  # PR5: agent có workspace chưa có ở máy này → paused + lý do (người `agent resume` khi đã có repo)
             out["agents_paused"] = TR.pause_missing(conn, apply=apply, now=now, pm=None if apply else pm)
+            # PR6: agent provider ollama mà máy đích không có Ollama/model (transfer_ollama.plan đã probe chỉ đọc) → paused + lý do
+            ol = TOL.apply_pause(conn, ollama, apply=apply, now=now, already=out["agents_paused"])
+            out["agents_paused"].update(ol)
+            out["ollama_paused"] = sorted(ol)
         if apply and "hub_state" in tabs:
             src = manifest.get("source") or {}
             info = {"export_id": manifest.get("id"), "source_hub_id": src.get("hub_id"), "source_host": src.get("host"),
@@ -877,6 +884,9 @@ def _adjust_db(db: Path, *, mode: str, apply: bool, manifest: dict[str, Any], fo
                 rows_state.append((MCP_CLAUDE_STATE, out["mcp_claude_relogin"]))
             if out["agents_paused"]:
                 rows_state.append((TR.PAUSED_KEY, out["agents_paused"]))
+            ol_state = TOL.state_value(ollama, {k: out["agents_paused"][k] for k in out.get("ollama_paused") or []}, now)
+            if ol_state:
+                rows_state.append((TOL.STATE_KEY, ol_state))
             if filehub:
                 rows_state.append((FILEHUB_STATE, {k: filehub.get(k) for k in ("mode", "server", "folders", "lane_folders", "folders_kept", "agents",
                                                                                  "command", "needs_login", "needs_migration")} | {"at": now}))
@@ -1108,8 +1118,9 @@ def _stage_work(stage: Path, manifest: dict[str, Any], pm: PathMap, mode: str, *
             followups["skills_renamed"] = [{k: s[k] for k in ("scope", "owner", "old", "new")} for s in rep["skills_renamed"]]
             followups["renamed_note"] = ("tên file/skill không hợp lệ ở máy đích — đã đổi trong lúc nhập (KHÔNG qua ledger: hàng ledger/lịch sử "
                                          "giữ tên cũ); tham chiếu theo tên cũ trong SKILL.md/memory cần người sửa")
+    rep["ollama"] = TOL.plan(stage)  # PR6: Ollama/model của máy đích cho agent provider ollama (probe chỉ đọc; probe tắt → chưa biết)
     rep.update(_adjust_db(db, mode=mode, apply=apply, manifest=manifest, followups=followups, extra=extra, repos=rp["repos"], pm=pm,
-                          filehub=rep["filehub"]))
+                          filehub=rep["filehub"], ollama=rep["ollama"]))
     return rep
 
 
@@ -1246,9 +1257,17 @@ def import_plan(paths: HubPaths, pkg: Path, *, maps: Iterable[tuple[str, str]] =
             work = _stage_work(tmp, m, pm, mode, apply=False, claude_target=claude_home, target_os=tos, names=names)
             warnings += TO.os_warnings(m, target_os=tos, pm=pm, home=paths.home, user_home=Path(uh), config=_stage_config(tmp))
             warnings += work.get("repos_warnings") or []
-            if work.get("agents_paused"):
-                warnings.append(f"{len(work['agents_paused'])} agent có workspace chưa có ở máy này → nhập ở trạng thái paused "
-                                f"({', '.join(sorted(work['agents_paused'])[:5])}) — tạo/clone repo rồi `cfharness agent resume <id>`")
+            ol_ids = set(work.get("ollama_paused") or [])
+            ws_ids = sorted(set(work.get("agents_paused") or {}) - ol_ids)
+            if ws_ids:
+                warnings.append(f"{len(ws_ids)} agent có workspace chưa có ở máy này → nhập ở trạng thái paused "
+                                f"({', '.join(ws_ids[:5])}) — tạo/clone repo rồi `cfharness agent resume <id>`")
+            if ol_ids:
+                ol = work.get("ollama") or {}
+                warnings.append(f"{len(ol_ids)} agent dùng model local (Ollama) → nhập ở trạng thái paused ({', '.join(sorted(ol_ids)[:5])}): "
+                                + {"disabled": "runtime.ollama đang tắt trong cấu hình gói", "down": f"Ollama ({ol.get('base_url')}) không phản hồi ở máy này"}
+                                .get(str(ol.get("status")), f"máy này thiếu model {', '.join(ol.get('missing_models') or []) or ol.get('model')}")
+                                + " — cài Ollama/model (`cfharness provider test`) rồi `cfharness agent resume <id>`")
             cs = work.get("claude_sessions") or {}
             if cs.get("conflicts"):
                 warnings.append(f"{len(cs['conflicts'])} session Claude đã có ở máy này (trùng id) — giữ bản của máy này, không nhập bản trong gói")
