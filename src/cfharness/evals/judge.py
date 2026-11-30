@@ -95,11 +95,20 @@ async def judge(
     t0 = time.monotonic()
     started = now_iso()
     # hardening NFR-22/H-20: gọi model qua AgentRuntime.oneshot (cùng cô lập settings/MCP, kiểm ma trận cờ) — không spawn `claude` ở đây
-    from ..runtime import ClaudeCliRuntime, OneShotRequest
+    from ..runtime import OneShotRequest
 
-    rt = ClaudeCliRuntime({**claude_cfg, "binary": binary}, secrets=getattr(hub, "secrets", None))
-    r = await rt.oneshot(OneShotRequest(prompt=text, schema=JUDGE_SCHEMA, system=JUDGE_SYSTEM, model=model, budget_usd=budget_usd,
-                                        timeout_s=timeout, label=f"eval_judge:{golden_task_id or ''}"))
+    from ..provider_routing import routed_oneshot
+
+    rt = runtime_for(hub, binary)
+    # plan-local-models PR4: định tuyến judge (local khi khoẻ). Eval gate đang chờ judge → chờ slot local tối đa `timeout_s` rồi cloud
+    r, route = await routed_oneshot(hub, "eval_judge", rt,
+                                    OneShotRequest(prompt=text, schema=JUDGE_SCHEMA, system=JUDGE_SYSTEM, model=model, budget_usd=budget_usd,
+                                                   timeout_s=timeout, label=f"eval_judge:{golden_task_id or ''}"),
+                                    agent=hub.store.get_agent(agent_id), max_wait_s=timeout)
+    if r is None:  # agent local_only mà model local không dùng được → không chấm (không bao giờ gửi output ra cloud)
+        return Grade(0.0, False, {"kind": "llm_judge", "error": f"judge bỏ lượt: {route.reason}", "skipped": True}, 0.0, [])
+    if route.local and route.model:
+        model = route.model
     cost = float(r.cost_usd or 0.0)
     verdict = r.output
     if not r.ok or not isinstance(verdict, dict) or "score" not in verdict:
@@ -112,6 +121,16 @@ async def judge(
     _record_run(hub, run_id, agent_id, model, started, cost, "completed", str(verdict.get("reason") or "")[:500], eval_id, golden_task_id,
                 duration_ms=int((time.monotonic() - t0) * 1000), usage=getattr(r, "usage", None), provider=getattr(r, "provider", "cloud") or "cloud")
     return Grade(score, passed, {"kind": "llm_judge", "reason": str(verdict.get("reason") or "")[:500], "model": model}, cost, [run_id])
+
+
+def runtime_for(hub: "Hub", binary: str) -> Any:
+    """Runtime của judge: `hub.judge_runtime` (test gán, có `async oneshot(req)`) hoặc `ClaudeCliRuntime` với binary đã chọn."""
+    rt = getattr(hub, "judge_runtime", None)
+    if rt is not None:
+        return rt
+    from ..runtime import ClaudeCliRuntime
+
+    return ClaudeCliRuntime({**hub.config.get("runtime.claude"), "binary": binary}, secrets=getattr(hub, "secrets", None))
 
 
 def _record_run(hub: "Hub", run_id: str, agent_id: str, model: str, started: str, cost: float, status: str, summary: str,

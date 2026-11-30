@@ -151,6 +151,10 @@ class Hub:
         from .provider_fallback import attach as _attach_fallback
 
         _attach_fallback(self)
+        # plan-local-models PR4: định tuyến việc nền (graph_extract/mirror, judge, curator, review digest) sang Ollama + slot P2 — provider_routing.py
+        from .provider_routing import attach as _attach_routing
+
+        _attach_routing(self)
         self._bg: list[Any] = []
         # hardening SEC (H-02 lớp 3): toàn vẹn policy/ + config.yaml + hub.db (`hub.integrity`) — guard/integrity.py. GIỮ CUỐI __init__
         from .guard.integrity import attach as _attach_integrity

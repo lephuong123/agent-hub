@@ -893,9 +893,16 @@ class TaskDispatcher:
                 self._set_wait(t, wait)
                 continue
             # PR2: cổng rate limit của tài khoản Claude chỉ chặn task chạy trên cloud — sắp lại: chọn agent → giải provider → cổng của provider
+            inverted = False
             if gate is not None and prov == "cloud":
-                self._set_wait(t, "rate_limit_reset")
-                continue
+                # PR4 (§4.1): cloud bị khoá hạn mức → task (P1) của agent người đã qualify (`quota_invert_agents`) chạy local, session MỚI
+                routing_svc = getattr(self.hub, "routing", None)
+                if not resume and fbk is None and routing_svc is not None and routing_svc.invert_task(agent_id) \
+                        and not (retry is not None and fb is not None and fb.sticky(self.store, retry["id"])):
+                    prov, inverted = "ollama", True
+                else:
+                    self._set_wait(t, "rate_limit_reset")
+                    continue
             if chosen:
                 self.tasks.update(t["id"], {"assignee_agent_id": agent_id})
                 t["assignee_agent_id"] = agent_id
@@ -938,7 +945,7 @@ class TaskDispatcher:
                     prompt = HANDOFF_PROMPT.format(code=fbk.get("code"), prompt=prompt)
             self._start(t, agent_id, kind="task", from_status="ready", to_status="running", json_schema=t.get("result_schema"), read_only=False,
                         prompt=prompt, retry=retry if resume else None, parent_run=retry, hub_self="lead" if self._is_lead(t, agent_id) else "worker",
-                        fallback=fbk)
+                        fallback=fbk, provider="ollama" if inverted else None)
 
     def _is_lead(self, t: dict[str, Any], agent_id: str) -> bool:
         return bool(t.get("team_id")) and self.teams.lead(t["team_id"]) == agent_id
@@ -946,9 +953,10 @@ class TaskDispatcher:
     def _start(
         self, t: dict[str, Any], agent_id: str, *, kind: str, from_status: str, to_status: str, prompt: str, json_schema: dict | None,
         read_only: bool, retry: dict[str, Any] | None = None, parent_run: dict[str, Any] | None = None, hub_self: str = "worker",
-        fallback: dict[str, Any] | None = None,
+        fallback: dict[str, Any] | None = None, provider: str | None = None,
     ) -> dict[str, Any] | None:
-        """Claim nguyên tử rồi submit run. Trả run hoặc None (đã bị tick khác claim / submit bị chặn)."""
+        """Claim nguyên tử rồi submit run. Trả run hoặc None (đã bị tick khác claim / submit bị chặn). `provider` = ép provider của
+        session MỚI (PR4: đảo chiều sang local khi cloud bị khoá hạn mức)."""
         now = now_iso()
         with self.store.tx():
             cur = self.conn.execute(
@@ -960,7 +968,7 @@ class TaskDispatcher:
         try:
             return self._submit_claimed(t, agent_id, kind=kind, from_status=from_status, to_status=to_status, prompt=prompt,
                                         json_schema=json_schema, read_only=read_only, retry=retry, parent_run=parent_run,
-                                        hub_self=hub_self, now=now, fallback=fallback)
+                                        hub_self=hub_self, now=now, fallback=fallback, provider=provider)
         except Exception:
             # lỗi bất ngờ (OS/sqlite/bug) sau khi claim: trả claim lại, không để task kẹt '__claiming__' vĩnh viễn
             cur_row = self.tasks.maybe(t["id"])
@@ -975,7 +983,7 @@ class TaskDispatcher:
     def _submit_claimed(
         self, t: dict[str, Any], agent_id: str, *, kind: str, from_status: str, to_status: str, prompt: str, json_schema: dict | None,
         read_only: bool, retry: dict[str, Any] | None, parent_run: dict[str, Any] | None, hub_self: str, now: str,
-        fallback: dict[str, Any] | None = None,
+        fallback: dict[str, Any] | None = None, provider: str | None = None,
     ) -> dict[str, Any] | None:
         """Phần sau claim của `_start`: dựng tuỳ chọn, submit run, ghi run vào task."""
         path, wkind = self._workspace(t)
@@ -997,13 +1005,15 @@ class TaskDispatcher:
         fb_req = {k: v for k, v in fallback.items() if k in ("code", "from_run_id")} if fallback else None
         if fb_req is not None:
             retry = None  # PR3: fallback luôn mở session MỚI
+        if provider == "ollama" and not retry:
+            opts["quota_inverted"] = True  # PR4: đánh dấu (huy hiệu/báo cáo PR6); chuỗi resume sau đó ở lại local (session ghim)
         rr = "provider_fallback" if fb_req else (f"task_retry:{retry['outcome']}" if retry else ("task_retry" if parent_run else None))
         try:
             run = self.hub.runs.submit(
                 agent_id, prompt, cwd=path, budget_usd=budget, model=None if fb_req else ov.get("model"), kind=kind,
                 resume_session_id=retry["session_id"] if retry else None, parent_run_id=(parent_run or {}).get("id"),
                 resume_reason=rr, task_id=t["id"], team_id=t.get("team_id"), run_opts=opts, max_runtime_s=ov.get("max_runtime_s"),
-                fallback=fb_req,
+                fallback=fb_req, provider=provider if (provider and not retry and not fb_req) else None,
             )
         except Blocked as e:
             wr = (e.data or {}).get("wait_reason") if isinstance(e.data, dict) else None  # PR3: provider_down|budget|rate_limit_reset|auth

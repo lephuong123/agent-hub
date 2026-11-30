@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 from ..aiotasks import spawn, track
 from ..errors import HubError
 from ..events import make_event
+from ..providers import run_provider
 from ..store import now_iso
 from .prompts import render_review_prompt
 
@@ -246,17 +247,44 @@ class ReviewScheduler:
         signals = self.svc.signals.many(list(job.get("signal_ids") or []))
         prompt = render_review_prompt(scope=str(self.cfg("review_scope") or "combined"), signals=signals, focus=job.get("focus"))
         model = self.cfg("review_model") or src.get("model")
-        digest = self.digest_for(src, model)
+        # plan-local-models PR4: review mặc định cloud; `runtime.ollama.jobs.review` = auto|local → đường DIGEST trên local (session MỚI —
+        # fork/resume không bao giờ đổi backend). Nguồn local_only → local hoặc bỏ lượt, không bao giờ digest ra cloud.
+        provider: str | None = None
+        max_rt = float(self.cfg("review_timeout_s") or 600)
+        local = False
+        routing = getattr(self.hub, "routing", None)
+        if routing is not None:
+            route = routing.route("review", agent=self.hub.store.get_agent(agent_id), source_run=src)
+            if route.skip:
+                routing.record_route("review", route)
+                self.hub.store._update("review_jobs", "id", job["id"], {"not_before": _utc_in(3600), "reason": f"chờ model local: {route.reason}",
+                                                                       "updated_at": now_iso()})
+                return None
+            if route.local:
+                local, provider, model = True, "ollama", route.model
+            routing.record_route("review", route)
+        cross = local and run_provider(src) != "ollama"  # session nguồn cloud → chỉ digest (không fork chéo backend)
+        digest = self.digest_for(src, model, force=cross)
+        if cross and not digest:  # không dựng được digest (session chưa chỉ mục) → không fork chéo backend
+            if route.local_only:  # nguồn local_only: không bao giờ cloud → chờ
+                self.hub.store._update("review_jobs", "id", job["id"], {"not_before": _utc_in(3600), "reason": "chờ chỉ mục session (local_only)",
+                                                                       "updated_at": now_iso()})
+                return None
+            local, provider, model = False, None, self.cfg("review_model") or src.get("model")  # chạy cloud như trước PR4
+            digest = self.digest_for(src, model)
         opts = {"fork": not digest, "learning_review": True, "read_only": True, "review_job_id": job["id"], "source_run_id": src["id"]}
         if digest:
             opts["review_digest"] = True
             prompt = digest + "\n\n" + prompt
+        if local:
+            max_rt = min(max_rt, routing.p2_max_runtime_s()) if routing is not None else max_rt
+            opts.update(priority="p2", job_kind="review", cloud_model=self.cfg("review_model") or "sonnet")
         budget = self.review_budget(src, retry_after_budget=any(a.get("outcome") == "budget_exceeded" for a in self._attempts(job)),
                                     digest_chars=len(digest) if digest else None)
         try:
             run = self.hub.runs.submit(agent_id, prompt, cwd=src.get("cwd"), budget_usd=budget, model=model,
                                        kind="review", resume_session_id=None if digest else src["session_id"], run_opts=opts,
-                                       max_runtime_s=float(self.cfg("review_timeout_s") or 600))
+                                       max_runtime_s=max_rt, provider=provider)
         except HubError as e:
             self._end(job, "failed", reason=e.message[:300])
             return None
@@ -330,13 +358,13 @@ class ReviewScheduler:
                 return t
         return 0
 
-    def digest_for(self, src: dict[str, Any], model: str | None) -> str | None:
+    def digest_for(self, src: dict[str, Any], model: str | None, *, force: bool = False) -> str | None:
         """Digest thay cho fork (như Hermes chạy review bằng model phụ trên digest): khi review dùng model KHÁC run nguồn (fork
         không còn cache) hoặc ngữ cảnh session nguồn > `review_digest_over_tokens`. Digest = các tin mới nhất của session (chỉ mục
         session_search, đã che secret), tối đa `review_digest_chars`. None → fork như cũ (kể cả khi session chưa được chỉ mục)."""
         over = self.cfg("review_digest_over_tokens")
         other_model = bool(self.cfg("review_model")) and model != src.get("model")
-        if not other_model and not (over and self.context_tokens(src) > int(over)):
+        if not force and not other_model and not (over and self.context_tokens(src) > int(over)):
             return None
         cap = int(self.cfg("review_digest_chars") or 40_000)
         try:

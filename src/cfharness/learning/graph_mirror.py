@@ -262,18 +262,19 @@ class MemoryMirror:
         ops = self._invalidations(scope, owner, key, prev, removed, keep={s: prev[s] for s in prev if s in cur})
         sigs: dict[str, list[str]] = {s: prev[s] for s in prev if s in cur}
         cost, model, started, t0, xrun, summary = 0.0, None, now_iso(), time.monotonic(), None, {}
+        prov = "cloud"
         if added:
             why = self.ge.cap_problem(agent)
             if why:
                 return {"status": "skipped", "reason": "cap", "detail": why}
             res = await self._extract(agent, scope, owner, store, [(s, cur[s]) for s in added])
-            cost, model = res["cost_usd"], res["model"]
+            cost, model, prov = res["cost_usd"], res["model"], res.get("provider") or "cloud"
             xrun = "r_" + uuid.uuid4().hex[:12]
             if res.get("ops") is None:  # LLM hỏng: không tiến trạng thái (lượt sau thử lại); lỗi có tốn tiền vẫn tính vào trần
                 if cost > 0:
                     self.ge._record(xrun, agent, model, started, cost, "failed", f"mirror memory lỗi: {res.get('error')}"[:300],
-                                    {}, TRIGGER, f"memory:{key}", t0)
-                return {"status": "failed", "reason": str(res.get("error") or "")[:300], "cost_usd": cost}
+                                    {}, TRIGGER, f"memory:{key}", t0, provider=prov)
+                return {"status": "skipped" if res.get("skipped") else "failed", "reason": str(res.get("error") or "")[:300], "cost_usd": cost}
             ops += res["ops"]
             sigs.update(res["sigs"])
             summary = {"dropped": res["dropped"]}
@@ -294,7 +295,7 @@ class MemoryMirror:
                "graph": {k: written.get(k) for k in ("status", "reason", "proposal_id") if written.get(k) is not None}, "cost_usd": cost, **summary}
         if xrun:
             self.ge._record(xrun, agent, model or "", started, cost, "completed",
-                            f"mirror {key}: +{len(added)}/-{len(removed)} notes, {len(ops)} ops"[:300], {}, TRIGGER, f"memory:{key}", t0, out)
+                            f"mirror {key}: +{len(added)}/-{len(removed)} notes, {len(ops)} ops"[:300], {}, TRIGGER, f"memory:{key}", t0, out, provider=prov)
         return out
 
     def _invalidations(self, scope: str, owner: str | None, key: str, prev: dict[str, list[str]], removed: list[str],
@@ -320,14 +321,22 @@ class MemoryMirror:
         prompt = MIRROR_PROMPT.format(label=label, max_facts=max_facts, notes="\n".join(f"[#{n} memory] {t}" for n, (_, t) in enumerate(notes, 1)),
                                       known=("\nKnown entities (reuse these exact names): " + "; ".join(known) + "\n") if known else "")
         model = str(self.cfg("graph_extract_model", "haiku") or "haiku")
-        r = await self.ge._runtime().oneshot(OneShotRequest(
+        from ..provider_routing import routed_oneshot
+
+        r, route = await routed_oneshot(self.hub, "graph_mirror", self.ge._runtime(), OneShotRequest(
             prompt=prompt, schema=EXTRACT_SCHEMA, system=EXTRACT_SYSTEM, model=model,
             budget_usd=float(self.cfg("graph_extract_budget_usd") or 0) or None,
-            timeout_s=float(self.cfg("graph_extract_timeout_s", 180) or 180), label=f"graph_mirror:{agent}"))
+            timeout_s=float(self.cfg("graph_extract_timeout_s", 180) or 180), label=f"graph_mirror:{agent}"),
+            agent=self.hub.store.get_agent(agent))
+        if r is None:  # PR4: bỏ lượt (agent local_only mà model local không dùng được) — mục giữ nguyên, lượt sau thử lại
+            return {"ops": None, "error": f"định tuyến việc nền: {route.reason}", "cost_usd": 0.0, "model": model, "skipped": True}
+        if route.local and route.model:
+            model = route.model
         cost = float(r.cost_usd or 0.0)
         out = r.output if r.ok and isinstance(r.output, dict) else None
         if out is None:
-            return {"ops": None, "error": r.error or "không có structured_output", "cost_usd": cost, "model": model}
+            return {"ops": None, "error": r.error or "không có structured_output", "cost_usd": cost, "model": model,
+                    "provider": getattr(r, "provider", "cloud") or "cloud"}
         # tầng = tầng của file (không theo LLM); nguồn = ghi chú đã lưu; không có phép vô hiệu (mục mất xử lý tất định)
         facts = [{**f, "scope": scope, "source": "assistant"} for f in out.get("facts") or [] if isinstance(f, dict)]
         win = [{"id": n, "role": "assistant", "text": t} for n, (_, t) in enumerate(notes, 1)]
@@ -348,4 +357,4 @@ class MemoryMirror:
                     continue
                 if 1 <= i <= len(notes):
                     sigs.setdefault(notes[i - 1][0], []).append(signature(f.get("relation"), f.get("fact")))
-        return {"ops": ops, "sigs": sigs, "dropped": dropped, "cost_usd": cost, "model": model}
+        return {"ops": ops, "sigs": sigs, "dropped": dropped, "cost_usd": cost, "model": model, "provider": getattr(r, "provider", "cloud") or "cloud"}

@@ -126,19 +126,35 @@ class Breaker:
             self._start_probe()
             st = self._load()
         if st["state"] == "half_open" and st.get("trial_run_id"):
-            run = self.hub.store.get_run(st["trial_run_id"])
-            if run is None or run["status"] not in ("queued", "running"):
+            tid = str(st["trial_run_id"])
+            routing = getattr(self.hub, "routing", None)
+            if tid.startswith("os_"):  # PR4: lượt thử là lời gọi local của việc nền (P2) — còn chạy khi token còn trong hub.routing
+                gone = routing is None or tid not in routing._active
+            else:
+                run = self.hub.store.get_run(tid)
+                gone = run is None or run["status"] not in ("queued", "running")
+            if gone:
                 st["trial_run_id"] = None  # run thử đã kết thúc mà không ghi được kết quả (huỷ/xoá) → nhả lượt thử
                 self._save(st)
         return st
 
-    def blocks(self) -> bool:
-        """True = coi Ollama là KHÔNG dùng được cho một run mới (mở, hoặc nửa mở mà chưa qua probe / đã có run thử đang chạy)."""
+    def blocks(self, priority: str | None = None) -> bool:
+        """True = coi Ollama là KHÔNG dùng được cho một run mới (mở, hoặc nửa mở mà chưa qua probe / đã có run thử đang chạy).
+        PR4: nửa mở mà có việc nền (P2) đang chờ slot local → lượt thử dành cho P2 (`priority != "p2"` bị giữ) — không đem việc người
+        giao ra thử."""
         st = self.state()
         if st["state"] == "open":
             return True
         if st["state"] == "half_open":
-            return not st.get("probe_ok") or bool(st.get("trial_run_id"))
+            if not st.get("probe_ok") or bool(st.get("trial_run_id")):
+                return True
+            routing = getattr(self.hub, "routing", None)
+            if priority != "p2" and routing is not None:
+                try:
+                    return routing.p2_waiting()
+                except Exception:  # best-effort: không biết có P2 chờ → để run này thử (hành vi PR3)
+                    log.debug("không đọc được hàng chờ P2", exc_info=True)
+            return False
         return False
 
     def claim_trial(self, run_id: str) -> None:
@@ -265,10 +281,10 @@ class ProviderFallback:
         return str(fm) if is_claude_model(fm) else DEFAULT_FALLBACK_MODEL
 
     # -- Ollama dùng được không
-    def ollama_unavailable(self, tag: str | None) -> str | None:
+    def ollama_unavailable(self, tag: str | None, priority: str | None = None) -> str | None:
         """fail_code khi Ollama/model chắc chắn không dùng được cho một run MỚI: cầu dao chặn → provider_unavailable; health còn mới
         báo down / thiếu model → mã đó. None = dùng được hoặc chưa biết (lỗi cấu hình khác vẫn fail nhanh như PR2)."""
-        if self.breaker.blocks():
+        if self.breaker.blocks(priority):
             return FAIL_PROVIDER_UNAVAILABLE
         health = getattr(self.hub, "providers", None)
         if health is None:
@@ -428,10 +444,13 @@ class ProviderFallback:
 
     def _to_cloud(self, agent: dict[str, Any], opts: dict[str, Any], code: str,
                   info: dict[str, Any] | None) -> tuple[str, Any, dict[str, Any], dict[str, Any] | None]:
+        from .agents import is_claude_model
+
         opts.pop("provider", None)
         opts["fallback_from"] = "ollama"
         opts["fallback_code"] = code
-        return "cloud", self.cloud_model(agent), opts, info
+        cm = opts.get("cloud_model") if opts.get("priority") == "p2" else None  # PR4: việc nền (P2) sang cloud bằng model nhỏ của việc đó
+        return "cloud", (str(cm) if is_claude_model(cm) else self.cloud_model(agent)), opts, info
 
     def budget_cap(self, per_run: float | None) -> float | None:
         """Trần `--max-budget-usd` của run fallback: thêm phần còn lại của `fallback_usd_per_day`."""
@@ -505,7 +524,7 @@ class ProviderFallback:
         `sweep_queued` chuyển sang cloud. Không bao giờ ném lỗi (tick)."""
         try:
             agent = self.hub.store.get_agent(run["agent_id"]) or {}
-            code = self.ollama_unavailable(self.tag_for(agent, run.get("model")))
+            code = self.ollama_unavailable(self.tag_for(agent, run.get("model")), priority=(run.get("run_opts") or {}).get("priority"))
         except Exception:  # fail-closed: không xác định được → không giữ (spawn gate + adapter vẫn chặn/ra fail_code)
             log.debug("spawn_hold lỗi", exc_info=True)
             return None
@@ -683,9 +702,20 @@ class ProviderFallback:
         return [x for x in out if x]
 
     # -- tràn khi bận (dispatcher)
-    def overflow_allowed(self, kind: str) -> bool:
-        """P1 = run của task (task/lead/review). Run người giao (P0) không tràn; việc nền (P2) — PR4."""
+    def overflow_allowed(self, kind: str, run_opts: dict[str, Any] | None = None) -> bool:
+        """P1 = run của task (task/lead/review) tràn sau `busy_overflow_s`. Run người giao (P0) không tràn. Việc nền (P2, PR4 —
+        `run_opts.priority="p2"`) tràn sau `runtime.ollama.p2_max_wait_s` (`hub.routing.sweep_p2`), trừ local_only."""
+        if (run_opts or {}).get("priority") == "p2":
+            return not (run_opts or {}).get("data_policy") == LOCAL_ONLY
         return kind in ("task", "lead", "review")
+
+    def record_oneshot(self, d: dict[str, Any]) -> None:
+        """PR4: lời gọi local một lượt (việc nền) vừa xong → cầu dao như một run (`{id, fail_code, outcome, num_turns}`)."""
+        self.breaker.record(d)
+        if d.get("fail_code") == FAIL_PROVIDER_UNAVAILABLE:
+            health = getattr(self.hub, "providers", None)
+            if health is not None and health.enabled():
+                health.mark_down("lời gọi việc nền báo provider_unavailable")
 
     # -- vòng nền
     def tick(self) -> None:
@@ -694,6 +724,9 @@ class ProviderFallback:
             self.sweep_queued()
         if self._pending():
             self.sweep_pending()
+        routing = getattr(self.hub, "routing", None)
+        if routing is not None and self.hub.runs.queue:
+            routing.sweep_p2()  # PR4: run việc nền chờ slot local quá `p2_max_wait_s` → cloud / bỏ lượt (local_only)
 
     def start(self) -> None:
         if self._task is not None:

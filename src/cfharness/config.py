@@ -843,6 +843,14 @@ DEFAULTS: dict[str, Any] = {
             "tools": ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
             "probe_interval_s": 60,  # chu kỳ probe sức khoẻ (/api/version|tags|show|ps — provider_health.py)
             "external_busy_max_wait_s": 900,  # model KHÁC đang nạp (không phải model của ta): giữ run tối đa chừng này rồi vẫn chạy
+            # PR4 (provider_routing.py): việc nền → local. auto = local khi Ollama khoẻ + ngoài giờ cao điểm; local = luôn local (chờ như P2
+            # rồi cloud); cloud = như trước. Chỉ có hiệu lực khi enabled. review fork/resume, điều phối viên, lead, eval gate, second opinion: không bao giờ
+            "jobs": {"graph_extract": "auto", "graph_mirror": "auto", "eval_judge": "auto", "curator": "auto", "review": "cloud"},
+            "peak_hours": [],  # ["09:00-18:00"] giờ máy: việc `auto` chạy cloud (model nhỏ của việc đó, mặc định haiku)
+            "quota_invert": True,  # cloud bị khoá hạn mức (cổng rate limit) → việc nền auto|local chạy local; task của quota_invert_agents cũng vậy
+            "quota_invert_agents": [],  # agent người đã qualify cho local: task (P1) chạy local khi cloud bị khoá thay vì chờ
+            "p2_max_wait_s": 21600,  # việc nền chờ slot local tối đa (6 h) rồi chạy cloud; nguồn local_only → bỏ lượt + ghi lý do
+            "p2_max_runtime_s": 600,  # trần thời gian của việc nền trên local (10 phút)
         },
         # runtime theo agent (`agent.runtime`: claude|codex|grok — plan-codex-grok-runtime, docs/spikes/codex-grok-spike-report.md).
         # Mỗi người dùng đăng nhập TÀI KHOẢN CỦA CHÍNH HỌ (`codex login` / `grok login`); hub không giữ token của hai CLI này.
