@@ -612,10 +612,75 @@ class ManagerPermissions:
         run = self.hub.store.find_run(str(ref or ""))
         return run["agent_id"] if run else None
 
+    def _privacy_rpc(self, method: str, p: dict[str, Any], mgrs: set[str]) -> str | None:
+        """Luật riêng tư local_only cho điều phối viên (cloud): không bao giờ HẠ mức / giải mật; không đưa việc/agent cloud vào ngữ cảnh
+        local_only (team, task, workspace) và ngược lại (team trộn lead cloud + worker local_only); không quyết approval/câu hỏi mang nhãn."""
+        from .. import privacy as P
+
+        st = self.hub.store
+        if method in ("privacy.lower", "privacy.declassify", "privacy.reset_knowledge"):
+            return "hạ mức / giải mật dữ liệu local_only chỉ người làm"
+        if method == "privacy.raise":
+            if str(p.get("agent") or "") in mgrs:
+                return "không đặt local_only cho agent điều phối viên (điều phối viên chạy cloud)"
+            return None
+
+        def lo_agent(aid: str) -> bool:
+            return bool(P.label_of((st.get_agent(aid) or {}).get("data_policy"))) if aid else False
+
+        if method == "team.update":
+            pol = (p.get("changes") or {}).get("policies") or {}
+            if "data_policy" in pol and not pol.get("data_policy") and P.team_label(st, str(p.get("id") or "")):
+                return "không gỡ local_only của team (hạ mức chỉ người — privacy.lower)"
+            return None
+        if method == "team.member_set":
+            tid, aid = str(p.get("team") or ""), str(p.get("agent") or "")
+            if bool(P.team_label(st, tid)) != lo_agent(aid):
+                return (f"team '{tid}' {'local_only' if P.team_label(st, tid) else 'không local_only'} còn agent '{aid}' "
+                        f"{'local_only' if lo_agent(aid) else 'chạy cloud'} — team trộn cloud + local_only rò kết quả riêng tư; chỉ người quyết")
+            return None
+        if method == "task.reassign":
+            tid, who = str(p.get("id") or ""), str(p.get("assignee") or "")
+            if who and P.task_label(st.conn, tid) and not lo_agent(who):
+                return f"task {tid} mang nhãn local_only — không giao cho agent cloud '{who}'"
+            return None
+        if method == "task.create":
+            t = task_spec(p)
+            who = str(t.get("assignee") or "")
+            ws = t.get("workspace")
+            path = ws.get("path") if isinstance(ws, dict) else ws
+            ctx = (P.workspace_label(self.hub.config, path) or (t.get("team") and P.team_label(st, str(t["team"])))
+                   or any(P.task_label(st.conn, str(x)) for x in (t.get("parents") or t.get("depends_on") or [])))
+            if ctx and who and not lo_agent(who):
+                return f"workspace/team/task cha mang nhãn local_only — không giao cho agent cloud '{who}'"
+            return None
+        if method == "run.start":
+            aid = str(p.get("agent") or "")
+            if P.workspace_label(self.hub.config, p.get("cwd")) and not lo_agent(aid):
+                return f"cwd mang nhãn local_only — không chạy agent cloud '{aid}' ở đó"
+            return None
+        if method == "approval.manager_decide":
+            try:
+                if P.row_label(st.conn, "approval", str(p.get("id") or p.get("request_id") or "")) and p.get("decision") != "escalate":
+                    return "approval mang nhãn local_only — chỉ người quyết (decision=escalate)"
+            except Exception:  # fail-closed: không đọc được nhãn → từ chối (coi như có nhãn)
+                return "không xác định được nhãn của approval"
+            return None
+        if method == "question.answer":
+            try:
+                if P.row_label(st.conn, "question", str(p.get("id") or p.get("question_id") or "")):
+                    return "câu hỏi mang nhãn local_only — chỉ người trả lời"
+            except Exception:  # fail-closed: không đọc được nhãn → từ chối (coi như có nhãn)
+                return "không xác định được nhãn của câu hỏi"
+        return None
+
     def check_rpc(self, caller: "Caller", method: str, p: dict[str, Any]) -> str | None:
         """Lý do từ chối (chuỗi) hoặc None. Gọi cho MỌI RPC của `Caller.manager` (sau kiểm MANAGER_ALLOWED)."""
         mgrs = self.manager_ids() | {str(caller.manager)}
         why = self.rate_block(method)
+        if why:
+            return why
+        why = self._privacy_rpc(method, p, mgrs)  # plan-local-models PR5 — chạy ở cả lớp 1 (ManagerOps) và lớp 2 (daemon)
         if why:
             return why
         if method in ("question.answer", "question.escalate"):

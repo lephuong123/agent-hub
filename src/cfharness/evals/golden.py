@@ -171,6 +171,12 @@ class GoldenStore:
             raise NotFound(f"không tìm thấy run '{run_ref}'")
         if run.get("kind") not in (None, "adhoc", "task"):
             raise HubError(f"run {run['id']} là run {run.get('kind')} — chỉ đánh dấu run adhoc/task làm golden")
+        from ..privacy import label_of, run_label
+
+        ag = self.hub.store.get_agent(run["agent_id"]) or {}
+        if run_label(self.hub.store, run) and not label_of(ag.get("data_policy")):
+            # plan-local-models PR5: prompt của run local_only là dữ liệu riêng tư — golden của agent cloud chạy (và chấm) trên cloud
+            raise HubError(f"run {run['id']} mang nhãn local_only — chỉ làm golden cho agent local_only (golden chạy + chấm trên model local)")
         p = prompt or run.get("prompt") or ""
         return self.add({"agent_id": run["agent_id"], "prompt": p, "context": context, "checker": checker, "title": title, "source_run_id": run["id"]}, created_by=created_by)
 
@@ -248,6 +254,10 @@ class GoldenStore:
             if rid in used or rid in dismissed or not rid:
                 continue
             run = self.hub.store.get_run(rid) or {}
+            from ..privacy import run_label
+
+            if run_label(self.hub.store, run):  # PR5: không gợi ý run local_only (gợi ý đi vào digest → Telegram/Slack)
+                continue
             out.append({"run_id": rid, "reason": "good" if rid in good else "completed", "prompt_preview": (run.get("prompt") or "")[:160],
                         "summary_preview": (run.get("summary") or "")[:160], "queued_at": run.get("queued_at")})
             if len(out) >= limit:

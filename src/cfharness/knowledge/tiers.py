@@ -63,8 +63,15 @@ class TierVersions:
                 "SELECT ledger_entry_id, canary_agent_id FROM tier_canaries WHERE status='canary' AND mode='canary' AND path LIKE 'graph://%' "
                 "AND ledger_entry_id IS NOT NULL").fetchall()
         except Exception:  # best-effort: bảng tier_canaries chưa có (DB cũ trong test thuần)
-            return set()
-        return {r[0] for r in rows if r[1] != agent_id}
+            rows = []
+        out = {r[0] for r in rows if r[1] != agent_id}
+        # plan-local-models PR5: agent không local_only (chạy cloud) KHÔNG thấy hàng graph có nhãn local_only (mọi tầng)
+        from ..privacy import HIDE_LABELLED, label_of
+
+        ag = self.hub.store.get_agent(agent_id) if agent_id else None
+        if agent_id and not label_of((ag or {}).get("data_policy")):
+            out.add(HIDE_LABELLED)
+        return out
 
     def graph_tiers(self, agent_id: str) -> list[tuple[str, str | None]]:
         """Tầng graph agent đọc được: chính nó, team nó là thành viên, global (như memory/skill)."""

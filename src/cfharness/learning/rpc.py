@@ -108,13 +108,32 @@ class LearningRpc:
 
     # ------------------------------------------------------------------ knowledge.*
     def k_show(self, p: dict[str, Any]) -> dict[str, Any]:
-        return self.K.overview(_req(p, "agent"))
+        from .. import privacy as P
+
+        out = self.K.overview(_req(p, "agent"))
+        if P.viewer_cloud(self.hub):  # PR5: người xem cloud/ngoài (điều phối viên, MCP) — bỏ skill mang nhãn local_only
+            out["skills"] = [s for s in out.get("skills") or [] if not P.skill_labelled(self.hub.store.conn, s.get("scope") or "agent",
+                                                                                       s.get("owner"), str(s.get("name") or ""))]
+        return out
 
     def k_view(self, p: dict[str, Any]) -> dict[str, Any]:
-        return self.K.skill_view(_req(p, "agent"), _req(p, "name"), p.get("file"), touch=False)
+        from .. import privacy as P
+
+        aid, name = _req(p, "agent"), _req(p, "name")
+        if P.viewer_cloud(self.hub):
+            s = self.K.find_skill(aid, name) or {}
+            if s and P.skill_labelled(self.hub.store.conn, s.get("scope") or "agent", s.get("owner"), name):
+                raise HubError(f"skill '{name}' mang nhãn local_only — chỉ xem được bởi người (CLI/web)", code=-32003)
+        return self.K.skill_view(aid, name, p.get("file"), touch=False)
 
     def k_memory(self, p: dict[str, Any]) -> dict[str, Any]:
-        return self.K.memory_view(_req(p, "agent"), "user" if p.get("target") == "user" else "memory")
+        from .. import privacy as P
+
+        aid, st = _req(p, "agent"), "user" if p.get("target") == "user" else "memory"
+        v = self.K.memory_view(aid, st)
+        if P.viewer_cloud(self.hub) and isinstance(v.get("entries"), list):
+            v = {**v, "entries": P.filter_entries(self.hub.store.conn, "agent", aid, st, v["entries"])}
+        return v
 
     def k_pin(self, p: dict[str, Any]) -> dict[str, Any]:
         scope = p.get("scope") or "agent"

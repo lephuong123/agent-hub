@@ -232,6 +232,10 @@ class Daemon:
         from .provider_rpc import register_rpc as _register_provider
 
         _register_provider(self)
+        # Riêng tư local_only (plan-local-models PR5): privacy.status|knowledge (đọc) + raise|lower|declassify|reset_knowledge (tự bọc audit)
+        from .privacy_rpc import register_rpc as _register_privacy
+
+        _register_privacy(self)
         # M1 luồng A: thêm mcp.*/secret.*/audit.*/feedback.* và bọc audit các method thay đổi trạng thái.
         # GIỮ Ở CUỐI __init__ — method thêm sau dòng này sẽ không được audit tự động.
         from .mcp_server.rpc import register_rpc
@@ -680,6 +684,11 @@ class Daemon:
             res = fn(params)
             if asyncio.iscoroutine(res):
                 res = await res
+            if getattr(caller, "cred", None) == "mcp":
+                from .privacy import MCP_MASKED, SINK_MCP, egress_ok, mask_external
+
+                if method in MCP_MASKED and not egress_ok("local_only", SINK_MCP, config=self.hub.config):
+                    res = mask_external(self.hub, res)  # plan-local-models PR5: output hub_* (phiên Claude Code ngoài) = metadata cho dữ liệu có nhãn
             return {"jsonrpc": "2.0", "id": rid, "result": res}
         except HubError as e:
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": e.code, "message": e.message, "data": e.data}}

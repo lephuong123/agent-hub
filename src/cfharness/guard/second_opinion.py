@@ -183,11 +183,16 @@ class SecondOpinion:
         return ClaudeCliRuntime({**claude_cfg, "binary": binary or claude_cfg.get("binary") or "claude"}, secrets=getattr(self.hub, "secrets", None))
 
     async def ask(self, tool_name: str, tool_input: dict[str, Any], *, cwd: str, role: str, rule: str, why: str,
-                  max_wait_s: float | None = None) -> Opinion:
+                  max_wait_s: float | None = None, data_label: str | None = None) -> Opinion:
         c = self.cfg()
         model = str(c.get("model") or "haiku")
         if not self.enabled():
             return Opinion("needs_human", "second opinion tắt", "disabled", model=model)
+        from ..privacy import SINK_CLOUD_MODEL, egress_ok
+
+        if not egress_ok(data_label, SINK_CLOUD_MODEL):
+            # plan-local-models PR5: second opinion luôn là model cloud — thao tác của run local_only không gửi ra; người quyết
+            return Opinion("needs_human", "run mang nhãn local_only — không gửi thao tác cho second opinion (cloud)", "local_only", model=model)
         key = cache_key(tool_name, tool_input, cwd, role, model)
         hint = injection_hint(tool_name, tool_input)
         if hint:

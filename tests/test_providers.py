@@ -295,7 +295,7 @@ async def test_local_only_never_cloud(hub, dump):
     sess = hub.store.get_session(final["session_id"])
     assert sess["data_policy"] == "local_only" and sess["provider"] == "ollama"
     # gỡ local_only khỏi agent: session cũ vẫn mang nhãn → resume không lên cloud được (provider ghim ollama)
-    hub.agents.update("p", {"data_policy": None})
+    hub.privacy.lower({"agent": "p", "confirm": "p"})  # PR5: hạ mức chỉ qua privacy.lower
     cont = hub.runs.continue_run(final["id"], "tiếp")
     assert cont["provider"] == "ollama" and (cont["run_opts"] or {}).get("data_policy") == "local_only"
     await hub.runs.wait(cont["id"], 15)

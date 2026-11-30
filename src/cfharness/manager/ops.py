@@ -214,6 +214,15 @@ class ManagerOps:
         keep = ("id", "name", "role", "description", "model", "effort", "fallback_model", "tool_policy", "limits", "workspace_default",
                 "status", "config_revision", "archived_at", "skills", "cost_today_usd", "recent_runs")
         out = {k: r.get(k) for k in keep}
+        if isinstance(out.get("recent_runs"), list):  # PR5: run mang nhãn local_only → chỉ metadata
+            from ..privacy import mask_run, run_label
+
+            out["recent_runs"] = [mask_run(x) if isinstance(x, dict) and run_label(self.hub.store, x) else x for x in out["recent_runs"]]
+        if isinstance(out.get("skills"), list):
+            from ..privacy import skill_labelled
+
+            out["skills"] = [x for x in out["skills"] if not (isinstance(x, dict) and skill_labelled(self.hub.store.conn, x.get("scope") or "agent",
+                                                                                                         x.get("owner") or r["id"], str(x.get("name") or "")))]
         out["soul"] = (r.get("soul") or "")[:3000]
         out["is_manager"] = r["id"] in self.svc.perms.manager_ids()
         return out
@@ -224,39 +233,57 @@ class ManagerOps:
     def op_task_list(self, a: dict[str, Any]) -> list[dict[str, Any]]:
         wsf = self.svc.ws.row(a["workstream"])["id"] if a.get("workstream") else None
         rows = self.hub.tasks.list(team=a.get("team"), status=a.get("status"), assignee=a.get("assignee"), limit=int(a.get("limit") or 30), workstream=wsf)
+        from ..privacy import task_view  # PR5: điều phối viên (cloud) chỉ thấy metadata của task mang nhãn local_only
+
+        rows = [task_view(self.hub, t) for t in rows]
         return [{**{k: t.get(k) for k in ("id", "title", "team_id", "assignee_agent_id", "status", "wait_reason", "block_reason", "result_summary", "created_by",
                                             "updated_at", "parents", "children", "workstream_id")}, "wait": wait_text(self.hub, t)} for t in rows]
 
     def op_task_get(self, a: dict[str, Any]) -> dict[str, Any]:
-        t = self.hub.tasks.get(str(a.get("id") or ""))
+        from ..privacy import task_view
+
+        t = task_view(self.hub, self.hub.tasks.get(str(a.get("id") or "")))  # PR5: task mang nhãn → metadata
         t["wait"] = wait_text(self.hub, t)
         t["comments"] = (t.get("comments") or [])[-15:]
         t["runs"] = (t.get("runs") or [])[-10:]
         return t
 
     def op_run_list(self, a: dict[str, Any]) -> list[dict[str, Any]]:
+        from ..privacy import mask_run, run_label
+
         rows = self.hub.store.list_runs(agent_id=a.get("agent"), status=a.get("status"), limit=int(a.get("limit") or 20))
-        return [{k: r.get(k) for k in READ_RUN_FIELDS} for r in rows]
+        return [{k: (mask_run(r) if run_label(self.hub.store, r) else r).get(k) for k in READ_RUN_FIELDS} for r in rows]
 
     def op_run_get(self, a: dict[str, Any]) -> dict[str, Any]:
         r = self.hub.store.find_run(str(a.get("id") or ""))
         if r is None:
             raise NotFound(f"không tìm thấy run '{a.get('id')}'")
+        from ..privacy import mask_run, run_label
+
+        if run_label(self.hub.store, r):  # PR5: run mang nhãn local_only → chỉ metadata (prompt/kết quả/lỗi không tới model cloud)
+            r = mask_run(r)
         out = {k: r.get(k) for k in READ_RUN_FIELDS}
         out.update({"prompt": str(r.get("prompt") or "")[:1500], "result": str(r.get("summary") or "")[:3000], "error": r.get("error"),
                     "cwd": r.get("cwd"), "num_turns": r.get("num_turns")})
+        if r.get("data_label"):
+            out["data_label"] = r["data_label"]
         return out
 
     def op_run_events(self, a: dict[str, Any]) -> list[dict[str, Any]]:
         r = self.hub.store.find_run(str(a.get("id") or ""))
         if r is None:
             raise NotFound(f"không tìm thấy run '{a.get('id')}'")
+        from ..privacy import PRIVATE_TEXT_EN, run_label
+
+        private = bool(run_label(self.hub.store, r))  # PR5: run mang nhãn → chỉ loại event + tên tool
         evs = self.hub.store.query_events(run_id=r["id"], limit=5000)
         lim = int(a.get("limit") or 40)
         out = []
         for e in evs[-lim:]:
             p = e.payload or {}
             brief = p.get("args_preview") or p.get("text") or p.get("summary") or p.get("message") or p.get("tool") or ""
+            if private:
+                brief = p.get("tool") or (PRIVATE_TEXT_EN if brief else "")
             out.append({"type": e.type, "ts": str(e.ts)[:19], "brief": str(brief)[:300]})
         return out
 
@@ -591,6 +618,11 @@ class ManagerOps:
                               summary=f"{verb} job {label}" + (f": {str(a.get('reason'))[:100]}" if a.get("reason") else ""))
         return {k: (res or {}).get(k) for k in ("system", "label", "action", "status", "detail")}
 
+    async def op_privacy_raise(self, a: dict[str, Any]) -> Any:
+        """plan-local-models PR5: nâng mức riêng tư (siết) — điều phối viên được; hạ mức chỉ người."""
+        p = {k: a[k] for k in ("agent", "team") if a.get(k)}
+        return await self._rpc("privacy_raise", "privacy.raise", p, a, summary=f"đặt local_only cho {a.get('agent') or a.get('team')}")
+
     async def op_estop_on(self, a: dict[str, Any]) -> Any:
         p = {"on": True, "reason": f"[manager:{self.mid}] {str(a.get('reason') or '')[:300]}", "stop_running": bool(a.get("stop_running"))}
         if a.get("team"):
@@ -606,8 +638,12 @@ class ManagerOps:
         rows = self.hub.approvals.list("pending", routed_to="manager" if mine else None, limit=int(a.get("limit") or 20))
         timeout = delegation_cfg(self.hub.config)["timeout_s"]
         out = []
+        from ..privacy import PRIVATE_TEXT_EN, label_of
+
         for r in rows:
             ti = r.get("tool_input") if isinstance(r.get("tool_input"), dict) else {}
+            if label_of(r.get("data_label")):  # PR5: approval mang nhãn local_only → chỉ metadata (không lệnh/đích/lý do)
+                ti, r = {}, {**r, "reason": PRIVATE_TEXT_EN, "preview": PRIVATE_TEXT_EN, "verdict_targets": []}
             out.append({"id": r["id"], "agent_id": r["agent_id"], "run_id": r["run_id"], "tool": r["tool_name"], "routed_to": r.get("routed_to"),
                         "status": r["status"], "class": r.get("destructive_class"), "rule": r.get("matched_rule"), "risk": r.get("risk_level"),
                         "reason": str(r.get("reason") or "")[:300], "targets": (r.get("verdict_targets") or [])[:10],
@@ -636,7 +672,10 @@ class ManagerOps:
         st = str(a.get("status") or "with_manager")
         keep = ("id", "agent_id", "task_id", "run_id", "status", "routed_to", "text", "options", "multi", "allow_free_text", "escalation_note", "answer",
                 "answered_by", "created_at")
-        return [{k: q.get(k) for k in keep} for q in self.hub.questions.list(st, limit=int(a.get("limit") or 20))]
+        from ..privacy import mask_fields, label_of
+
+        return [{k: (mask_fields(q, ("text", "options", "escalation_note", "answer"), en=True) if label_of(q.get("data_label")) else q).get(k)
+                 for k in keep} for q in self.hub.questions.list(st, limit=int(a.get("limit") or 20))]
 
     async def op_question_answer(self, a: dict[str, Any]) -> Any:
         qid = str(a.get("question_id") or "")

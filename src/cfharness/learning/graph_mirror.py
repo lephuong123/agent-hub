@@ -263,11 +263,16 @@ class MemoryMirror:
         sigs: dict[str, list[str]] = {s: prev[s] for s in prev if s in cur}
         cost, model, started, t0, xrun, summary = 0.0, None, now_iso(), time.monotonic(), None, {}
         prov = "cloud"
+        # PR5: mục memory có nhãn local_only (privacy.knowledge_labels) → trích xuất chỉ local (hoặc bỏ lượt), fact sinh ra mang nhãn
+        from .. import privacy as _privacy
+
+        _lab = _privacy.labelled_shas(self.conn, scope, owner or "", store)
+        labelled = bool(_lab) and any(_privacy.entry_sha(cur[s]) in _lab for s in added)
         if added:
             why = self.ge.cap_problem(agent)
             if why:
                 return {"status": "skipped", "reason": "cap", "detail": why}
-            res = await self._extract(agent, scope, owner, store, [(s, cur[s]) for s in added])
+            res = await self._extract(agent, scope, owner, store, [(s, cur[s]) for s in added], labelled=labelled)
             cost, model, prov = res["cost_usd"], res["model"], res.get("provider") or "cloud"
             xrun = "r_" + uuid.uuid4().hex[:12]
             if res.get("ops") is None:  # LLM hỏng: không tiến trạng thái (lượt sau thử lại); lỗi có tốn tiền vẫn tính vào trần
@@ -286,7 +291,8 @@ class MemoryMirror:
                            "source_ref": f"memory:{key}"}
             try:
                 written = self.svc.graph_write(agent, ops, scope=scope, team_id=owner if scope == "team" else None, episode=episode,
-                                               created_by="agent", rationale=f"mirror of {key}: {len(added)} new, {len(removed)} removed note(s)")
+                                               created_by="agent", rationale=f"mirror of {key}: {len(added)} new, {len(removed)} removed note(s)",
+                                               data_label=_privacy.LOCAL_ONLY if labelled else None)
             except (Blocked, HubError) as e:
                 written = {"status": "blocked", "reason": e.message[:300]}
         # lô bị chặn (guard) vẫn tiến trạng thái: gọi lại LLM cho cùng mục chỉ tốn tiền ra cùng kết quả; hoãn (suất) do pipeline tự thử lại
@@ -312,7 +318,8 @@ class MemoryMirror:
             (scope, owner_key(scope, owner), SOURCE_KIND, f"memory:{key}")).fetchall()
         return [{"action": "invalidate_fact", "fact_id": r[0]} for r in rows if signature(r[1], r[2]) in gone]
 
-    async def _extract(self, agent: str, scope: str, owner: str | None, store: str, notes: list[tuple[str, str]]) -> dict[str, Any]:
+    async def _extract(self, agent: str, scope: str, owner: str | None, store: str, notes: list[tuple[str, str]], *,
+                       labelled: bool = False) -> dict[str, Any]:
         from ..runtime import OneShotRequest
 
         max_facts = int(self.cfg("graph_extract_max_facts", 30) or 30)
@@ -327,7 +334,7 @@ class MemoryMirror:
             prompt=prompt, schema=EXTRACT_SCHEMA, system=EXTRACT_SYSTEM, model=model,
             budget_usd=float(self.cfg("graph_extract_budget_usd") or 0) or None,
             timeout_s=float(self.cfg("graph_extract_timeout_s", 180) or 180), label=f"graph_mirror:{agent}"),
-            agent=self.hub.store.get_agent(agent))
+            agent=self.hub.store.get_agent(agent), labelled=labelled)
         if r is None:  # PR4: bỏ lượt (agent local_only mà model local không dùng được) — mục giữ nguyên, lượt sau thử lại
             return {"ops": None, "error": f"định tuyến việc nền: {route.reason}", "cost_usd": 0.0, "model": model, "skipped": True}
         if route.local and route.model:

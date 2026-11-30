@@ -736,7 +736,7 @@ class TaskDispatcher:
         if code is None:
             return prov, None, resume, None
         if not fb.enabled() or fb.local_only(agent=ag, session_id=retry.get("session_id") if (retry and resume) else None,
-                                             parent_run_id=(retry or {}).get("id"), task_id=t["id"]):
+                                             parent_run_id=(retry or {}).get("id"), task_id=t["id"], team_id=t.get("team_id")):
             return prov, None, resume, ("provider_down" if live else None)  # không bao giờ cloud; Ollama có thể đã ổn → thử lại trên Ollama
         if resume and retry is not None and not fb.handoff_due(retry) and self._provider_streak(retry) < cap:
             return prov, None, resume, "provider_down"
@@ -762,7 +762,7 @@ class TaskDispatcher:
         if fb is None or resume or not fb.enabled() or not fb.overflow_allowed(kind) or now - since < fb.busy_overflow_s():
             return None
         ag = self.store.get_agent(agent_id) or {}
-        if fb.local_only(agent=ag, parent_run_id=(parent or {}).get("id"), task_id=t["id"]) or fb.cloud_block(agent_id, t.get("team_id")):
+        if fb.local_only(agent=ag, parent_run_id=(parent or {}).get("id"), task_id=t["id"], team_id=t.get("team_id")) or fb.cloud_block(agent_id, t.get("team_id")):
             return None
         if self._capacity_block("cloud", agent_id, t):
             return None
@@ -1397,6 +1397,10 @@ class TaskDispatcher:
                 if other["id"] not in self.tasks.parents(tid) and other.get("origin_task_id") != tid and not is_lead:
                     raise HubError("chỉ xem được task của mình, task cha của nó, hoặc (lead) task con")
             g = self.tasks.get(show_id)
+            from ..privacy import run_label, task_view
+
+            if (run.get("provider") or "cloud") != "ollama" and not run_label(self.store, run):
+                g = task_view(self.hub, g)  # PR5: run model cloud xem task mang nhãn local_only (task cha/con) → chỉ metadata
             keep = ("id", "title", "body", "status", "team_id", "assignee_agent_id", "parents", "children", "subtasks", "comments", "result_summary", "result_json")
             return {k: g.get(k) for k in keep}
         if op == "task_comment":

@@ -61,8 +61,8 @@ RUNTIME_CHOICES = (("claude", "claude (mặc định)"), ("codex", "codex — g�
 PROVIDER_CHOICES = (("cloud", "cloud — Claude"), ("ollama", "ollama — model local"))
 DATA_POLICY_CHOICES = (("local_only", "local_only — chỉ chạy trên máy"),)
 DATA_POLICY_LOWER_TEXT = ("Gỡ nhãn local_only của agent {aid}: run MỚI của agent có thể chạy trên Claude cloud (và tự fallback sang cloud khi "
-                          "model local hỏng). Tri thức của agent (MEMORY, skill, graph) học từ các session riêng tư trước đây sẽ được nạp vào prompt "
-                          "gửi lên cloud. Session/run cũ vẫn giữ nhãn local_only (không bao giờ resume trên cloud).")
+                          "model local hỏng). Session/run cũ vẫn giữ nhãn local_only (không bao giờ resume trên cloud); memory/skill/graph có nhãn không vào prompt "
+                          "cloud cho tới khi bạn giải mật từng mục hoặc đặt lại tri thức agent (`cfharness privacy declassify|reset-knowledge`).")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "manual")
 BROWSERS = ("none", "playwright", "auto", "chrome")  # tool_policy.browser (Claude in Chrome — browser.py)
@@ -1128,6 +1128,12 @@ async def agent_update(request: Request) -> Response:
         params: dict[str, Any] = {"id": aid, "changes": ch}
         if soul.strip() and soul.replace("\r\n", "\n").strip() != (cur.get("soul") or "").strip():
             params["soul"] = soul.replace("\r\n", "\n")
+        if lowering:
+            # PR5: hạ mức chỉ qua RPC HUMAN_ONLY `privacy.lower` (audit, nhãn cũ giữ nguyên) — agent.update từ chối gỡ local_only
+            ch.pop("data_policy", None)
+            await rpc(request, "privacy.lower", {"agent": aid, "confirm": aid}, audit=True)
+            if not ch and "soul" not in params:
+                return flash_redirect(request, f"/agents/{aid}", "ok", f"Đã gỡ local_only của agent {aid} — dữ liệu cũ vẫn giữ nhãn riêng tư")
         res = await rpc(request, "agent.update", params, audit=True)
     except (RpcError, ValueError) as e:
         try:

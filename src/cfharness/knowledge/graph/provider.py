@@ -215,7 +215,8 @@ class GraphMemoryProvider(MemoryProvider):
             log.exception("không ghi lượt dùng fact")
 
     def recall(self, agent_id: str | None, args: dict[str, Any], *, home: Path | None = None, eval_run: bool = False,
-               run_id: str | None = None) -> dict[str, Any]:
+               run_id: str | None = None, hide_labelled: bool = False) -> dict[str, Any]:
+        """`hide_labelled` (PR5): người xem là model cloud / kênh ngoài (điều phối viên, MCP) → bỏ hàng có nhãn local_only."""
         from ...errors import HubError
 
         if not self.is_available():
@@ -246,6 +247,10 @@ class GraphMemoryProvider(MemoryProvider):
             r = None
         else:
             tiers, hidden = self.view(agent_id)
+            if hide_labelled:
+                from ...privacy import HIDE_LABELLED
+
+                hidden = set(hidden) | {HIDE_LABELLED}
             r = self.retriever()
             emb = self.embedder()
             if emb is not None and getattr(emb, "ready", False) and query:

@@ -700,6 +700,9 @@ class Pipeline:
         ch.proposal_id, ch.risk_class = prop["id"], prop["risk_class"]
         ch.reason = prop.get("rationale") or None
         ch.created_by = {"review": "agent", "agent": "agent", "curator": "curator", "user": "user"}.get(prop["created_by"], "agent")
+        from ..privacy import proposal_label
+
+        ch.data_label = proposal_label(self.hub, prop)  # PR5: tri thức sinh từ nguồn local_only mang nhãn dính
         plus = sum(1 for x in plan["diff"].splitlines() if x.startswith("+") and not x.startswith("+++"))
         minus = sum(1 for x in plan["diff"].splitlines() if x.startswith("-") and not x.startswith("---"))
         verb = {"add": "add", "patch": "patch", "merge": "merge", "archive": "archive", "delete": "remove from"}[prop["op"]]

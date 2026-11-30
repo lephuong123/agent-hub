@@ -815,6 +815,14 @@ DEFAULTS: dict[str, Any] = {
         "ring_bytes": 4_000_000,
         "subscriber_queue": 10_000,
     },
+    # plan-local-models PR5 (privacy.py): nhãn local_only — nhánh ∈ integrity.SECURITY_KEYS, chỉ người (`config.set`)
+    "data_policy": {
+        "notify": "metadata",  # metadata | content — Telegram/Slack nhận nội dung có nhãn (mặc định chỉ metadata + "xem trên web")
+        "mcp": "metadata",  # metadata | content — output tool hub_* của MCP server (phiên Claude Code ngoài) với dữ liệu có nhãn
+        "local_only_paths": [],  # workspace (đường dẫn tuyệt đối): run trong đây luôn local_only
+        "local_only_filehub": [],  # tên thư mục chung (filehub:<tên>): run trong đây luôn local_only
+        "lane_write_folders": [],  # thư mục chung được phép nhận ghi (flush lane) từ run local_only
+    },
     "runtime": {
         # "claude" (thật) hoặc "fake" (phát lại fixture JSONL, cho test/demo không tốn tiền)
         "kind": "claude",
@@ -1199,6 +1207,10 @@ def validate_setting(key: str, value: Any) -> None:
         from .providers import validate_setting as _validate_provider
 
         _validate_provider(key, value)
+    if key == "data_policy" or key.startswith("data_policy."):  # plan-local-models PR5: chính sách dữ liệu local_only (privacy.py)
+        from .privacy import validate_setting as _validate_privacy
+
+        _validate_privacy(key, value)
     if key == "runtime.claude.chrome" or key.startswith("runtime.claude.chrome."):
         from .browser import validate_setting as _validate_chrome
 

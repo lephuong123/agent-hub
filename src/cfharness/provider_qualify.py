@@ -581,7 +581,12 @@ class Qualifier:
         ev = getattr(self.hub, "evals", None)
         if ev is None:
             return []
-        return [t for t in ev.golden.active_for(agent_id) if not is_memory_task(t)]
+        from .privacy import label_of, run_label
+
+        # plan-local-models PR5: golden lấy từ run mang nhãn local_only chỉ dùng cho agent local_only (không baseline cloud, không judge cloud)
+        lo = bool(label_of((self.hub.store.get_agent(agent_id) or {}).get("data_policy")))
+        return [t for t in ev.golden.active_for(agent_id) if not is_memory_task(t)
+                and (lo or not (t.get("source_run_id") and run_label(self.hub.store, t["source_run_id"])))]
 
     def _golden_agents(self, agent: str | None) -> list[dict[str, Any]]:
         from .providers import default_provider

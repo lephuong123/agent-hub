@@ -575,6 +575,17 @@ def cmd_agent(ctx: Ctx) -> int:
         if not changes and soul is None:
             eprint("không có thay đổi nào (dùng --model, --role, --set khoá=giá_trị, --soul-file …)")
             return EXIT_USER
+        if "data_policy" in changes and changes["data_policy"] is None:
+            # plan-local-models PR5: hạ mức riêng tư chỉ qua privacy.lower (người, xác nhận) — nhãn cũ giữ nguyên
+            changes.pop("data_policy")
+            if input(f"Gỡ local_only của {a.id} (dữ liệu cũ vẫn giữ nhãn)? Gõ lại '{a.id}': ").strip() != a.id:
+                eprint("đã huỷ gỡ local_only")
+                return EXIT_USER
+            ctx.call("privacy.lower", {"agent": a.id, "confirm": a.id})
+            if not changes and soul is None:
+                ag = ctx.call("agent.get", {"id": a.id})
+                ctx.out(ag, f"đã gỡ local_only của agent {a.id} (nhãn cũ giữ nguyên)")
+                return 0
         ag = ctx.call("agent.update", {"id": a.id, "changes": changes, "soul": soul})
         ctx.out(ag, f"đã sửa agent {ag['id']} → revision {ag['config_revision']}",
                 lambda: th.success(f"đã sửa agent {ag['id']} → revision {ag['config_revision']} · lịch sử: `cfharness agent revisions {ag['id']}`", ctx.mode))
@@ -1027,6 +1038,11 @@ def build_parser() -> argparse.ArgumentParser:
     from .provider_rpc import add_parsers as _add_provider_parsers
 
     _add_provider_parsers(sub, common)
+
+    # riêng tư local_only: cfharness privacy status|raise|lower|declassify|reset-knowledge (privacy_rpc.py, PR5) — chỉ người
+    from .privacy_rpc import add_parsers as _add_privacy_parsers
+
+    _add_privacy_parsers(sub, common)
 
     # đo hiệu năng: cfharness perf (perf.py) — chỉ người
     from .perf import add_parsers as _add_perf_parsers

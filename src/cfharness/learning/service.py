@@ -194,12 +194,21 @@ class LearningService:
         home = None
         if opts.get("eval_overlay"):
             home = Path(str((opts["eval_overlay"] or {}).get("home") or "")) or None
+        from .. import privacy as _privacy
+
+        cloud = (run.get("provider") or "cloud") != "ollama"  # PR5: run model cloud không thấy tri thức mang nhãn local_only
+        conn = self.hub.store.conn
         if op == "skills_list":
             return {"skills": [{"name": s["name"], "description": s.get("description"), "scope": s.get("scope"), "pinned": bool(s.get("pinned")),
                                 "created_by": s.get("created_by"), "use_count": s.get("use_count"), "shadows": s.get("shadows")}
-                               for s in ks.effective_skills(agent_id, home=home)]}
+                               for s in ks.effective_skills(agent_id, home=home)
+                               if not (cloud and _privacy.skill_labelled(conn, s["scope"], s.get("owner"), s["name"]))]}
         if op == "skill_view":
             name = str(args.get("name") or "")
+            if cloud:
+                fs = ks.find_skill(agent_id, name, home=home) or {}
+                if fs and _privacy.skill_labelled(conn, fs.get("scope") or "agent", fs.get("owner"), name):
+                    raise HubError(f"skill '{name}' mang nhãn local_only — không đọc được trong run model cloud", code=-32003)
             res = ks.skill_view(agent_id, name, args.get("file_path"), touch=not is_review, home=home)
             s = ks.find_skill(agent_id, name, home=home) or {}
             self.read_marks.setdefault(run_id, set()).add((s.get("scope") or "agent", s.get("owner") or "", name, res["file_path"]))
@@ -210,10 +219,16 @@ class LearningService:
                 owner = self.pipeline._resolve_team(agent_id, None) if sc == "team" else None
                 st = "user" if (args.get("target") == "user" and sc == "global") else "memory"
                 entries = ks.versions.read_memory(agent_id, sc, owner, st)
+                if cloud:
+                    entries = _privacy.filter_entries(conn, sc, owner, st, entries)
                 from ..knowledge.store import memory_chars
 
                 return {"scope": sc, "owner": owner, "target": st, "entries": entries, "chars": memory_chars(entries), "limit": ks.memory_limit(sc, st)}
-            return ks.memory_view(agent_id, "user" if args.get("target") == "user" else "memory")
+            st = "user" if args.get("target") == "user" else "memory"
+            v = ks.memory_view(agent_id, st)
+            if cloud and isinstance(v, dict) and isinstance(v.get("entries"), list):
+                v = {**v, "entries": _privacy.filter_entries(conn, "agent", agent_id, st, v["entries"])}
+            return v
         if op == MEMORY_OP:
             return self._agent_memory(run, args)
         job_id = opts.get("review_job_id")
@@ -318,7 +333,12 @@ class LearningService:
         if res.get("status") == "canary":  # watch: đã áp dụng cho mọi agent của tầng
             out["status"] = "applied"
             out["watch"] = res.get("canary_id")
-        out.update(target=store, scope=scope, usage=f"{view['chars']}/{view['limit']} chars", entries=view["entries"])
+        shown = view["entries"]
+        if (run.get("provider") or "cloud") != "ollama":  # PR5: run cloud không thấy mục mang nhãn local_only (kể cả mục cũ trong file)
+            from ..privacy import filter_entries
+
+            shown = filter_entries(self.hub.store.conn, scope, agent_id if scope == "agent" else owner, store, shown)
+        out.update(target=store, scope=scope, usage=f"{view['chars']}/{view['limit']} chars", entries=shown)
         if owner:
             out["team_id"] = owner
         if out.get("status") == "applied":
@@ -398,7 +418,8 @@ class LearningService:
                                      target_ref=target_ref, rationale=rationale, created_by="agent", run_id=run_id)
 
     def graph_write(self, agent_id: str, operations: list[dict[str, Any]], *, scope: str = "agent", team_id: str | None = None,
-                    episode: dict[str, Any] | None = None, created_by: str = "agent", run_id: str | None = None, rationale: str = "") -> dict[str, Any]:
+                    episode: dict[str, Any] | None = None, created_by: str = "agent", run_id: str | None = None, rationale: str = "",
+                    data_label: str | None = None) -> dict[str, Any]:
         """Ghi graph memory (docs/dev-notes/plan-graph-memory.md) — cửa vào chung cho trích xuất cuối session (PR write) và tool hub-self.
         Quyền tầng GIỐNG tool `memory`: `created_by` agent/review chỉ ghi tầng trong `memory_scopes` (agent; lead → team mình lead;
         điều phối viên / policy `shared_memory_write` → mọi tầng). Người (`created_by=user`) ghi mọi tầng. Vẫn qua pipeline: guard (threat
@@ -431,6 +452,8 @@ class LearningService:
                 clean.append({k: v for k, v in o.items() if k != "confidence" and not str(k).startswith("_")})
             ops = clean
         payload: dict[str, Any] = {"operations": ops}
+        if data_label:  # PR5: nguồn mang nhãn local_only (mục memory có nhãn → graph_mirror) — privacy.proposal_label đọc khoá này
+            payload["_data_label"] = "local_only"
         if episode:
             payload["episode"] = dict(episode)
         return self.pipeline.propose(target="graph", op="patch", agent_id=agent_id, scope=scope, team_id=owner, payload=payload,

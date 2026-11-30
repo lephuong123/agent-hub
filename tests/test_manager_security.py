@@ -420,3 +420,36 @@ async def test_manager_cannot_touch_local_model_provider(env):
     for ch in ({"data_policy": None}, {"provider": "ollama"}, {"model": "ollama/qwen2.5:14b"}):
         await _deny_rpc(d, rid, "agent.update", {"id": "priv", "changes": ch})
     assert d.hub.store.get_agent("priv")["data_policy"] == "local_only" and d.hub.config.get("runtime.ollama.enabled") is False
+
+
+
+async def test_manager_privacy_raise_only_never_lower(env):
+    """plan-local-models PR5: điều phối viên NÂNG mức được (privacy.raise ∈ MANAGER_ALLOWED), không bao giờ HẠ / giải mật / đặt lại tri thức
+    (lớp 1: không có tool; lớp 2: ngoài MANAGER_ALLOWED + `_privacy_rpc`), không gỡ local_only của team, không trộn team cloud + local_only,
+    không giao task mang nhãn cho agent cloud, không đặt local_only cho chính mình."""
+    d, rid = env
+    d.hub.agents.create({"id": "priv", "name": "priv", "data_policy": "local_only"})
+    # nâng mức: được (lớp 1 → lớp 2 → service)
+    await tool(d, rid, "privacy_raise", {"agent": "w1"})
+    assert d.hub.store.get_agent("w1")["data_policy"] == "local_only"
+    await _deny_tool(d, rid, "privacy_raise", {"agent": "boss"}, match="điều phối viên")
+    # hạ mức / giải mật / đặt lại: lớp 1 không có tool, lớp 2 bị từ chối
+    for op in ("privacy_lower", "privacy_declassify", "privacy_reset_knowledge"):
+        await _deny_tool(d, rid, op, {"agent": "priv"}, match="không có trong bộ tool")
+    for m, p in (("privacy.lower", {"agent": "priv", "confirm": "priv"}), ("privacy.declassify", {"kind": "run", "id": "r_x"}),
+                 ("privacy.reset_knowledge", {"agent": "priv", "confirm": "priv"})):
+        assert m in auth.HUMAN_ONLY and m not in auth.MANAGER_ALLOWED
+        await _deny_rpc(d, rid, m, p, match="MANAGER_ALLOWED")
+    assert d.hub.store.get_agent("priv")["data_policy"] == "local_only"
+    # team local_only: không gỡ, không thêm agent cloud; team cloud: không thêm agent local_only
+    d.hub.agents.create({"id": "cl", "name": "cl"})
+    d.hub.teams.create({"id": "tp", "name": "tp", "policies": {"data_policy": "local_only"}})
+    d.hub.teams.create({"id": "tc", "name": "tc"})
+    await _deny_rpc(d, rid, "team.update", {"id": "tp", "changes": {"policies": {"data_policy": None}}}, match="local_only")
+    await _deny_rpc(d, rid, "team.member_set", {"team": "tp", "agent": "cl", "role": "worker"}, match="trộn")
+    await _deny_rpc(d, rid, "team.member_set", {"team": "tc", "agent": "priv", "role": "worker"}, match="trộn")
+    # task mang nhãn → không giao cho agent cloud
+    t = d.hub.tasks.create({"title": "riêng", "body": "x", "assignee": "priv"})
+    d.hub.store.conn.execute("UPDATE tasks SET data_label='local_only' WHERE id=?", (t["id"],))
+    await _deny_rpc(d, rid, "task.reassign", {"id": t["id"], "assignee": "cl"}, match="nhãn local_only")
+    assert d.hub.teams.find("tp")["policies"]["data_policy"] == "local_only"

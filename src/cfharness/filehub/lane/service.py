@@ -170,6 +170,16 @@ def _parse_ts(v: Any) -> float | None:
         return None
 
 
+
+def lane_private_ro(hub: Any, run: dict[str, Any], folder: str) -> bool:
+    """plan-local-models §5.2 (PR5): run mang nhãn local_only không đẩy gì lên thư mục chung (đồng bộ ra ngoài máy) — cây chạy CHỈ ĐỌC,
+    trừ thư mục người đánh dấu `data_policy.lane_write_folders` (cổng `privacy.egress_ok(nhãn, lane, allow=…)`)."""
+    from ...privacy import SINK_LANE, egress_ok, run_label
+
+    lbl = run_label(hub.store, run)
+    allowed = folder in [str(x) for x in (hub.config.get("data_policy.lane_write_folders") or [])]
+    return not egress_ok(lbl, SINK_LANE, allow=allowed)
+
 class LaneService:
     def __init__(self, fh: "FilehubService") -> None:
         self.fh = fh
@@ -675,7 +685,7 @@ class LaneService:
             h = await self.hello(server)
             if root not in {str(r.get("id")) for r in h.get("roots") or [] if isinstance(r, dict)}:
                 raise LaneError("root_not_granted", 403)
-            ro = bool(opts.get("read_only"))
+            ro = bool(opts.get("read_only")) or lane_private_ro(self.hub, run, str(opts.get("filehub") or lane.get("folder") or ""))
             wd = self.workdirs.get(tree)
             path = self.tree_path(agent, tree)
             if wd is None and (self.state_dir / f"{tree}.json").exists() and path.is_dir():
@@ -850,7 +860,8 @@ class LaneService:
         from ...runs import _agent_read_only
 
         agent = self.hub.store.get_agent(run["agent_id"]) or {}
-        ro = bool((run.get("run_opts") or {}).get("read_only")) or _agent_read_only(agent)
+        ro = (bool((run.get("run_opts") or {}).get("read_only")) or _agent_read_only(agent)
+              or lane_private_ro(self.hub, run, str(getattr(wd, "folder", "") or "")))
         try:
             return await call(self, wd, op, args, read_only=ro)
         except LaneError as e:

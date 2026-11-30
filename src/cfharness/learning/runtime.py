@@ -66,7 +66,8 @@ def system_prompt_for(hub: "Hub", run: dict[str, Any], agent: dict[str, Any]) ->
         try:
             from ..knowledge.prompt_blocks import build_knowledge_blocks
 
-            blocks, info = build_knowledge_blocks(ks, agent["id"], home=home)
+            # PR5: run không phải model local → bỏ tri thức mang nhãn local_only (mọi tầng)
+            blocks, info = build_knowledge_blocks(ks, agent["id"], home=home, hide_labelled=(run.get("provider") or "cloud") != "ollama")
         except Exception:  # pragma: no cover - tri thức hỏng không chặn run
             import logging
 

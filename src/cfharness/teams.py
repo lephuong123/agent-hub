@@ -39,6 +39,8 @@ class TeamPolicies(BaseModel):
     isolate: Literal["never", "auto", "always"] | None = None
     # FR-LN-15: công tắc học — thuộc chính sách an toàn, chỉ người đổi (M4 dùng)
     learning: dict[str, Any] = Field(default_factory=lambda: {"enabled": True, "auto_apply": True})
+    # plan-local-models PR5 (privacy.py): local_only = mọi run của task team chỉ chạy model local; gỡ CHỈ qua `privacy.lower` (người)
+    data_policy: Literal["local_only"] | None = None
 
     @field_validator("workspace")
     @classmethod
@@ -187,7 +189,7 @@ class TeamService:
             self.member_set(tid, m["agent_id"], m.get("role", "worker"), m.get("max_in_progress", 1))
         return self.show(tid)
 
-    def update(self, team_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+    def update(self, team_id: str, changes: dict[str, Any], *, allow_lower: bool = False) -> dict[str, Any]:
         t = self.row(team_id)
         unknown = [k for k in changes if k not in ("name", "charter", "policies")]
         if unknown:
@@ -199,6 +201,8 @@ class TeamService:
             data["charter"] = changes["charter"] or ""
         if "policies" in changes:
             merged = {**(t.get("policies") or {}), **(changes["policies"] or {})}
+            if (t.get("policies") or {}).get("data_policy") and not merged.get("data_policy") and not allow_lower:
+                raise HubError(f"gỡ local_only của team '{team_id}' chỉ qua `privacy.lower` (người — nhãn cũ giữ nguyên)", data={"field": "data_policy"})
             try:
                 data["policies"] = TeamPolicies(**merged).model_dump()
             except ValidationError as e:

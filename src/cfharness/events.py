@@ -263,6 +263,11 @@ EVENT_LEVELS: dict[str, str] = {
     # PR3 (provider_fallback.py): fallback Ollama → cloud (session mới) + cầu dao provider — chỉ metadata, source=hub
     "provider.fallback": "summary",  # run_id (run Ollama gốc|null), new_run_id, from, to, fail_code (provider_unavailable|model_not_found|provider_busy|external_busy)
     "provider.breaker": "summary",  # provider, state (open|half_open|closed), cooldown_s, failures
+    # plan-local-models PR5 (privacy.py): nâng/hạ chính sách dữ liệu, giải mật một mục, đặt lại tri thức có nhãn — chỉ id/loại, không nội dung
+    "privacy.raised": "summary",  # kind (agent|team), id, data_policy
+    "privacy.lowered": "summary",  # kind, id — nhãn cũ giữ nguyên
+    "privacy.declassified": "summary",  # kind, ref
+    "privacy.knowledge_reset": "summary",  # agent, memory_entries, skills, graph_facts
     # PR7 (provider_qualify.py): qualify model local + rollback tự động (tạm ngưng tuyến) — chỉ metadata (số, mã), source=hub
     "provider.qualify": "summary",  # provider, state (started|completed|failed|cancelled), job_id, model, verdict (pass|fail|incomplete)
     "provider.route_paused": "summary",  # provider, route (all|work|background|<loại việc nền>), code, auto, số đo vượt ngưỡng (rate, samples, threshold…)

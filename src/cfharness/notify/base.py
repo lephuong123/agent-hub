@@ -108,6 +108,9 @@ class QueuedNotifier:
             return
         if self.target() is None:
             return
+        from ..privacy import notify_event
+
+        ev = notify_event(self.hub, ev)  # plan-local-models PR5: dữ liệu mang nhãn local_only → chỉ metadata (trừ data_policy.notify=content)
         msg = self.render(ev)
         if not msg:
             return

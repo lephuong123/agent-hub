@@ -179,6 +179,7 @@ class Change:
     rollback_of: str | None = None
     graph_rows: list[dict[str, Any]] = field(default_factory=list)  # graph: [{table, id, row}] — hàng SAU (GraphStore.plan_ops)
     graph_key: str | None = None  # graph: `graph://<scope>/<owner>` (đường dẫn tổng hợp cho canary/ghim)
+    data_label: str | None = None  # plan-local-models PR5: nhãn dính local_only của nguồn (privacy.proposal_label) — dán trong _commit
 
 
 def change_key(ch: Any) -> str:
@@ -385,6 +386,10 @@ class Ledger:
             if recovered:
                 entry["flags"] = list(entry.get("flags") or []) + ["recovered"]
             self.hub.store._insert("ledger_entries", entry)
+            if not recovered:  # PR5: nhãn dính local_only (memory theo mục, skill, graph) — cùng transaction với entry
+                from ..privacy import on_ledger_commit
+
+                on_ledger_commit(self.hub, ch, eid, self.blobs.get(row.get("before_blob")), after)
             if row.get("rollback_of"):
                 self.conn.execute("UPDATE ledger_entries SET rolled_back_by=? WHERE id=?", (eid, row["rollback_of"]))
             self.conn.execute("DELETE FROM ledger_pending WHERE id=?", (eid,))

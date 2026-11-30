@@ -200,6 +200,12 @@ class QuestionService:
 
         gated = gates_mode(self.hub.config) != "human"  # công tắc chung: mọi câu hỏi (không chỉ trong task) qua điều phối viên trước
         mid = self.manager_available(run.get("agent_id")) if ((task_id or gated) and self.cfg("via_manager", True)) else None
+        if mid:  # plan-local-models PR5: câu hỏi từ run/task mang nhãn local_only → thẳng người (điều phối viên chạy cloud)
+            from ..privacy import effective_reasons
+
+            if effective_reasons(self.hub, None, run_opts=run.get("run_opts"), task_id=task_id, session_id=run.get("session_id"),
+                                 team_id=run.get("team_id")) or run.get("data_label"):
+                mid = None
         qid = "q_" + secrets.token_hex(5)
         row = {
             "id": qid, "agent_id": run["agent_id"], "run_id": run.get("id"), "session_id": run.get("session_id"), "task_id": task_id,

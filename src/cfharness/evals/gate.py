@@ -108,6 +108,11 @@ class EvalGate:
     def _tasks_for(self, agent_id: str, targets: list[str] | None) -> list[dict[str, Any]]:
         """Golden task cho một lần gate theo đích thay đổi (None = mọi task — `eval run` thủ công)."""
         tasks = self.golden.active_for(agent_id)
+        from ..privacy import label_of, run_label
+
+        if not label_of((self.hub.store.get_agent(agent_id) or {}).get("data_policy")):
+            # plan-local-models PR5: golden lấy từ run mang nhãn local_only không chạy/chấm trên cloud (agent đã hạ mức)
+            tasks = [t for t in tasks if not (t.get("source_run_id") and run_label(self.hub.store, t["source_run_id"]))]
         if targets is None:
             return tasks
         mem = [t for t in tasks if is_memory_task(t)]
@@ -141,6 +146,11 @@ class EvalGate:
         if not self.cfg().get("enabled", True):
             return GateVerdict("deferred_no_eval", reason="eval_disabled (eval.enabled=false)")
         agent = self.hub.agents.get_row(agent_id)
+        from ..privacy import label_of, proposal_label
+
+        if not label_of(agent.get("data_policy")) and proposal_label(self.hub, p):
+            # plan-local-models PR5: ứng viên mang nhãn local_only không được dựng vào run eval của agent chạy cloud (golden + judge cloud)
+            return GateVerdict("deferred_no_eval", reason="local_only: thay đổi mang nhãn riêng tư — không eval trên agent chạy cloud")
         tasks = self._tasks_for(agent_id, [str(p.get("target") or "")])
         if not tasks:
             self.golden.suggest(agent_id, reason="deferred_no_eval", proposal_id=p.get("id"))

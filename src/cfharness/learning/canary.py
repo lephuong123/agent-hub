@@ -120,6 +120,10 @@ class CanaryManager:
         affected = self.affected_agents(prop)
         golden = self._golden()
         with_golden = [a for a in affected if golden is not None and golden.active_for(a)]
+        from ..privacy import label_of, proposal_label
+
+        if proposal_label(self.hub, prop):  # PR5: ứng viên mang nhãn → chỉ eval trên agent local_only (golden + judge local)
+            with_golden = [a for a in with_golden if label_of((self.hub.store.get_agent(a) or {}).get("data_policy"))]
         n = self.cfg()["sample"]
         if len(with_golden) <= n:
             return affected, with_golden

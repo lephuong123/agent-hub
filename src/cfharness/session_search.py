@@ -505,10 +505,19 @@ class Visibility:
     agents: list[str] = field(default_factory=list)
     teams: list[str] = field(default_factory=list)
     who: str = "human"
+    # plan-local-models PR5: người xem là model cloud / kênh ngoài → bỏ tin của run/session mang nhãn local_only
+    hide_labelled: bool = False
+
+    def _privacy(self, alias: str) -> str:
+        if not self.hide_labelled:
+            return ""
+        return (f" AND ({alias}.run_id IS NULL OR {alias}.run_id NOT IN (SELECT id FROM runs WHERE data_label IS NOT NULL))"
+                f" AND ({alias}.session_id IS NULL OR {alias}.session_id NOT IN (SELECT id FROM sessions WHERE data_policy IS NOT NULL))"
+                f" AND ({alias}.task_id IS NULL OR {alias}.task_id NOT IN (SELECT id FROM tasks WHERE data_label IS NOT NULL))")
 
     def clause(self, alias: str = "m") -> tuple[str, list[Any]]:
         if self.all:
-            return "", []
+            return self._privacy(alias), []
         parts, args = [], []
         if self.agents:
             parts.append(f"{alias}.agent_id IN ({','.join('?' * len(self.agents))})")
@@ -518,10 +527,10 @@ class Visibility:
             args += self.teams
         if not parts:
             return " AND 0", []
-        return f" AND {alias}.source='run' AND ({' OR '.join(parts)})", args
+        return f" AND {alias}.source='run' AND ({' OR '.join(parts)})" + self._privacy(alias), args
 
     def to_dict(self) -> dict[str, Any]:
-        return {"all": self.all, "agents": self.agents, "teams": self.teams, "who": self.who}
+        return {"all": self.all, "agents": self.agents, "teams": self.teams, "who": self.who, "hide_labelled": self.hide_labelled}
 
 
 def agent_visibility(conn: sqlite3.Connection, agent_id: str) -> Visibility:

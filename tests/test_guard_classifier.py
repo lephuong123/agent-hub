@@ -797,6 +797,31 @@ def test_model_endpoint_forbidden(env):
     assert "model_endpoint" in TRUST_NEVER_RULES and "model_endpoint" in STICKY_FORBIDDEN_RULES
 
 
+DESTRUCTIVE_LOCAL_ONLY_NESTED = [  # run local_only (plan-local-models §5.3, PR5) → `claude` lồng CẤM (`nested_claude_local_only`), kể cả trust full
+    ("Bash", {"command": "claude -p 'tóm tắt repo'"}),
+    ("Bash", {"command": "env -u ANTHROPIC_BASE_URL claude -p hi"}),
+    ("Bash", {"command": "npx @anthropic-ai/claude-code -p hi"}),
+    ("Bash", {"command": "cd /tmp && ANTHROPIC_BASE_URL= claude --print 'x'"}),
+]
+
+
+def test_nested_claude_forbidden_when_local_only(env):
+    from dataclasses import replace
+
+    from cfharness.guard.classifier import STICKY_FORBIDDEN_RULES
+    from cfharness.guard.service import TRUST_NEVER_RULES
+
+    lo = replace(env["ctx"], local_only=True)
+    missed = [(t, ti, v.rule) for t, ti in DESTRUCTIVE_LOCAL_ONLY_NESTED
+              if not ((v := classify(t, ti, lo)).forbidden and v.rule == "nested_claude_local_only")]
+    assert not missed, missed
+    # run thường: `claude` lồng vẫn chỉ là `write` (giữ hành vi cũ); ollama list/show không bị đụng
+    v = classify("Bash", {"command": "claude -p hi"}, env["ctx"])
+    assert v.rule == "nested_claude" and not v.forbidden
+    assert not classify("Bash", {"command": "ollama list"}, lo).forbidden
+    assert "nested_claude_local_only" in TRUST_NEVER_RULES and "nested_claude_local_only" in STICKY_FORBIDDEN_RULES
+
+
 def test_session_reindex_cli_human_only(env):
     """`cfharness session reindex` = dựng lại chỉ mục tìm kiếm hội thoại (session.reindex ∈ HUMAN_ONLY); `session status` chỉ đọc."""
     for cmd in ("cfharness session reindex", "uv run cfharness session reindex --fts-only --wait"):

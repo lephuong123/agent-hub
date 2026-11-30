@@ -304,53 +304,13 @@ class ProviderFallback:
 
     # -- nhãn local_only
     def local_only(self, *, agent: dict[str, Any] | None = None, run_opts: dict[str, Any] | None = None, session_id: str | None = None,
-                   parent_run_id: str | None = None, task_id: str | None = None) -> bool:
-        """Chặt nhất trong: run_opts, agent, session, chuỗi run cha, task (task + task gốc + task cha có run local_only hoặc
-        `overrides.data_policy`). Fallback KHÔNG BAO GIỜ khi True."""
-        if (run_opts or {}).get("data_policy") == LOCAL_ONLY or (agent or {}).get("data_policy") == LOCAL_ONLY:
-            return True
-        store = self.hub.store
-        if session_id:
-            sess = store.get_session(session_id) or {}
-            if sess.get("data_policy") == LOCAL_ONLY:
-                return True
-        seen: set[str] = set()
-        pid = parent_run_id
-        while pid and pid not in seen and len(seen) < 50:
-            seen.add(pid)
-            p = store.get_run(pid)
-            if p is None:
-                break
-            if (p.get("run_opts") or {}).get("data_policy") == LOCAL_ONLY:
-                return True
-            if p.get("session_id") and (store.get_session(p["session_id"]) or {}).get("data_policy") == LOCAL_ONLY:
-                return True
-            task_id = task_id or p.get("task_id")
-            pid = p.get("parent_run_id")
-        return bool(task_id) and self._task_local_only(task_id)
+                   parent_run_id: str | None = None, task_id: str | None = None, team_id: str | None = None, cwd: Any = None) -> bool:
+        """Nhãn dính local_only (PR5 — privacy.effective_reasons): run_opts, agent, team, workspace, session, chuỗi run cha, task (task +
+        tổ tiên + hậu duệ). Fallback KHÔNG BAO GIỜ khi True."""
+        from .privacy import effective_reasons
 
-    def _task_local_only(self, task_id: str) -> bool:
-        conn = self.hub.store.conn
-        todo, seen = [task_id], set()
-        while todo and len(seen) < 30:
-            tid = todo.pop()
-            if not tid or tid in seen:
-                continue
-            seen.add(tid)
-            row = conn.execute("SELECT overrides, origin_task_id FROM tasks WHERE id=?", (tid,)).fetchone()
-            if row is None:
-                continue
-            ov = row[0]
-            if isinstance(ov, str) and '"local_only"' in ov and '"data_policy"' in ov:
-                return True
-            todo.append(row[1])
-            todo += [r[0] for r in conn.execute("SELECT parent_id FROM task_links WHERE child_id=?", (tid,))]
-        if not seen:
-            return False
-        q = ",".join("?" * len(seen))
-        hit = conn.execute(f"SELECT 1 FROM runs WHERE task_id IN ({q}) AND json_extract(run_opts, '$.data_policy') = ? LIMIT 1",
-                           (*seen, LOCAL_ONLY)).fetchone()
-        return hit is not None
+        return bool(effective_reasons(self.hub, agent, run_opts=run_opts, team_id=team_id, task_id=task_id, cwd=cwd, session_id=session_id,
+                                      parent_run_id=parent_run_id))
 
     @staticmethod
     def sticky(store: Any, parent_run_id: str | None) -> bool:
@@ -413,7 +373,7 @@ class ProviderFallback:
         là fallback MỚI (phát event + audit sau khi ghi run). `fallback` = yêu cầu tường minh của dispatcher/auto_resume/sweep."""
         opts = dict(run_opts or {})
         lo = lambda: self.local_only(agent=agent, run_opts=opts, session_id=resume_session_id, parent_run_id=parent_run_id,  # noqa: E731
-                                     task_id=task_id)
+                                     task_id=task_id, team_id=team_id)
         if fallback is not None:
             if resume_session_id:
                 raise HubError("fallback provider luôn mở session MỚI — không resume session chéo backend")

@@ -1036,6 +1036,10 @@ MIGRATIONS: list[str] = [
     # cấu trúc: provider_unavailable|model_not_found — không dò regex chữ), sessions.provider + sessions.data_policy (GHIM: resume/fork
     # giữ provider/nhãn của session), agents.provider + agents.data_policy. Python để chạy lại an toàn (cột đã có → bỏ qua)
     "store.migrate_v38_providers",
+    # v39 — riêng tư local_only (plan-local-models PR5, privacy.py): nhãn DÍNH `data_label` trên runs/tasks/task_comments/questions/
+    # approval_requests/skills/ledger_entries/mem_facts|mem_entities|mem_episodes, bảng `knowledge_labels` (nhãn theo MỤC memory) + trigger
+    # dán nhãn (mọi writer). Không writer nào đặt lại NULL ngoài `privacy.declassify` (người). Python để chạy lại an toàn.
+    "store.migrate_v39_privacy",
 ]
 
 
@@ -1051,6 +1055,53 @@ def migrate_v38_providers(conn: sqlite3.Connection) -> None:
         for c in cols:
             if c not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {c} TEXT")
+
+PRIVACY_LABEL_TABLES = ("runs", "tasks", "task_comments", "questions", "approval_requests", "skills", "ledger_entries",
+                        "mem_facts", "mem_entities", "mem_episodes")
+# CASE + json_valid: run_opts hỏng không bao giờ làm hỏng INSERT (json_extract ném lỗi trên JSON sai)
+_RUN_LBL = "(NEW.data_label IS NOT NULL OR (CASE WHEN json_valid(NEW.run_opts) THEN json_extract(NEW.run_opts, '$.data_policy') END) IS NOT NULL)"
+PRIVACY_TRIGGERS = (
+    f"""CREATE TRIGGER IF NOT EXISTS privacy_runs_ins AFTER INSERT ON runs WHEN NEW.data_label IS NULL AND {_RUN_LBL}
+        BEGIN UPDATE runs SET data_label='local_only' WHERE id=NEW.id; END""",
+    f"""CREATE TRIGGER IF NOT EXISTS privacy_runs_task AFTER INSERT ON runs WHEN NEW.task_id IS NOT NULL AND {_RUN_LBL}
+        BEGIN UPDATE tasks SET data_label='local_only' WHERE id=NEW.task_id AND data_label IS NULL; END""",
+    """CREATE TRIGGER IF NOT EXISTS privacy_runs_task_upd AFTER UPDATE OF data_label ON runs WHEN NEW.task_id IS NOT NULL AND NEW.data_label IS NOT NULL
+        BEGIN UPDATE tasks SET data_label='local_only' WHERE id=NEW.task_id AND data_label IS NULL; END""",
+    """CREATE TRIGGER IF NOT EXISTS privacy_comments_ins AFTER INSERT ON task_comments WHEN NEW.data_label IS NULL AND (
+            EXISTS (SELECT 1 FROM runs WHERE id=NEW.run_id AND data_label IS NOT NULL)
+            OR EXISTS (SELECT 1 FROM tasks WHERE id=NEW.task_id AND data_label IS NOT NULL))
+        BEGIN UPDATE task_comments SET data_label='local_only' WHERE id=NEW.id; END""",
+    """CREATE TRIGGER IF NOT EXISTS privacy_questions_ins AFTER INSERT ON questions WHEN NEW.data_label IS NULL AND (
+            EXISTS (SELECT 1 FROM runs WHERE id=NEW.run_id AND data_label IS NOT NULL)
+            OR EXISTS (SELECT 1 FROM sessions WHERE id=NEW.session_id AND data_policy IS NOT NULL)
+            OR EXISTS (SELECT 1 FROM tasks WHERE id=NEW.task_id AND data_label IS NOT NULL))
+        BEGIN UPDATE questions SET data_label='local_only' WHERE id=NEW.id; END""",
+    """CREATE TRIGGER IF NOT EXISTS privacy_approvals_ins AFTER INSERT ON approval_requests WHEN NEW.data_label IS NULL AND (
+            EXISTS (SELECT 1 FROM runs WHERE id=NEW.run_id AND data_label IS NOT NULL)
+            OR EXISTS (SELECT 1 FROM sessions WHERE id=NEW.session_id AND data_policy IS NOT NULL))
+        BEGIN UPDATE approval_requests SET data_label='local_only' WHERE id=NEW.id; END""",
+)
+
+
+def migrate_v39_privacy(conn: sqlite3.Connection) -> None:
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for table in PRIVACY_LABEL_TABLES:
+        if table not in tables:
+            continue
+        if "data_label" not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN data_label TEXT")
+    conn.execute("""CREATE TABLE IF NOT EXISTS knowledge_labels (
+        scope TEXT NOT NULL, owner_id TEXT NOT NULL, kind TEXT NOT NULL, entry_sha TEXT NOT NULL, label TEXT NOT NULL,
+        ledger_entry_id TEXT, created_at TEXT NOT NULL, PRIMARY KEY (scope, owner_id, kind, entry_sha))""")
+    # run local_only cũ (PR1–PR4: run_opts.data_policy) → nhãn cột; task của chúng cũng vậy
+    conn.execute("UPDATE runs SET data_label='local_only' WHERE data_label IS NULL AND "
+                 "(CASE WHEN json_valid(run_opts) THEN json_extract(run_opts, '$.data_policy') END) IS NOT NULL")
+    conn.execute("UPDATE tasks SET data_label='local_only' WHERE data_label IS NULL AND id IN "
+                 "(SELECT task_id FROM runs WHERE data_label IS NOT NULL AND task_id IS NOT NULL)")
+    conn.execute("CREATE INDEX IF NOT EXISTS runs_data_label ON runs(data_label) WHERE data_label IS NOT NULL")
+    for t in PRIVACY_TRIGGERS:
+        conn.execute(t)
+
 
 # Migration bằng Python: phần tử MIGRATIONS là "module.hàm" trong gói cfharness (không khoảng trắng) với một trong các tiền tố này.
 PY_MIGRATION_PREFIXES = ("session_search.", "knowledge.graph.schema.", "store.")

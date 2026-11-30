@@ -145,6 +145,9 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "provider.status", "provider.waits", "provider.test", "provider.enable", "provider.disable", "provider.set",
         # PR7 (provider_qualify.py): qualify chạy run eval cloud tốn tiền + đổi định tuyến (tạm ngưng/bật lại tuyến local) — chỉ người
         "provider.qualify", "provider.qualify_status", "provider.qualify_results", "provider.qualify_cancel", "provider.route_resume",
+        # Riêng tư local_only (privacy_rpc.py, PR5): hạ mức / giải mật / đặt lại tri thức = đưa dữ liệu riêng tư về tầm của cloud — chỉ người
+        # (không MANAGER_ALLOWED). Nâng mức `privacy.raise`: người + điều phối viên (MANAGER_ALLOWED). Đọc: chỉ người (lộ id dữ liệu riêng tư)
+        "privacy.status", "privacy.knowledge", "privacy.raise", "privacy.lower", "privacy.declassify", "privacy.reset_knowledge",
         # Tổng quan máy (admin_overview.py): CHỈ ĐỌC nhưng lộ hoạt động của user OS khác trên máy (chi phí, số run) — chỉ người
         "admin.overview",
         # Hộp thư "Việc được giao" từ Team user của Super Admin Console (team_inbox.py): nhận/từ chối/nộp = quyết định của NGƯỜI (BR-SA-02)
@@ -258,6 +261,8 @@ MANAGER_ALLOWED: dict[str, str] = {
     "schedule.resume": "bật lại lịch do điều phối viên tạo (kiểm lại trần)",
     "schedule.rm": "xoá mềm lịch do điều phối viên tạo (lịch sử lượt giữ nguyên)",
     "schedule.run_now": "chạy ngay một lượt lịch do điều phối viên tạo (trần schedules.manager_run_now_per_hour)",
+    # plan-local-models PR5: nâng mức riêng tư = SIẾT (run sau chỉ chạy model local). Hạ mức/giải mật KHÔNG có ở đây (chỉ người)
+    "privacy.raise": "đặt local_only cho agent/team (không phải agent điều phối viên) — chỉ siết, không bao giờ gỡ",
 }
 
 
@@ -276,7 +281,7 @@ def all_mutating() -> frozenset[str]:
                       ("cfharness.admin_rpc", "MUTATING_ADMIN"), ("cfharness.admin_directory", "MUTATING_DIRECTORY"),
                       ("cfharness.fileview", "MUTATING_FILES"), ("cfharness.filehub.rpc", "MUTATING_FILEHUB"), ("cfharness.accounts.rpc", "MUTATING_ACCOUNTS"),
                       ("cfharness.team_inbox", "MUTATING_INBOX"), ("cfharness.housekeeping", "MUTATING_WORKTREE"),
-                      ("cfharness.provider_rpc", "MUTATING_PROVIDER")):
+                      ("cfharness.provider_rpc", "MUTATING_PROVIDER"), ("cfharness.privacy_rpc", "MUTATING_PRIVACY")):
         try:
             import importlib
 

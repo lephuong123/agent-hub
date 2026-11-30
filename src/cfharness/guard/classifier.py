@@ -164,6 +164,7 @@ HUB_HUMAN_ONLY_CLI: dict[str, set[str] | None] = {
     "selftest": None,
     # model local (provider_rpc.py, PR6): bật/tắt/đổi endpoint + model Ollama, probe — provider.* ∈ HUMAN_ONLY (kể cả status) — agent gõ đều chặn
     "provider": None,
+    "privacy": None,  # PR5: hạ mức/giải mật dữ liệu local_only — chỉ người
 }
 
 # H-03: API dạng phương thức (`Path(..).unlink()`) đứng sau `)`/`]` nên KHÔNG dùng `\b` trước dấu chấm
@@ -273,6 +274,8 @@ class GuardContext:
     playwright_servers: frozenset[str] = frozenset()  # tên server Playwright trong cấu hình claude (gồm server tổ chức cấp)
     checkpoint_root: str | None = None  # gốc repo git có checkpoint của run (FR-RT-12) → file đã track ghi đè/xoá được revert
     manager_run: bool = False  # MGR-8: run của agent điều phối → mọi verdict policy/hub/guard = forbidden (không phải approval)
+    # plan-local-models PR5 §5.3: run mang nhãn local_only → `claude` lồng = CẤM (`env -u ANTHROPIC_BASE_URL claude -p` chạy bằng Keychain → cloud)
+    local_only: bool = False
     repo_deny: tuple[str, ...] = ()  # MGR-2: mẫu disallowedTools theo repo (người đặt) áp cho run có cwd trong repo
     extra_write_roots: tuple[str, ...] = ()  # R2-1: thư mục người cấp thêm cho tool ghi (guard.sandbox.extra_allow_write, add-dir)
     repo_deny_lookup: Callable[[str], list[str]] | None = None  # R2-2: mẫu chặn của repo ĐÍCH (git -C, npm --prefix, cd …)
@@ -309,7 +312,7 @@ class GuardContext:
 # forbidden mà trust full KHÔNG gỡ (= guard/service.TRUST_NEVER_RULES): khi một lệnh trúng nhiều luật forbidden, giữ luật này để agent
 # trust không lách bằng cách ghép thêm một đích forbidden "thường" (vd `cat <hub>/auth/x ~/.claude.json`)
 STICKY_FORBIDDEN_RULES = frozenset({"other_hub_write", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree", "claude_credentials",
-                                    "model_endpoint"})
+                                    "model_endpoint", "nested_claude_local_only"})
 
 
 def _max(a: Verdict, b: Verdict) -> Verdict:
@@ -412,6 +415,9 @@ def created_by_run(path: str, ctx: GuardContext) -> bool:
 # ============================================================================ entry
 def classify(tool_name: str, tool_input: dict[str, Any] | None, ctx: GuardContext) -> Verdict:
     v = _classify(tool_name, tool_input, ctx)
+    if ctx.local_only and v.rule == "nested_claude":  # PR5 §5.3 — trust full không gỡ (TRUST_NEVER_RULES/STICKY_FORBIDDEN_RULES)
+        return Verdict("destructive", "nested_claude_local_only", "hub", "run local_only không được chạy `claude` lồng — tiến trình con có thể "
+                       "dùng tài khoản Claude cloud (dữ liệu riêng tư rời máy)", v.targets, v.protected_id, forbidden=True, net_urls=v.net_urls)
     # MGR-8: run của agent điều phối (manager) — thao tác chính sách/hub/guard là CẤM thẳng, không phải approval chờ người
     if ctx.manager_run and not v.forbidden and (v.klass in ("policy", "hub", "guard") or v.rule in ("policy_write", "protected_write") and v.protected_id == "hub-policy"):
         return Verdict("destructive", v.rule, v.klass, f"điều phối viên không được chạm chính sách/hub an toàn ({v.reason})",

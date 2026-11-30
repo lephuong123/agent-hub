@@ -159,6 +159,10 @@ class Hub:
         from .provider_qualify import attach as _attach_qualify
 
         _attach_qualify(self)
+        # plan-local-models PR5: nhãn dính local_only + cổng egress_ok + nâng/hạ/giải mật (`hub.privacy`) — privacy.py
+        from .privacy import attach as _attach_privacy
+
+        _attach_privacy(self)
         self._bg: list[Any] = []
         # hardening SEC (H-02 lớp 3): toàn vẹn policy/ + config.yaml + hub.db (`hub.integrity`) — guard/integrity.py. GIỮ CUỐI __init__
         from .guard.integrity import attach as _attach_integrity

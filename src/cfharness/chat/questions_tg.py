@@ -129,6 +129,12 @@ class QuestionChat:
             lines.append(f"🔔 Nhắc lần {esc(p.get('reminder_count'))} — đã chờ {int(float(p.get('wait_s') or 0) // 60)} phút.")
         if q.get("escalated_at"):
             lines.append("⬆️ Điều phối viên không tự quyết được, chuyển cho bạn.")
+        from .. import privacy as _privacy
+
+        if not _privacy.egress_ok(q.get("data_label"), _privacy.SINK_NOTIFY, config=self.bot.hub.config):
+            # plan-local-models PR5: câu hỏi mang nhãn local_only → không gửi chữ/lựa chọn ra kênh chat (xem + trả lời trên web)
+            lines.append(esc(_privacy.PRIVATE_TEXT) + f" ({len(q.get('options') or [])} lựa chọn)")
+            return "\n".join(lines)
         body = [str(q["text"])]
         opts = q.get("options") or []
         if opts:

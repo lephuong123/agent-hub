@@ -376,7 +376,10 @@ class AgentService:
         p = Path(row["home_path"]) / "SOUL.md"
         return p.read_text(encoding="utf-8") if p.exists() else ""
 
-    def update(self, agent_id: str, changes: dict[str, Any], *, soul: str | None = None, actor: str = "user") -> dict[str, Any]:
+    def update(self, agent_id: str, changes: dict[str, Any], *, soul: str | None = None, actor: str = "user",
+               allow_lower: bool = False) -> dict[str, Any]:
+        """`allow_lower` (plan-local-models PR5): CHỈ `PrivacyService.lower` (RPC `privacy.lower`, người, audit) được gỡ `data_policy`
+        local_only — mọi đường khác (agent.update, ledger, import, revert…) bị từ chối, nhãn không mất "tiện tay"."""
         row = self.get_row(agent_id)
         changes = {k: v for k, v in changes.items() if k not in IGNORED_FIELDS}
         if "id" in changes and changes["id"] != agent_id:
@@ -398,6 +401,9 @@ class AgentService:
         except ValidationError as e:
             msg, fields = _validation_message(e)
             raise HubError(msg, data={"fields": fields}) from None
+        if current.get("data_policy") and not cfg.data_policy and not allow_lower:
+            raise HubError(f"gỡ chính sách dữ liệu local_only của '{agent_id}' chỉ qua `privacy.lower` (người, bước 2 — nhãn cũ giữ nguyên): "
+                           f"`cfharness agent edit {agent_id} --data-policy none` hoặc web (sửa agent)", data={"field": "data_policy"})
         if cfg.workspace_default and cfg.workspace_default != current.get("workspace_default"):
             from .workspace import validate_workspace
             validate_workspace(self.hub, cfg.workspace_default, "workspace_default")
@@ -485,6 +491,8 @@ class AgentService:
         soul = snap.get("soul") if isinstance(snap.get("soul"), str) else None
         if soul is not None and soul == self.soul(agent_id):
             soul = None
+        if row.get("data_policy") and not changes.get("data_policy"):
+            changes["data_policy"] = row["data_policy"]  # PR5: revert không bao giờ gỡ local_only (hạ mức chỉ qua privacy.lower)
         before = int(row["config_revision"])
         # nội dung đã bằng revision đích vẫn ghi revision mới — lịch sử thể hiện thao tác revert
         res = self._apply_revert(agent_id, changes, soul, actor=actor, to_revision=int(to_revision))
@@ -670,7 +678,19 @@ def clone_agent(svc: AgentService, src: str, dst: str, *, with_memory: bool = Fa
                 shutil.copy2(src_home / f, home / f)
         from .knowledge.graph import GraphStore
 
-        GraphStore(svc.store.conn).import_rows(graph or {}, "agent", dst, agent_id=dst)
+        GraphStore(svc.store.conn).import_rows(graph or {}, "agent", dst, agent_id=dst)  # cột data_label chép theo (nhãn dính)
+        # PR5: nhãn từng mục memory đi theo bản sao
+        svc.store.conn.execute("INSERT OR IGNORE INTO knowledge_labels (scope, owner_id, kind, entry_sha, label, ledger_entry_id, created_at) "
+                               "SELECT scope, ?, kind, entry_sha, label, NULL, created_at FROM knowledge_labels WHERE scope='agent' AND owner_id=?",
+                               (dst, src))
+    # PR5: bản sao giữ nhãn — skill mang nhãn local_only của nguồn mang nhãn ở đích
+    labelled = [r[0] for r in svc.store.conn.execute("SELECT name FROM skills WHERE scope='agent' AND owner_id=? AND data_label IS NOT NULL", (src,))]
+    if labelled:
+        ks = getattr(svc.hub, "knowledge", None)
+        if ks is not None:
+            ks.sync_index("agent", dst)
+        for n in labelled:
+            svc.store.conn.execute("UPDATE skills SET data_label='local_only' WHERE scope='agent' AND owner_id=? AND name=?", (dst, n))
     svc.store.update_agent(dst, {"cloned_from": src})
     svc.publish(make_event("agent.cloned", dst, {"agent_id": dst, "cloned_from": src, "with_memory": with_memory}))
     return svc.show(dst)
@@ -694,19 +714,37 @@ def export_agent(svc: AgentService, agent_id: str, dest: str | Path, *, with_mem
         ("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode()),
         ("config.yaml", yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False).encode()),
     ]
-    names = ["SOUL.md"] + (["MEMORY.md", "USER.md"] if with_memory else [])
-    for n in names:
+    from . import privacy as _privacy
+
+    if (home / "SOUL.md").exists():
+        files.append(("SOUL.md", (home / "SOUL.md").read_bytes()))
+    excluded = {"memory_entries": 0, "skills": [], "graph_rows": 0}  # PR5: dữ liệu mang nhãn local_only không vào file xuất
+    for n in (["MEMORY.md", "USER.md"] if with_memory else []):
         if (home / n).exists():
-            files.append((n, (home / n).read_bytes()))
+            from .knowledge.store import ENTRY_DELIMITER, parse_memory
+
+            ents = parse_memory((home / n).read_text(encoding="utf-8"))
+            keep = _privacy.filter_entries(svc.store.conn, "agent", agent_id, _privacy.memory_kind(n), ents)
+            excluded["memory_entries"] += len(ents) - len(keep)
+            files.append((n, ENTRY_DELIMITER.join(keep).encode("utf-8") if len(keep) != len(ents) else (home / n).read_bytes()))
     if with_memory:  # graph memory tầng agent (hàng chưa bị gỡ, kể cả fact đã đóng hiệu lực) — qua `scrub` như mọi file text
         from .knowledge.graph import GraphStore
 
         g = GraphStore(svc.store.conn).export_owner("agent", agent_id)
+        for t in list(g):
+            before = len(g[t])
+            g[t] = [r for r in g[t] if not _privacy.label_of(r.get("data_label"))]
+            excluded["graph_rows"] += before - len(g[t])
         if any(g.values()):
             files.append((GRAPH_EXPORT, json.dumps(g, ensure_ascii=False, indent=1, default=str).encode("utf-8")))
     skills = home / "skills"
+    priv_skills = {r[0] for r in svc.store.conn.execute("SELECT name FROM skills WHERE scope='agent' AND owner_id=? AND data_label IS NOT NULL",
+                                                        (agent_id,))}
+    excluded["skills"] = sorted(priv_skills)
     if skills.is_dir():
         for p in sorted(skills.rglob("*")):
+            if p.relative_to(skills).parts and p.relative_to(skills).parts[0] in priv_skills:
+                continue
             if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts:
                 files.append(((Path("skills") / p.relative_to(skills)).as_posix(), p.read_bytes()))  # tên trong tar luôn `/` (export mở được trên OS khác)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -727,7 +765,8 @@ def export_agent(svc: AgentService, agent_id: str, dest: str | Path, *, with_mem
             ti.mode = 0o600
             ti.mtime = int(datetime.now(timezone.utc).timestamp())
             tar.addfile(ti, io.BytesIO(data))
-    return {"agent_id": agent_id, "path": str(dest), "files": [a for a, _ in files], "with_memory": with_memory, "scrubbed_files": scrubbed}
+    return {"agent_id": agent_id, "path": str(dest), "files": [a for a, _ in files], "with_memory": with_memory, "scrubbed_files": scrubbed,
+            "excluded_local_only": excluded}
 
 
 def import_agent(svc: AgentService, path: str | Path, *, new_id: str | None = None, name: str | None = None) -> dict[str, Any]:
