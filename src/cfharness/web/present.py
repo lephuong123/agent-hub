@@ -77,6 +77,7 @@ WAIT_REASON = {
     "concurrency": "hết slot chạy", "agent_busy": "agent đang bận", "agent_paused": "agent tạm dừng", "rate_limit": "giới hạn tốc độ",
     "backoff": "chờ thử lại", "rate_limit_reset": "chờ hạn mức reset", "no_assignee": "chưa có người nhận", "member_limit": "thành viên đủ việc",
     "no_lead": "team chưa có trưởng nhóm",
+    "provider_busy": "model local đang bận (đủ slot Ollama)", "external_busy": "Ollama đang chạy model khác",
 }
 
 

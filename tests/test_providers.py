@@ -68,12 +68,12 @@ async def test_ollama_run_env_has_provider_token_never_oauth(hub, dump):
     assert env["ANTHROPIC_AUTH_TOKEN"] == "ollama" and env["ANTHROPIC_API_KEY"] == ""
     assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:11434"
     # alias: opus/sonnet/subagent = model làm việc, haiku = small_model
-    assert env["ANTHROPIC_MODEL"] == env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "cc-qwen35"
-    assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "cc-qwen35" and env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "tiny:1b"
-    assert env["API_TIMEOUT_MS"] == "600000" and env["CLAUDE_CODE_MAX_RETRIES"] == "2"
+    assert env["ANTHROPIC_MODEL"] == env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "qwen2.5:14b"
+    assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "qwen2.5:14b" and env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "tiny:1b"
+    assert env["API_TIMEOUT_MS"] == "1800000" and env["CLAUDE_CODE_MAX_RETRIES"] == "2"
     for k in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING", "DISABLE_AUTOUPDATER"):
         assert env[k] == "1", k
-    assert argv[argv.index("--model") + 1] == "cc-qwen35"
+    assert argv[argv.index("--model") + 1] == "qwen2.5:14b"
     assert "--fallback-model" not in argv and "--max-budget-usd" not in argv  # không fallback cloud, không trần giá giả
     assert "--strict-mcp-config" in argv  # không MCP/connector của tài khoản Claude
     # chi phí: bỏ total_cost_usd giả của CLI

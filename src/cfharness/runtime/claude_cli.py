@@ -383,6 +383,17 @@ def child_env(claude_cfg: dict[str, Any], base: dict[str, str] | None = None, *,
     return with_loopback_no_proxy(env)
 
 
+_USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+
+def oneshot_usage(data: dict[str, Any]) -> dict[str, int]:
+    """Token của một lượt oneshot từ JSON `result` của CLI — chỉ số nguyên theo danh sách trắng (không nội dung)."""
+    u = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(u, dict):
+        return {}
+    return {k: int(u[k]) for k in _USAGE_KEYS if isinstance(u.get(k), int) and not isinstance(u.get(k), bool)}
+
+
 # plan-local-models PR1: biến BẮT BUỘC của env provider ollama — thiếu ANTHROPIC_AUTH_TOKEN thì CLI gửi token OAuth (kể cả token
 # claude.ai trong Keychain) tới ANTHROPIC_BASE_URL (spike #7) → không spawn
 PROVIDER_REQUIRED_ENV = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL")
@@ -734,7 +745,8 @@ class ClaudeCliRuntime(AgentRuntime):
                 res = None
         ok = rc == 0 and not data.get("is_error") and isinstance(res, dict)
         err = "" if ok else str(data.get("result") or err_b.decode("utf-8", "replace")[-300:] or f"exit {rc}")[:300]
-        return OneShotResult(ok, res if ok else None, cost, int((time.monotonic() - t0) * 1000), err, data)
+        return OneShotResult(ok, res if ok else None, cost, int((time.monotonic() - t0) * 1000), err, data,
+                             usage=oneshot_usage(data), provider=getattr(req, "provider", "cloud") or "cloud")
 
     async def start(self, spec: RunSpec) -> RunHandle:
         cli_version = await self.aversion()

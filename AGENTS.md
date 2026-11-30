@@ -869,7 +869,7 @@ chú thích. Module chỉ stdlib (hook, `mcp_guard`, `observe_hook`, `hub_self`,
 Tác vụ "bắn rồi quên" dùng `aiotasks.spawn(coro, name=…)`; task giữ handle (huỷ/await theo vòng đời) đặt `name=`.
 
 ## Model local (Ollama) — provider của run `claude` (`providers.py`)
-Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" xong). Migration **v38** (`runs.provider|fail_code`,
+Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" + PR2 "vận hành" xong). Migration **v38** (`runs.provider|fail_code`,
 `sessions.provider|data_policy`, `agents.provider|data_policy`). Test: `tests/test_providers.py` (`tests/fake_claude_provider.py` ghi env/argv/settings).
 - Provider chỉ đổi ENV của tiến trình `claude` (`ProviderSpec.env()` → `RunSpec.provider_env` → `claude_cli.provider_child_env`): run provider ollama luôn có
   `ANTHROPIC_AUTH_TOKEN` của hub và KHÔNG BAO GIỜ có token OAuth/`CLAUDE_CONFIG_DIR`/`ANTHROPIC_*` kế thừa (spike: thiếu AUTH_TOKEN thì CLI gửi token
@@ -887,3 +887,16 @@ Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-mode
 - `local_only` (PR1 = sàn tối thiểu, PR5 = nhãn dính + `egress_ok`): không bao giờ provider cloud (`Blocked`), strict MCP, sandbox `allowedDomains=[]`, không
   WebFetch/WebSearch/Chrome; nhãn ghi vào `sessions.data_policy` và không bao giờ tự mất.
 - Adapter: `result` có `is_error: true` là LỖI kể cả `subtype: success`; `runs.fail_code` = `provider_unavailable|model_not_found` (không dò regex chữ ở nơi khác).
+- PR2 "vận hành" (`provider_health.py`, test `tests/test_provider_ops.py` + server giả `tests/fake_ollama.py`): `hub.providers` probe HTTP CHỈ ĐỌC
+  `/api/version|tags|show|ps` trong THREAD (urllib, không proxy, trần cỡ) — ngoại lệ CÓ CHỦ ĐÍCH với "không gọi API model trực tiếp": không bao giờ
+  `/api/generate|chat|create|pull|delete|copy` hay `/v1/messages` (việc của model luôn qua `claude`). Thêm endpoint probe = chỉ đọc + ca trong
+  `test_probe_sync_reads_only`. Kết quả ở `hub_state providers.health`; event `provider.down|up|context_truncated` (source hub, chỉ metadata).
+  Env `CFHARNESS_PROVIDER_PROBE=off` (conftest đặt) tắt probe → health "chưa biết" → KHÔNG chặn run (test không bao giờ chạm Ollama thật).
+- Cổng của cloud chỉ áp run cloud: `auth_block` (submit), throttle rate limit (`effective_limit("cloud")`), cổng rate limit + ngân sách ngày của dispatcher
+  (sắp lại: chọn agent → `providers.planned_provider` → cổng của provider đó). Run ollama: `max_budget_usd` NULL, không vào `reserved_budget`, ngân sách
+  ngày không chặn; trần `runtime.ollama.max_concurrent` (mặc định 1 — Ollama dùng chung cả máy) trong `RunManager.tick` → `queue_wait` (RAM) /
+  `tasks.wait_reason` = `provider_busy|external_busy`. `external_busy` CHỈ khi `/api/ps` có model KHÁC (không embedding) và model của ta không nạp —
+  có hạn chờ `external_busy_max_wait_s`. Đường chọn cổng mới → dùng `run_provider`/`planned_provider`, không đọc `runs.provider` thô.
+- Fail nhanh: health còn mới cho thấy run ollama chắc chắn hỏng → `submit` ném `Blocked{data.fail_code}`; lúc spawn `_provider_spawn_gate` probe theo nhu cầu
+  → run `failed` + `fail_code` ∈ `provider_unavailable|model_not_found|model_unsupported|context_too_small` (không spawn). Ngữ cảnh so `min_context`
+  (theo model: `min_context_by_model`) với ngữ cảnh THỰC ở `/api/ps` (`/v1/messages` không gửi được `num_ctx` → server `OLLAMA_CONTEXT_LENGTH`).

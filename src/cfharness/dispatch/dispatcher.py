@@ -673,29 +673,59 @@ class TaskDispatcher:
             return False
         return True
 
-    def _capacity_left(self) -> float:
-        left = self.hub.runs.capacity_left()
+    def _capacity_left(self, provider: str = "cloud") -> float:
+        left = self.hub.runs.capacity_left(provider)
         return float("inf") if left is None else left
+
+    def _provider_for(self, t: dict[str, Any], agent_id: str, retry: dict[str, Any] | None = None) -> str:
+        """Provider mà run của task SẼ dùng (plan-local-models PR2): retry resume → provider ghim của session; còn lại model override
+        (`ollama/<tag>`) → agent → `runtime.default_provider`. Cổng của cloud (rate limit, throttle, ngân sách) chỉ áp khi = cloud."""
+        from ..providers import planned_provider
+
+        ag = self.store.get_agent(agent_id) or {}
+        ov = t.get("overrides") or {}
+        return planned_provider(self.hub, ag, model=ov.get("model"), session_id=(retry or {}).get("session_id"),
+                                parent_run_id=(retry or {}).get("id"))
+
+    def _capacity_block(self, provider: str, agent_id: str, t: dict[str, Any]) -> str | None:
+        """Hết slot cho run của `provider`: ollama → provider_busy (đủ `runtime.ollama.max_concurrent`) / external_busy (Ollama đang nạp
+        model khác); cloud → rate_limit (đang throttle) / concurrency."""
+        if self._capacity_left(provider) <= 0:
+            if provider == "ollama":
+                return "provider_busy"
+            return "rate_limit" if (self.store.state_get("rate_limit", {}) or {}).get("throttled") else "concurrency"
+        if provider == "ollama":
+            from ..providers import ollama_model
+
+            health = getattr(self.hub, "providers", None)
+            try:
+                tag = ollama_model((t.get("overrides") or {}).get("model") or (self.store.get_agent(agent_id) or {}).get("model"), self.hub.config)
+            except HubError:
+                return None
+            if health is not None and health.external_busy(tag):
+                return "external_busy"
+        return None
 
     def _dispatch_triage(self) -> None:
         gate = self.gate_until()
         for t in self._rows("SELECT * FROM tasks WHERE status='triage' AND current_run_id IS NULL AND deleted_at IS NULL ORDER BY priority DESC, created_at"):
             if not self._due(t):
                 continue
-            if gate is not None:
-                self._set_wait(t, "rate_limit_reset")
-                continue
             lead = self.teams.lead(t["team_id"]) if t.get("team_id") else None
             if not lead:
-                self._set_wait(t, "no_lead")
+                self._set_wait(t, "rate_limit_reset" if gate is not None else "no_lead")
                 continue
-            reason = self._estop_block(t) or self._agent_block(lead) or self.budget_block(lead, t.get("team_id"))
-            if reason is None and self._capacity_left() <= 0:
-                reason = "concurrency"
+            retry = self.store.get_run(t["retry_from_run_id"]) if t.get("retry_from_run_id") else None
+            prov = self._provider_for(t, lead, retry)
+            if gate is not None and prov == "cloud":  # cổng rate limit của tài khoản Claude không chặn lead chạy model local (PR2)
+                self._set_wait(t, "rate_limit_reset")
+                continue
+            reason = self._estop_block(t) or self._agent_block(lead) or (self.budget_block(lead, t.get("team_id")) if prov == "cloud" else None)
+            if reason is None:
+                reason = self._capacity_block(prov, lead, t)
             if reason:
                 self._set_wait(t, reason)
                 continue
-            retry = self.store.get_run(t["retry_from_run_id"]) if t.get("retry_from_run_id") else None
             self._start(t, lead, kind="lead", from_status="triage", to_status="running", json_schema=PLAN_SCHEMA, read_only=True, retry=retry,
                         prompt=self.tasks.lead_prompt(t, lead), hub_self="lead")
 
@@ -704,18 +734,22 @@ class TaskDispatcher:
         for t in self._rows("SELECT * FROM tasks WHERE status='review' AND current_run_id IS NULL AND deleted_at IS NULL ORDER BY priority DESC, created_at"):
             if not self._due(t):
                 continue
-            if gate is not None:
-                self._set_wait(t, "rate_limit_reset")
-                continue
             members = self.teams.members(t["team_id"]) if t.get("team_id") else []
             reviewer = routing.choose_reviewer(members, self._load, exclude=t.get("assignee_agent_id"))
             if reviewer is None:
+                if gate is not None:  # giữ hành vi cũ: khi cổng đóng không kết luận gì về task
+                    self._set_wait(t, "rate_limit_reset")
+                    continue
                 self.tasks.set_status(t["id"], "done", reason="không có reviewer — bỏ qua bước review")
                 self._after_done(t)
                 continue
-            reason = self._estop_block(t) or self._agent_block(reviewer) or self.budget_block(reviewer, t.get("team_id"))
-            if reason is None and self._capacity_left() <= 0:
-                reason = "concurrency"
+            prov = self._provider_for(t, reviewer)
+            if gate is not None and prov == "cloud":  # PR2: reviewer chạy model local không bị cổng rate limit cloud chặn
+                self._set_wait(t, "rate_limit_reset")
+                continue
+            reason = self._estop_block(t) or self._agent_block(reviewer) or (self.budget_block(reviewer, t.get("team_id")) if prov == "cloud" else None)
+            if reason is None:
+                reason = self._capacity_block(prov, reviewer, t)
             if reason:
                 self._set_wait(t, reason)
                 continue
@@ -728,29 +762,36 @@ class TaskDispatcher:
         for t in rows:
             if not self._due(t):
                 continue
-            reason = self._estop_block(t) or ("rate_limit_reset" if gate is not None else None)
+            reason = self._estop_block(t)
             if reason:
                 self._set_wait(t, reason)
                 continue
             agent_id = t.get("assignee_agent_id")
+            chosen = False
             if not agent_id and t.get("team_id"):
                 team = self.teams.row(t["team_id"], allow_archived=True)
                 agent_id = routing.choose_worker(t, self.teams.members(team["id"]), self._load, default=self.teams.policies(team).default_assignee)
-                if agent_id:
-                    self.tasks.update(t["id"], {"assignee_agent_id": agent_id})
-                    t["assignee_agent_id"] = agent_id
+                chosen = bool(agent_id)
             if not agent_id:
-                self._set_wait(t, "no_assignee")
+                self._set_wait(t, "rate_limit_reset" if gate is not None else "no_assignee")
                 continue
+            retry = self.store.get_run(t["retry_from_run_id"]) if t.get("retry_from_run_id") else None
+            resume = retry is not None and retry.get("outcome") in RESUMABLE and retry.get("started_at") and retry.get("agent_id") == agent_id
+            prov = self._provider_for(t, agent_id, retry if resume else None)
+            # PR2: cổng rate limit của tài khoản Claude chỉ chặn task chạy trên cloud — sắp lại: chọn agent → giải provider → cổng của provider
+            if gate is not None and prov == "cloud":
+                self._set_wait(t, "rate_limit_reset")
+                continue
+            if chosen:
+                self.tasks.update(t["id"], {"assignee_agent_id": agent_id})
+                t["assignee_agent_id"] = agent_id
             reason = self._agent_block(agent_id)
             if reason is None and t.get("team_id"):
                 m = self.teams.member(t["team_id"], agent_id)
                 if m and self.teams.in_progress(t["team_id"], agent_id) >= int(m["max_in_progress"]):
                     reason = "member_limit"
-            if reason is None:
+            if reason is None and prov == "cloud":  # model local không tốn tiền: ngân sách ngày không chặn (PR2)
                 reason = self.budget_block(agent_id, t.get("team_id"))
-            retry = self.store.get_run(t["retry_from_run_id"]) if t.get("retry_from_run_id") else None
-            resume = retry is not None and retry.get("outcome") in RESUMABLE and retry.get("started_at") and retry.get("agent_id") == agent_id
             if reason is None and not resume:
                 # luồng D: tách task con vào worktree riêng ngay trước khi chạy (theo khoá THẬT lúc này); tổ tiên cô lập chưa ghép → chờ
                 reason = self.integrator.wait_reason(t)
@@ -764,8 +805,8 @@ class TaskDispatcher:
                         t = iso
             if reason is None:
                 reason = self._lock_block(t, agent_id, retry["session_id"] if resume else None, read_only=False)
-            if reason is None and self._capacity_left() <= 0:
-                reason = "rate_limit" if (self.store.state_get("rate_limit", {}) or {}).get("throttled") else "concurrency"
+            if reason is None:
+                reason = self._capacity_block(prov, agent_id, t)
             if reason:
                 self._set_wait(t, reason)
                 continue

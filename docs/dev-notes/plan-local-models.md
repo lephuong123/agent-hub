@@ -1,6 +1,6 @@
 # Plan — chạy AI local (Ollama) song song với Claude cloud
 
-Trạng thái: **kế hoạch v2** (2026-11-28). Chưa có code. Migration dự kiến **v37** (hiện có 36).
+Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
 v2 = v1 + quyết định của chủ repo + rà soát của 5 chuyên gia (phần cứng/Ollama, spike CLI thật, kiến trúc runtime, bảo mật/riêng tư,
 vận hành/chi phí trên số liệu hub thật). Số liệu thô spike: §9.
 
@@ -12,6 +12,7 @@ vận hành/chi phí trên số liệu hub thật). Số liệu thô spike: §9.
 | Q2 | Server | **Chỉ Ollama** (bỏ thiết kế đa server `anthropic_compat`) |
 | Q3 | Endpoint LAN | Có, nhưng là **công tắc, mặc định TẮT** |
 | Q4 | Tự fallback local → cloud | **Có** (cho agent không `local_only`) |
+| Q5 (2026-11-29) | Model trên máy chung | **KHÔNG tải model mới.** Mac mini 24 GB chạy hub của ~6 người dùng, RAM đã chật (swap nặng) → mọi hub dùng MỘT model đã nạp sẵn trên Ollama dùng chung (`qwen2.5:14b`, Q4_K_M, ~10 GB) qua một endpoint `http://127.0.0.1:11434`. Job launchd khác (num_ctx 16384) cũng dùng model này. Hệ quả: người vận hành đặt `OLLAMA_CONTEXT_LENGTH=16384` trên server (ngữ cảnh khác nhau giữa request = Ollama nạp lại model; `/v1/messages` không gửi được `num_ctx`); hub đặt `runtime.ollama.min_context_by_model: {"qwen2.5:14b": 16384}`; run Ollama dùng bộ tool gọn (`runtime.ollama.tools`); Ollama xếp hàng toàn máy (NUM_PARALLEL=1) → `max_concurrent` mặc định 1, timeout rộng; model của ta do hub khác nạp KHÔNG phải "bận". §2 "cấu hình đề xuất cho máy riêng" (qwen3.5:9b, ctx 64k) không áp cho máy chung này. |
 
 ## 1. Kết luận chính
 
@@ -47,7 +48,24 @@ vận hành/chi phí trên số liệu hub thật). Số liệu thô spike: §9.
 | Tải khác | Docker VM ~2 GB, bge-m3 của hub (fastembed, trong tiến trình) ~1,5 GB, RAM trống ~20% | Không giữ được 2 model 9–14B cùng lúc |
 | Tốc độ đo (qwen2.5:14b, bị tranh chấp) | đọc prompt ~100 tok/s, sinh ~10 tok/s, lượt 31 s – 3 phút 43 s | Prompt 11–20k token = 2–3 phút chỉ để đọc |
 
-### Cấu hình Ollama đề xuất (người áp, ngoài hub)
+### Máy chung — cấu hình thực tế (chủ repo 2026-11-29, Q5)
+
+```bash
+# server Ollama dùng chung (người vận hành, ngoài hub) — MỘT ngữ cảnh cho mọi người dùng để không nạp lại model
+launchctl setenv OLLAMA_CONTEXT_LENGTH 16384   # hoặc EnvironmentVariables trong plist của Ollama; rồi khởi động lại Ollama
+# mỗi hub (người dùng tự đặt; nhánh runtime chỉ người)
+cfharness config set runtime.ollama.enabled true
+cfharness config set runtime.ollama.model qwen2.5:14b
+cfharness config set runtime.ollama.min_context_by_model '{"qwen2.5:14b": 16384}'
+cfharness hub doctor --probe   # mục Ollama: tới được, model + tools, ngữ cảnh đang nạp, model khác đang nạp, nghe trên LAN
+```
+
+- 16k ngữ cảnh chỉ đủ khi bộ tool gọn (`runtime.ollama.tools` mặc định Read/Grep/Glob/Edit/Write/Bash) và SOUL/skill ngắn; hub phát hiện Ollama cắt
+  prompt (input ≈ ctx/2) → event `provider.context_truncated` + gợi ý.
+- Ollama phục vụ tuần tự cả máy: xếp hàng trong Ollama sau hub khác là bình thường (`timeout_ms` mặc định 30 phút); hub chỉ giữ run khi Ollama đang nạp
+  model KHÁC (`external_busy`, tối đa `external_busy_max_wait_s`).
+
+### Cấu hình Ollama đề xuất cho máy RIÊNG (người áp, ngoài hub)
 
 Model: **`qwen3.5:9b`** (6,6 GB, lai linear-attention → KV nhỏ: ~8,5 GB ở 64k; ~25 tok/s trên M4 24 GB theo đo cộng đồng; có báo cáo chạy
 trọn Claude Code). Dự phòng `gpt-oss:20b` (13,8 GB — chỉ khi nâng wired limit và dừng model khác). Không vừa máy: `qwen3-coder:30b`,
@@ -340,3 +358,43 @@ Lệch so với kế hoạch:
 Việc dở cho PR2: `reserved_budget`/`_budget_for` vẫn giữ chỗ ngân sách ngày cho run ollama (chi phí 0 nhưng `max_budget_usd` vẫn tính); `auth_block` và throttle
 cloud vẫn chặn run local; trần `max_concurrent`/`external_busy`; health probe + kiểm tag tồn tại; sửa `_price_for`/`cost_guard` cho model lạ; phát hiện cắt prompt;
 `tui/takeover.py` dựng env cùng provider; `admin_policy` `models.allow` chưa biết tag Ollama (PR6).
+
+## Đã làm (PR2 — vận hành, nhánh `feat/ollama-ops`, xếp chồng trên PR1)
+
+Module mới `src/cfharness/provider_health.py` (`hub.providers`: probe chỉ đọc, vòng nền, `problem`/`external_busy`/`check_truncation`); test
+`tests/test_provider_ops.py` + server giả `tests/fake_ollama.py`; `tests/fake_claude_provider.py` thêm prompt `trunc:N`/`hold:S`.
+
+Đã làm:
+- Tách cổng cloud (§3.5): `auth_block` chỉ chặn submit cloud; `effective_limit(provider)` — throttle chỉ áp cloud, ollama = `base_limit` ∩ `max_concurrent`;
+  `capacity_left(provider)`; dispatcher (triage/review/ready) sắp lại: chọn lead/reviewer/worker → `planned_provider` (session ghim / `ollama/<tag>` /
+  agent / mặc định) → cổng rate limit + ngân sách ngày CHỈ khi cloud → `_capacity_block(provider)` (`provider_busy|external_busy|rate_limit|concurrency`).
+  Gán worker khi cổng đóng chỉ GHI khi task thực sự chạy (trước đây không chọn worker khi cổng đóng).
+- Ngân sách: run ollama `max_budget_usd = NULL` (không trần, không `--max-budget-usd`), `reserved_budget` chỉ đếm run cloud, ngân sách ngày (kể cả scope
+  `admin`) không chặn run ollama (chi phí 0). Adapter `local_cost=True` (từ `spec.provider`): ước lượng giữa lượt + `usage.tick` cuối + `run.completed` = 0,
+  `cost_basis="local"` → `cost_guard.estimated_run_cost` cũng 0.
+- Trần đồng thời trong `RunManager.tick` theo provider + `queue_wait` (RAM, run ad-hoc) / `tasks.wait_reason` (task) = `provider_busy|external_busy`.
+- `ProviderHealth`: probe `/api/version|tags|show|ps` (thread, urllib không proxy, 4 s, ≤ 2 MB), vòng nền mỗi `probe_interval_s` khi bật, probe theo nhu cầu
+  trước run ollama (`ensure_fresh`), `hub_state providers.health`, event `provider.down|up|context_truncated`, đổi trạng thái → `runs.tick()` + `dispatcher.kick()`.
+- Fail nhanh: `submit` (health còn mới) → `Blocked{fail_code}`; spawn → `failed` + `fail_code`, không spawn.
+- Phát hiện cắt prompt: adapter ghi input từng lượt (`call_inputs`, từ `message_start`; thiếu → `usage` của result); sau run (nền) so với ngữ cảnh THỰC ở `/api/ps`.
+- `oneshot` trả `usage` (danh sách trắng số nguyên) + `provider`; dòng `runs` của judge/graph_extract/curator ghi `usage`, `provider`, `cost_basis`.
+- `tui/takeover.py`: session ghim ollama → `--model <tag>` + env provider (`provider_child_env`, không token OAuth); `info.provider_env` không chứa bí mật.
+- `hub doctor`: mục Ollama (đọc `providers.health`; `--probe` mới gọi HTTP): tới được + phiên bản, model có/tools/remote, ngữ cảnh đang nạp vs `min_context`
+  + gợi ý `OLLAMA_CONTEXT_LENGTH`, model khác đang nạp, prompt bị cắt gần đây, Ollama nghe trên IP LAN (TCP tới IP LAN chính, chỉ khi `--probe`).
+
+Lệch so với kế hoạch:
+- Mặc định đổi theo Q5: `model` `qwen2.5:14b` (trước `cc-qwen35`), `max_concurrent` 1 (trước 2), `timeout_ms` 1.800.000 (trước 600.000). Khoá mới
+  `min_context_by_model`, `tools`, `probe_interval_s`, `external_busy_max_wait_s`. `min_context` giữ 32768.
+- `fail_code` thêm `model_unsupported` (không có capability `tools` / model cloud `remote_host`) và `context_too_small`; hai mã này chỉ do health tính (adapter
+  vẫn chỉ nhận ra `provider_unavailable|model_not_found` từ stream).
+- `external_busy` bỏ qua model embedding (family bert/nomic-bert/xlm-roberta hoặc tên có "embed") và có hạn chờ (`external_busy_max_wait_s`, mặc định 900 s)
+  — không thì một model embedding nằm mãi trong RAM sẽ chặn run local vô hạn.
+- Model chưa nạp → chưa biết ngữ cảnh thực → không chặn (chỉ chặn khi ngữ cảnh TỐI ĐA của model < tối thiểu); kiểm lại sau run đầu (cắt prompt) và ở lượt probe sau.
+- Bộ tool gọn được ÁP (không chỉ ghi tài liệu): `--tools` của run ollama = giao `runtime.ollama.tools` với `tool_policy.tools` của agent (null = không áp).
+- Không có RPC/CLI `provider status|test` (PR6); doctor + `hub_state providers.health` là bề mặt duy nhất. `queue_wait` của run ad-hoc chưa hiện ở web/TUI.
+- Probe tắt bằng env (`CFHARNESS_PROVIDER_PROBE=off`) cho toàn bộ test chung — health "chưa biết" thì fail-open (adapter vẫn ra `fail_code`).
+
+Việc dở cho PR3+: fallback sang cloud (§4.3) — `provider_unavailable` chưa được miễn circuit breaker/`attempts` của task (task ollama gặp Ollama chết vẫn tính
+một lần thử; submit bị `Blocked` thì task chỉ chờ `blocked:…`); dispatcher retry/resume chưa kiểm cùng provider (nhánh RESUMABLE); cầu dao;
+`busy_overflow_s` chưa dùng; perf `provider.ollama.*` (TTFT, tok/s, thời gian chờ slot) chưa đo; `usage.tick` ước lượng vẫn dùng `contextWindow` 1.000.000 giả
+của CLI cho run ollama (nên lấy ngữ cảnh thực từ health); hiển thị `queue_wait`/huy hiệu provider trên web (PR6); `admin_policy models.allow` chưa hiểu tag Ollama (PR6).

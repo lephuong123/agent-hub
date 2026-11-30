@@ -36,7 +36,15 @@ OLLAMA_KEYS: dict[str, Any] = {
     "enabled": bool, "base_url": str, "allow_lan": bool, "model": str, "small_model": (str, type(None)), "max_concurrent": int,
     "min_context": int, "timeout_ms": int, "max_retries": int, "keep_alive": (str, type(None)), "fallback": bool,
     "fallback_usd_per_day": (int, float, type(None)), "busy_overflow_s": (int, float),
+    # PR2 (vận hành, provider_health.py): ngữ cảnh tối thiểu theo model, bộ tool gọn, chu kỳ probe, chờ tối đa khi model KHÁC đang nạp
+    "min_context_by_model": dict, "tools": (list, type(None)), "probe_interval_s": (int, float), "external_busy_max_wait_s": (int, float),
 }
+# lý do run ollama không chạy được (`runs.fail_code`; adapter tính provider_unavailable|model_not_found từ stream, health tính cả 4)
+FAIL_PROVIDER_UNAVAILABLE = "provider_unavailable"
+FAIL_MODEL_NOT_FOUND = "model_not_found"
+FAIL_CONTEXT_TOO_SMALL = "context_too_small"
+FAIL_MODEL_UNSUPPORTED = "model_unsupported"  # model không có capability `tools`, hoặc model cloud (`remote_host`) của ollama.com
+_TOOL_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
 
 # ---------------------------------------------------------------------------- base_url
@@ -143,6 +151,19 @@ def _ollama_value_problem(k: str, v: Any) -> str | None:
     if k == "fallback_usd_per_day" and v is not None and v <= 0:
         return f"{key} phải > 0 hoặc null"
     if k == "busy_overflow_s" and v < 0:
+        return f"{key} phải ≥ 0"
+    if k == "min_context_by_model":
+        for tag, n in v.items():
+            if not isinstance(tag, str) or not OLLAMA_TAG_RE.match(tag):
+                return f"{key}: khoá phải là tag model Ollama"
+            if isinstance(n, bool) or not isinstance(n, int) or n < 1024:
+                return f"{key}.{tag} phải là số nguyên ≥ 1024"
+    if k == "tools" and v is not None:
+        if not v or not all(isinstance(t, str) and _TOOL_NAME_RE.match(t) for t in v):
+            return f"{key} phải là danh sách tên tool (vd Read, Grep, Bash) hoặc null"
+    if k == "probe_interval_s" and v < 5:
+        return f"{key} phải ≥ 5"
+    if k == "external_busy_max_wait_s" and v < 0:
         return f"{key} phải ≥ 0"
     return None
 
@@ -334,3 +355,55 @@ def resolve_for_submit(hub: Any, agent: dict[str, Any], *, provider: str | None,
 
 def is_local_only(run: dict[str, Any]) -> bool:
     return (run.get("run_opts") or {}).get("data_policy") == LOCAL_ONLY
+
+
+# ---------------------------------------------------------------------------- PR2: vận hành
+def run_provider(run: dict[str, Any] | None) -> str:
+    """Provider đã ghim của một dòng `runs` (NULL/thiếu = cloud)."""
+    p = (run or {}).get("provider")
+    return p if p in PROVIDERS else "cloud"
+
+
+def planned_provider(hub: Any, agent: dict[str, Any] | None, *, model: Any = None, session_id: str | None = None,
+                     parent_run_id: str | None = None) -> str:
+    """Provider mà `resolve_for_submit` SẼ giải cho một run (không ném lỗi, không kiểm quyền) — để dispatcher chọn đúng cổng (cloud: rate
+    limit/throttle; ollama: trần đồng thời) TRƯỚC khi claim task. Session đã có → provider ghim; `model: ollama/<tag>` → ollama;
+    còn lại → agent → `runtime.default_provider`."""
+    if session_id:
+        sess = hub.store.get_session(session_id) or {}
+        if sess:
+            return sess.get("provider") or "cloud"
+        if parent_run_id:
+            return run_provider(hub.store.get_run(parent_run_id))
+        return "cloud"
+    short, _ = split_model(model)
+    if short:
+        return short
+    p = (agent or {}).get("provider")
+    return p if p in PROVIDERS else default_provider(hub.config)
+
+
+def normalize_tag(tag: str) -> str:
+    """Tên model như Ollama trả trong /api/tags, /api/ps (`qwen2.5:14b`; không có tag → `:latest`)."""
+    t = str(tag or "").strip()
+    return t if ":" in t.rsplit("/", 1)[-1] else f"{t}:latest"
+
+
+def min_context_for(config: Any, model: str | None) -> int:
+    """Ngữ cảnh tối thiểu cho model: `runtime.ollama.min_context_by_model[<tag>]` thắng `runtime.ollama.min_context`."""
+    oc = ollama_cfg(config)
+    by = oc.get("min_context_by_model") or {}
+    if model and isinstance(by, dict):
+        for k in (model, normalize_tag(model)):
+            if isinstance(by.get(k), int):
+                return int(by[k])
+        for k, v in by.items():
+            if isinstance(v, int) and normalize_tag(str(k)) == normalize_tag(model):
+                return int(v)
+    return int(oc.get("min_context") or 32768)
+
+
+def ollama_tools(config: Any) -> list[str] | None:
+    """Bộ tool gọn của run ollama (`runtime.ollama.tools`; None = bộ tool của agent)."""
+    v = ollama_cfg(config).get("tools")
+    return [str(t) for t in v] if isinstance(v, list) and v else None

@@ -104,23 +104,26 @@ async def judge(
     verdict = r.output
     if not r.ok or not isinstance(verdict, dict) or "score" not in verdict:
         err = r.error or "không có structured_output"
-        _record_run(hub, run_id, agent_id, model, started, cost, "failed", f"judge lỗi: {str(err)[:300]}", eval_id, golden_task_id)
+        _record_run(hub, run_id, agent_id, model, started, cost, "failed", f"judge lỗi: {str(err)[:300]}", eval_id, golden_task_id,
+                    usage=getattr(r, "usage", None), provider=getattr(r, "provider", "cloud") or "cloud")
         return Grade(0.0, False, {"kind": "llm_judge", "error": f"judge không trả verdict hợp lệ: {str(err)[:300]}"}, cost, [run_id])
     score = max(0.0, min(1.0, float(verdict.get("score") or 0)))
     passed = bool(verdict.get("pass")) and score >= thr
     _record_run(hub, run_id, agent_id, model, started, cost, "completed", str(verdict.get("reason") or "")[:500], eval_id, golden_task_id,
-                duration_ms=int((time.monotonic() - t0) * 1000))
+                duration_ms=int((time.monotonic() - t0) * 1000), usage=getattr(r, "usage", None), provider=getattr(r, "provider", "cloud") or "cloud")
     return Grade(score, passed, {"kind": "llm_judge", "reason": str(verdict.get("reason") or "")[:500], "model": model}, cost, [run_id])
 
 
 def _record_run(hub: "Hub", run_id: str, agent_id: str, model: str, started: str, cost: float, status: str, summary: str,
-                eval_id: str | None, golden_task_id: str | None, duration_ms: int | None = None) -> None:
+                eval_id: str | None, golden_task_id: str | None, duration_ms: int | None = None, usage: dict[str, Any] | None = None,
+                provider: str = "cloud") -> None:
     """Ghi judge thành dòng `runs` (kind=eval_judge) để chi phí vào ngân sách ngày/báo cáo cost."""
     try:
         hub.store.insert_run({
             "id": run_id, "agent_id": agent_id, "kind": "eval_judge", "prompt": f"[cfharness eval judge] golden={golden_task_id} eval={eval_id}",
             "model": model, "status": status, "outcome": status, "queued_at": started, "started_at": started, "ended_at": now_iso(),
-            "cost_usd": round(cost, 8), "summary": summary, "duration_ms": duration_ms,
+            "cost_usd": round(cost, 8), "summary": summary, "duration_ms": duration_ms, "usage": usage or None, "provider": provider,
+            "cost_basis": "local" if provider != "cloud" else None,
             "run_opts": {"eval_id": eval_id, "golden_task_id": golden_task_id},
         })
     except Exception:  # pragma: no cover - không để lỗi ghi làm hỏng eval
