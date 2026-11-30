@@ -571,8 +571,12 @@ class LaunchDaemonPlan:
 
         ref = tag or f"v{__version__}"
         p = shlex.quote(SYSTEM_PREFIX)
-        return [f"sudo mkdir -p {p}/tools {p}/bin", f"sudo chown -R root:wheel {p}", f"sudo chmod 755 {p} {p}/tools {p}/bin",
-                f"sudo env UV_TOOL_DIR={p}/tools UV_TOOL_BIN_DIR={p}/bin uv tool install --force 'git+https://github.com/{REPO}@{ref}'",
+        # Python cũng nằm trong /opt (uv mặc định đặt ở home của root — user khác không đọc được). uv giải nén một số package từ cache
+        # của root với quyền 0700 → user chạy LaunchDaemon (vd `_cfh_sac`) không import được: chmod a+rX SAU khi cài.
+        return [f"sudo mkdir -p {p}/tools {p}/bin {p}/python",
+                f"sudo env UV_TOOL_DIR={p}/tools UV_TOOL_BIN_DIR={p}/bin UV_PYTHON_INSTALL_DIR={p}/python UV_PYTHON_PREFERENCE=only-managed "
+                f"uv tool install --force --python 3.13 'git+https://github.com/{REPO}@{ref}'",
+                f"sudo chown -R root:wheel {p}", f"sudo chmod -R go-w,a+rX {p}",
                 f"ls -l {p}/bin/cfharness   # phải là root:wheel, không ghi được bởi nhóm/khác"]
 
     def uninstall_commands(self) -> list[str]:

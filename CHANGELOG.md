@@ -10,6 +10,9 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+### Sửa lỗi
+- Lệnh cài bản root-owned `/opt/cfharness` (in bởi `cfharness admin install-daemon --system-install`) nay đặt Python trong `/opt/cfharness/python` và `chmod -R a+rX` sau khi cài — trước đây uv để vài package (pydantic, yaml…) quyền 0700 nên Super Admin Console (user `_cfh_sac`) không khởi động được.
+
 ---
 
 ## v0.2.41 — 2026-11-30
