@@ -291,12 +291,12 @@ async def test_p2_does_not_starve_p0(make_hub):
     await settle(lambda: hub.routing._waiters == 1)
     second = hub.runs.submit("loc", "P0 thứ hai")  # P0 đến SAU P2 nhưng được slot trước
     await settle(lambda: hub.runs.queue_wait.get(second["id"]) == "provider_busy")
-    rt.release(first["id"])
+    await rt.release_held(first["id"])
     await hub.runs.wait(first["id"], 10)
     await settle(lambda: second["id"] in hub.runs.active)
     assert one.reqs == [] and hub.routing.active_local() == 0  # P2 vẫn chờ
     # P2 đang chạy local → P0 mới chờ (không ngắt), chạy ngay khi P2 xong
-    rt.release(second["id"])
+    await rt.release_held(second["id"])
     await hub.runs.wait(second["id"], 10)
     await settle(lambda: hub.routing.active_local() == 1)
     third = hub.runs.submit("loc", "P0 thứ ba")
@@ -306,7 +306,7 @@ async def test_p2_does_not_starve_p0(make_hub):
     res, route = await p2
     assert route.local and res.ok and [r.provider for r in one.reqs] == ["ollama"]
     await settle(lambda: third["id"] in hub.runs.active)
-    rt.release(third["id"])
+    await rt.release_held(third["id"])
     await hub.runs.wait(third["id"], 10)
 
 
@@ -320,7 +320,7 @@ async def test_p2_queued_run_yields_to_p0_and_sweeps_to_cloud(make_hub):
                          run_opts={"priority": "p2", "job_kind": "curator", "cloud_model": "haiku"})
     p0 = hub.runs.submit("loc", "người giao")
     assert hub.runs.capacity_left("ollama") == 1 - 1 - 1  # trần − đang chạy − P0 xếp hàng; P2 xếp hàng không chiếm chỗ của task (P1)
-    rt.release(hold["id"])
+    await rt.release_held(hold["id"])
     await hub.runs.wait(hold["id"], 10)
     await settle(lambda: p0["id"] in hub.runs.active)
     assert hub.store.get_run(p2["id"])["status"] == "queued"  # P2 xếp trước nhưng nhường P0
@@ -331,7 +331,7 @@ async def test_p2_queued_run_yields_to_p0_and_sweeps_to_cloud(make_hub):
     assert nr["provider"] == "cloud" and nr["model"] == "haiku" and nr["run_opts"]["fallback_code"] == "p2_wait"
     assert hub.store.get_run(p2["id"])["status"] == "cancelled"
     await hub.runs.wait(new[0], 10)
-    rt.release(p0["id"])
+    await rt.release_held(p0["id"])
     await hub.runs.wait(p0["id"], 10)
 
 
@@ -348,7 +348,7 @@ async def test_p2_queued_local_only_run_skipped_never_cloud(make_hub):
     assert hub.store.get_run(p2["id"])["status"] == "cancelled"
     assert not hub.store.conn.execute("SELECT 1 FROM runs WHERE provider='cloud'").fetchone()
     assert stats(hub, "curator")["last_skip"]["reason"] == "local_only_wait"
-    rt.release(hold["id"])
+    await rt.release_held(hold["id"])
     await hub.runs.wait(hold["id"], 10)
 
 
