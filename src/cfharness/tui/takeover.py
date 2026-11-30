@@ -161,7 +161,7 @@ def prepare(hub: "Hub", ref: str) -> dict[str, Any]:
         "command": f"cd {shlex.quote(cwd)} && " + " ".join(shlex.quote(a) for a in shown),
         "env_strip": list(claude_cfg.get("env_strip") or []),
         "runtime_dir": str(rt),
-        # env provider (không bí mật: token Ollama cố định) — takeover_env dựng env như run headless, KHÔNG token OAuth
+        # env provider (chỉ mang tham chiếu khi dùng API key) — takeover_env dựng env như run headless, KHÔNG token OAuth
         "provider": pspec.name,
         "provider_env": pspec.env(),
     }
@@ -211,19 +211,16 @@ def takeover_env(info: dict[str, Any], paths: Any = None) -> dict[str, str]:
 
     from ..runtime.claude_cli import OAUTH_TOKEN_SECRET, oauth_token, provider_child_env
 
+    from ..paths import HubPaths
+    from ..secrets import SecretStore
+
+    paths = paths or HubPaths.resolve()
+    secrets = SecretStore(paths.home / "secrets", env_fallback=False)
     if info.get("provider") == "ollama":
-        # session model local: env provider (ANTHROPIC_AUTH_TOKEN bắt buộc, gỡ OAuth/CLAUDE_CONFIG_DIR/ANTHROPIC_* kế thừa) — không bao
-        # giờ đặt token OAuth của hub (CLI sẽ gửi nó tới endpoint lạ); thiếu biến → ArgvError, không chạy
-        return provider_child_env({"env_strip": list(info.get("env_strip") or [])}, dict(info.get("provider_env") or {}))
+        return provider_child_env({"env_strip": list(info.get("env_strip") or [])},
+                                  dict(info.get("provider_env") or {}), secrets=secrets)
     env = {k: v for k, v in os.environ.items() if k not in set(info.get("env_strip") or [])}
-    if paths is None:
-        from ..paths import HubPaths
-
-        paths = HubPaths.resolve()  # TUI: CFHARNESS_HOME (cli đặt khi --home) hoặc home mặc định
-    if paths is not None:
-        from ..secrets import SecretStore
-
-        tok = oauth_token(SecretStore(paths.home / "secrets", env_fallback=False))
-        if tok:
-            env[OAUTH_TOKEN_SECRET] = tok
+    tok = oauth_token(secrets)
+    if tok:
+        env[OAUTH_TOKEN_SECRET] = tok
     return env

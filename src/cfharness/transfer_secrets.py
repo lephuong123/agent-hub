@@ -78,6 +78,7 @@ CLONE_SKIP_PREFIXES: tuple[tuple[str, str], ...] = (
     ("FILEHUB_LANE_", "filehub_lane"),  # khoá cổng cfharness (filehub/lane/): gắn MỘT hub — bản nhân bản tạo khoá riêng; `move` giữ
 )
 KEEP_KINDS: tuple[tuple[str, str], ...] = (
+    ("OLLAMA_API_KEY", "model_provider"),
     ("CLAUDE_ACCT_", "claude_account"),
     ("CLAUDE_CODE_OAUTH_TOKEN", "claude_account"),
     ("MCP_", "mcp_static"),

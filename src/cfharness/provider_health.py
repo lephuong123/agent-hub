@@ -63,11 +63,19 @@ def probe_disabled() -> bool:
 
 
 # ---------------------------------------------------------------------------- probe đồng bộ (chạy trong thread)
-def _http(base: str, path: str, body: dict[str, Any] | None = None, timeout: float = PROBE_TIMEOUT_S) -> Any:
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _http(base: str, path: str, body: dict[str, Any] | None = None, timeout: float = PROBE_TIMEOUT_S,
+          token: str | None = None) -> Any:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(base.rstrip("/") + path, data=data, method="POST" if data is not None else "GET",
                                  headers={"Content-Type": "application/json"} if data is not None else {})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # loopback/LAN: không bao giờ qua proxy
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())  # loopback/LAN: không bao giờ qua proxy
     with opener.open(req, timeout=timeout) as r:
         raw = r.read(MAX_BODY + 1)
     if len(raw) > MAX_BODY:
@@ -89,25 +97,30 @@ def _is_embed(m: dict[str, Any]) -> bool:
     return fam in EMBED_FAMILIES or "embed" in str(m.get("name") or "").lower()
 
 
-def probe_sync(base_url: str, tags: list[str], timeout: float = PROBE_TIMEOUT_S) -> dict[str, Any]:
+def probe_sync(base_url: str, tags: list[str], timeout: float = PROBE_TIMEOUT_S, *,
+               token: str | None = None) -> dict[str, Any]:
     """Một lượt probe chỉ đọc. Trả `{status up|down, error?, version, loaded[{name, context_length, embed}], models{tag: {...}}}`."""
     out: dict[str, Any] = {"status": "down", "base_url": base_url, "checked_at": now_iso(), "loaded": [], "models": {}}
+    def safe_text(value: Any) -> str:
+        text = str(value or "")
+        return text.replace(token, "***") if token else text
+
     try:
-        ver = _http(base_url, "/api/version", timeout=timeout)
-        out["version"] = str((ver or {}).get("version") or "")[:40] if isinstance(ver, dict) else ""
-        tag_list = _http(base_url, "/api/tags", timeout=timeout)
+        ver = _http(base_url, "/api/version", timeout=timeout, token=token)
+        out["version"] = safe_text(ver.get("version"))[:40] if isinstance(ver, dict) else ""
+        tag_list = _http(base_url, "/api/tags", timeout=timeout, token=token)
         names = set()
         for m in (tag_list or {}).get("models") or [] if isinstance(tag_list, dict) else []:
             if isinstance(m, dict):
                 for k in ("name", "model"):
                     if isinstance(m.get(k), str):
                         names.add(normalize_tag(m[k]))
-        ps = _http(base_url, "/api/ps", timeout=timeout)
+        ps = _http(base_url, "/api/ps", timeout=timeout, token=token)
         for m in ((ps or {}).get("models") or [])[:20] if isinstance(ps, dict) else []:
             if not isinstance(m, dict):
                 continue
             ctx = m.get("context_length")
-            out["loaded"].append({"name": normalize_tag(str(m.get("name") or m.get("model") or ""))[:128],
+            out["loaded"].append({"name": normalize_tag(safe_text(m.get("name") or m.get("model")))[:128],
                                   "context_length": int(ctx) if isinstance(ctx, int) and not isinstance(ctx, bool) else None,
                                   "embed": _is_embed(m)})
         for tag in tags:
@@ -115,7 +128,7 @@ def probe_sync(base_url: str, tags: list[str], timeout: float = PROBE_TIMEOUT_S)
             info: dict[str, Any] = {"present": nt in names}
             if info["present"]:
                 try:
-                    show = _http(base_url, "/api/show", {"model": tag}, timeout=timeout)
+                    show = _http(base_url, "/api/show", {"model": tag}, timeout=timeout, token=token)
                 except (urllib.error.URLError, OSError, ValueError) as e:
                     info["show_error"] = type(e).__name__
                     show = None
@@ -126,9 +139,29 @@ def probe_sync(base_url: str, tags: list[str], timeout: float = PROBE_TIMEOUT_S)
                     info["max_context"] = _max_context(show)
             out["models"][tag] = info
         out["status"] = "up"
+    except urllib.error.HTTPError as e:
+        out["error"] = f"HTTP {e.code}"
     except (urllib.error.URLError, OSError, ValueError, TypeError) as e:
-        out["error"] = f"{type(e).__name__}: {getattr(e, 'reason', '') or e}"[:200]
+        out["error"] = safe_text(f"{type(e).__name__}: {getattr(e, 'reason', '') or e}")[:200]
     return out
+
+
+def probe_configured(oc: dict[str, Any], tags: list[str], secrets: Any) -> dict[str, Any]:
+    """Kiểm endpoint và đọc khoá ngay trước lượt probe."""
+    from .errors import HubError
+    from .providers import base_url_problem, ollama_api_key
+
+    base = str(oc.get("base_url") or "")
+    problem = base_url_problem(base, allow_lan=bool(oc.get("allow_lan")))
+    token = None
+    if not problem and oc.get("require_api_key"):
+        try:
+            token = ollama_api_key(secrets)
+        except (HubError, OSError, UnicodeError):
+            problem = "không đọc được OLLAMA_API_KEY — kiểm tra cfharness secret set OLLAMA_API_KEY"
+    if problem:
+        return {"status": "down", "error": problem, "checked_at": now_iso(), "base_url": base, "models": {}, "loaded": []}
+    return probe_sync(base, tags, token=token)
 
 
 # ---------------------------------------------------------------------------- dịch vụ
@@ -183,8 +216,7 @@ class ProviderHealth:
         async with self._lock:
             if self.checked_mono is not None and self.checked_mono >= started and (model is None or model in self.data.get("models", {})):
                 return self.data  # lượt khác vừa probe xong trong lúc chờ
-            base = str(self.cfg().get("base_url") or "")
-            res = await asyncio.to_thread(probe_sync, base, self._want_tags(model))
+            res = await asyncio.to_thread(probe_configured, self.cfg(), self._want_tags(model), self.hub.secrets)
             self._apply(res)
             return self.data
 

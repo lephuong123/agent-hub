@@ -126,6 +126,19 @@ Guard vẫn duyệt từng lệnh/sửa file/tool MCP như run Claude. Không c�
 `result_schema`. Codex trên Windows cần Windows 11 24H2+ (sandbox `mxc`). Agent grok chạy nền/theo lịch nên dùng API key thay gói
 thuê bao (AUP của xAI). Chi tiết: `docs/spikes/codex-grok-spike-report.md`.
 
+### Endpoint Ollama có API key
+
+Nếu endpoint yêu cầu Bearer token, chạy các lệnh sau trên hub đã cấu hình endpoint và model. Lệnh đầu nhắc nhập khoá ở chế độ ẩn.
+
+```bash
+cfharness secret set OLLAMA_API_KEY
+cfharness provider set require_api_key true
+cfharness provider enable
+cfharness provider test
+```
+
+Để đổi khoá, chạy lại lệnh `secret set`. Lượt chạy và lần kiểm tra kết nối kế tiếp sẽ dùng khoá mới.
+
 ## Dùng qua web
 
 Không quen terminal? Mở giao diện web trên chính máy này:

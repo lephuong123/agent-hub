@@ -116,7 +116,7 @@ runtime:
   `curation.provider`, `guard.second_opinion.provider`) và nhánh `data_policy` cũng vào `SECURITY_KEYS`.
 - `base_url`: chỉ IP literal (không hostname → chống DNS rebinding); loopback mặc định; RFC1918 chỉ khi `allow_lan`; từ chối IP public,
   link-local. Không có "external"/gateway trả tiền ở đợt này.
-- Token: `ANTHROPIC_AUTH_TOKEN=ollama` cố định (Ollama không xác thực) — bỏ secret `LOCAL_PROVIDER_*` của v1.
+- Endpoint có xác thực: bật `runtime.ollama.require_api_key` và lưu Bearer token bằng `cfharness secret set OLLAMA_API_KEY`. Hub chỉ giải tham chiếu khi dựng env hoặc gửi probe. Endpoint không yêu cầu xác thực dùng `ANTHROPIC_AUTH_TOKEN=ollama`.
 
 ### 3.2 Chọn provider và ghim
 

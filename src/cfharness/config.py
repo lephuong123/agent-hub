@@ -824,6 +824,7 @@ DEFAULTS: dict[str, Any] = {
         # Ollama qua `/v1/messages` (Anthropic API) — CHỈ người bật (nhánh runtime ∈ integrity.SECURITY_KEYS)
         "ollama": {
             "enabled": False,
+            "require_api_key": False,  # endpoint xác thực bằng secret OLLAMA_API_KEY
             "base_url": "http://127.0.0.1:11434",  # IP literal; loopback, hoặc RFC1918 khi allow_lan (không hostname — DNS rebinding)
             "allow_lan": False,  # bật = prompt đi trên LAN dạng HTTP thường
             # model làm việc. Máy chung (chủ repo 2026-11-29): MỘT model đã nạp sẵn trên Ollama dùng chung cho mọi hub — không tải model mới.

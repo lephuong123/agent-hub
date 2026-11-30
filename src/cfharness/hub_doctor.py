@@ -114,7 +114,7 @@ def run(paths: "HubPaths", *, probe: bool = False, claude_binary: str | None = N
         _autostart(ck, paths)
         _vector(ck, cfg)
         _poppler(ck, cfg)
-        _ollama(ck, cfg, c, probe=probe)
+        _ollama(ck, cfg, c, probe=probe, home=home)
         _ollama_fallback(ck, c)
         _perms(ck, paths)
         hk = _housekeeping(ck, paths, c)
@@ -533,7 +533,7 @@ def _lan_listening(base_url: str) -> bool | None:
         return False
 
 
-def _ollama(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, *, probe: bool) -> None:
+def _ollama(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, *, probe: bool, home: Path) -> None:
     """Model local (plan-local-models PR2): Ollama tới được, phiên bản, model có + capability `tools`, không phải model cloud, ngữ cảnh
     đang nạp so với `min_context`, gợi ý OLLAMA_CONTEXT_LENGTH, Ollama nghe trên LAN. Mặc định đọc kết quả probe gần nhất của daemon
     (`hub_state providers.health`); `--probe` mới gọi HTTP chỉ đọc /api/* (không bao giờ gọi model)."""
@@ -548,10 +548,11 @@ def _ollama(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, *, p
     h: dict[str, Any] | None = None
     src = "lần probe gần nhất của daemon"
     if probe:
-        from .provider_health import probe_disabled, probe_sync
+        from .provider_health import probe_configured, probe_disabled
+        from .secrets import SecretStore
 
         if not probe_disabled():
-            h, src = probe_sync(base, [tag] if tag else []), "probe vừa chạy"
+            h, src = probe_configured(oc, [tag] if tag else [], SecretStore(home / "secrets", env_fallback=False)), "probe vừa chạy"
     if h is None:
         st = _state(c, "providers.health")
         h = st.get("ollama") if isinstance(st, dict) and isinstance(st.get("ollama"), dict) else None

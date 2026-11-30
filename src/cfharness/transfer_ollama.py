@@ -77,7 +77,7 @@ def plan(stage: Path, *, prober: Callable[[str, list[str]], dict[str, Any]] | No
     else:
         from .provider_health import probe_disabled, probe_sync
 
-        if probe_disabled():
+        if probe_disabled() or oc.get("require_api_key"):  # khoá chỉ được khôi phục sau bước stage
             info["status"] = "unknown"
             return info
         tags = sorted({t for _, t in users if t})

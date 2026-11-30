@@ -402,7 +402,7 @@ PROVIDER_STRIP_ENV = (OAUTH_TOKEN_SECRET, "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_U
 
 
 def provider_child_env(claude_cfg: dict[str, Any], provider_env: dict[str, str], extra: dict[str, str] | None = None,
-                       base: dict[str, str] | None = None) -> dict[str, str]:
+                       base: dict[str, str] | None = None, *, secrets: Any = None) -> dict[str, str]:
     """Env của tiến trình `claude` cho provider ollama (ngoại lệ THỨ HAI với env_strip, sau token OAuth — xem `child_env`):
     gỡ token OAuth, CLAUDE_CONFIG_DIR và MỌI biến ANTHROPIC_* kế thừa (env daemon/env_extra), rồi đặt env provider (thắng mọi nguồn).
     Thiếu ANTHROPIC_AUTH_TOKEN/BASE_URL/MODEL → ArgvError (fail-closed: không bao giờ spawn để CLI tự tìm token Keychain)."""
@@ -411,6 +411,14 @@ def provider_child_env(claude_cfg: dict[str, Any], provider_env: dict[str, str],
         if k in PROVIDER_STRIP_ENV or k.upper().startswith("ANTHROPIC_"):
             env.pop(k, None)
     env.update({str(k): str(v) for k, v in (provider_env or {}).items()})
+    from ..errors import HubError
+    from ..providers import OLLAMA_KEY_REF, ollama_api_key
+
+    if env.get("ANTHROPIC_AUTH_TOKEN") == OLLAMA_KEY_REF:
+        try:
+            env["ANTHROPIC_AUTH_TOKEN"] = ollama_api_key(secrets)
+        except (HubError, OSError, UnicodeError) as exc:
+            raise ArgvError("không đọc được OLLAMA_API_KEY — kiểm tra cfharness secret set OLLAMA_API_KEY") from exc
     missing = [k for k in PROVIDER_REQUIRED_ENV if not env.get(k)]
     if missing:
         raise ArgvError(f"run provider ollama thiếu biến môi trường {', '.join(missing)} — từ chối spawn (claude sẽ gửi token OAuth "
@@ -561,7 +569,7 @@ class ClaudeCliRuntime(AgentRuntime):
     def _run_env(self, spec: RunSpec) -> dict[str, str]:
         if getattr(spec, "provider", "cloud") == "ollama":
             # model local: auth luôn qua ANTHROPIC_AUTH_TOKEN của hub — không token OAuth, không phiên /login, không CLAUDE_CONFIG_DIR
-            env = provider_child_env(self.cfg, spec.provider_env, spec.env_extra)
+            env = provider_child_env(self.cfg, spec.provider_env, spec.env_extra, secrets=self.secrets)
             if getattr(spec, "path_extra", None):
                 from ..pdf_support import append_path
 
@@ -722,7 +730,7 @@ class ClaudeCliRuntime(AgentRuntime):
             argv = exec_argv(oneshot_argv(req, self.cfg, mcp_path=mcp_path, settings_path=settings_path, cli_version=version))
             proc = None
             try:
-                env = (provider_child_env(self.cfg, req.provider_env) if getattr(req, "provider", "cloud") == "ollama" else self.env())
+                env = (provider_child_env(self.cfg, req.provider_env, secrets=self.secrets) if getattr(req, "provider", "cloud") == "ollama" else self.env())
                 proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                                                             stderr=asyncio.subprocess.PIPE, cwd=td, env=env, **no_window_kwargs())
                 out_b, err_b = await asyncio.wait_for(proc.communicate(req.prompt.encode("utf-8")), req.timeout_s)

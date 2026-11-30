@@ -20,6 +20,7 @@
       Hub chỉ đọc trạng thái Ollama (<code>/api/*</code>), không bao giờ tải hay sửa model.</p>
     <dl class="kv">
       <dt>Endpoint</dt><dd><code>{{ c.base_url }}</code>{% if c.allow_lan %} <span class="pill warn">LAN</span>{% endif %}</dd>
+      {% if c.require_api_key %}<dt>Khoá API</dt><dd>{{ "Đã lưu OLLAMA_API_KEY" if c.api_key_set else "Thiếu secret OLLAMA_API_KEY" }}</dd>{% endif %}
       <dt>Model</dt><dd><code>{{ c.model or '—' }}</code> · ngữ cảnh tối thiểu {{ c.min_context }}{% if c.max_concurrent %} · tối đa {{ c.max_concurrent }} run đồng thời{% endif %}</dd>
       <dt>Provider mặc định</dt><dd>{{ c.default_provider }}</dd>
       <dt>Sức khoẻ</dt><dd>{% if h.status == 'up' %}Ollama {{ h.version or '?' }}{% elif h.status == 'down' %}{{ h.error or 'không kết nối được' }}{% if s.down_since %} (từ {{ m.rel(s.down_since) }}){% endif %}{% else %}chưa có kết quả probe{% endif %}{% if h.checked_at %} <span class="muted small">· kiểm {{ m.rel(h.checked_at) }}</span>{% endif %}</dd>
