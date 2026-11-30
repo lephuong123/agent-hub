@@ -360,7 +360,8 @@ class RunManager:
         fb = getattr(self.hub, "fallback", None)
         if fb is not None:
             prov, model, run_opts, fb_info = fb.at_submit(agent, prov, model, run_opts, resume_session_id=resume_session_id,
-                                                          parent_run_id=parent_run_id, task_id=task_id, team_id=team_id, fallback=fallback)
+                                                          parent_run_id=parent_run_id, task_id=task_id, team_id=team_id, fallback=fallback,
+                                                          kind=kind)
         self._admin_gate(agent, model, prov)
         es = self.estop
         if es.get("on"):

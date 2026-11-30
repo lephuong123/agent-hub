@@ -143,6 +143,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         # Model local (provider_rpc.py, plan-local-models PR6): bật/tắt/đổi endpoint + model (bật LAN = prompt đi trên LAN), probe theo nhu cầu,
         # trạng thái lộ endpoint/id run chờ — chỉ người (không MANAGER_ALLOWED: điều phối viên không bao giờ đặt provider)
         "provider.status", "provider.waits", "provider.test", "provider.enable", "provider.disable", "provider.set",
+        # PR7 (provider_qualify.py): qualify chạy run eval cloud tốn tiền + đổi định tuyến (tạm ngưng/bật lại tuyến local) — chỉ người
+        "provider.qualify", "provider.qualify_status", "provider.qualify_results", "provider.qualify_cancel", "provider.route_resume",
         # Tổng quan máy (admin_overview.py): CHỈ ĐỌC nhưng lộ hoạt động của user OS khác trên máy (chi phí, số run) — chỉ người
         "admin.overview",
         # Hộp thư "Việc được giao" từ Team user của Super Admin Console (team_inbox.py): nhận/từ chối/nộp = quyết định của NGƯỜI (BR-SA-02)

@@ -646,7 +646,8 @@ async def test_provider_rpcs_human_only_from_agent_run(home):
     d, srv = await _start(home)
     try:
         for m, prm in (("provider.enable", {}), ("provider.set", {"key": "allow_lan", "value": True, "confirm_lan": True}),
-                       ("provider.set", {"key": "base_url", "value": "http://10.0.0.5:11434"}), ("provider.test", {}), ("provider.status", {})):
+                       ("provider.set", {"key": "base_url", "value": "http://10.0.0.5:11434"}), ("provider.test", {}), ("provider.status", {}),
+                       ("provider.qualify", {}), ("provider.route_resume", {"route": "*"})):  # PR7
             run_n, proc_n, go_n = await _start_run(d)
             rr = await _in_run(go_n, _client_py(home, m, prm, steal_token=True))
             resp = json.loads(rr["out"].strip().splitlines()[-1])

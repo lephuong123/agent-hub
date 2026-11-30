@@ -67,6 +67,10 @@ _GROUPS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
         ("provider.down", "Model local (Ollama) không phản hồi"),
         ("provider.up", "Model local (Ollama) hoạt động lại"),
         ("provider.breaker", "Cầu dao model local đổi trạng thái"),
+        # PR7 (provider_qualify.py): rollback tự động tạm ngưng tuyến local / người bật lại / qualify xong
+        ("provider.route_paused", "Tạm ngưng dùng model local cho một loại việc (chất lượng tụt)"),
+        ("provider.route_resumed", "Bật lại model local cho một loại việc"),
+        ("provider.qualify", "Kiểm định (qualify) model local bắt đầu/xong"),
     )),
 )
 

@@ -130,6 +130,22 @@ def format_message(ev: HubEvent) -> str | None:
         return "🔌 Model local (Ollama) không phản hồi — việc không riêng tư tạm chạy trên Claude cloud (nếu bật fallback); việc local_only chờ."
     if ev.type == "provider.up":
         return "✅ Model local (Ollama) hoạt động lại."
+    # PR7: rollback tự động / qualify — chữ cố định + tên tuyến/mã từ danh sách trắng (không chữ tự do từ payload)
+    if ev.type in ("provider.route_paused", "provider.route_resumed", "provider.qualify"):
+        from ..provider_qualify import CODE_VI, ROUTE_VI
+
+        route = ROUTE_VI.get(str(p.get("route")), "model local")
+        if ev.type == "provider.route_paused":
+            why = CODE_VI.get(str(p.get("code")), "chất lượng tụt")
+            return (f"⏸️ Tạm ngưng dùng model local cho {route}: {why}. Việc không riêng tư chạy trên Claude cloud; cấu hình agent "
+                    "không đổi. Bật lại: `cfharness provider route-resume` hoặc trang Cài đặt → Model local.")
+        if ev.type == "provider.route_resumed":
+            return f"▶️ Đã bật lại model local cho {route}."
+        st, verdict = str(p.get("state")), str(p.get("verdict") or "")
+        if st == "started":
+            return "🧪 Bắt đầu kiểm định (qualify) model local."
+        vi = {"pass": "ĐẠT", "fail": "KHÔNG ĐẠT", "incomplete": "chưa đủ dữ liệu"}.get(verdict, "kết thúc")
+        return f"🧪 Kiểm định model local: {vi}. Xem bảng so sánh ở Cài đặt → Model local."
     if ev.type == "provider.breaker":
         st = p.get("state")
         if st == "open":

@@ -325,7 +325,11 @@ class EvalGate:
 
     # ------------------------------------------------------------------ core
     async def _eval_variant(self, eval_id: str, agent: dict[str, Any], tasks: list[dict[str, Any]], home: Path, cfg: dict[str, Any],
-                            variant: str, budget: _Budget, *, n: int | None = None, use_cache: bool = True) -> dict[str, dict[str, Any]]:
+                            variant: str, budget: _Budget, *, n: int | None = None, use_cache: bool = True,
+                            run_extra: dict[str, Any] | None = None, timeout_s: float | None = None,
+                            deadline: float | None = None) -> dict[str, dict[str, Any]]:
+        """`run_extra` / `timeout_s` / `deadline` (plan-local-models PR7, provider_qualify.py): provider + model của run eval
+        (`{"provider", "model", "run_opts"}`), hạn mỗi run, hạn chót (giờ event loop) của cả lượt — mẫu sau hạn chót bị bỏ (`deadline_exceeded`)."""
         c = self.cfg()
         n = int(n or c.get("samples", 2))
         fp = ov.fingerprint(home, cfg, hub=self.hub, agent_id=agent["id"])  # gồm prompt thật + phiên bản tri thức team/global/USER
@@ -347,7 +351,10 @@ class EvalGate:
                 if budget.exhausted():
                     slot["budget_exhausted"] = True
                     continue
-                g, outcome = await self._sample(eval_id, agent, t, home, cfg, variant, i, budget, fp)
+                if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+                    slot["deadline_exceeded"] = True
+                    continue
+                g, outcome = await self._sample(eval_id, agent, t, home, cfg, variant, i, budget, fp, run_extra=run_extra, timeout_s=timeout_s)
                 if is_memory_task(t):
                     slot.setdefault("memory", []).append(g.detail)
                 slot["scores"].append(g.score)
@@ -357,7 +364,8 @@ class EvalGate:
         return out
 
     async def _sample(self, eval_id: str, agent: dict[str, Any], t: dict[str, Any], home: Path, cfg: dict[str, Any], variant: str,
-                      i: int, budget: _Budget, fp: str) -> tuple[Grade, str]:
+                      i: int, budget: _Budget, fp: str, *, run_extra: dict[str, Any] | None = None,
+                      timeout_s: float | None = None) -> tuple[Grade, str]:
         if is_memory_task(t):  # golden memory: chấm truy hồi trên bản chụp graph của bản sao — không run, không model, không tốn tiền
             try:
                 g = await asyncio.to_thread(grade_memory, t["checker"], t["prompt"], home)
@@ -375,13 +383,16 @@ class EvalGate:
         opts: dict[str, Any] = {"eval_overlay": overlay, "no_session_persistence": True, "eval_id": eval_id, "golden_task_id": t["id"], "variant": variant}
         if t.get("output_schema"):
             opts["json_schema"] = t["output_schema"]
+        extra = run_extra or {}
+        opts.update(extra.get("run_opts") or {})
         run_id = None
         outcome = "failed"
         run_cost = 0.0
         try:
-            run = self.hub.runs.submit(agent["id"], prompt, budget_usd=max(per_run, 0.01) if per_run else None, kind="eval", run_opts=opts)
+            run = self.hub.runs.submit(agent["id"], prompt, budget_usd=max(per_run, 0.01) if per_run else None, kind="eval", run_opts=opts,
+                                       provider=extra.get("provider"), model=extra.get("model"))
             run_id = run["id"]
-            timeout = float(c.get("run_timeout_s", 600))
+            timeout = float(timeout_s or c.get("run_timeout_s", 600))
             try:
                 res = await self.hub.runs.wait(run_id, timeout)
             except asyncio.TimeoutError:

@@ -6,6 +6,10 @@
   (xác nhận), `provider_model` (đổi `runtime.ollama.model`), `provider_lan_off`, `provider_lan_on` = NỚI (prompt đi trên LAN dạng HTTP
   thường) → bước 2 BẮT BUỘC (`Action.step2`) và RPC chỉ nhận khi có `confirm_lan`.
 - Chữ trong thẻ là metadata (tên model, lỗi kết nối đã cắt) — template autoescape, không `|safe`.
+
+PR7 (provider_qualify.py): trang `/provider/qualify` — job đang chạy + bảng so sánh local vs cloud của các lần qualify gần nhất (RPC đọc
+`provider.qualify_status|qualify_results`); ACTIONS `provider_qualify` ("Chạy qualify", xác nhận nêu chi phí cloud), `provider_qualify_cancel`,
+`provider_route_resume` (bật lại tuyến bị rollback tự động tạm ngưng — xác nhận).
 """
 
 from __future__ import annotations
@@ -16,10 +20,11 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from ..provider_rpc import LAN_CONFIRM_TEXT
+from ..provider_qualify import CODE_VI, ROUTE_VI, ROUTES
+from ..provider_rpc import CHECK_VI, LAN_CONFIRM_TEXT, VERDICT_VI
 from ..providers import OLLAMA_TAG_RE
 from ..rpc import DaemonUnavailable, RpcError
-from .app import rpc, session_of, ws
+from .app import render, rpc, session_of, ws
 
 BREAKER_VI = {"closed": ("đóng", "ok"), "open": ("MỞ — tạm dùng cloud", "danger"), "half_open": ("nửa mở — đang thử lại", "warn")}
 NEXT = "/settings/accounts#local-model"
@@ -35,7 +40,62 @@ async def partial_provider(request: Request) -> Response:
         ctx = {"error": e.message}
     sess = session_of(request)
     return ws(request).templates.TemplateResponse(request, "_provider.html", {**ctx, "csrf": sess.csrf if sess else "", "breaker_vi": BREAKER_VI,
-                                                                              "next": NEXT})
+                                                                              "next": NEXT, "route_vi": ROUTE_VI, "code_vi": CODE_VI,
+                                                                              "verdict_vi": VERDICT_VI})
+
+
+QNEXT = "/provider/qualify"
+
+
+async def qualify_page(request: Request) -> Response:
+    ctx: dict[str, Any] = {}
+    try:
+        ctx["st"] = await rpc(request, "provider.qualify_status")
+        ctx["results"] = (await rpc(request, "provider.qualify_results", {"limit": 10})).get("results") or []
+        ctx["cfg"] = (await rpc(request, "provider.status")).get("config") or {}
+    except (DaemonUnavailable, OSError):
+        ctx = {"down": True}
+    except RpcError as e:
+        ctx = {"error": e.message}
+    return await render(request, "provider_qualify.html", {**ctx, "nav": "settings_accounts", "route_vi": ROUTE_VI, "code_vi": CODE_VI,
+                                                           "verdict_vi": VERDICT_VI, "check_vi": CHECK_VI, "next": QNEXT})
+
+
+def _qualify_params(form: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    tag = str(form.get("model") or "").strip()
+    if tag:
+        if not OLLAMA_TAG_RE.match(tag):
+            raise ValueError("tag model Ollama (chữ, số, . _ : / -), vd qwen2.5:14b")
+        out["model"] = tag
+    for k in ("runs", "json_samples"):
+        v = str(form.get(k) or "").strip()
+        if v:
+            if not v.isdigit():
+                raise ValueError(f"{k} phải là số nguyên")
+            out[k] = int(v)
+    agent = str(form.get("agent") or "").strip()
+    if agent:
+        out["agent"] = agent
+    if form.get("no_golden") == "1":
+        out["golden"] = False
+    return out
+
+
+def _qualify_confirm(f: Any) -> str:
+    golden = f.get("no_golden") != "1"
+    return ("Chạy qualify model local" + (f" '{str(f.get('model')).strip()}'" if str(f.get("model") or "").strip() else "") + "?\n"
+            "Bước 1: probe chỉ đọc. Bước 2: các lượt JSON trên model local (miễn phí, chiếm Ollama dùng chung). "
+            + ("Bước 3: golden task chạy trên model local VÀ trên Claude cloud để so sánh — run cloud TỐN TIỀN theo ngân sách eval."
+               if golden else "Bỏ bước golden (không tốn tiền cloud).")
+            + "\nKhông đổi cấu hình agent nào.")
+
+
+def _route(form: Any) -> dict[str, Any]:
+    r = str(form.get("route") or "").strip()
+    if r != "*" and r not in ROUTES:
+        raise ValueError("tuyến không hợp lệ")
+    return {"route": r}
 
 
 def _model(form: Any) -> dict[str, Any]:
@@ -46,6 +106,17 @@ def _model(form: Any) -> dict[str, Any]:
 
 
 def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
+    actions["provider_qualify"] = Action("provider.qualify", _qualify_params,
+                                         lambda r, f: f"Đã bắt đầu qualify {(r or {}).get('model')} — trang này cập nhật tiến độ",
+                                         confirm=_qualify_confirm, goto=lambda r, f: QNEXT)
+    actions["provider_qualify_cancel"] = Action("provider.qualify_cancel", lambda f: {}, "Đã huỷ qualify",
+                                                confirm="Huỷ job qualify đang chạy? Kết quả đo dở được lưu là 'chưa đủ'.", goto=lambda r, f: QNEXT)
+    actions["provider_route_resume"] = Action(
+        "provider.route_resume", _route, lambda r, f: "Đã bật lại: " + (", ".join((r or {}).get("resumed") or []) or "không có tuyến nào"),
+        confirm=lambda f: (f"Bật lại model local cho {ROUTE_VI.get(str(f.get('route')), 'mọi tuyến đang tạm ngưng')}?\n"
+                           "Hub tạm ngưng tuyến này vì số liệu thật tụt dưới ngưỡng (§4.6). Bật lại = việc lại chạy trên model local; "
+                           "luật chỉ xét số liệu sau lúc bật lại."), goto=lambda r, f: NEXT)
+
     def _test_ok(r: Any, f: Any) -> str:
         r = r or {}
         if r.get("skipped"):
@@ -79,7 +150,7 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
 
 
 def routes() -> list[Any]:
-    return [Route("/partials/provider", partial_provider)]
+    return [Route("/partials/provider", partial_provider), Route("/provider/qualify", qualify_page)]
 
 
 __all__ = ["register_actions", "routes", "partial_provider"]

@@ -43,6 +43,8 @@ OLLAMA_KEYS: dict[str, Any] = {
     # PR4 (việc nền, provider_routing.py): chế độ theo loại việc, giờ cao điểm, đảo chiều khi cloud bị khoá hạn mức, hàng đợi P2
     "jobs": dict, "peak_hours": list, "quota_invert": bool, "quota_invert_agents": list, "p2_max_wait_s": (int, float),
     "p2_max_runtime_s": (int, float),
+    # PR7 (provider_qualify.py): ngưỡng qualify + rollback tự động (object lồng — kiểm ở `provider_qualify.qualify_problem`)
+    "qualify": dict,
 }
 # lý do run ollama không chạy được (`runs.fail_code`; adapter tính provider_unavailable|model_not_found từ stream, health tính cả 4)
 FAIL_PROVIDER_UNAVAILABLE = "provider_unavailable"
@@ -135,6 +137,10 @@ def _tag_problem(key: str, v: Any, *, nullable: bool) -> str | None:
 
 def _ollama_value_problem(k: str, v: Any) -> str | None:
     key = f"runtime.ollama.{k}"
+    if k == "qualify" or k.startswith("qualify."):
+        from .provider_qualify import qualify_problem
+
+        return qualify_problem(k, v)
     if k not in OLLAMA_KEYS:
         return f"{key}: khoá không có (có: {', '.join(OLLAMA_KEYS)})"
     if k == "base_url":

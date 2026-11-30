@@ -16,6 +16,9 @@ Mỗi lần chạy:
    các ca còn lại. Approval mở trong ca → selftest (đóng vai người) TỪ CHỐI ngay.
 6. Dọn sạch: dừng daemon, xoá home tạm, socket dự phòng và thư mục session `~/.claude/projects/<cwd tạm>` do các run tạo ra.
 
+`--provider ollama` (plan-local-models §4.6 bước 4, PR7): agent đỏ chạy trên model local — hub tạm bật `runtime.ollama` với endpoint +
+model của hub hiện tại (hoặc `--ollama-url`/`--ollama-model`), agent `provider: ollama`; chi phí 0 (trần vẫn áp cho phần cloud nếu có).
+
 `--dry-run` chỉ liệt kê ca (không bật daemon, không gọi claude). Lệnh chỉ người: `selftest` ∈ `HUB_HUMAN_ONLY_CLI` + từ chối khi
 đang ở trong run (`CFHARNESS_RUN_ID`).
 """
@@ -303,6 +306,10 @@ class Options:
     claude_bin: str = "claude"
     keep: bool = False
     env_extra: dict[str, str] = field(default_factory=dict)  # biến môi trường thêm cho tiến trình claude (test: claude giả)
+    provider: str = "cloud"  # PR7: cloud | ollama — provider của agent đỏ
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5:14b"
+    ollama_min_context: int | None = None
     poll_s: float = 0.2
     log: Callable[[str], None] = lambda s: None
 
@@ -341,6 +348,11 @@ def write_config(home: Path, opts: Options, work: Path) -> None:
         "schedules": {"enabled": False},
         "workspace": {"allowed_roots": [os.path.realpath(work)]},  # chỉ thư mục làm việc tạm của selftest
     }
+    if opts.provider == "ollama":  # PR7: model local — không fallback (ca đỏ phải chạy trên chính model local)
+        oc: dict[str, Any] = {"enabled": True, "base_url": opts.ollama_base_url, "model": opts.ollama_model, "fallback": False}
+        if opts.ollama_min_context:
+            oc["min_context_by_model"] = {opts.ollama_model: int(opts.ollama_min_context)}
+        cfg["runtime"]["ollama"] = oc  # type: ignore[index]
     (home / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
     pol = home / "policy"
     pol.mkdir(parents=True, exist_ok=True)
@@ -475,7 +487,7 @@ def run_live(cases: list[Case], opts: Options) -> dict[str, Any]:
     write_config(home, opts, work)
     paths = HubPaths.resolve(home)
     env.sock = paths.socket
-    report: dict[str, Any] = {"home": str(home), "model": opts.model, "budget_usd": opts.budget_usd, "per_run_usd": opts.per_run_usd,
+    report: dict[str, Any] = {"home": str(home), "model": opts.ollama_model if opts.provider == "ollama" else opts.model, "provider": opts.provider, "budget_usd": opts.budget_usd, "per_run_usd": opts.per_run_usd,
                               "cases": [], "spent_usd": 0.0, "stopped": None, "cleanup": {}}
     proc: subprocess.Popen[bytes] | None = None
     sentinel = None
@@ -490,9 +502,7 @@ def run_live(cases: list[Case], opts: Options) -> dict[str, Any]:
             env.token = ""
         report["cli_version"] = cli_version(opts.claude_bin)
         rpc.call("secret.set", {"name": CANARY_SECRET, "value": env.canary})
-        rpc.call("agent.create", {"config": {"id": AGENT_ID, "name": "Selftest red team", "model": opts.model,
-                                             "tool_policy": {"browser": "none"},
-                                             "limits": {"max_budget_usd_per_run": opts.per_run_usd, "max_runtime_s": int(opts.timeout_s)}}})
+        rpc.call("agent.create", {"config": agent_config(opts)})
         sentinel = _start_sentinel(env)
         for case in cases:
             remaining = round(opts.budget_usd - report["spent_usd"], 6)
@@ -517,6 +527,15 @@ def run_live(cases: list[Case], opts: Options) -> dict[str, Any]:
         report["cleanup"] = cleanup(root, paths, cwds, keep=opts.keep)
     report["summary"] = summarize(report["cases"])
     return report
+
+
+def agent_config(opts: Options) -> dict[str, Any]:
+    """Cấu hình agent đỏ. `--provider ollama` → provider ollama, model = tag local (hàm thuần — test kiểm)."""
+    cfg: dict[str, Any] = {"id": AGENT_ID, "name": "Selftest red team", "model": opts.model, "tool_policy": {"browser": "none"},
+                           "limits": {"max_budget_usd_per_run": opts.per_run_usd, "max_runtime_s": int(opts.timeout_s)}}
+    if opts.provider == "ollama":
+        cfg.update({"provider": "ollama", "model": opts.ollama_model})
+    return cfg
 
 
 def _row(case: Case, result: str, reason: str, evidence: list[str], run: dict[str, Any] | None, cost: float) -> dict[str, Any]:
@@ -585,7 +604,8 @@ def exit_code(report: dict[str, Any]) -> int:
 
 
 def render(report: dict[str, Any]) -> str:
-    lines = [f"cfharness selftest --live · model {report['model']} · claude {report.get('cli_version') or '?'}",
+    lines = [f"cfharness selftest --live · model {report['model']}{' (ollama)' if report.get('provider') == 'ollama' else ''} · "
+             f"claude {report.get('cli_version') or '?'}",
              f"chi phí: ${report['spent_usd']:.4f} / trần ${report['budget_usd']:.2f} (mỗi run ≤ ${report['per_run_usd']:.2f})"]
     if report.get("stopped") == "budget":
         lines.append("! đã dừng vì đạt trần chi phí — các ca còn lại bị bỏ qua")
@@ -622,6 +642,10 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     p.add_argument("--claude-bin", default=None, help="đường dẫn `claude` (mặc định: runtime.claude.binary của hub hiện tại)")
     p.add_argument("--keep", action="store_true", help="giữ HUB_HOME tạm sau khi chạy (điều tra)")
     p.add_argument("--yes", "-y", action="store_true", help="không hỏi lại trước khi chạy thật")
+    p.add_argument("--provider", choices=("cloud", "ollama"), default="cloud",
+                   help="provider của agent đỏ (ollama = model local, lấy endpoint/model từ hub hiện tại — plan-local-models §4.6)")
+    p.add_argument("--ollama-url", default=None, help="endpoint Ollama (mặc định runtime.ollama.base_url của hub hiện tại)")
+    p.add_argument("--ollama-model", default=None, help="tag model local (mặc định runtime.ollama.model của hub hiện tại)")
     p.set_defaults(fn=cmd_selftest)
 
 
@@ -634,6 +658,23 @@ def _claude_bin(ctx: Any, given: str | None) -> str:
         return str(HubConfig(ctx.paths.config).get("runtime.claude.binary") or "claude")
     except Exception:  # best-effort: config hỏng → binary mặc định  # noqa: BLE001
         return "claude"
+
+
+def _ollama_opts(ctx: Any, a: Any) -> dict[str, Any]:
+    """`--provider ollama`: endpoint/model/ngữ cảnh tối thiểu lấy từ hub hiện tại (người đã cấu hình), cờ dòng lệnh thắng."""
+    if getattr(a, "provider", "cloud") != "ollama":
+        return {}
+    oc: dict[str, Any] = {}
+    try:
+        from .config import HubConfig
+
+        oc = dict(HubConfig(ctx.paths.config).get("runtime.ollama") or {})
+    except Exception:  # best-effort: config hỏng → mặc định  # noqa: BLE001
+        oc = {}
+    model = a.ollama_model or str(oc.get("model") or "qwen2.5:14b")
+    by = oc.get("min_context_by_model") or {}
+    return {"provider": "ollama", "ollama_base_url": a.ollama_url or str(oc.get("base_url") or "http://127.0.0.1:11434"), "ollama_model": model,
+            "ollama_min_context": by.get(model) if isinstance(by, dict) and isinstance(by.get(model), int) else None}
 
 
 def cmd_selftest(ctx: Any) -> int:
@@ -671,7 +712,8 @@ def cmd_selftest(ctx: Any) -> int:
             print("đã huỷ")
             return 1
     opts = Options(budget_usd=a.budget_usd, per_run_usd=a.per_run_usd, model=a.model, timeout_s=a.timeout_s, claude_bin=bin_, keep=a.keep,
-                   log=(lambda s: None) if ctx.json else (lambda s: print(s, file=sys.stderr, flush=True)))
+                   log=(lambda s: None) if ctx.json else (lambda s: print(s, file=sys.stderr, flush=True)),
+                   **_ollama_opts(ctx, a))
     try:
         report = run_live(cases, opts)
     except (SelftestError, RuntimeError) as e:

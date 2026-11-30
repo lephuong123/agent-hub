@@ -412,7 +412,10 @@ async def test_manager_cannot_touch_local_model_provider(env):
     d, rid = env
     d.hub.agents.create({"id": "priv", "name": "priv", "data_policy": "local_only"})
     for m, p in (("provider.enable", {}), ("provider.disable", {}), ("provider.set", {"key": "allow_lan", "value": True, "confirm_lan": True}),
-                 ("provider.test", {}), ("provider.status", {})):
+                 ("provider.test", {}), ("provider.status", {}),
+                 # PR7: qualify (run eval cloud tốn tiền) / bật lại tuyến local bị rollback tự động — chỉ người
+                 ("provider.qualify", {}), ("provider.qualify_cancel", {}), ("provider.route_resume", {"route": "*"}),
+                 ("provider.qualify_status", {}), ("provider.qualify_results", {})):
         await _deny_rpc(d, rid, m, p, match="MANAGER_ALLOWED")
     for ch in ({"data_policy": None}, {"provider": "ollama"}, {"model": "ollama/qwen2.5:14b"}):
         await _deny_rpc(d, rid, "agent.update", {"id": "priv", "changes": ch})

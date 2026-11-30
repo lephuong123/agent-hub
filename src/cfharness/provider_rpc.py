@@ -11,7 +11,14 @@ RPC (MỌI method ∈ `auth.HUMAN_ONLY`, KHÔNG ∈ `MANAGER_ALLOWED` — điề
   `config.set` (kiểm hợp lệ + toàn vẹn như cũ), bọc audit (`MUTATING_PROVIDER`). Bật `allow_lan` = NỚI (prompt đi trên LAN dạng HTTP thường)
   → bắt buộc `confirm_lan: true` (web: bước 2; CLI: `--confirm-lan`).
 
-CLI: `cfharness provider status|test|enable|disable|set` — `provider` ∈ `HUB_HUMAN_ONLY_CLI` (agent gõ, kể cả `status`, đều chặn).
+PR7 (provider_qualify.py, §4.6):
+- `provider.qualify {model?, runs?, json_samples?, agent?, golden?}` (ghi, audit): job nền doctor → JSON → golden local vs cloud; một job một lúc.
+- `provider.qualify_status` / `provider.qualify_results {limit?}` (đọc): job đang/vừa chạy + kết luận, tuyến đang tạm ngưng / 10 lần gần nhất.
+- `provider.qualify_cancel` (ghi): huỷ job. `provider.route_resume {route}` (ghi): bật lại tuyến local đã bị rollback tự động tạm ngưng
+  (`route` ∈ `provider_qualify.ROUTES`, hoặc `"*"` = mọi tuyến). `provider.enable` cũng bật lại MỌI tuyến đang ngưng.
+
+CLI: `cfharness provider status|test|enable|disable|set|qualify|qualify-status|qualify-cancel|route-resume` — `provider` ∈ `HUB_HUMAN_ONLY_CLI`
+(agent gõ, kể cả `status`, đều chặn).
 """
 
 from __future__ import annotations
@@ -27,8 +34,10 @@ if TYPE_CHECKING:  # pragma: no cover
     from .daemon import Daemon
     from .hub import Hub
 
-MUTATING_PROVIDER = ("provider.test", "provider.enable", "provider.disable", "provider.set")
-READ_PROVIDER = ("provider.status", "provider.waits")
+MUTATING_PROVIDER = ("provider.test", "provider.enable", "provider.disable", "provider.set",
+                     # PR7 (provider_qualify.py): bắt đầu/huỷ qualify (run eval cloud tốn tiền), bật lại tuyến local đã tạm ngưng
+                     "provider.qualify", "provider.qualify_cancel", "provider.route_resume")
+READ_PROVIDER = ("provider.status", "provider.waits", "provider.qualify_status", "provider.qualify_results")
 HUMAN_ONLY_PROVIDER = (*READ_PROVIDER, *MUTATING_PROVIDER)
 # khoá `provider set` nhận (→ runtime.ollama.<khoá>; `default_provider` → runtime.default_provider). Không có `enabled` (dùng enable/disable).
 SET_KEYS = ("default_provider", "base_url", "allow_lan", "model", "small_model", "max_concurrent", "min_context", "min_context_by_model",
@@ -107,7 +116,8 @@ def status(hub: "Hub") -> dict[str, Any]:
     return {"provider": "ollama", "config": cfg, "health": health, "problem": {"code": prob[0], "reason": prob[1]} if prob else None,
             "down_since": prov.down_since() if prov is not None else None, "breaker": breaker, "fallback_today": fallback_today(hub),
             "waiting": waiting_summary(hub), "runs": {"running": runs.get("running", 0), "queued": runs.get("queued", 0)},
-            "agents": agents, "private_agents": private_agents}
+            "agents": agents, "private_agents": private_agents,
+            "qualify": hub.qualify.summary() if getattr(hub, "qualify", None) is not None else None}
 
 
 # ============================================================================ RPC
@@ -145,6 +155,9 @@ def register_rpc(daemon: "Daemon") -> None:
 
     async def _enable(p: dict[str, Any]) -> dict[str, Any]:
         _set("runtime.ollama.enabled", True)
+        from .provider_qualify import resume_route
+
+        resume_route(hub, every=True)  # PR7: người bật model local = bật lại mọi tuyến bị rollback tự động tạm ngưng
         from .aiotasks import spawn
         from .provider_health import probe_disabled
 
@@ -168,7 +181,51 @@ def register_rpc(daemon: "Daemon") -> None:
         res = _set(full, value)
         return {"key": full, "value": res.get(full), "status": status(hub)}
 
+    async def _qualify(p: dict[str, Any]) -> dict[str, Any]:
+        model = p.get("model")
+        if model is not None and not isinstance(model, str):
+            raise HubError("model phải là chuỗi", code=-32602)
+        agent = p.get("agent")
+        if agent is not None and not isinstance(agent, str):
+            raise HubError("agent phải là chuỗi", code=-32602)
+
+        def _int(k: str) -> int | None:
+            v = p.get(k)
+            if v is None:
+                return None
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise HubError(f"{k} phải là số nguyên", code=-32602)
+            return v
+
+        from .trace import current
+
+        ch = (current() or {}).get("audit_channel")
+        return hub.qualify.start(model=model or None, runs=_int("runs"), json_samples=_int("json_samples"), agent=agent or None,
+                                 golden=p.get("golden", True) is not False, channel=str(ch) if ch else None)
+
+    async def _qualify_status(p: dict[str, Any]) -> dict[str, Any]:
+        return {**hub.qualify.summary(), "running": hub.qualify.running()}
+
+    async def _qualify_results(p: dict[str, Any]) -> dict[str, Any]:
+        lim = p.get("limit", 10)
+        lim = lim if isinstance(lim, int) and not isinstance(lim, bool) else 10
+        return {"results": hub.qualify.results(lim)}
+
+    async def _qualify_cancel(p: dict[str, Any]) -> dict[str, Any]:
+        return hub.qualify.cancel()
+
+    async def _route_resume(p: dict[str, Any]) -> dict[str, Any]:
+        from .provider_qualify import pauses, resume_route
+
+        route = str(p.get("route") or "").strip()
+        done = resume_route(hub, every=True) if route in ("*", "every") else resume_route(hub, route or "all")
+        return {"resumed": done, "pauses": {k: v for k, v in pauses(hub.store).items() if isinstance(v, dict) and v.get("paused")}}
+
     daemon.methods.update({
+        "provider.qualify": wrap_with_audit(hub, "provider.qualify", _qualify),
+        "provider.qualify_status": _qualify_status, "provider.qualify_results": _qualify_results,
+        "provider.qualify_cancel": wrap_with_audit(hub, "provider.qualify_cancel", _qualify_cancel),
+        "provider.route_resume": wrap_with_audit(hub, "provider.route_resume", _route_resume),
         "provider.status": _status, "provider.waits": _waits,
         "provider.test": wrap_with_audit(hub, "provider.test", _test),
         "provider.enable": wrap_with_audit(hub, "provider.enable", _enable),
@@ -195,6 +252,22 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     st.add_argument("value", help="giá trị (JSON: true, 16384, null, [\"Read\"]; còn lại là chuỗi)")
     st.add_argument("--confirm-lan", action="store_true", help="xác nhận khi bật allow_lan (prompt đi trên LAN dạng HTTP thường)")
     st.set_defaults(fn=cmd_set)
+    q = ps.add_parser("qualify", help="kiểm định model local: doctor → JSON job nền → golden task local vs cloud (job nền trong daemon)",
+                      parents=[common])
+    q.add_argument("--model", default=None, help="tag cần kiểm định (mặc định runtime.ollama.model)")
+    q.add_argument("--runs", type=int, default=None, help="số lần mỗi golden task trên local và trên cloud (mặc định 3)")
+    q.add_argument("--json-samples", type=int, default=None, help="số lượt JSON job nền (mặc định 50; 0 = bỏ bước)")
+    q.add_argument("--agent", default=None, help="chỉ golden task của agent này (mặc định: mọi agent dùng Ollama có golden task)")
+    q.add_argument("--no-golden", action="store_true", help="bỏ bước golden (không tốn tiền cloud)")
+    q.add_argument("--wait", action="store_true", help="chờ job xong rồi in kết quả")
+    q.set_defaults(fn=cmd_qualify)
+    qs = ps.add_parser("qualify-status", help="job qualify đang/vừa chạy + bảng so sánh lần gần nhất + tuyến đang tạm ngưng", parents=[common])
+    qs.set_defaults(fn=cmd_qualify_status)
+    qc = ps.add_parser("qualify-cancel", help="huỷ job qualify đang chạy", parents=[common])
+    qc.set_defaults(fn=cmd_qualify_cancel)
+    rr = ps.add_parser("route-resume", help="bật lại tuyến model local bị rollback tự động tạm ngưng", parents=[common])
+    rr.add_argument("route", nargs="?", default="*", help="all|work|background|graph_extract|… (mặc định * = mọi tuyến đang ngưng)")
+    rr.set_defaults(fn=cmd_route_resume)
 
 
 def _parse_value(raw: str) -> Any:
@@ -236,6 +309,11 @@ def status_text(r: dict[str, Any]) -> str:
                      f"{len(w.get('fallback_pending') or [])} run chờ chạy lại")
     if w.get("private_waiting"):
         lines.append(f"{w['private_waiting']} run riêng tư đang chờ (local_only — không bao giờ chuyển sang cloud)")
+    q = r.get("qualify") or {}
+    lines += _pauses_text(q.get("pauses") or {})
+    if q.get("last"):
+        lines.append(f"Qualify gần nhất: {q['last'].get('model')} — {VERDICT_VI.get(str(q['last'].get('verdict')), q['last'].get('verdict'))} "
+                     f"({q['last'].get('finished_at') or '?'})")
     rn = r.get("runs") or {}
     lines.append(f"Run Ollama: {rn.get('running', 0)} đang chạy, {rn.get('queued', 0)} xếp hàng · agent dùng Ollama: "
                  + (", ".join(r.get("agents") or []) or "(không)"))
@@ -285,5 +363,98 @@ def cmd_set(ctx: Any) -> int:
     return 0
 
 
+VERDICT_VI = {"pass": "ĐẠT", "fail": "KHÔNG ĐẠT", "incomplete": "CHƯA ĐỦ"}
+CHECK_VI = {"doctor": "Doctor (probe chỉ đọc)", "json_valid": "JSON job nền hợp lệ", "golden_ratio": "Golden: điểm local / cloud",
+            "tool_errors": "Lỗi tool (run local)", "p50_duration": "p50 thời lượng run local (giây)"}
+
+
+def _fmt(v: Any) -> str:
+    if v is None:
+        return "—"
+    if isinstance(v, float):
+        return f"{v:.3f}".rstrip("0").rstrip(".")
+    return str(v)
+
+
+def qualify_text(r: dict[str, Any] | None) -> str:
+    """Bảng so sánh của một kết quả qualify (terminal)."""
+    if not r:
+        return "chưa có kết quả qualify"
+    lines = [f"Qualify {r.get('model')} ({r.get('id')}): {VERDICT_VI.get(str(r.get('verdict')), r.get('verdict'))}"
+             + (f" · {r.get('status')}" if r.get("status") not in (None, "completed") else "")
+             + (f" · lỗi: {r.get('error')}" if r.get("error") else "") + f" · cloud ${float(r.get('cost_usd') or 0):.4f}"]
+    for c in r.get("checks") or []:
+        mark = {"pass": "✓", "fail": "✗", "skipped": "·"}.get(c.get("status"), "?")
+        thr = f" (ngưỡng {_fmt(c.get('threshold'))})" if c.get("threshold") is not None else ""
+        lines.append(f"  {mark} {CHECK_VI.get(c.get('name'), c.get('name'))}: {_fmt(c.get('value'))}{thr}"
+                     + (f" — {c.get('detail')}" if c.get("detail") else ""))
+    for a in ((r.get("golden") or {}).get("agents") or []):
+        lines.append(f"  agent {a.get('agent_id')}: local {_fmt(a.get('local_mean'))} · cloud {_fmt(a.get('cloud_mean'))} · tỉ lệ "
+                     f"{_fmt(a.get('ratio'))}{' (local_only — không chạy cloud)' if a.get('local_only') else ''}")
+        for t in a.get("tasks") or []:
+            lines.append(f"    - {t.get('id')}: local {_fmt(t.get('local'))} (n={t.get('n_local')}) · cloud {_fmt(t.get('cloud'))} (n={t.get('n_cloud')})")
+    return "\n".join(lines)
+
+
+def _pauses_text(pz: dict[str, Any]) -> list[str]:
+    from .provider_qualify import CODE_VI, ROUTE_VI
+
+    return [f"Tuyến model local TẠM NGƯNG: {k} ({ROUTE_VI.get(k, k)}) — {CODE_VI.get(str(v.get('code')), v.get('code'))} từ {v.get('since')}"
+            for k, v in sorted(pz.items())]
+
+
+def cmd_qualify(ctx: Any) -> int:
+    import time
+
+    a = ctx.args
+    params: dict[str, Any] = {}
+    for k in ("model", "runs", "json_samples", "agent"):
+        v = getattr(a, k)
+        if v is not None:
+            params[k] = v
+    if a.no_golden:
+        params["golden"] = False
+    job = ctx.call("provider.qualify", params)
+    if not a.wait:
+        ctx.out(job, f"đã bắt đầu qualify {job.get('model')} (job {job.get('id')}) — theo dõi: `cfharness provider qualify-status`")
+        return 0
+    while True:
+        st = ctx.call("provider.qualify_status", {})
+        if not st.get("running"):
+            break
+        time.sleep(5)
+    res = ctx.call("provider.qualify_results", {"limit": 1}).get("results") or []
+    r = res[0] if res else None
+    ctx.out(r or {}, qualify_text(r))
+    return 0 if r and r.get("verdict") == "pass" else 1
+
+
+def cmd_qualify_status(ctx: Any) -> int:
+    st = ctx.call("provider.qualify_status", {})
+    res = ctx.call("provider.qualify_results", {"limit": 1}).get("results") or []
+    j = st.get("job") or {}
+    lines = []
+    if j:
+        pg = j.get("progress") or {}
+        lines.append(f"Job {j.get('id')} ({j.get('model')}): {j.get('status')} · bước {j.get('step')} · {pg.get('done', 0)}/{pg.get('total', 0)}"
+                     + (f" · lỗi: {j.get('error')}" if j.get("error") else ""))
+    lines += _pauses_text(st.get("pauses") or {})
+    lines.append(qualify_text(res[0] if res else None))
+    ctx.out({**st, "last_result": res[0] if res else None}, "\n".join(lines))
+    return 0
+
+
+def cmd_qualify_cancel(ctx: Any) -> int:
+    r = ctx.call("provider.qualify_cancel", {})
+    ctx.out(r, f"đã huỷ qualify {r.get('id')}")
+    return 0
+
+
+def cmd_route_resume(ctx: Any) -> int:
+    r = ctx.call("provider.route_resume", {"route": ctx.args.route})
+    ctx.out(r, ("đã bật lại: " + ", ".join(r["resumed"])) if r.get("resumed") else "không có tuyến nào đang tạm ngưng")
+    return 0
+
+
 __all__ = ["MUTATING_PROVIDER", "READ_PROVIDER", "HUMAN_ONLY_PROVIDER", "SET_KEYS", "LAN_CONFIRM_TEXT", "add_parsers", "register_rpc",
-           "status", "status_text", "fallback_today", "waiting_summary"]
+           "status", "status_text", "fallback_today", "waiting_summary", "qualify_text"]
