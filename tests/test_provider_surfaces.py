@@ -412,3 +412,27 @@ def test_status_text_shapes():
           "breaker": {"state": "open", "cooldown_s": 300}, "fallback_today": {"count": 0}, "waiting": {}, "runs": {}, "agents": []}
     t = status_text(st)
     assert "KHÔNG phản hồi" in t and "Cầu dao: open" in t and json.dumps(st)
+
+
+async def test_web_endpoint_and_secret(web):
+    url = "http://127.0.0.1:11435"
+    r = await web.post("/do/provider_endpoint", {"base_url": url})
+    assert r.status_code == 200 and url in r.text
+    assert web.hub.config.get("runtime.ollama.base_url") != url
+    r = await web.post("/do/provider_endpoint", {"base_url": url, "confirm": "yes"})
+    assert r.status_code == 303 and web.hub.config.get("runtime.ollama.base_url") == url
+    keys = ["first-local-test-key", "replacement-local-test-key"]
+    for key in keys:
+        r = await web.post("/do/provider_key_save", {"api_key": key})
+        assert r.status_code == 303 and key not in r.text
+        assert web.hub.secrets.get("OLLAMA_API_KEY") == key
+        assert web.hub.config.get("runtime.ollama.require_api_key") is True
+        card = await web.client.get("/partials/provider")
+        assert 'type="password"' in card.text and "Thay khoá" in card.text
+        assert key not in card.text and key not in str(web.hub.audit.query(limit=100))
+    await web.post("/do/provider_key_save", {"api_key": "bad test key"})
+    assert web.hub.secrets.get("OLLAMA_API_KEY") == keys[-1]
+    for action, required in [("off", False), ("on", True)]:
+        r = await web.post(f"/do/provider_key_{action}", {})
+        assert r.status_code == 303 and web.hub.config.get("runtime.ollama.require_api_key") is required
+        assert web.hub.secrets.get("OLLAMA_API_KEY") == keys[-1]

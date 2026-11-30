@@ -22,7 +22,7 @@ from starlette.routing import Route
 
 from ..provider_qualify import CODE_VI, ROUTE_VI, ROUTES
 from ..provider_rpc import CHECK_VI, LAN_CONFIRM_TEXT, VERDICT_VI
-from ..providers import OLLAMA_TAG_RE
+from ..providers import OLLAMA_KEY_SECRET, OLLAMA_TAG_RE, base_url_problem
 from ..rpc import DaemonUnavailable, RpcError
 from .app import render, rpc, session_of, ws
 
@@ -105,6 +105,25 @@ def _model(form: Any) -> dict[str, Any]:
     return {"key": "model", "value": tag}
 
 
+def _endpoint(form: Any) -> dict[str, Any]:
+    url = str(form.get("base_url") or "").strip()
+    if base_url_problem(url):
+        raise ValueError("Endpoint cần là URL HTTP(S) dùng IP loopback hoặc IP LAN, không chứa thông tin đăng nhập.")
+    return {"key": "base_url", "value": url}
+
+
+def _api_key(form: Any) -> dict[str, Any]:
+    key = str(form.get("api_key") or "")
+    if not key or not key.isascii() or not key.isprintable() or " " in key:
+        raise ValueError("Khoá API cần là chuỗi ASCII không chứa khoảng trắng.")
+    return {"name": OLLAMA_KEY_SECRET, "value": key}
+
+
+async def _save_key(request: Request, params: dict[str, Any]) -> Any:
+    await rpc(request, "secret.set", params, audit=True)
+    return await rpc(request, "provider.set", {"key": "require_api_key", "value": True}, audit=True)
+
+
 def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
     actions["provider_qualify"] = Action("provider.qualify", _qualify_params,
                                          lambda r, f: f"Đã bắt đầu qualify {(r or {}).get('model')} — trang này cập nhật tiến độ",
@@ -135,6 +154,16 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
         "provider.disable", lambda f: {}, "Đã tắt model local",
         confirm="Tắt model local?\nRun mới của agent provider ollama sẽ bị từ chối; run riêng tư (local_only) không bao giờ chuyển sang cloud.",
         goto=lambda r, f: NEXT)
+    actions["provider_endpoint"] = Action(
+        "provider.set", _endpoint, "Đã lưu endpoint model local",
+        confirm=lambda f: f"Chuyển endpoint sang {f.get('base_url')}? Hub sẽ gửi yêu cầu và khoá API đang dùng tới địa chỉ này.",
+        goto=lambda r, f: NEXT)
+    actions["provider_key_save"] = Action("secret.set", _api_key, "Đã lưu khoá API và bật xác thực cho model local",
+                                          call=_save_key, secret_fields=("api_key",), goto=lambda r, f: NEXT)
+    actions["provider_key_off"] = Action("provider.set", lambda f: {"key": "require_api_key", "value": False},
+                                         "Đã tắt xác thực bằng khoá API", goto=lambda r, f: NEXT)
+    actions["provider_key_on"] = Action("provider.set", lambda f: {"key": "require_api_key", "value": True},
+                                        "Đã bật xác thực bằng khoá API", goto=lambda r, f: NEXT)
     actions["provider_model"] = Action(
         "provider.set", _model, lambda r, f: f"Đã đặt model local: {(r or {}).get('value')}",
         confirm=lambda f: f"Đổi model local thành '{str(f.get('model') or '').strip()}'?\nMáy chung: chỉ dùng model ĐÃ có trong `ollama list` "
@@ -145,7 +174,7 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
     actions["provider_lan_on"] = Action(
         "provider.set", lambda f: {"key": "allow_lan", "value": True, "confirm_lan": True}, "Đã cho phép endpoint LAN",
         confirm="Cho phép model local ở máy khác trong mạng LAN (runtime.ollama.allow_lan)?",
-        step2=LAN_CONFIRM_TEXT + "\nĐặt base_url (IP LAN) bằng `cfharness provider set base_url http://<IP>:11434` sau khi bật.",
+        step2=LAN_CONFIRM_TEXT + "\nSau khi bật, nhập IP LAN vào ô Endpoint trên thẻ Model local.",
         danger=True, goto=lambda r, f: NEXT)
 
 

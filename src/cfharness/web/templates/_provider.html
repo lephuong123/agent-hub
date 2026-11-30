@@ -50,6 +50,22 @@
       {% if c.allow_lan %}{{ m.act("provider_lan_off", "Tắt endpoint LAN", {}, "btn ghost", next=next) }}
       {% else %}{{ m.act("provider_lan_on", "Cho phép endpoint LAN…", {}, "btn ghost", next=next, ic="alert") }}{% endif %}
     </div>
+    <form method="post" action="/do/provider_endpoint" class="row gap wrap-row">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+      <label class="small">Địa chỉ endpoint <input type="url" name="base_url" value="{{ c.base_url }}" required spellcheck="false"></label>
+      <button class="btn sm" type="submit">Đổi endpoint…</button>
+    </form>
+    <form method="post" action="/do/provider_key_save" class="row gap wrap-row" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+      <label class="small">{{ 'Khoá API mới' if c.api_key_set else 'Khoá API' }}
+        <input type="password" name="api_key" required autocomplete="new-password" spellcheck="false"></label>
+      <button class="btn sm" type="submit">{{ 'Thay khoá' if c.require_api_key and c.api_key_set else 'Lưu khoá và bật xác thực' }}</button>
+    </form>
+    {% if c.require_api_key %}
+      {{ m.act("provider_key_off", "Tắt xác thực bằng khoá API", {}, "btn sm ghost", next=next) }}
+    {% elif c.api_key_set %}
+      {{ m.act("provider_key_on", "Dùng lại khoá đã lưu", {}, "btn sm ghost", next=next) }}
+    {% endif %}
     <form method="post" action="/do/provider_model" class="row gap wrap-row">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
       <label class="small">Đổi model <input name="model" value="{{ c.model or '' }}" placeholder="vd qwen2.5:14b" spellcheck="false" autocomplete="off"></label>

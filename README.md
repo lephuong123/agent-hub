@@ -128,7 +128,9 @@ thuê bao (AUP của xAI). Chi tiết: `docs/spikes/codex-grok-spike-report.md`.
 
 ### Endpoint Ollama có API key
 
-Nếu endpoint yêu cầu Bearer token, chạy các lệnh sau trên hub đã cấu hình endpoint và model. Lệnh đầu nhắc nhập khoá ở chế độ ẩn.
+Trên web, mở **Cài đặt → Tài khoản AI → Model local (Ollama)**, đặt endpoint và model, nhập khoá rồi chọn **Lưu khoá và bật xác thực**. Bật model local và chọn **Kiểm tra ngay**.
+
+Nếu dùng CLI và endpoint yêu cầu Bearer token, chạy các lệnh sau trên hub đã cấu hình endpoint và model. Lệnh đầu nhắc nhập khoá ở chế độ ẩn.
 
 ```bash
 cfharness secret set OLLAMA_API_KEY
