@@ -63,6 +63,11 @@ _GROUPS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
         ("filehub.blocked", "Xoá hàng loạt đang bị giữ chờ bạn"),
         ("filehub.lane.roots", "Thư mục chung được thêm/mất quyền"),
     )),
+    ("local_model", "Model local", "Ollama down/lên lại, cầu dao model local", (
+        ("provider.down", "Model local (Ollama) không phản hồi"),
+        ("provider.up", "Model local (Ollama) hoạt động lại"),
+        ("provider.breaker", "Cầu dao model local đổi trạng thái"),
+    )),
 )
 
 EVENT_GROUPS: dict[str, dict] = {
