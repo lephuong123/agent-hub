@@ -27,6 +27,18 @@ class MemoryProvider:
 
     name = "base"
 
+    def cloud_viewer(self, agent_id: str | None, run_id: str | None) -> bool:
+        """Người xem graph là model cloud? Có run → theo provider của run (agent cloud trong ngữ cảnh local_only chạy Ollama = thấy);
+        không có run → theo data_policy của agent. Không xác định được → coi là cloud (fail-closed)."""
+        try:
+            run = self.hub.store.get_run(run_id) if run_id else None
+            if run is not None:
+                return (run.get("provider") or "cloud") != "ollama"
+            return self.hub.knowledge.versions.cloud_agent(agent_id)
+        except Exception:  # fail-closed: lỗi đọc → ẩn hàng có nhãn
+            log.debug("graph: không xác định được người xem — ẩn hàng có nhãn", exc_info=True)
+            return True
+
     def is_available(self) -> bool:
         return True
 
@@ -133,6 +145,10 @@ class GraphMemoryProvider(MemoryProvider):
         if not agent_id or not query.strip():
             return ""
         tiers, hidden = self.view(agent_id)
+        if self.cloud_viewer(agent_id, run_id):
+            from ...privacy import HIDE_LABELLED
+
+            hidden = set(hidden) | {HIDE_LABELLED}
         r = self.retriever()
         facts = r.search(tiers, query[:2000], hidden=hidden, limit=int(limit or _cfg(self.hub, "recall.top_k", 8)),
                          hops=int(_cfg(self.hub, "recall.hops", 1)), query_vec=query_vec,
@@ -201,7 +217,7 @@ class GraphMemoryProvider(MemoryProvider):
                          eval_run: bool = False, run_id: str | None = None, **kwargs: Any) -> dict[str, Any]:
         if tool_name != "memory_recall":
             raise NotImplementedError(tool_name)
-        return self.recall(agent_id, args, home=home, eval_run=eval_run, run_id=run_id)
+        return self.recall(agent_id, args, home=home, eval_run=eval_run, run_id=run_id, hide_labelled=self.cloud_viewer(agent_id, run_id))
 
     def record(self, fact_ids: list[str], *, run_id: str | None, agent_id: str | None, channel: str) -> None:
         """PR quality: fact được ĐƯA cho run nào (`mem_fact_uses`) — độ tin cậy cập nhật theo kết quả run đó (learning/graph_quality.py)."""

@@ -326,6 +326,19 @@ def mask_run(run: dict[str, Any], *, en: bool = True) -> dict[str, Any]:
     return out
 
 
+def _title_private(d: dict[str, Any]) -> bool:
+    """Tiêu đề có nhãn: do agent/lead viết (lead tách việc từ dữ liệu riêng tư) HOẶC không rõ ai viết (payload event, kết quả lạ —
+    fail-closed). Tiêu đề do người/điều phối viên đặt là metadata, giữ nguyên (như `mask_task`)."""
+    who = d.get("created_by")
+    return who in (None, "") or str(who).startswith(("agent:", "lead:"))
+
+
+def _mask_title(out: dict[str, Any], src: dict[str, Any], en: bool) -> dict[str, Any]:
+    if isinstance(out.get("title"), str) and out["title"] and _title_private(src):
+        out["title"] = PRIVATE_TEXT_EN if en else PRIVATE_TEXT
+    return out
+
+
 def mask_task(t: dict[str, Any], *, en: bool = True) -> dict[str, Any]:
     """Bản metadata của task có nhãn: body/kết quả/bình luận bị thay; tiêu đề giữ khi do người/điều phối viên đặt."""
     out = mask_fields(t, ("body", "result_summary", "result_json"), en=en)
@@ -385,7 +398,8 @@ def notify_event(hub: Any, ev: Any) -> Any:
     import copy
 
     out = copy.copy(ev)
-    out.payload = mask_fields(dict(ev.payload or {}))
+    pl = dict(ev.payload or {})
+    out.payload = _mask_title(mask_fields(pl), pl, False)  # tiêu đề task trong payload (vd golden.suggestion_opened) — review #256
     return out
 
 
@@ -421,7 +435,8 @@ def _obj_label(hub: Any, d: dict[str, Any]) -> str | None:
 
 def _mask_tree(v: Any) -> Any:
     if isinstance(v, dict):
-        return {k: (_mask_value(x, False) if k in TEXT_KEYS and isinstance(x, (str, list, dict)) else _mask_tree(x)) for k, x in v.items()}
+        out = {k: (_mask_value(x, False) if k in TEXT_KEYS and isinstance(x, (str, list, dict)) else _mask_tree(x)) for k, x in v.items()}
+        return _mask_title(out, v, False)
     if isinstance(v, list):
         return [_mask_tree(x) for x in v]
     return v
@@ -592,10 +607,15 @@ class PrivacyService:
         chặn ở `resolve_for_submit`; việc mới mở session local)."""
         from .auth import require_human
 
+        from .auth import current_caller
+
         require_human("nâng chính sách dữ liệu", allow_manager=True)
         kind, ident = self._target(p)
+        c = current_caller()
+        # actor lấy từ NGƯỜI GỌI (không tin tham số): điều phối viên → `manager:<id>` (AGENTS.md M7 MGR-CORE) — review #256
+        actor = f"manager:{c.manager}" if c is not None and getattr(c, "manager", None) else str(p.get("actor") or "user")
         if kind == "agent":
-            self.hub.agents.update(ident, {"data_policy": LOCAL_ONLY}, actor=str(p.get("actor") or "user"))
+            self.hub.agents.update(ident, {"data_policy": LOCAL_ONLY}, actor=actor)
         else:
             self.hub.teams.update(ident, {"policies": {"data_policy": LOCAL_ONLY}})
         self._pub("privacy.raised", ident if kind == "agent" else None, {"kind": kind, "id": ident, "data_policy": LOCAL_ONLY})
@@ -638,6 +658,10 @@ class PrivacyService:
                     opts = dict(r.get("run_opts") or {})
                     if opts.pop("data_policy", None) is not None:
                         self.hub.store.update_run(ident, {"run_opts": opts or None})
+                if kind == "task":
+                    # nhãn kiểu PR3 nằm trong `overrides.data_policy` — `task_label` đọc cả hai nên phải gỡ cả hai (review #256)
+                    n += conn.execute("UPDATE tasks SET overrides=json_remove(overrides, '$.data_policy') WHERE id=? AND overrides IS NOT NULL "
+                                      "AND json_valid(overrides) AND json_extract(overrides, '$.data_policy') IS NOT NULL", (ident,)).rowcount
                 ref = ident
             elif kind == "session":
                 ref = str(p.get("id") or "")
@@ -659,7 +683,12 @@ class PrivacyService:
         if not n:
             raise NotFound(f"không có mục có nhãn: {kind} {ref}")
         self._pub("privacy.declassified", None, {"kind": kind, "ref": ref})
-        return {"kind": kind, "ref": ref, "declassified": int(n)}
+        out: dict[str, Any] = {"kind": kind, "ref": ref, "declassified": int(n)}
+        if kind == "task" and task_label(conn, ref):
+            # task cha/con còn nhãn → task này VẪN riêng tư (thừa kế) — nói rõ thay vì báo "đã giải mật" suông
+            out["still_labelled"] = True
+            out["note"] = "task cha hoặc task con vẫn mang nhãn local_only — task này vẫn riêng tư cho tới khi giải mật cả chúng"
+        return out
 
     def labelled_knowledge(self, agent_id: str) -> dict[str, Any]:
         """Danh mục (chỉ định danh, không nội dung) tri thức có nhãn của agent — cho hộp thoại hạ mức (PR6)."""

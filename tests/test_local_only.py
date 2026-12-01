@@ -149,6 +149,23 @@ async def test_lowering_keeps_old_labels_and_declassify_is_per_item(hub):
         hub.privacy.declassify({"kind": "run", "id": final["id"]})  # không còn nhãn → NotFound
 
 
+def test_declassify_task_clears_overrides_and_reports_inherited(hub):
+    """Review #256: giải mật task gỡ cả `overrides.data_policy` (PR3); task cha/con còn nhãn → kết quả nói rõ task vẫn riêng tư."""
+    c = hub.store.conn
+    c.execute("INSERT INTO tasks (id, kind, title, status, overrides, created_at, updated_at) "
+              "VALUES ('t_ov','task','x','open','{\"data_policy\": \"local_only\", \"model\": \"m\"}','2026-01-01','2026-01-01')")
+    r = hub.privacy.declassify({"kind": "task", "id": "t_ov"})
+    assert not P.task_label(c, "t_ov") and not r.get("still_labelled")
+    assert json.loads(c.execute("SELECT overrides FROM tasks WHERE id='t_ov'").fetchone()[0]) == {"model": "m"}
+    for tid, lbl in (("t_par", None), ("t_kid", "local_only")):
+        c.execute("INSERT INTO tasks (id, kind, title, status, data_label, created_at, updated_at) VALUES (?,'task','x','open',?,'2026-01-01','2026-01-01')",
+                  (tid, lbl))
+    c.execute("UPDATE tasks SET data_label='local_only' WHERE id='t_par'")
+    c.execute("INSERT INTO task_links (parent_id, child_id, created_at) VALUES ('t_par','t_kid','2026-01-01')")
+    r = hub.privacy.declassify({"kind": "task", "id": "t_par"})
+    assert r["still_labelled"] and P.task_label(c, "t_par")  # con còn nhãn → vẫn riêng tư, và nói rõ
+
+
 async def test_effective_policy_sources_and_tick_recompute(hub, tmp_path):
     ws = tmp_path / "ws_rieng"
     ws.mkdir()
@@ -266,9 +283,17 @@ async def test_r06_shared_tiers_hide_labelled_from_cloud(hub):
                  payload={"store": "memory", "operations": [{"action": "patch", "old_text": "khoá cửa là 1234", "content": "khoá cửa là 5678"}]})
     cloud_txt = "\n".join(build_knowledge_blocks(hub.knowledge, "cl", hide_labelled=True)[0])
     assert "5678" not in cloud_txt
-    # graph: agent cloud có sentinel ẩn hàng có nhãn; agent local_only thì không
-    assert P.HIDE_LABELLED in hub.knowledge.versions.graph_hidden("cl")
-    assert P.HIDE_LABELLED not in hub.knowledge.versions.graph_hidden("priv")
+    # graph: ẩn theo NGƯỜI XEM (review #256) — model cloud (prefetch/recall của run cloud, bản sao eval) không thấy, NGƯỜI thấy
+    from cfharness.knowledge.graph.provider import provider_for
+
+    hub.learning.graph_write("cl", [{"action": "add_fact", "src": "Kho Z", "relation": "has", "dst": "Mã cửa",
+                                     "fact": "Kho Z có mã cửa 9911"}], created_by="user", data_label="local_only")
+    gp = provider_for(hub)
+    facts = lambda hide: [f.get("fact") or f.get("text") for f in gp.recall("cl", {"query": "Kho Z mã cửa"}, hide_labelled=hide)["facts"]]
+    assert any("9911" in str(x) for x in facts(False)) and not any("9911" in str(x) for x in facts(True))
+    assert "9911" not in gp.prefetch("Kho Z mã cửa là gì", agent_id="cl")  # agent cloud, không có run → ẩn
+    assert P.HIDE_LABELLED not in hub.knowledge.versions.graph_hidden("cl")  # ghim canary chỉ là canary
+    assert "9911" not in json.dumps(hub.knowledge.versions.graph_snapshot("cl"), ensure_ascii=False)
 
 
 async def test_r07_task_flow_and_session_search(hub):
@@ -363,6 +388,22 @@ async def test_r11_curator_excludes_labelled_skills(hub):
     assert hub.routing.route("curator", agent=hub.store.get_agent("cl"), labelled=True).skip
 
 
+async def test_r11b_manager_agent_get_hides_labelled_skill_names(hub):
+    """Review #256: `agents.show` trả skill dạng TÊN — điều phối viên cloud không thấy tên skill có nhãn qua `agent_get`."""
+    final = await _priv_run(hub)
+    hub.learning.pipeline.propose(target="skill", op="add", agent_id="cl", scope="agent", created_by="user", run_id=final["id"],
+                                  payload={"name": "acme-merger-dd", "description": "quy trình riêng", "body": "# bước\n1. làm"})
+    hub.learning.pipeline.propose(target="skill", op="add", agent_id="cl", scope="agent", created_by="user",
+                                  payload={"name": "cong-khai", "description": "quy trình chung", "body": "# bước\n1. làm"})
+    assert "acme-merger-dd" in hub.agents.show("cl")["skills"]  # người vẫn thấy
+    from cfharness.manager.ops import ManagerOps
+
+    ops = ManagerOps.__new__(ManagerOps)
+    ops.hub, ops.svc = hub, hub.manager
+    out = ops.op_agent_get({"id": "cl"})
+    assert "acme-merger-dd" not in out["skills"] and "cong-khai" in out["skills"]
+
+
 async def test_r12_second_opinion_never_gets_labelled_action(hub):
     from cfharness.guard.second_opinion import SecondOpinion
 
@@ -389,6 +430,20 @@ async def test_r13_mcp_outputs_metadata(hub):
     assert not P.viewer_cloud(hub, Caller(via="socket", token_ok=True, cred="mcp"))
     assert not P.viewer_cloud(hub, Caller(via="socket", token_ok=True, cred="human"))
     assert P.viewer_cloud(hub, manager_caller("boss", None))
+
+
+async def test_r13b_titles_of_private_tasks_masked(hub):
+    """Review #256: tiêu đề subtask do lead/agent viết (mô tả dữ liệu riêng) không đi ra MCP/thông báo ở dạng rõ."""
+    c = hub.store.conn
+    for tid, by, title in (("t_lead", "lead:priv", "Acme merger: tóm tắt điều khoản"), ("t_user", "user", "Việc người giao")):
+        c.execute("INSERT INTO tasks (id, assignee_agent_id, kind, title, body, status, created_by, data_label, created_at, updated_at) "
+                  "VALUES (?,'priv','task',?,'nội dung','open',?,'local_only','2026-01-01','2026-01-01')", (tid, title, by))
+    out = P.mask_external(hub, {"tasks": [dict(id="t_lead", title="Acme merger: tóm tắt điều khoản", created_by="lead:priv"),
+                                          dict(id="t_user", title="Việc người giao", created_by="user")]})
+    assert "Acme" not in json.dumps(out, ensure_ascii=False)
+    assert out["tasks"][1]["title"] == "Việc người giao"  # tiêu đề người đặt = metadata (như mask_task)
+    ev = make_event("golden.suggestion_opened", "priv", {"suggestion_id": "gs_x", "task_id": "t_lead", "title": "Acme merger: tóm tắt"})
+    assert "Acme" not in json.dumps(P.notify_event(hub, ev).payload, ensure_ascii=False)
 
 
 async def test_r14_manager_writes_into_local_only_context(hub, tmp_path):

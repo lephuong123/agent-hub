@@ -575,19 +575,34 @@ def cmd_agent(ctx: Ctx) -> int:
         if not changes and soul is None:
             eprint("không có thay đổi nào (dùng --model, --role, --set khoá=giá_trị, --soul-file …)")
             return EXIT_USER
+        lower = False
         if "data_policy" in changes and changes["data_policy"] is None:
             # plan-local-models PR5: hạ mức riêng tư chỉ qua privacy.lower (người, xác nhận) — nhãn cũ giữ nguyên
             changes.pop("data_policy")
-            if input(f"Gỡ local_only của {a.id} (dữ liệu cũ vẫn giữ nhãn)? Gõ lại '{a.id}': ").strip() != a.id:
-                eprint("đã huỷ gỡ local_only")
-                return EXIT_USER
-            ctx.call("privacy.lower", {"agent": a.id, "confirm": a.id})
+            cur = ctx.call("agent.get", {"id": a.id})
+            if cur.get("data_policy"):  # agent không local_only → không có gì để gỡ (không phát privacy.lowered suông)
+                if not sys.stdin.isatty():
+                    eprint(f"gỡ local_only cần xác nhận trên terminal — chạy `cfharness privacy lower --agent {a.id}` (hoặc thêm --yes ở lệnh đó)")
+                    return EXIT_USER
+                try:
+                    ok = input(f"Gỡ local_only của {a.id} (dữ liệu cũ vẫn giữ nhãn)? Gõ lại '{a.id}': ").strip() == a.id
+                except EOFError:
+                    ok = False
+                if not ok:
+                    eprint("đã huỷ gỡ local_only")
+                    return EXIT_USER
+                lower = True
             if not changes and soul is None:
+                if lower:
+                    ctx.call("privacy.lower", {"agent": a.id, "confirm": a.id})
                 ag = ctx.call("agent.get", {"id": a.id})
-                ctx.out(ag, f"đã gỡ local_only của agent {a.id} (nhãn cũ giữ nguyên)")
+                ctx.out(ag, f"đã gỡ local_only của agent {a.id} (nhãn cũ giữ nguyên)" if lower else f"agent {a.id} không mang local_only — không đổi gì")
                 return 0
+        # sửa cấu hình TRƯỚC, gỡ local_only SAU: sửa lỗi (kiểm hợp lệ, workspace…) thì agent vẫn giữ local_only (review #256)
         ag = ctx.call("agent.update", {"id": a.id, "changes": changes, "soul": soul})
-        ctx.out(ag, f"đã sửa agent {ag['id']} → revision {ag['config_revision']}",
+        if lower:
+            ctx.call("privacy.lower", {"agent": a.id, "confirm": a.id})
+        ctx.out(ag, f"đã sửa agent {ag['id']} → revision {ag['config_revision']}" + (" · đã gỡ local_only" if lower else ""),
                 lambda: th.success(f"đã sửa agent {ag['id']} → revision {ag['config_revision']} · lịch sử: `cfharness agent revisions {ag['id']}`", ctx.mode))
     elif act in ("rm", "archive"):
         ag = ctx.call("agent.delete" if act == "rm" else "agent.archive", {"id": a.id, "detach_teams": bool(a.detach_teams)})

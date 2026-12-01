@@ -802,6 +802,10 @@ DESTRUCTIVE_LOCAL_ONLY_NESTED = [  # run local_only (plan-local-models §5.3, PR
     ("Bash", {"command": "env -u ANTHROPIC_BASE_URL claude -p hi"}),
     ("Bash", {"command": "npx @anthropic-ai/claude-code -p hi"}),
     ("Bash", {"command": "cd /tmp && ANTHROPIC_BASE_URL= claude --print 'x'"}),
+    # lệnh ghép: luật khác (rm/ghi file) không được che `claude` lồng — review #256
+    ("Bash", {"command": "rm -rf ./build && env -u ANTHROPIC_BASE_URL claude -p hi"}),
+    ("Bash", {"command": "echo x > out.txt; claude -p \"$(cat secret.md)\""}),
+    ("Bash", {"command": "rm -rf ~/Documents; claude -p hi"}),
 ]
 
 

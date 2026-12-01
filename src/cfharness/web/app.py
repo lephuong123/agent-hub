@@ -1129,12 +1129,15 @@ async def agent_update(request: Request) -> Response:
         if soul.strip() and soul.replace("\r\n", "\n").strip() != (cur.get("soul") or "").strip():
             params["soul"] = soul.replace("\r\n", "\n")
         if lowering:
-            # PR5: hạ mức chỉ qua RPC HUMAN_ONLY `privacy.lower` (audit, nhãn cũ giữ nguyên) — agent.update từ chối gỡ local_only
+            # PR5: hạ mức chỉ qua RPC HUMAN_ONLY `privacy.lower` (audit, nhãn cũ giữ nguyên) — agent.update từ chối gỡ local_only.
+            # Sửa cấu hình TRƯỚC, gỡ SAU: sửa lỗi (kiểm hợp lệ, workspace…) thì agent vẫn giữ local_only (review #256)
             ch.pop("data_policy", None)
+            res = await rpc(request, "agent.update", params, audit=True) if ch or "soul" in params else None
             await rpc(request, "privacy.lower", {"agent": aid, "confirm": aid}, audit=True)
-            if not ch and "soul" not in params:
+            if res is None:
                 return flash_redirect(request, f"/agents/{aid}", "ok", f"Đã gỡ local_only của agent {aid} — dữ liệu cũ vẫn giữ nhãn riêng tư")
-        res = await rpc(request, "agent.update", params, audit=True)
+        else:
+            res = await rpc(request, "agent.update", params, audit=True)
     except (RpcError, ValueError) as e:
         try:
             cur = await rpc(request, "agent.get", {"id": aid})

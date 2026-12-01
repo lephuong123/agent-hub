@@ -85,7 +85,10 @@ def cmd_declassify(ctx: Any) -> int:
         if getattr(a, k, None):
             p[k] = getattr(a, k)
     r = ctx.call("privacy.declassify", p)
-    ctx.out(r, f"đã giải mật {r['kind']} {r['ref']}")
+    msg = f"đã giải mật {r['kind']} {r['ref']}"
+    if r.get("still_labelled"):
+        msg += f" — NHƯNG {r.get('note') or 'mục này vẫn mang nhãn thừa kế'}"
+    ctx.out(r, msg)
     return 0
 
 

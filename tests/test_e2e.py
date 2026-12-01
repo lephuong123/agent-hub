@@ -105,3 +105,25 @@ def test_e2e_subscribe_replay_after_run(daemon, capsys):
     seqs = [e["seq"] for e in evs]
     assert seqs == sorted(seqs)
     assert msgs[-1].get("end", {}).get("reason") == "run_finished"
+
+
+def test_e2e_agent_edit_data_policy_none_without_tty(daemon, capsys, monkeypatch):
+    """Review #256: `agent edit --data-policy none` trong script (không TTY) → lỗi rõ, không traceback EOFError, agent giữ local_only;
+    agent không local_only → không đổi gì (không phát privacy.lowered suông)."""
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert cli(capsys, "agent", "create", "lo", "--data-policy", "local_only")[0] == 0
+    assert cli(capsys, "agent", "create", "cl")[0] == 0
+    code, _, err = cli(capsys, "agent", "edit", "lo", "--data-policy", "none", "--model", "haiku")
+    assert code != 0 and "privacy lower" in err
+    code, out, _ = cli(capsys, "--json", "agent", "show", "lo")
+    ag = json.loads(out)
+    assert ag["data_policy"] == "local_only" and ag["model"] != "haiku"
+    code, out, _ = cli(capsys, "agent", "edit", "cl", "--data-policy", "none")
+    assert code == 0 and "không đổi gì" in out
+    db = sqlite3.connect(str(daemon.db))
+    try:
+        assert db.execute("SELECT COUNT(*) FROM events WHERE type='privacy.lowered'").fetchone()[0] == 0
+    finally:
+        db.close()

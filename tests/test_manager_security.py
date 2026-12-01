@@ -432,6 +432,9 @@ async def test_manager_privacy_raise_only_never_lower(env):
     # nâng mức: được (lớp 1 → lớp 2 → service)
     await tool(d, rid, "privacy_raise", {"agent": "w1"})
     assert d.hub.store.get_agent("w1")["data_policy"] == "local_only"
+    # actor = điều phối viên (thay đổi TỰ ĐỘNG), không phải người — review #256
+    who = d.hub.store.conn.execute("SELECT actor FROM agent_revisions WHERE agent_id='w1' ORDER BY revision DESC LIMIT 1").fetchone()[0]
+    assert who.startswith("manager:"), who
     await _deny_tool(d, rid, "privacy_raise", {"agent": "boss"}, match="điều phối viên")
     # hạ mức / giải mật / đặt lại: lớp 1 không có tool, lớp 2 bị từ chối
     for op in ("privacy_lower", "privacy_declassify", "privacy_reset_knowledge"):

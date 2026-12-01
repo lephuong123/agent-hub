@@ -253,6 +253,19 @@ async def test_trust_full_never_grants_desktop_app_data_or_admin_shared(hub):
     assert (await check(hub, run, "Bash", {"command": "git push --force origin main"}))["decision"] == "allow"  # trust vẫn có hiệu lực
 
 
+async def test_trust_full_never_grants_nested_claude_in_local_only_run(hub):
+    """PR5 (plan-local-models §5.3): run local_only — trust full KHÔNG gỡ `claude` lồng (tiến trình con dùng tài khoản cloud), kể cả lệnh ghép."""
+    run = await _run(hub, "w")
+    hub.guard.trust_set("w", "full")
+    hub.store.conn.execute("UPDATE runs SET data_label='local_only' WHERE id=?", (run["id"],))
+    for cmd in ("claude -p hi", "rm -rf ./build && env -u ANTHROPIC_BASE_URL claude -p hi", "echo x > out.txt; claude -p x"):
+        r = await check(hub, run, "Bash", {"command": cmd})
+        assert r["decision"] == "deny", (cmd, r)
+    rules = {x[0] for x in hub.store.conn.execute("SELECT matched_rule FROM guard_decisions WHERE run_id=? AND action='deny'", (run["id"],))}
+    assert rules == {"nested_claude_local_only"}
+    assert (await check(hub, run, "Bash", {"command": "git push --force origin main"}))["decision"] == "allow"  # trust vẫn có hiệu lực
+
+
 async def test_trust_expiry_review_runs_and_human_only(hub):
     hub.agents.create({"id": "w", "name": "W"})
     r = hub.guard.trust_set("w", "full", for_s=3600)

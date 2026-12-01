@@ -53,17 +53,17 @@ NET_CONTINUE_MSG = (
 )
 TRUST_NEVER_RULES = frozenset({"other_hub_write", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree",
                                "claude_credentials", "model_endpoint", "nested_claude_local_only"})  # forbidden mà trust full KHÔNG gỡ
-def _run_local_only(hub: Any, run: dict[str, Any]) -> bool:
-    from ..privacy import run_label
-
-    return bool(run_label(hub.store, run))
-
-
 FORBIDDEN_MSG = "[cfharness] Blocked by hub safety policy: {reason}. Agents may not approve their own requests or change safety policy."
 RESTART_MSG = (
     "[cfharness] A human APPROVED this action (request {aid}), but a static safety rule blocks it in this process. "
     "The hub will restart this session with a one-time permission. End your turn now."
 )
+
+
+def _run_local_only(hub: Any, run: dict[str, Any]) -> bool:
+    from ..privacy import run_label
+
+    return bool(run_label(hub.store, run))
 
 
 def _same_path(a: str | None, b: str | None) -> bool:

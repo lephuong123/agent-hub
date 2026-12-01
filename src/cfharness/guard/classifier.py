@@ -413,11 +413,14 @@ def created_by_run(path: str, ctx: GuardContext) -> bool:
 
 
 # ============================================================================ entry
+NESTED_LOCAL_ONLY_REASON = ("run local_only không được chạy `claude` lồng — tiến trình con có thể dùng tài khoản Claude cloud "
+                            "(dữ liệu riêng tư rời máy)")
+
+
 def classify(tool_name: str, tool_input: dict[str, Any] | None, ctx: GuardContext) -> Verdict:
     v = _classify(tool_name, tool_input, ctx)
     if ctx.local_only and v.rule == "nested_claude":  # PR5 §5.3 — trust full không gỡ (TRUST_NEVER_RULES/STICKY_FORBIDDEN_RULES)
-        return Verdict("destructive", "nested_claude_local_only", "hub", "run local_only không được chạy `claude` lồng — tiến trình con có thể "
-                       "dùng tài khoản Claude cloud (dữ liệu riêng tư rời máy)", v.targets, v.protected_id, forbidden=True, net_urls=v.net_urls)
+        return Verdict("destructive", "nested_claude_local_only", "hub", NESTED_LOCAL_ONLY_REASON, v.targets, v.protected_id, forbidden=True, net_urls=v.net_urls)
     # MGR-8: run của agent điều phối (manager) — thao tác chính sách/hub/guard là CẤM thẳng, không phải approval chờ người
     if ctx.manager_run and not v.forbidden and (v.klass in ("policy", "hub", "guard") or v.rule in ("policy_write", "protected_write") and v.protected_id == "hub-policy"):
         return Verdict("destructive", v.rule, v.klass, f"điều phối viên không được chạm chính sách/hub an toàn ({v.reason})",
@@ -1895,7 +1898,13 @@ class BashAnalyzer:
             # §9: `claude` lồng chạy ngoài hook guard của hub (đọc cấu hình người) — cờ bỏ phân quyền = lách guard → cấm mọi agent;
             # run điều phối viên: cấm mọi `claude` lồng (giao việc bằng run_start/task_create) — ở classify()
             joined = " ".join(texts)
-            if re.search(r"--(allow-)?dangerously-skip-permissions|bypassPermissions|--permission-prompt-tool|--settings\b|--mcp-config\b|--setting-sources\b", joined):
+            if self.ctx.local_only:
+                # PR5 §5.3: chặn NGAY tại chỗ (không chờ classify() xét luật cuối) — lệnh ghép `rm … && claude -p …` không che được
+                self.hit("destructive", "nested_claude_local_only", "hub", NESTED_LOCAL_ONLY_REASON, forbidden=True)
+            elif self.ctx.manager_run:
+                self.hit("destructive", "nested_claude", "hub", "điều phối viên không được chạy `claude` lồng (giao việc bằng run_start/task_create)",
+                         forbidden=True)
+            elif re.search(r"--(allow-)?dangerously-skip-permissions|bypassPermissions|--permission-prompt-tool|--settings\b|--mcp-config\b|--setting-sources\b", joined):
                 self.hit("destructive", "nested_claude", "hub", "claude lồng với cờ bỏ/ghi đè phân quyền — lách guard của hub", forbidden=True)
             else:
                 self.hit("write", "nested_claude", None, "claude lồng (ngoài hook guard của hub)")

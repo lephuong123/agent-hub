@@ -217,12 +217,20 @@ class ManagerOps:
         if isinstance(out.get("recent_runs"), list):  # PR5: run mang nhãn local_only → chỉ metadata
             from ..privacy import mask_run, run_label
 
-            out["recent_runs"] = [mask_run(x) if isinstance(x, dict) and run_label(self.hub.store, x) else x for x in out["recent_runs"]]
+            # dòng recent_runs của `agents.show` không mang data_label/run_opts → tra nhãn theo id (đọc lại run)
+            out["recent_runs"] = [mask_run(x) if isinstance(x, dict) and run_label(self.hub.store, str(x.get("id") or "")) else x
+                                  for x in out["recent_runs"]]
         if isinstance(out.get("skills"), list):
             from ..privacy import skill_labelled
 
-            out["skills"] = [x for x in out["skills"] if not (isinstance(x, dict) and skill_labelled(self.hub.store.conn, x.get("scope") or "agent",
-                                                                                                         x.get("owner") or r["id"], str(x.get("name") or "")))]
+            conn = self.hub.store.conn
+
+            def _private(x: Any) -> bool:  # `agents.show` trả TÊN (chuỗi); dạng dict giữ cho chắc
+                if isinstance(x, str):
+                    return skill_labelled(conn, "agent", r["id"], x)
+                return isinstance(x, dict) and skill_labelled(conn, x.get("scope") or "agent", x.get("owner") or r["id"], str(x.get("name") or ""))
+
+            out["skills"] = [x for x in out["skills"] if not _private(x)]
         out["soul"] = (r.get("soul") or "")[:3000]
         out["is_manager"] = r["id"] in self.svc.perms.manager_ids()
         return out
