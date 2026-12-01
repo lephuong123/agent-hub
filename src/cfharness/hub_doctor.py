@@ -114,6 +114,7 @@ def run(paths: "HubPaths", *, probe: bool = False, claude_binary: str | None = N
         _autostart(ck, paths)
         _vector(ck, cfg)
         _poppler(ck, cfg)
+        _office(ck, cfg)
         _ollama(ck, cfg, c, probe=probe, home=home)
         _ollama_fallback(ck, c)
         _perms(ck, paths)
@@ -506,6 +507,25 @@ def _poppler(ck: _Checks, cfg: dict[str, Any]) -> None:
         ck.add("pdftoppm", "pdftoppm (poppler) cho đọc PDF", False,
                "không có — Read của agent không đọc PDF theo trang (`pages`); hub vẫn trích chữ + tách phần PDF đính kèm", "warning",
                fix=FIX_HINT)
+
+
+def _office(ck: _Checks, cfg: dict[str, Any]) -> None:
+    """Dịch vụ chuyển đổi Office dùng chung (office/) cho tool `office_convert` — chỉ macOS (LibreOffice không chạy trong sandbox run).
+    Ping Unix socket cục bộ (không mạng). Thiếu chỉ là cảnh báo."""
+    if sys.platform != "darwin" or (((cfg.get("tools") or {}).get("office") or {}).get("enabled") is False):
+        return
+    from .office.client import ping
+    from .office.protocol import OfficeError, default_socket
+
+    sock = (((cfg.get("tools") or {}).get("office") or {}).get("socket")) or str(default_socket())
+    try:
+        info = ping(Path(sock), timeout=3)
+        ck.add("office", "chuyển đổi Word/Excel → PDF (office_convert)", True,
+               f"{sock} · {info.get('workers')} khe" + ("" if info.get("sandbox") else " · KHÔNG sandbox"))
+    except OfficeError as e:
+        ck.add("office", "chuyển đổi Word/Excel → PDF (office_convert)", False,
+               f"{e.code} — agent không đổi được tài liệu Office", "warning",
+               fix="người đăng nhập console của máy chạy `cfharness office install-agent --write` (cần LibreOffice: brew install --cask libreoffice)")
 
 
 def _lan_listening(base_url: str) -> bool | None:

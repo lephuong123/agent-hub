@@ -190,9 +190,9 @@ def workspace_context(hub: "Hub", run: dict[str, Any], agent: dict[str, Any]) ->
 def _pdf_note(hub: "Hub") -> str | None:
     """Máy hub không có pdftoppm → nhắc mọi run đọc PDF chỉ với `file_path` (pdf_support.py; dò có cache)."""
     try:
-        from ..pdf_support import system_note
+        from ..pdf_support import tools_note
 
-        return system_note(hub.config)
+        return tools_note(hub.config)
     except Exception:  # pragma: no cover - khối phụ hỏng không chặn run
         return None
 

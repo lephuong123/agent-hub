@@ -38,6 +38,8 @@ MUTATING = frozenset(
         "estop.set", "config.set", "auth.reset", "hub.shutdown",
         "mcp.run", "mcp.agent_create",
         "secret.set", "secret.rm",
+        # tool hub-self `office_convert` (office/tools.py): ghi tệp kết quả vào cwd của run — audit mỗi lần chuyển
+        "officeself.call",
         "feedback.record",
         "notify.test",  # gửi tin ra Slack/Telegram (guard/rpc.py) — ai bấm gửi thử, kênh nào
         # M2
@@ -614,6 +616,9 @@ def register_rpc(daemon: "Daemon") -> IntegrationRpc:
     from .surface_rpc import register as _register_surface
 
     _register_surface(daemon)
+    from ..office.tools import register as _register_office  # tool hub-self office_convert + office.status
+
+    _register_office(daemon)
     for name in list(daemon.methods):
         if name in MUTATING and not name.startswith(NOT_AUDITED_PREFIXES):
             daemon.methods[name] = wrap_with_audit(daemon.hub, name, daemon.methods[name])
