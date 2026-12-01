@@ -226,6 +226,9 @@ class LearningGuard:
         ch = dict(pl.get("changes") or {})
         if pl.get("soul") is not None:
             ch.setdefault("soul", pl["soul"])
+        if "data_policy" in ch or "provider" in ch or str(ch.get("model") or "").startswith("ollama/"):
+            # plan-local-models PR5: chính sách dữ liệu / provider chỉ người (hạ local_only = đẩy dữ liệu riêng tư ra cloud)
+            return Block("self_escalation", "data_policy", "vòng học không đổi data_policy/provider của agent (chỉ người — privacy.lower)")
         unknown = [k for k in ch if k not in CONFIG_KEYS]
         if unknown:
             return Block("guard_rule", "config_key", f"vòng học không sửa được trường: {', '.join(unknown)} (được: {', '.join(CONFIG_KEYS)})")

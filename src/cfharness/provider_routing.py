@@ -208,35 +208,34 @@ class ProviderRouting:
     # -- nhãn local_only của nguồn
     def source_local_only(self, *, agent: dict[str, Any] | None = None, agent_ids: list[str] | None = None,
                           source_run: dict[str, Any] | None = None, session_id: str | None = None) -> bool:
-        """Nguồn của việc có nhãn local_only: agent (một hoặc nhiều — curator gộp liên agent), session, run nguồn + chuỗi cha, task.
-        PR5 thay bằng nhãn dính đầy đủ — giữ chỗ này là chỗ duy nhất việc nền hỏi."""
+        """Nguồn của việc có nhãn dính local_only (PR5): agent (một trong cụm curator là đủ), run nguồn + chuỗi cha + task + team +
+        workspace, session — qua `privacy.effective_reasons` + cổng `egress_ok(nhãn, cloud_model)`. Chỗ duy nhất việc nền hỏi."""
+        from .privacy import LOCAL_ONLY, SINK_CLOUD_MODEL, effective_reasons, egress_ok, run_label
+
         store = self.hub.store
         agents = [agent] if agent else []
         for aid in agent_ids or []:
             a = store.get_agent(aid)
             if a:
                 agents.append(a)
-        if any((a or {}).get("data_policy") == LOCAL_ONLY for a in agents):
-            return True
-        if source_run is not None and (source_run.get("run_opts") or {}).get("data_policy") == LOCAL_ONLY:
-            return True
-        sid = session_id or (source_run or {}).get("session_id")
-        if sid and (store.get_session(sid) or {}).get("data_policy") == LOCAL_ONLY:
-            return True
-        fb = getattr(self.hub, "fallback", None)
-        if fb is not None and source_run is not None and (source_run.get("parent_run_id") or source_run.get("task_id")):
-            try:
-                return fb.local_only(parent_run_id=source_run.get("parent_run_id"), task_id=source_run.get("task_id"))
-            except Exception:  # fail-closed: không đọc được chuỗi → coi là local_only (không bao giờ đẩy nội dung ra cloud khi nghi ngờ)
-                log.warning("không đọc được nhãn local_only của chuỗi run nguồn", exc_info=True)
-                return True
-        return False
+        lbl = None
+        if any(a.get("data_policy") for a in agents if a):
+            lbl = LOCAL_ONLY
+        elif source_run is not None and run_label(store, source_run):
+            lbl = LOCAL_ONLY
+        else:
+            src = source_run or {}
+            if effective_reasons(self.hub, None, run_opts=src.get("run_opts"), team_id=src.get("team_id"), task_id=src.get("task_id"),
+                                 cwd=src.get("cwd"), session_id=session_id or src.get("session_id"), parent_run_id=src.get("parent_run_id")):
+                lbl = LOCAL_ONLY
+        return not egress_ok(lbl, SINK_CLOUD_MODEL)
 
     # -- MỘT chỗ quyết định
     def route(self, kind: str, *, agent: dict[str, Any] | None = None, agent_ids: list[str] | None = None,
-              source_run: dict[str, Any] | None = None, session_id: str | None = None) -> Route:
+              source_run: dict[str, Any] | None = None, session_id: str | None = None, labelled: bool = False) -> Route:
         """Provider cho một việc nền. Nguồn local_only → local hoặc bỏ lượt, KHÔNG BAO GIỜ cloud."""
-        lo = self.source_local_only(agent=agent, agent_ids=agent_ids, source_run=source_run, session_id=session_id)
+        # `labelled` (PR5): người gọi đã biết nội dung mang nhãn (mục memory/skill có nhãn) — như nguồn local_only
+        lo = labelled or self.source_local_only(agent=agent, agent_ids=agent_ids, source_run=source_run, session_id=session_id)
         if kind not in JOB_KINDS:
             return Route("skip", "not_routable", local_only=True) if lo else Route("cloud", "not_routable")
         on = self.enabled()
@@ -403,11 +402,11 @@ class ProviderRouting:
     # -- lời gọi một lượt đã định tuyến
     async def oneshot(self, kind: str, runtime: Any, req: Any, *, agent: dict[str, Any] | None = None, agent_ids: list[str] | None = None,
                       source_run: dict[str, Any] | None = None, session_id: str | None = None,
-                      max_wait_s: float | None = None) -> tuple[Any, Route]:
+                      max_wait_s: float | None = None, labelled: bool = False) -> tuple[Any, Route]:
         """Gọi `runtime.oneshot(req)` theo định tuyến. → (OneShotResult | None, Route). None = bỏ lượt (Route.skip, lý do trong
         `reason`) — người gọi coi như lượt không chạy (không tiến con trỏ). Lượt local: env provider, model local, không trần tiền,
         trần thời gian `p2_max_runtime_s`, kiểm JSON theo schema (không hợp lệ → `ok=False`)."""
-        r = self.route(kind, agent=agent, agent_ids=agent_ids, source_run=source_run, session_id=session_id)
+        r = self.route(kind, agent=agent, agent_ids=agent_ids, source_run=source_run, session_id=session_id, labelled=labelled)
         if r.skip:
             self._stat(kind, "skipped", reason=r.reason)
             return None, r
@@ -565,6 +564,8 @@ async def routed_oneshot(hub: Any, kind: str, runtime: Any, req: Any, **kw: Any)
     (không có — hub tối giản trong test — thì gọi thẳng như trước PR4)."""
     routing = getattr(hub, "routing", None)
     if routing is None:
+        if kw.get("labelled"):  # PR5: nội dung có nhãn không bao giờ cloud — không có bộ định tuyến thì bỏ lượt
+            return None, Route("skip", "local_only_no_routing", local_only=True)
         return await runtime.oneshot(req), Route("cloud", "no_routing")
     return await routing.oneshot(kind, runtime, req, **kw)
 

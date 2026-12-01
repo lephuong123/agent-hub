@@ -57,9 +57,14 @@ def short_desc(desc: str) -> str:
     return d if len(d) <= DESC_MAX else d[: DESC_MAX - 1].rstrip() + "…"
 
 
-def build_knowledge_blocks(ks: "KnowledgeStore", agent_id: str, home: Path | None = None) -> tuple[list[str], dict[str, Any]]:
+def build_knowledge_blocks(ks: "KnowledgeStore", agent_id: str, home: Path | None = None, *,
+                           hide_labelled: bool = False) -> tuple[list[str], dict[str, Any]]:
     """Trả (các khối text theo thứ tự, thông tin phụ: số skill…). `home` = home hiệu lực của run (run eval của M4-B dùng
-    BẢN SAO home) — tầng agent đọc thẳng từ filesystem của `home`."""
+    BẢN SAO home) — tầng agent đọc thẳng từ filesystem của `home`. `hide_labelled` (plan-local-models PR5): run trên model CLOUD —
+    bỏ mục memory + skill mang nhãn local_only ở MỌI tầng (cổng `privacy.egress_ok(nhãn, cloud_model)`)."""
+    from .. import privacy as _privacy
+
+    conn = ks.hub.store.conn
     blocks: list[str] = []
     info: dict[str, Any] = {"skills": 0}
     tiers = ks.agent_tiers(agent_id)
@@ -76,6 +81,8 @@ def build_knowledge_blocks(ks: "KnowledgeStore", agent_id: str, home: Path | Non
             except Exception:
                 log.debug("prompt_blocks: không đọc được memory một tầng", exc_info=True)
                 entries = []
+            if hide_labelled and entries and not _privacy.egress_ok(_privacy.LOCAL_ONLY, _privacy.SINK_CLOUD_MODEL):
+                entries = _privacy.filter_entries(conn, scope, owner, store, entries)
             if not entries:
                 continue
             label = {"agent": "", "team": f" — team {owner}", "global": " — shared"}[scope]
@@ -90,6 +97,8 @@ def build_knowledge_blocks(ks: "KnowledgeStore", agent_id: str, home: Path | Non
         blocks.append(MEMORY_GUIDANCE)
     # (5) chỉ mục skill
     skills = ks.effective_skills(agent_id, home=home)
+    if hide_labelled:
+        skills = [s for s in skills if not _privacy.skill_labelled(conn, s["scope"], s.get("owner") or s.get("owner_id"), s["name"])]
     info["skills"] = len(skills)
     if skills:
         lines = ["# Skills index",

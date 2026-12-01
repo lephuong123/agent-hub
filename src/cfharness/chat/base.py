@@ -879,6 +879,11 @@ class ChatBot:
         if run.get("cost_usd"):
             meta.append(f"${float(run['cost_usd']):.3f}")
         head = f"{icon} <b>{esc(run.get('agent_id'))} — {esc(word)}</b>" + (f" · {esc(' · '.join(meta))}" if meta else "")
+        from .. import privacy as _privacy
+
+        if not _privacy.egress_ok(_privacy.run_label(self.hub.store, run), _privacy.SINK_NOTIFY, config=self.hub.config):
+            # plan-local-models PR5: kết quả run local_only không lên Telegram/Slack (trừ data_policy.notify=content) — metadata + web
+            return "\n".join([head, esc(_privacy.PRIVATE_TEXT)])
         body = visible(redact_str(str(run.get("summary") or run.get("error") or "(không có nội dung kết quả)")))
         n = min(int(self.cfg().get("result_max_chars") or 1500), CHUNK)
         if self.agent_render() == "pre":
@@ -1031,8 +1036,19 @@ class ChatBot:
         from ..notify.telegram import visible
 
         aid = row["id"]
-        action = full_action(str(row.get("tool_name") or ""), row.get("tool_input"))
-        targets = self._targets(row, payload)
+        from .. import privacy as _privacy
+
+        try:
+            lbl = row.get("data_label") or _privacy.row_label(self.hub.store.conn, "approval", aid)
+        except Exception:  # fail-closed: không đọc được nhãn → coi là có nhãn
+            log.debug("không đọc được nhãn của approval", exc_info=True)
+            lbl = _privacy.LOCAL_ONLY
+        private = not _privacy.egress_ok(lbl, _privacy.SINK_NOTIFY, config=self.hub.config)
+        # plan-local-models PR5: approval của run local_only → không gửi lệnh/đích/lý do ra kênh chat (xem đầy đủ + duyệt trên web)
+        action = _privacy.PRIVATE_TEXT if private else full_action(str(row.get("tool_name") or ""), row.get("tool_input"))
+        targets = [] if private else self._targets(row, payload)
+        if private:
+            row = {**row, "reason": None}
         detail = []
         if row.get("reason"):
             detail.append("Vì sao hỏi: " + visible(redact_str(str(row["reason"]))))

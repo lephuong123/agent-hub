@@ -869,7 +869,7 @@ chú thích. Module chỉ stdlib (hook, `mcp_guard`, `observe_hook`, `hub_self`,
 Tác vụ "bắn rồi quên" dùng `aiotasks.spawn(coro, name=…)`; task giữ handle (huỷ/await theo vòng đời) đặt `name=`.
 
 ## Model local (Ollama) — provider của run `claude` (`providers.py`)
-Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" + PR2 "vận hành" + PR3 "fallback" + PR4 "việc nền" xong). Migration **v38** (`runs.provider|fail_code`,
+Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-models.md` (PR1 "lõi" + PR2 "vận hành" + PR3 "fallback" + PR4 "việc nền" + PR5 "riêng tư" xong). Migration **v38** (`runs.provider|fail_code`,
 `sessions.provider|data_policy`, `agents.provider|data_policy`). Test: `tests/test_providers.py` (`tests/fake_claude_provider.py` ghi env/argv/settings).
 - Provider chỉ đổi ENV của tiến trình `claude` (`ProviderSpec.env()` → `RunSpec.provider_env` → `claude_cli.provider_child_env`): run provider ollama luôn có
   `ANTHROPIC_AUTH_TOKEN` của hub và KHÔNG BAO GIỜ có token OAuth/`CLAUDE_CONFIG_DIR`/`ANTHROPIC_*` kế thừa (spike: thiếu AUTH_TOKEN thì CLI gửi token
@@ -916,3 +916,22 @@ Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-mode
   lượt mới → gọi qua `routed_oneshot` (không `runtime.oneshot` thẳng); việc nền bằng run → `route` + `submit(provider=…, run_opts.priority="p2")`.
   Nguồn `local_only` → local hoặc bỏ lượt, KHÔNG BAO GIỜ cloud (PR5 móc `egress_ok` vào `route`). P2 không chiếm slot khi P0/P1 chờ Ollama; lời gọi local đang
   chạy tính vào trần `max_concurrent` (`RunManager.tick`/`capacity_left`). Điều phối viên, lead, eval gate, second opinion, review fork/resume không gọi `route`.
+- PR5 "riêng tư" (`privacy.py` `hub.privacy`, `privacy_rpc.py`; test `tests/test_local_only.py` — MỘT ca mỗi dòng §5.2 + §5.3). Migration **v39** (Python
+  `store.migrate_v39_privacy`): cột `data_label` trên `runs|tasks|task_comments|questions|approval_requests|skills|ledger_entries|mem_facts|mem_entities|mem_episodes`,
+  bảng `knowledge_labels` (nhãn theo MỤC memory, sha256 của mục) + TRIGGER dán nhãn (run có nhãn → task; bình luận/câu hỏi/approval của run/session/task có nhãn).
+- Nội dung nhãn `local_only` chỉ ra ngoài qua `privacy.egress_ok(label, sink)`; chỗ mới đọc transcript/kết quả/memory/graph rồi gửi tới `claude` cloud,
+  notifier, MCP server, điều phối viên hay tầng tri thức chung → gọi hàm này (hoặc helper của nó: `task_view`, `mask_run`, `notify_event`, `mask_external`,
+  `filter_entries`, `skill_labelled`, sentinel `HIDE_LABELLED` trong `hidden` của graph, `Visibility.hide_labelled`) + một ca trong `tests/test_local_only.py`.
+  Sink lạ = False; nhãn lạ (khác NULL) = `local_only`. `data_policy.notify|mcp: content` (người, nhánh `data_policy` ∈ `SECURITY_KEYS`) mới mở nội dung.
+- Nhãn dính theo session và mục: không writer nào đặt `data_label` về NULL ngoài `PrivacyService.declassify` (người). Tri thức dán nhãn trong `Ledger._commit`
+  (`Change.data_label` = `privacy.proposal_label`); mục memory bị sửa cùng lúc mục có nhãn bị gỡ → mục mới thừa kế nhãn; cột `data_label` của `mem_*` ∈
+  `graph.store.VOLATILE` (cập nhật hàng không xoá nhãn). Bảng mới mang nội dung sinh từ run → thêm cột `data_label` + trigger (migration mới) hoặc nhãn qua run.
+- Chính sách thực tế của run = chặt nhất của run_opts/agent/team (`policies.data_policy`)/workspace (`data_policy.local_only_paths`)/thư mục filehub
+  (`data_policy.local_only_filehub`)/task (tổ tiên + hậu duệ, không anh em)/session/chuỗi run cha — `privacy.effective_reasons`, tính ở `RunManager.submit`
+  và tính LẠI ở `tick` trước spawn (run cloud có nhãn → `blocked`, không spawn). `ProviderFallback.local_only` và `ProviderRouting.source_local_only` đi qua đây.
+- Hạ mức chỉ người và không giải mật dữ liệu cũ: `privacy.lower|declassify|reset_knowledge` ∈ HUMAN_ONLY (không MANAGER_ALLOWED, audit, cổng service
+  `require_human`); `agent.update`/`team.update`/revert/ledger/import từ chối gỡ local_only (chỉ `allow_lower=True` từ `privacy.lower`); vòng học: `data_policy`/
+  `provider` = `self_escalation`. Nâng mức (`privacy.raise`, tool hub-self `privacy_raise`) — điều phối viên được. Điều phối viên (cloud): `check_rpc._privacy_rpc`
+  (2 lớp) chặn trộn team cloud + local_only, giao task/run có nhãn cho agent cloud, quyết approval/câu hỏi có nhãn; approval/câu hỏi có nhãn → thẳng người.
+- Fallback sang cloud luôn mở session mới, không bao giờ khi có nhãn. Run local_only: `claude` lồng = `nested_claude_local_only` (forbidden, ∈ `TRUST_NEVER_RULES`
+  + `STICKY_FORBIDDEN_RULES`); `ENABLE_CLAUDEAI_MCP_SERVERS=false`; cây lane chỉ đọc trừ `data_policy.lane_write_folders`; second opinion → `needs_human`.

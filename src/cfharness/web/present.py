@@ -188,7 +188,8 @@ def privacy_badge(row: dict[str, Any] | None) -> bool:
     if not isinstance(row, dict):
         return False
     opts = row.get("run_opts") if isinstance(row.get("run_opts"), dict) else {}
-    return row.get("data_policy") == "local_only" or opts.get("data_policy") == "local_only"
+    # PR5: nhãn dính `data_label` (run/task/câu hỏi/approval — giá trị lạ cũng là local_only)
+    return row.get("data_policy") == "local_only" or opts.get("data_policy") == "local_only" or row.get("data_label") not in (None, "")
 
 
 def agent_state(row: dict[str, Any], idx: dict[str, dict[str, str]] | None = None) -> str:

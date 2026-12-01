@@ -93,6 +93,9 @@ def memory_search(hub: Any, query: str, *, agent_id: str | None = None, scope: s
     ks = getattr(hub, "knowledge", None)
     seen_tier: set[tuple[Any, ...]] = set()
     seen_facts: set[str] = set()
+    hide = bool(getattr(vis, "hide_labelled", False))  # PR5: người xem là model cloud / kênh ngoài → bỏ mục mang nhãn local_only
+    from .. import privacy as _privacy
+
     for aid in agents:
         if hub.store.get_agent(aid) is None:
             raise NotFound(f"không tìm thấy agent '{aid}'")
@@ -124,6 +127,8 @@ def memory_search(hub: Any, query: str, *, agent_id: str | None = None, scope: s
                         row = hub.store.get_agent(aid)
                         f = Path(row["home_path"]) / ("MEMORY.md" if store_name == "memory" else "USER.md")
                         entries = [e.strip() for e in (f.read_text(encoding="utf-8").split("\n§\n") if f.exists() else []) if e.strip()]
+                    if hide:
+                        entries = _privacy.filter_entries(hub.store.conn, tscope, aid if tscope == "agent" else owner, store_name, entries)
                     for e in entries:
                         sc = _score(q, e)
                         if sc:
@@ -140,6 +145,8 @@ def memory_search(hub: Any, query: str, *, agent_id: str | None = None, scope: s
                 if s.get("scope") != "agent" and skey in seen_tier:
                     continue
                 seen_tier.add(skey)
+                if hide and _privacy.skill_labelled(hub.store.conn, s.get("scope") or "agent", s.get("owner"), s["name"]):
+                    continue
                 body = ""
                 try:
                     body = (Path(s["path"]) / "SKILL.md").read_text(encoding="utf-8", errors="replace")
@@ -154,7 +161,7 @@ def memory_search(hub: Any, query: str, *, agent_id: str | None = None, scope: s
             try:
                 from ..knowledge.graph.provider import provider_for
 
-                facts = provider_for(hub).recall(aid, {"query": query, "limit": 10}, home=home, eval_run=eval_run)["facts"]
+                facts = provider_for(hub).recall(aid, {"query": query, "limit": 10}, home=home, eval_run=eval_run, hide_labelled=hide)["facts"]
             except HubError:
                 facts = []
             for f in facts:
@@ -278,13 +285,18 @@ class SurfaceRpc:
         """Người/nội bộ/điều phối viên → thấy tất cả; agent → chính nó + team; socket không token, không rõ agent → từ chối."""
         from .. import session_search as ss
 
+        from ..privacy import viewer_cloud
+
         c = _auth.current_caller()
+        hide = viewer_cloud(self.hub, c)  # PR5: điều phối viên / agent run cloud / MCP server → không thấy dữ liệu mang nhãn local_only
         if c is None or c.human:
-            return ss.Visibility()
+            return ss.Visibility(hide_labelled=hide)
         if c.manager or (c.agent_id and self.hub.manager.is_manager(c.agent_id)):
-            return ss.Visibility(who=f"manager:{c.manager or c.agent_id}")
+            return ss.Visibility(who=f"manager:{c.manager or c.agent_id}", hide_labelled=True)
         if c.is_agent and c.agent_id:
-            return ss.agent_visibility(self.hub.store.conn, c.agent_id)
+            v = ss.agent_visibility(self.hub.store.conn, c.agent_id)
+            v.hide_labelled = hide
+            return v
         raise Blocked(f"{what}: người gọi không xác định (thiếu token người, không thuộc run nào)", data={"caller": c.to_dict()})
 
     def _self_run_vis(self, p: dict[str, Any], what: str) -> tuple[dict[str, Any], Any]:
@@ -298,8 +310,10 @@ class SurfaceRpc:
         if c is not None and c.via == "socket" and not c.human and c.run_id != run["id"]:
             raise Blocked(f"{what}: run_id không khớp tiến trình gọi (chỉ hub-self của chính run đó)", data={"caller": c.to_dict()})
         if self.hub.manager.is_manager(run["agent_id"]):
-            return run, ss.Visibility(who=f"manager:{run['agent_id']}")
-        return run, ss.agent_visibility(self.hub.store.conn, run["agent_id"])
+            return run, ss.Visibility(who=f"manager:{run['agent_id']}", hide_labelled=True)
+        v = ss.agent_visibility(self.hub.store.conn, run["agent_id"])
+        v.hide_labelled = (run.get("provider") or "cloud") != "ollama"  # PR5: run model cloud không thấy dữ liệu mang nhãn
+        return run, v
 
     def memory_search(self, p: dict[str, Any]) -> dict[str, Any]:
         vis = self._caller_vis("memory.search")
@@ -336,7 +350,7 @@ class SurfaceRpc:
                 raise Blocked("memory_recall: không xác định được agent của người gọi")
         if aid and self.hub.store.get_agent(aid) is None:
             raise NotFound(f"không tìm thấy agent '{aid}'")
-        return provider_for(self.hub).recall(aid, dict(p))
+        return provider_for(self.hub).recall(aid, dict(p), hide_labelled=vis.hide_labelled)
 
     def memory_recall_self(self, p: dict[str, Any]) -> dict[str, Any]:
         """hub-self `memory_recall`: graph agent của run thấy (agent + team + global, theo ghim canary); run eval → bản chụp trong bản sao."""
@@ -344,7 +358,8 @@ class SurfaceRpc:
 
         run, _vis = self._self_run_vis(p, "memory_recall")
         home, ev = _eval_home(run)
-        return provider_for(self.hub).recall(run["agent_id"], dict(p.get("args") or {}), home=home, eval_run=ev, run_id=None if ev else run["id"])
+        return provider_for(self.hub).recall(run["agent_id"], dict(p.get("args") or {}), home=home, eval_run=ev, run_id=None if ev else run["id"],
+                                             hide_labelled=_vis.hide_labelled)
 
     def _session(self, args: dict[str, Any], vis: Any) -> dict[str, Any]:
         from .. import session_search as ss

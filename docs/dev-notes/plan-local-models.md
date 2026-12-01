@@ -1,6 +1,6 @@
 # Plan — chạy AI local (Ollama) song song với Claude cloud
 
-Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR4 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
+Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1–PR7 + PR5 riêng tư đã làm (cuối file). Migration **v38** (PR1) + **v39** (PR5, nhãn dính).
 Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR6 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
 Trạng thái: **kế hoạch v2** (2026-11-28) + Q5 máy chung (2026-11-29). PR1 + PR2 + PR3 + PR6 + PR7 đã làm (cuối file). Migration dự kiến **v37** (hiện có 36).
 v2 = v1 + quyết định của chủ repo + rà soát của 5 chuyên gia (phần cứng/Ollama, spike CLI thật, kiến trúc runtime, bảo mật/riêng tư,
@@ -613,3 +613,63 @@ Lệch so với kế hoạch:
 nhóm `background` hoặc `all` đang ngưng → dùng cloud (local_only → bỏ lượt). Run `kind=review` đi qua `RunManager.submit` nên `at_submit` hiện KHÔNG
 áp tuyến review (chỉ `work`) — PR4 quyết định. Nếu PR4 thêm loại job nền mới → thêm vào `BACKGROUND_KINDS` (+ `JSON_KINDS` nếu là oneshot JSON).
 AGENTS.md chưa thêm mục PR7 (ngoài phạm vi sửa tài liệu của nhánh) — nội dung trên là nguồn.
+
+## Đã làm (PR5 — riêng tư: nhãn dính `local_only` + cổng `egress_ok`, nhánh `feat/ollama-privacy`, xếp chồng trên `feat/ollama-integration`)
+
+Module mới `src/cfharness/privacy.py` (`hub.privacy` = `PrivacyService`; `egress_ok`, `effective_reasons`, `task_label`, `proposal_label`,
+`on_ledger_commit`, `notify_event`, `mask_external`, `task_view`, `mask_run`, `filter_entries`, `viewer_cloud`) + `src/cfharness/privacy_rpc.py`
+(RPC + CLI `cfharness privacy status|raise|lower|declassify|reset-knowledge`). Test `tests/test_local_only.py` (một ca mỗi dòng §5.2 + §5.3 + lõi),
+ca mới trong `test_guard_classifier.py` (`nested_claude_local_only`), `test_manager_security.py` (nâng được / hạ, giải mật, trộn team bị chặn — lớp 1 + 2),
+`test_sec_auth.py` (HUMAN_ONLY từ run agent, kể cả token người bị đọc trộm).
+
+**Migration v39** (Python `store.migrate_v39_privacy`, idempotent — migration DUY NHẤT của chuỗi): cột `data_label TEXT` trên `runs, tasks,
+task_comments, questions, approval_requests, skills, ledger_entries, mem_facts, mem_entities, mem_episodes`; bảng `knowledge_labels(scope, owner_id,
+kind memory|user, entry_sha, label, ledger_entry_id, created_at)` (nhãn theo MỤC memory); index `runs_data_label`; điền nhãn cho run local_only cũ
+(`run_opts.data_policy`) + task của chúng; 6 trigger: `privacy_runs_ins` (run_opts.data_policy → cột), `privacy_runs_task[_upd]` (run có nhãn → task),
+`privacy_comments_ins`, `privacy_questions_ins`, `privacy_approvals_ins` (theo run/session/task có nhãn) — mọi writer, kể cả đường chưa biết, đều dán nhãn.
+
+RPC mới: `privacy.status {agent?}`, `privacy.knowledge {agent}` (đọc, chỉ định danh), `privacy.raise {agent|team}` (người + điều phối viên),
+`privacy.lower {agent|team, confirm=<id>}`, `privacy.declassify {kind, id | scope/owner/name | scope/owner/store/entry_sha}`, `privacy.reset_knowledge
+{agent, confirm=<id>}` — tất cả ∈ `auth.HUMAN_ONLY`; ghi ∈ `MUTATING_PRIVACY` (bọc audit); chỉ `privacy.raise` ∈ `MANAGER_ALLOWED`; service còn `require_human`.
+Tool hub-self điều phối viên `privacy_raise`. Event `privacy.raised|lowered|declassified|knowledge_reset` (summary, chỉ id). Cấu hình mới nhánh
+`data_policy` (∈ `integrity.SECURITY_KEYS`, `privacy.validate_setting`): `notify`/`mcp` = `metadata|content`, `local_only_paths`, `local_only_filehub`,
+`lane_write_folders`. CLI `privacy` ∈ `HUB_HUMAN_ONLY_CLI`.
+
+**PR6 web phải gọi**: hạ mức = `privacy.lower {agent, confirm: <agent id>}` (đã nối: form sửa agent ở bước 2 gọi RPC này rồi mới `agent.update` phần còn
+lại; `agent.update` tự nó TỪ CHỐI gỡ local_only); team = `privacy.lower {team, confirm}`; danh mục để hộp thoại chọn = `privacy.knowledge {agent}` +
+`privacy.status {agent}`; giải mật từng mục = `privacy.declassify`; đặt lại = `privacy.reset_knowledge`. Hai thao tác sau CHƯA có nút web (chỉ CLI/RPC).
+
+### §5.2 — trạng thái từng dòng
+
+| # | Đường | Trạng thái | Cách đóng |
+|---|---|---|---|
+| 1 | Connector/MCP HTTP | Đóng | strict MCP (PR1) + `ENABLE_CLAUDEAI_MCP_SERVERS=false` trong env run ollama |
+| 2 | CLI tự gọi ra ngoài | **Một phần** | biến tắt §3.3 (PR1) có test; PR0c (proxy đo 0 byte tới `*.anthropic.com`) + ca `selftest --live` CHƯA làm (cần chạy thật) |
+| 3 | Sandbox egress / Web* | Đóng | PR1 (`allowedDomains=[]`, không WebFetch/WebSearch/Chrome); ngoại lệ theo agent qua bước 2 chưa có |
+| 4 | Review fork/digest | Đóng | `ProviderRouting.source_local_only` → `effective_reasons` (task/team/workspace/chuỗi cha) + `egress_ok(cloud_model)` |
+| 5 | graph_extract / graph_mirror | Đóng | định tuyến theo nhãn nguồn; mirror: mục memory có nhãn → `routed_oneshot(labelled=True)` (không routing → bỏ lượt); fact sinh ra mang nhãn (`_data_label` / run nguồn) |
+| 6 | Tầng team/global/USER → agent cloud | Đóng | nhãn theo mục; `build_knowledge_blocks(hide_labelled)` cho run không phải ollama (MỌI tầng, kể cả tầng agent sau hạ mức), `skills_list|skill_view|memory_view|memory` tool, `memory.search`, graph `HIDE_LABELLED` qua `graph_hidden` (agent không local_only) |
+| 7 | Luồng task + `task_show` + `session_search` | Đóng | task_label (tổ tiên + hậu duệ) ép run local_only ở submit/tick → worker/reviewer/lead cloud bị chặn; `task_show` của run cloud → metadata; `Visibility.hide_labelled` |
+| 8 | Điều phối viên cloud | **Phần lớn** | `run_get|run_list|run_events|task_get|task_list|agent_get|approval_list|question_list` → metadata; `_push` tóm tắt tick → metadata; báo task xong → metadata; approval (`route_for`) + câu hỏi có nhãn → thẳng người; `manager_decide`/`question.answer` có nhãn bị từ chối. CHƯA lọc: `learn_feed`/`digest_get` (payload sự kiện học — thường là metadata nhưng `guard.blocked.detail` có thể mang đoạn chữ) |
+| 9 | Telegram/Slack/digest | Đóng (digest: một phần) | `QueuedNotifier` → `notify_event`; `format_result`, thẻ câu hỏi, `send_approval` → `PRIVATE_TEXT` trừ `data_policy.notify: content`; gợi ý golden (đi vào digest) bỏ run có nhãn. Digest học vẫn có thể nêu tóm tắt ledger (metadata) |
+| 10 | Eval/judge/canary/golden from-run | Đóng | gate: proposal có nhãn + agent cloud → `deferred_no_eval`; canary chỉ mẫu agent local_only; golden from-run có nhãn chỉ cho agent local_only; `_tasks_for`/qualify bỏ golden lấy từ run có nhãn khi agent không local_only; judge theo nhãn agent |
+| 11 | Curator gộp + pha 2 | Đóng | `_agent_skills` loại skill có nhãn; pha 2 `route(labelled=)` khi agent còn skill có nhãn |
+| 12 | Second opinion | Đóng | `ask(data_label=)` → `needs_human`, không gọi model |
+| 13 | MCP `hub_*` | Đóng | `daemon._dispatch_inner`: caller token `mcp` + method ∈ `MCP_MASKED` → `mask_external`; `knowledge.show|skill|memory`, `memory.search|recall`, `session.search` lọc theo `viewer_cloud` |
+| 14 | Điều phối viên ghi vào ngữ cảnh local_only | Đóng | `ManagerPermissions._privacy_rpc` (lớp 1 + 2): `team.member_set` trộn, `task.reassign` task có nhãn → cloud, `task.create`/`run.start` workspace/team/task cha có nhãn → agent cloud, `team.update` gỡ nhãn; + chặn ở `submit` |
+| 15 | Giọng đọc web | Đóng (tĩnh) | `voice.js`: nội dung `private` → chỉ giọng `localService`, không có → không đọc; ô `data-private` (run/task/câu hỏi/agent có nhãn) không có nút micro (nhận dạng giọng chạy online). Island Điều phối chưa phát `data_label` (điều phối viên không thấy nội dung có nhãn) |
+| 16 | Filehub lane flush | Đóng | `lane_private_ro`: cây lane của run có nhãn CHỈ ĐỌC (không đẩy) trừ `data_policy.lane_write_folders` |
+| 17 | Gói chẩn đoán / hub export / agent export-clone | Đóng | support: bỏ raw của run có nhãn (`data_label` vào `RUN_COLUMNS`); hub export: `select_sessions` loại session có nhãn (`include_private` chưa có cờ CLI); agent export bỏ mục/skill/graph có nhãn (`excluded_local_only`); clone giữ nhãn (skill, mục memory, graph) |
+| §5.3 | `nested_claude` | Đóng | `GuardContext.local_only` → `nested_claude_local_only` forbidden, trust full không gỡ |
+
+### Lệch so với kế hoạch
+- Nhãn của `session_messages` không có cột riêng: suy từ `runs.data_label`/`sessions.data_policy`/`tasks.data_label` (truy vấn `Visibility`).
+- Hạ mức không bắt chọn giải mật/đặt lại trong cùng thao tác: an toàn nhờ LỌC (tri thức có nhãn không bao giờ vào prompt cloud), hai thao tác là RPC riêng.
+- `privacy.raise` của người vẫn qua `agent.update` (revision mới, actor người/manager) — không qua ledger như cấu hình do học.
+- Resume session cloud cũ sau khi nâng mức: `resolve_for_submit` ném `Blocked` (session cloud "thôi dùng") thay vì tự mở session mới.
+- Task mang nhãn mà assignee/reviewer cloud: task chờ `blocked:` (không tự đổi người làm) — người/điều phối viên giao lại cho agent local_only.
+- Proposal tầng team/global có nhãn vẫn áp dụng (mục ẩn với agent cloud); canary/eval chỉ trên agent local_only, không có thì `deferred_no_eval`.
+
+### Việc còn lại
+PR0c + ca `selftest --live` cho dòng 2; nút web giải mật/đặt lại tri thức + hộp thoại chọn khi hạ mức (PR6 nối RPC trên); cờ `hub export --include-private`;
+lọc `learn_feed`/`digest_get` cho điều phối viên; island Điều phối gắn `data_label` cho sự kiện `mgr:reply` (hiện không cần: điều phối viên không nhận nội dung có nhãn).

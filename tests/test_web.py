@@ -957,3 +957,17 @@ async def test_agent_connectors_set_from_web_with_confirmation(env):
     # bỏ tick hết → tắt (có xác nhận)
     r = await env.post("/agents/jo/save", {**base, "confirm": "yes"})
     assert r.status_code == 303 and not env.hub.agents.show("jo")["tool_policy"].get("connectors")
+
+
+async def test_agent_save_lowering_keeps_local_only_when_update_fails(env):
+    """Review #256: form sửa agent gỡ local_only + một thay đổi lỗi → lưu lỗi thì agent VẪN local_only (sửa trước, gỡ sau)."""
+    await env.login()
+    env.hub.agents.create({"id": "lo", "name": "lo", "data_policy": "local_only"})
+    a = env.hub.agents.show("lo")
+    base = {"name": "lo", "role": a["role"] or "", "description": a["description"] or "", "model": a["model"] or "", "soul": a["soul"] or "",
+            "data_policy": "", "confirm": "yes", "confirm2": "yes"}
+    r = await env.post("/agents/lo/save", {**base, "workspace_default": "/khong/ton/tai/xyz"})  # agent.update từ chối (workspace)
+    assert r.status_code == 400
+    assert env.hub.store.get_agent("lo")["data_policy"] == "local_only"
+    r = await env.post("/agents/lo/save", base)  # chỉ gỡ → được
+    assert r.status_code == 303 and env.hub.store.get_agent("lo")["data_policy"] is None

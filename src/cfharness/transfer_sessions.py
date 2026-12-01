@@ -173,8 +173,10 @@ def _cols(c: sqlite3.Connection, table: str) -> set[str]:
     return {r[1] for r in c.execute(f'PRAGMA table_info("{table}")')}
 
 
-def select_sessions(db: Path, profile: str) -> dict[str, dict[str, Any]]:
-    """`{sid: {reasons: [...], cwd: runs.cwd mới nhất | None}}` — chỉ session_id hub biết (xem docstring module)."""
+def select_sessions(db: Path, profile: str, *, include_private: bool = False) -> dict[str, dict[str, Any]]:
+    """`{sid: {reasons: [...], cwd: runs.cwd mới nhất | None}}` — chỉ session_id hub biết (xem docstring module).
+    plan-local-models PR5: session mang nhãn local_only (sessions.data_policy / run có data_label) bị LOẠI mặc định (`include_private`
+    = người chọn kèm); hub.db trong gói vẫn giữ nhãn của mọi hàng."""
     out: dict[str, dict[str, Any]] = {}
 
     def add(sid: Any, reason: str) -> None:
@@ -229,6 +231,16 @@ def select_sessions(db: Path, profile: str) -> dict[str, dict[str, Any]]:
                     r = c.execute("SELECT session_id FROM runs WHERE id=?", (rid,)).fetchone()
                     if r:
                         add(r[0], "pending_resume")
+        if out and not include_private:
+            priv: set[str] = set()
+            if "sessions" in tabs and "data_policy" in _cols(c, "sessions"):
+                priv |= {r[0] for r in c.execute("SELECT id FROM sessions WHERE data_policy IS NOT NULL")}
+            if "data_label" in rcols:
+                for col in ("session_id", "resumed_from_session", "forked_from_session"):
+                    if col in rcols:
+                        priv |= {r[0] for r in c.execute(f'SELECT DISTINCT "{col}" FROM runs WHERE data_label IS NOT NULL AND "{col}" IS NOT NULL')}
+            for sid in priv:
+                out.pop(sid, None)
         if out and "session_id" in rcols and "cwd" in rcols:
             for sid in out:
                 r = c.execute("SELECT cwd FROM runs WHERE session_id=? AND cwd IS NOT NULL ORDER BY queued_at DESC LIMIT 1", (sid,)).fetchone()

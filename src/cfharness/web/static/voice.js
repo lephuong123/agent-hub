@@ -165,10 +165,11 @@
 
   // ------------------------------------------------------------------ đọc to (speechSynthesis)
   var voiceCache = null;
-  function pickVoice(lang) {
+  // plan-local-models PR5: nội dung mang nhãn local_only (`private`) → CHỈ giọng chạy trên máy (`localService`); không có → không đọc
+  function pickVoice(lang, priv) {
     if (!TTS) return null;
     var want = lang.slice(0, 2).toLowerCase();
-    var vs = (TTS.getVoices() || []).filter(function (v) { return (v.lang || "").toLowerCase().replace("_", "-").indexOf(want) === 0; });
+    var vs = (TTS.getVoices() || []).filter(function (v) { return (v.lang || "").toLowerCase().replace("_", "-").indexOf(want) === 0 && (!priv || v.localService === true); });
     vs.sort(function (a, b) { return score(b) - score(a); });
     return vs[0] || null;
     function score(v) { return (/natural|online|neural/i.test(v.name) ? 4 : 0) + (/google|hoaimy|namminh|linh|an\b/i.test(v.name) ? 2 : 0) + (v.localService ? 0 : 1); }
@@ -210,10 +211,12 @@
     if (cur.trim()) out.push(cur.trim());
     return out;
   }
-  function speak(text, lang, rate, done) {
+  function speak(text, lang, rate, done, priv) {
     if (!TTS || !text) { if (done) setTimeout(done, 0); return function () {}; }
+    var v = priv ? pickVoice(lang, true) : (voiceCache || (voiceCache = pickVoice(lang)));
+    if (priv && !v) { if (done) setTimeout(done, 0); return function () {}; }  // không có giọng trên máy → không gửi chữ riêng tư cho giọng online
     TTS.cancel();
-    var v = voiceCache || (voiceCache = pickVoice(lang)), list = chunks(text), cancelled = false, i = 0;
+    var list = chunks(text), cancelled = false, i = 0;
     function next() {
       if (cancelled) return;
       if (i >= list.length) { if (done) done(); return; }
@@ -313,6 +316,7 @@
     for (var j = 0; j < list.length; j++) {
       var ta = list[j];
       if (ta._voiceMic) continue;
+      if (ta.hasAttribute("data-private") || (ta.closest && ta.closest("[data-private]"))) continue;  // PR5: nhận dạng giọng chạy online — không cho ô riêng tư
       ta._voiceMic = true;
       var b = micButton(ta), host = ta.parentNode;
       if (host.classList && host.classList.contains("composer")) {
@@ -490,7 +494,8 @@
       if (!p.speak || !TTS || !say) { listen(); return; }
       if (listener) { listener.abort(); listener = null; }
       setState("speaking", "Đang đọc trả lời…");
-      cancelSpeak = speak(say, p.lang, p.rate, function () { cancelSpeak = null; if (state === "speaking") listen(); });
+      var priv = d.private === true || d.data_label === "local_only" || !!(d.node && d.node.closest && d.node.closest("[data-private]"));
+      cancelSpeak = speak(say, p.lang, p.rate, function () { cancelSpeak = null; if (state === "speaking") listen(); }, priv);
     }
     function onRunEnd(e) {
       var d = e.detail || {};

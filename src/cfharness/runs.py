@@ -353,6 +353,14 @@ class RunManager:
         # plan-local-models PR1: GHIM provider ở MỘT chỗ — session đã có giữ provider/nhãn của nó (mọi đường gọi submit tự kế thừa)
         from .providers import resolve_for_submit
 
+        # plan-local-models PR5: chính sách thực tế = chặt nhất của run/agent/team/workspace/filehub/task/session/chuỗi cha (privacy.py) —
+        # có nhãn → run_opts.data_policy=local_only (resolve_for_submit chặn provider cloud; fallback không bao giờ)
+        from .privacy import LOCAL_ONLY as _LO, effective_reasons as _eff
+
+        _why = _eff(self.hub, agent, run_opts=run_opts, team_id=team_id, task_id=task_id, cwd=cwd,
+                    session_id=resume_session_id, parent_run_id=parent_run_id)
+        if _why and (run_opts or {}).get("data_policy") != _LO:
+            run_opts = {**(run_opts or {}), "data_policy": _LO}
         prov, model, run_opts = resolve_for_submit(self.hub, agent, provider=provider, model=model, run_opts=run_opts,
                                                    resume_session_id=resume_session_id, parent_run_id=parent_run_id)
         # PR3: fallback Ollama → cloud (session mới, không local_only; info khác None = fallback MỚI → event + audit sau khi ghi run)
@@ -431,6 +439,7 @@ class RunManager:
             "run_opts": run_opts or None,
             "max_runtime_s": max_runtime_s,
             "provider": prov,
+            "data_label": "local_only" if (run_opts or {}).get("data_policy") == "local_only" else None,  # PR5: nhãn dính (privacy.py)
             # L2: mã yêu cầu của lệnh tạo run (resume/continue = lệnh mới → mã mới); tạo ngoài mọi lượt (khôi phục…) → mã riêng
             "req_id": current_req_id() or new_req_id(),
         }
@@ -584,6 +593,17 @@ class RunManager:
             if agent is None or agent.get("archived_at"):
                 self._finish_without_start(rid, run["agent_id"], "cancelled", "agent không còn tồn tại")
                 continue
+            # plan-local-models PR5: tính LẠI nhãn lúc spawn (agent/team/task có thể vừa bị nâng mức) — run cloud có nhãn → chặn, không spawn
+            from .privacy import spawn_block as _spawn_block
+
+            _lbl, _block = _spawn_block(self.hub, run, agent)
+            if _block:
+                self._finish_without_start(rid, run["agent_id"], "blocked", _block)
+                continue
+            if _lbl and not run.get("data_label"):
+                run["run_opts"] = {**(run.get("run_opts") or {}), "data_policy": "local_only"}
+                self.store.update_run(rid, {"run_opts": run["run_opts"], "data_label": "local_only"})
+                run["data_label"] = "local_only"
             if (run.get("run_opts") or {}).get("eval_overlay"):  # M4-B: run eval trên BẢN SAO home + cấu hình ứng viên (FR-LN-10)
                 from .evals.overlay import apply_overlay
 

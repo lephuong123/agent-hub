@@ -658,3 +658,34 @@ async def test_provider_rpcs_human_only_from_agent_run(home):
         assert r["config"]["enabled"] is True
     finally:
         await _stop(d, srv)
+
+
+
+async def test_privacy_rpcs_human_only_from_agent_run(home):
+    """Riêng tư local_only (privacy_rpc.py, plan-local-models PR5): agent trong run — kể cả đọc trộm token người — không hạ mức, không giải
+    mật, không đặt lại tri thức, không nâng mức agent khác (DoS), không đọc danh mục nhãn; người thì được. CLI `privacy …` bị classifier chặn."""
+    from cfharness.guard.classifier import HUB_HUMAN_ONLY_CLI
+    from cfharness.privacy_rpc import HUMAN_ONLY_PRIVACY, MUTATING_PRIVACY
+
+    for m in HUMAN_ONLY_PRIVACY:
+        assert m in auth.HUMAN_ONLY, m
+        assert (m in auth.MANAGER_ALLOWED) == (m == "privacy.raise"), m  # chỉ NÂNG mức cho điều phối viên
+    assert set(MUTATING_PRIVACY) <= auth.all_mutating() and HUB_HUMAN_ONLY_CLI["privacy"] is None
+    d, srv = await _start(home)
+    try:
+        d.hub.agents.create({"id": "priv", "name": "priv", "data_policy": "local_only"})
+        for m, prm in (("privacy.lower", {"agent": "priv", "confirm": "priv"}), ("privacy.declassify", {"kind": "session", "id": "s"}),
+                       ("privacy.reset_knowledge", {"agent": "priv", "confirm": "priv"}), ("privacy.raise", {"agent": "a"}),
+                       ("privacy.status", {})):
+            run_n, proc_n, go_n = await _start_run(d)
+            rr = await _in_run(go_n, _client_py(home, m, prm, steal_token=True))
+            resp = json.loads(rr["out"].strip().splitlines()[-1])
+            assert resp.get("error", {}).get("code") == -32003, (m, resp)
+            proc_n.wait(5)
+        assert d.hub.store.get_agent("priv")["data_policy"] == "local_only"
+        r = await asyncio.to_thread(RpcClient(home.socket).call, "privacy.lower", {"agent": "priv", "confirm": "priv"})  # người hạ được
+        assert r["data_policy"] is None and d.hub.store.get_agent("priv")["data_policy"] is None
+        rows = [x for x in d.hub.audit.query(limit=50) if x["kind"] == "privacy.lower"]
+        assert rows and rows[0]["outcome"] == "ok"
+    finally:
+        await _stop(d, srv)

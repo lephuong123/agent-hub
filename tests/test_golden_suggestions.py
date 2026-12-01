@@ -71,6 +71,24 @@ def test_auto_suggest_filters(hub):
     assert hub.evals.golden.active_for("a") == []  # đề xuất KHÔNG tạo golden task
 
 
+def test_auto_suggest_skips_local_only(hub):
+    """PR5 (review #256): đề xuất mang tiêu đề/prompt/kết quả ra digest + Telegram/Slack — task/run local_only không bao giờ thành đề xuất."""
+    evs = []
+    hub.bus.add_listener(lambda e: evs.append(e))
+    done_task(hub, "t_lab", title="Summarize the Acme merger due diligence notes")
+    hub.store.conn.execute("UPDATE tasks SET data_label='local_only' WHERE id='t_lab'")
+    rid = done_task(hub, "t_run", title="Draft the private board memo for Q4 plans")
+    hub.store.conn.execute("UPDATE runs SET data_label='local_only' WHERE id=?", (rid,))
+    done_task(hub, "t_child", title="Collect the sub-results of the confidential audit")
+    hub.store.conn.execute("INSERT INTO task_links (parent_id, child_id, created_at) VALUES ('t_lab','t_child',?)", (OLD,))
+    out = hub.evals.golden.auto_suggest()
+    assert out["suggested"] == [] and out["skipped"] == {"private": 3}
+    assert not [e for e in evs if e.type == "golden.suggestion_opened"]
+    # đường gate (theo run_ids): run có nhãn cũng không vào đề xuất
+    p = hub.evals.golden.suggest("a", reason="eval", run_ids=[rid])
+    assert rid not in [c["run_id"] for c in p["candidates"]]
+
+
 def test_auto_suggest_caps_and_disabled(hub):
     for i in range(5):
         done_task(hub, f"t{i}", title=f"Task number {i} with a long enough title")

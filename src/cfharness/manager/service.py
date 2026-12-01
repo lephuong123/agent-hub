@@ -1062,7 +1062,12 @@ class ManagerService:
             conv = None
         if not conv or conv.get("channel") == HEARTBEAT_CHANNEL or (conv.get("archived_at") and not direct):
             return False  # lệnh `@team` (direct): hội thoại đã lưu trữ vẫn nhận kết quả (không mất)
-        text = task_report.owner_report(t)
+        from ..privacy import PRIVATE_TEXT, task_label
+
+        if task_label(self.hub.store.conn, t["id"]):  # PR5: hội thoại điều phối viên = ngữ cảnh cloud + kênh chat → chỉ metadata
+            text = f"Task {t['id']} đã xong. {PRIVATE_TEXT}"
+        else:
+            text = task_report.owner_report(t)
         try:
             mid = self._add_msg(conv["id"], "notify", text, None)
             if direct:
@@ -1101,7 +1106,26 @@ class ManagerService:
             data["workstream_id"] = wid
         if self._first_pending is None:
             self._first_pending = time.monotonic()
+        summary = self._private_summary(kind, summary, data)
         self.pending.append({"kind": kind, "summary": summary[:cap], "ts": now_iso(), "_key": key, **data})
+
+    def _private_summary(self, kind: str, summary: str, data: dict[str, Any]) -> str:
+        """plan-local-models PR5: sự kiện của task/run/approval/câu hỏi mang nhãn local_only → tóm tắt cho điều phối viên (cloud) chỉ còn
+        metadata (loại + id), không tiêu đề/kết quả/lý do — cổng `privacy.egress_ok(nhãn, manager)`."""
+        from .. import privacy as _p
+
+        try:
+            st = self.hub.store
+            lbl = ((data.get("task_id") and _p.task_label(st.conn, data["task_id"])) or (data.get("run_id") and _p.run_label(st, data["run_id"]))
+                   or (data.get("approval_id") and _p.row_label(st.conn, "approval", data["approval_id"]))
+                   or (data.get("question_id") and _p.row_label(st.conn, "question", data["question_id"])))
+        except Exception:  # fail-closed: không xác định được nhãn → coi như có nhãn
+            log.debug("manager: không xác định được nhãn riêng tư của sự kiện", exc_info=True)
+            lbl = _p.LOCAL_ONLY
+        if _p.egress_ok(lbl, _p.SINK_MANAGER):
+            return summary
+        ids = " ".join(f"{k}={data[k]}" for k in ("task_id", "run_id", "approval_id", "question_id", "agent_id") if data.get(k))
+        return f"{kind} ({ids}) — {_p.PRIVATE_TEXT_EN}"
 
     def wake_soon(self) -> None:
         """Sự kiện cần điều phối viên xử lý sớm (approval giao cho nó): bỏ thời gian gom `event_debounce_s` — vòng nền (`check_s`)

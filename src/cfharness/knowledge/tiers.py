@@ -63,8 +63,17 @@ class TierVersions:
                 "SELECT ledger_entry_id, canary_agent_id FROM tier_canaries WHERE status='canary' AND mode='canary' AND path LIKE 'graph://%' "
                 "AND ledger_entry_id IS NOT NULL").fetchall()
         except Exception:  # best-effort: bảng tier_canaries chưa có (DB cũ trong test thuần)
-            return set()
+            rows = []
+        # Nhãn local_only (PR5) KHÔNG xét ở đây: ẩn hay không tuỳ NGƯỜI XEM (run cloud / điều phối viên / MCP ẩn; người thấy) — bên gọi
+        # thêm `privacy.HIDE_LABELLED` (recall(hide_labelled=…), prefetch theo provider của run, `graph_snapshot` cho bản sao eval)
         return {r[0] for r in rows if r[1] != agent_id}
+
+    def cloud_agent(self, agent_id: str | None) -> bool:
+        """Agent không local_only (run mặc định trên model cloud) — dùng khi không có run cụ thể để xét provider."""
+        from ..privacy import label_of
+
+        ag = self.hub.store.get_agent(agent_id) if agent_id else None
+        return bool(agent_id) and not label_of((ag or {}).get("data_policy"))
 
     def graph_tiers(self, agent_id: str) -> list[tuple[str, str | None]]:
         """Tầng graph agent đọc được: chính nó, team nó là thành viên, global (như memory/skill)."""
@@ -73,7 +82,12 @@ class TierVersions:
     def graph_snapshot(self, agent_id: str) -> dict[str, Any]:
         from .graph import GraphStore
 
-        return GraphStore(self.hub.store.conn).snapshot(self.graph_tiers(agent_id), self.graph_hidden(agent_id))
+        hidden = self.graph_hidden(agent_id)
+        if self.cloud_agent(agent_id):  # bản sao eval của agent cloud: golden chạy + chấm trên cloud → bỏ hàng có nhãn
+            from ..privacy import HIDE_LABELLED
+
+            hidden.add(HIDE_LABELLED)
+        return GraphStore(self.hub.store.conn).snapshot(self.graph_tiers(agent_id), hidden)
 
     def blob_text(self, sha: str | None) -> str | None:
         if not sha:

@@ -71,7 +71,8 @@ LOG_TEXT_RE = re.compile(r"^(?:faults\.log|daemon\.out|web\.log|web\.out|update\
 # cột `runs` được vào gói — metadata (id/trạng thái/thời gian/số); KHÔNG prompt, summary, error, result_json, diff, argv, usage chi tiết
 RUN_COLUMNS = ("id", "task_id", "team_id", "agent_id", "agent_config_revision", "kind", "session_id", "status", "outcome", "queued_at",
                "started_at", "ended_at", "cost_usd", "cost_basis", "duration_ms", "num_turns", "exit_code", "terminal_reason", "cli_version",
-               "model", "parent_run_id", "resume_reason", "continued_in_run_id", "steer_count", "human_wait_s", "req_id", "account_id")
+               "model", "parent_run_id", "resume_reason", "continued_in_run_id", "steer_count", "human_wait_s", "req_id", "account_id",
+               "data_label")  # PR5: nhãn local_only (metadata) — raw của run có nhãn không bao giờ vào gói
 # để manifest nói rõ cái KHÔNG có (theo cấu tạo, không phải bộ lọc)
 NEVER_INCLUDED = ("hub.db", "secrets/", "auth/", "mcp_server/tokens.json", "<socket>.auth (token người/web/mcp)", "session Claude",
                   "checkpoints/", "backups/", "exports/", "imports/", "audit-archive/", "claude-config/",
@@ -328,6 +329,9 @@ def _run_items(paths: "HubPaths", conn: sqlite3.Connection, run_ids: list[str], 
             tr = {"error": f"không dựng được dòng thời gian: {type(e).__name__}"}
         yield _Item(f"runs/{rid}/trace.json", _json_bytes(tr), "trace")
         if not include_raw:
+            continue
+        lbl = row["data_label"] if row is not None and "data_label" in row.keys() else None
+        if lbl not in (None, ""):  # plan-local-models PR5: transcript run local_only không rời máy (privacy.egress_ok(nhãn, export) = False)
             continue
         # bản .gz (run đã xong) trước, .jsonl (run đang chạy) sau — trùng tên `raw.jsonl` bị `_collect` bỏ
         for src, arc in ((f"{rid}.jsonl.gz", "raw.jsonl"), (f"{rid}.jsonl", "raw.jsonl"), (f"{rid}.stderr.log", "stderr.log")):

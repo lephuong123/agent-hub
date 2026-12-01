@@ -39,7 +39,7 @@ ENTRY = "$ENTRY"  # chỗ giữ id ledger entry — Ledger.apply thay bằng id 
 KEY_PREFIX = "graph://"
 # Cột thay đổi ngoài ledger (đếm dùng, điểm tin cậy cập nhật theo kết quả run): không thuộc trạng thái ledger, không bị rollback
 # khôi phục, không làm rollback theo hàng "thấy bị sửa sau".
-VOLATILE = frozenset({"hits", "last_used", "confidence"})
+VOLATILE = frozenset({"hits", "last_used", "confidence", "data_label"})  # data_label: nhãn dính local_only (privacy.py) — dán/giải mật ngoài ledger, cập nhật hàng không xoá nhãn
 SNAPSHOT_VOLATILE = frozenset({"hits", "last_used"})
 ACTIONS = ("add_entity", "add_alias", "add_fact", "invalidate_fact", "invalidate_entity", "merge_entity", "supersede_fact")
 MAX_OPS = 200
@@ -146,6 +146,8 @@ class GraphStore:
         if row is None or row.get("retracted_by"):
             return None
         hid = set(hidden or ())
+        if "@privacy:local_only" in hid and row.get("data_label") not in (None, ""):  # privacy.HIDE_LABELLED: người xem là model cloud
+            return None
         if row.get("ledger_entry_id") in hid:
             return None
         if row.get("invalidated_entry_id") and row["invalidated_entry_id"] in hid:

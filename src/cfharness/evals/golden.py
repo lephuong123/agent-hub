@@ -171,6 +171,12 @@ class GoldenStore:
             raise NotFound(f"không tìm thấy run '{run_ref}'")
         if run.get("kind") not in (None, "adhoc", "task"):
             raise HubError(f"run {run['id']} là run {run.get('kind')} — chỉ đánh dấu run adhoc/task làm golden")
+        from ..privacy import label_of, run_label
+
+        ag = self.hub.store.get_agent(run["agent_id"]) or {}
+        if run_label(self.hub.store, run) and not label_of(ag.get("data_policy")):
+            # plan-local-models PR5: prompt của run local_only là dữ liệu riêng tư — golden của agent cloud chạy (và chấm) trên cloud
+            raise HubError(f"run {run['id']} mang nhãn local_only — chỉ làm golden cho agent local_only (golden chạy + chấm trên model local)")
         p = prompt or run.get("prompt") or ""
         return self.add({"agent_id": run["agent_id"], "prompt": p, "context": context, "checker": checker, "title": title, "source_run_id": run["id"]}, created_by=created_by)
 
@@ -248,6 +254,10 @@ class GoldenStore:
             if rid in used or rid in dismissed or not rid:
                 continue
             run = self.hub.store.get_run(rid) or {}
+            from ..privacy import run_label
+
+            if run_label(self.hub.store, run):  # PR5: không gợi ý run local_only (gợi ý đi vào digest → Telegram/Slack)
+                continue
             out.append({"run_id": rid, "reason": "good" if rid in good else "completed", "prompt_preview": (run.get("prompt") or "")[:160],
                         "summary_preview": (run.get("summary") or "")[:160], "queued_at": run.get("queued_at")})
             if len(out) >= limit:
@@ -258,7 +268,10 @@ class GoldenStore:
         """Phát `golden.suggested` (vào digest + Slack). Không tạo golden task."""
         cands = self.candidates(agent_id)
         if run_ids:
-            extra = [{"run_id": r, "reason": reason} for r in run_ids if r not in {c["run_id"] for c in cands}]
+            from ..privacy import run_label
+
+            extra = [{"run_id": r, "reason": reason} for r in run_ids
+                     if r not in {c["run_id"] for c in cands} and not run_label(self.hub.store, r)]  # PR5: như candidates()
             cands = extra + cands
         now = now_iso()
         for c in cands:
@@ -351,6 +364,11 @@ class GoldenStore:
         work = [r for r in runs if r.get("kind") in (None, "adhoc", "task")]
         if not work or work[-1]["status"] != "completed":
             return None, "no_completed_run"
+        from ..privacy import run_label, task_label
+
+        if task_label(self.conn, t["id"]) or any(run_label(self.hub.store, r["id"]) for r in work):
+            # PR5: đề xuất mang tiêu đề/prompt/kết quả → digest, Telegram/Slack — task local_only không bao giờ thành đề xuất
+            return None, "private"
         if self._human_touched(t["id"], [r["id"] for r in runs]):
             return None, "human_touched"
         checker = validate_checker({"kind": "llm_judge", "rubric": RUBRIC.format(ref=result[:1500])})
@@ -414,6 +432,10 @@ class GoldenStore:
         if s.get("prompt") and s.get("checker"):
             return {"prompt": s["prompt"], "checker": s["checker"], "title": s.get("title")}
         run = self.hub.store.get_run(s["run_id"]) or {}
+        from ..privacy import run_label
+
+        if run_label(self.hub.store, run):
+            raise HubError(f"đề xuất {s['id']}: run {s['run_id']} mang nhãn local_only — không dựng golden tự động")
         if run.get("status") != "completed" or run.get("kind") not in (None, "adhoc", "task"):
             raise HubError(f"đề xuất {s['id']}: run {s['run_id']} không phải run làm việc completed — không dựng golden")
         upto = iso(datetime.now(timezone.utc) - timedelta(hours=float(self.suggest_cfg()["min_age_h"])))

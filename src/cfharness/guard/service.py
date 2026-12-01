@@ -52,12 +52,18 @@ NET_CONTINUE_MSG = (
     "Do not retry the same host now; work without it, or clearly report in your final summary what could not be fetched and why."
 )
 TRUST_NEVER_RULES = frozenset({"other_hub_write", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree",
-                               "claude_credentials", "model_endpoint"})  # forbidden mà trust full KHÔNG gỡ
+                               "claude_credentials", "model_endpoint", "nested_claude_local_only"})  # forbidden mà trust full KHÔNG gỡ
 FORBIDDEN_MSG = "[cfharness] Blocked by hub safety policy: {reason}. Agents may not approve their own requests or change safety policy."
 RESTART_MSG = (
     "[cfharness] A human APPROVED this action (request {aid}), but a static safety rule blocks it in this process. "
     "The hub will restart this session with a one-time permission. End your turn now."
 )
+
+
+def _run_local_only(hub: Any, run: dict[str, Any]) -> bool:
+    from ..privacy import run_label
+
+    return bool(run_label(hub.store, run))
 
 
 def _same_path(a: str | None, b: str | None) -> bool:
@@ -238,6 +244,7 @@ class GuardService:
             hub_mcp_servers=self.hub_mcp_servers(),
             checkpoint_root=((run or {}).get("checkpoint") or {}).get("root") if ((run or {}).get("checkpoint") or {}).get("kind") == "git" else None,
             manager_run=str(((run or {}).get("run_opts") or {}).get("hub_self") or "") == "manager",
+            local_only=bool(run) and _run_local_only(self.hub, run),
             repo_deny=tuple(self.repo_deny_patterns(c)),
             repo_deny_lookup=self.repo_deny_patterns,
             extra_write_roots=tuple(os.path.realpath(os.path.expanduser(str(x))) for x in ((self.hub.config.get("guard.sandbox") or {}).get("extra_allow_write") or []))
@@ -1140,6 +1147,10 @@ class GuardService:
             return "human", why
         if ctx.manager_run:
             return "human", "approval của chính run điều phối viên"
+        from ..privacy import run_label
+
+        if run_label(self.hub.store, run):  # plan-local-models PR5: thao tác của run local_only không đưa cho điều phối viên (cloud)
+            return "human", "run mang nhãn local_only — điều phối viên chạy cloud không xem được thao tác"
         mgr = getattr(self.hub, "manager", None)
         mid = mgr.agent_id() if mgr is not None else None
         if not mid:
@@ -1371,7 +1382,10 @@ class GuardService:
             role = (role + " (hub coordinator/manager)").strip()
         mw = float(max_wait) - 5 if isinstance(max_wait, (int, float)) and max_wait > 0 else None
         try:
-            op = await self.second.ask(tool_name, tool_input, cwd=str(ctx.cwd), role=role, rule=v.rule, why=v.reason, max_wait_s=mw)
+            from ..privacy import run_label
+
+            op = await self.second.ask(tool_name, tool_input, cwd=str(ctx.cwd), role=role, rule=v.rule, why=v.reason, max_wait_s=mw,
+                                       data_label=run_label(self.hub.store, run))
         except Exception as e:  # pragma: no cover — ask() đã tự bắt lỗi; phòng hờ
             from .second_opinion import Opinion
 

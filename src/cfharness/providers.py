@@ -322,6 +322,8 @@ class ProviderSpec:
             "DISABLE_TELEMETRY": "1",
             "DISABLE_ERROR_REPORTING": "1",
             "DISABLE_AUTOUPDATER": "1",
+            # plan-local-models §5.2 (PR5): không nạp connector claude.ai (nội dung run local_only không tới MCP HTTP/connector)
+            "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
         }
 
 

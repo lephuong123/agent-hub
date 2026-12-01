@@ -186,13 +186,16 @@ class CurationService:
         return 1e9 if last is None else (datetime.now(timezone.utc) - last).total_seconds() / 60
 
     # ------------------------------------------------------------------ đọc skill
-    def _agent_skills(self, agent_id: str, *, include_pinned: bool = False) -> list[dict[str, Any]]:
+    def _agent_skills(self, agent_id: str, *, include_pinned: bool = False, include_labelled: bool = False) -> list[dict[str, Any]]:
         from ..knowledge.store import SKILL_FILE, parse_skill
+        from ..privacy import label_of
 
         out = []
         for s in self.hub.knowledge.list_skills("agent", agent_id):
             if s.get("pinned") and not include_pinned:
                 continue
+            if label_of(s.get("data_label")) and not include_labelled:
+                continue  # plan-local-models PR5: skill mang nhãn local_only không vào gộp liên agent / pha 2 (prompt curator, tầng team)
             f = Path(s["path"]) / SKILL_FILE
             if not f.exists():
                 continue
@@ -440,7 +443,9 @@ class CurationService:
         model, provider, max_rt = self.cfg("model") or None, None, float(self.cfg("timeout_s") or 600)
         routing = getattr(self.hub, "routing", None)
         if routing is not None:
-            route = routing.route("curator", agent=self.hub.store.get_agent(agent_id))
+            has_lbl = self.conn.execute("SELECT 1 FROM skills WHERE scope='agent' AND owner_id=? AND data_label IS NOT NULL LIMIT 1",
+                                        (agent_id,)).fetchone() is not None
+            route = routing.route("curator", agent=self.hub.store.get_agent(agent_id), labelled=has_lbl)
             routing.record_route("curator", route)
             if route.skip:
                 raise HubError(f"curator pha 2 bỏ lượt: {route.reason} (agent local_only — model local chưa dùng được)", code=-32003)
