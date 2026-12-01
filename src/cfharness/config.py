@@ -110,6 +110,9 @@ DEFAULTS: dict[str, Any] = {
             "Bash(git filter-branch:*)",
             "Bash(mkfs:*)",
         ],
+        # macOS: chặn thêm `soffice`/`libreoffice` (treo vô hạn trong sandbox run, để lại tiến trình mồ côi) → agent dùng tool hub-self
+        # `office_convert` (office/, guard/runtime.OFFICE_DISALLOWED_DARWIN). false = không chặn
+        "block_soffice": True,
         # hardening SEC: sandbox OS của Claude Code cho Bash (đã kiểm chứng 2.1.302) — chặn ghi HUB_HOME/đọc token+secret/Unix socket hub
         "sandbox": {
             "enabled": True,
@@ -735,6 +738,9 @@ DEFAULTS: dict[str, Any] = {
     # Nhánh `tools` ∈ integrity.SECURITY_KEYS (đổi PATH của mọi run) — chỉ người đặt bằng `cfharness config set`.
     "tools": {
         "poppler_path": None,
+        # Chuyển đổi Word/Excel/PowerPoint cho agent (tool hub-self `office_convert`, docs/dev-notes/office-convert.md): daemon gọi dịch vụ
+        # dùng chung của máy (`cfharness office serve` trong phiên GUI). socket null = `<thư mục chung>/office/convert.sock`
+        "office": {"enabled": True, "socket": None, "timeout_s": 180, "max_mb": 64},
     },
     # Thư mục dùng chung với "Không gian số" (docs/dev-notes/filehub.md) qua CỔNG CFHARNESS (filehub/lane/) — chế độ duy nhất từ H5 (đồng bộ
     # 2 chiều `tang-thu-sync-headless` đã bỏ; khoá cũ của nó trong config.yaml — sync_binary, local_parent, device_name, mode… — được bỏ qua).

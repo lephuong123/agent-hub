@@ -219,6 +219,7 @@ AGENT_ALLOWED_MUTATING: dict[str, str] = {
     "curation.phase2": "như curation.run",
     "curation.tick": "như curation.run",
     "agent.export": "xuất cấu hình (secret chỉ là tham chiếu ${NAME})",
+    "officeself.call": "tool hub-self office_convert — daemon ràng run_id với người gọi; chỉ đọc/ghi tệp thường trong cwd của run (office/tools.py)",
     "managerself.call": "tool hub-self của run MANAGER — daemon ràng run_id với người gọi + kiểm MANAGER_ALLOWED/trường cấm (manager/permissions.py)",
 }
 

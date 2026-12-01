@@ -935,3 +935,18 @@ Plan + lộ trình PR + phần đã làm/lệch: `docs/dev-notes/plan-local-mode
   (2 lớp) chặn trộn team cloud + local_only, giao task/run có nhãn cho agent cloud, quyết approval/câu hỏi có nhãn; approval/câu hỏi có nhãn → thẳng người.
 - Fallback sang cloud luôn mở session mới, không bao giờ khi có nhãn. Run local_only: `claude` lồng = `nested_claude_local_only` (forbidden, ∈ `TRUST_NEVER_RULES`
   + `STICKY_FORBIDDEN_RULES`); `ENABLE_CLAUDEAI_MCP_SERVERS=false`; cây lane chỉ đọc trừ `data_policy.lane_write_folders`; second opinion → `needs_human`.
+
+## Chuyển đổi Office — dịch vụ dùng chung của máy + tool `office_convert` (`office/`)
+Nguyên nhân gốc, thử nghiệm, cài đặt: `docs/dev-notes/office-convert.md`. Không migration. Test: `tests/test_office_convert.py` (soffice giả).
+
+| Module | Vai trò |
+|---|---|
+| `office/protocol.py` | Khung tin Unix socket (chỉ stdlib), định dạng cho phép, trần cỡ, `default_socket()` = `<thư mục chung>/office/convert.sock`, `peer_uid`, khối system prompt macOS |
+| `office/server.py` | `cfharness office serve` (LaunchAgent trong phiên GUI console): kiểm uid ngang hàng, khe + profile LibreOffice riêng, `soffice` dưới `sandbox-exec` (`seatbelt_profile`), hạn giờ → SIGKILL cả nhóm |
+| `office/tools.py` | RPC `officeself.call` (tool hub-self `office_convert`, worker/lead) — ràng run + `runs.cwd`, không symlink/thành phần ẩn, ghi cạnh nguồn; `office.status` |
+| `office/cli.py` | `cfharness office serve|status|install-agent` (∈ `HUB_HUMAN_ONLY_CLI`) |
+
+Bất biến: LibreOffice macOS KHÔNG chạy được trong sandbox run (WindowServer + socket `/tmp`) — không nới sandbox cho nó (mở Unix socket `/tmp`
+= thoát sandbox); mọi chuyển đổi qua daemon → dịch vụ. Agent không bao giờ tới socket dịch vụ (sandbox chặn Unix socket + denyRead thư mục chung).
+`soffice` luôn chạy bằng binary thật với `start_new_session` (wrapper Homebrew không `exec` → mồ côi). Thêm định dạng → `IN_EXT`/`OUT_FILTERS` +
+ca test; không nhận tệp macro-enabled. Cấu hình `tools.office.*` (nhánh `tools` ∈ SECURITY_KEYS), `guard.block_soffice`.

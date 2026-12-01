@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **Agent đổi được Word/Excel/PowerPoint sang PDF trên macOS.** Trước đây agent gọi `soffice` thì treo vô hạn: LibreOffice bản macOS cần WindowServer của phiên đăng nhập GUI và socket IPC trong `/tmp`, sandbox của run chặn cả hai, và hub chạy dạng LaunchDaemon thì không có WindowServer. Mỗi lần thử còn để lại một tiến trình `soffice` treo nhiều ngày. Nay agent (worker/lead) có tool `office_convert`: daemon gửi tệp tới **dịch vụ chuyển đổi dùng chung của máy** (`cfharness office serve`, chạy trong phiên GUI của người đăng nhập console, mỗi lần chuyển bọc `sandbox-exec`, hết giờ thì giết cả nhóm tiến trình) rồi ghi kết quả cạnh tệp gốc. `soffice`/`libreoffice` trong Bash bị chặn sẵn trên macOS (`guard.block_soffice`), system prompt chỉ agent dùng tool mới; `cfharness hub doctor` có mục kiểm dịch vụ. Cấu hình `tools.office.*`. **Lưu ý khi cập nhật:** người đăng nhập console của máy chạy MỘT lần `cfharness office install-agent --write` (cần LibreOffice: `brew install --cask libreoffice`); kiểm bằng `cfharness office status`. Chưa cài thì tool báo "converter unavailable" và agent báo lại cho bạn.
+
 ---
 
 ## v0.2.42 — 2026-12-01

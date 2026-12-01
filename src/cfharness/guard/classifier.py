@@ -105,6 +105,7 @@ HUB_DESTRUCTIVE_SUB = {"guard", "config", "secret", "secrets", "estop", "mcp", "
 HUB_HUMAN_ONLY_CLI: dict[str, set[str] | None] = {
     "approve": None, "deny": None, "agent-purge": None, "agent-clone": None, "agent-import": None, "run-revert": None, "takeover": None,
     "approvals": {"approve", "deny"},
+    "office": None,  # dịch vụ chuyển đổi Office dùng chung của máy (office/) — chỉ người cài/chạy
     "agent": {"create", "update", "edit", "rm", "remove", "delete", "purge", "restore", "clone", "import", "archive", "revert", "pause", "resume"},
     "trash": {"restore", "purge", "empty", "rm"},  # V2-N1
     "task": {"archive"},

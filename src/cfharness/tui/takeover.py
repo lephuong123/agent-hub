@@ -123,7 +123,7 @@ def prepare(hub: "Hub", ref: str) -> dict[str, Any]:
     # --strict-mcp-config nên KHÔNG nạp MCP của agent (người tự gọi trong phiên nếu cần)
     _write_0600(mcp_path, {"mcpServers": {}})
     soul_p = Path(agent["home_path"]) / "SOUL.md"
-    from ..pdf_support import system_note
+    from ..pdf_support import tools_note as system_note
 
     system_prompt = build_system_prompt(agent["id"], soul_p.read_text(encoding="utf-8") if soul_p.exists() else "",
                                         pdf_note=system_note(hub.config))  # máy không có pdftoppm → nhắc đọc PDF chỉ với file_path

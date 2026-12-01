@@ -77,20 +77,50 @@ def validate_poppler_path(value: Any) -> None:
 
 
 def validate_setting(key: str, value: Any) -> None:
-    """Gọi từ `config.validate_setting` cho khoá `tools` / `tools.poppler_path`."""
+    """Gọi từ `config.validate_setting` cho khoá `tools` / `tools.poppler_path` / `tools.office[.*]`."""
     if key == "tools":
         if value is None:
             return
         if not isinstance(value, dict):
             raise ValueError("tools phải là object")
         for k, v in value.items():
-            if k != "poppler_path":
+            if k == "office":
+                validate_office("tools.office", v)
+            elif k != "poppler_path":
                 raise ValueError(f"tools.{k}: khoá không có")
-            validate_poppler_path(v)
+            else:
+                validate_poppler_path(v)
     elif key == CONFIG_KEY:
         validate_poppler_path(value)
+    elif key == "tools.office" or key.startswith("tools.office."):
+        validate_office(key, value)
     elif key.startswith("tools."):
         raise ValueError(f"{key}: khoá không có")
+
+
+OFFICE_KEYS = ("enabled", "socket", "timeout_s", "max_mb")
+
+
+def validate_office(key: str, value: Any) -> None:
+    """`tools.office.{enabled,socket,timeout_s,max_mb}` (office/, docs/dev-notes/office-convert.md). socket = đường dẫn TUYỆT ĐỐI hoặc null."""
+    if key == "tools.office":
+        if value is None:
+            return
+        if not isinstance(value, dict):
+            raise ValueError("tools.office phải là object")
+        for k, v in value.items():
+            validate_office(f"tools.office.{k}", v)
+        return
+    sub = key[len("tools.office."):]
+    if sub not in OFFICE_KEYS:
+        raise ValueError(f"{key}: khoá không có (chỉ {', '.join(OFFICE_KEYS)})")
+    if sub == "enabled" and not isinstance(value, bool):
+        raise ValueError(f"{key} phải là true/false")
+    if sub == "socket" and value is not None and (not isinstance(value, str) or not os.path.isabs(value) or "\0" in value):
+        raise ValueError(f"{key} phải là đường dẫn tuyệt đối tới Unix socket hoặc null")
+    if sub in ("timeout_s", "max_mb"):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not (1 <= value <= (1800 if sub == "timeout_s" else 64)):
+            raise ValueError(f"{key} phải là số trong 1..{1800 if sub == 'timeout_s' else 64}")
 
 
 def _configured(cfg: Any) -> Any:
@@ -242,6 +272,15 @@ def pdf_render_available(cfg: Any = None) -> bool:
 def system_note(cfg: Any = None) -> str | None:
     """Khối system prompt cho MỌI run khi máy không có pdftoppm; có thì None."""
     return None if pdf_render_available(cfg) else PDF_SYSTEM_NOTE
+
+
+def tools_note(cfg: Any = None) -> str | None:
+    """Khối system prompt "công cụ tài liệu" cho mọi run: `system_note` (PDF) + (macOS) chuyển Office qua tool `office_convert` thay vì
+    `soffice` (office/protocol.py). Ổn định theo máy → không phá prompt cache. Không có gì để nhắc → None."""
+    from .office.protocol import system_note as office_note
+
+    notes = [n for n in (system_note(cfg), office_note()) if n]
+    return "\n\n".join(notes) if notes else None
 
 
 def run_path_extra(cfg: Any = None) -> list[str]:

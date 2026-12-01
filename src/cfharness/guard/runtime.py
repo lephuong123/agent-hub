@@ -699,8 +699,17 @@ def pattern_matches(pattern: str, tool_name: str, tool_input: dict[str, Any] | N
     return target == spec
 
 
+# macOS: LibreOffice treo vô hạn trong sandbox của run (cần WindowServer + socket IPC ở /tmp — office/__init__.py), và Bash hết giờ chỉ
+# giết wrapper `/bin/sh` → `soffice` mồ côi treo mãi. Chặn thẳng để agent dùng tool hub-self `office_convert` (system prompt có nhắc).
+OFFICE_DISALLOWED_DARWIN = ("Bash(soffice:*)", "Bash(libreoffice:*)", "Bash(/Applications/LibreOffice.app/Contents/MacOS/soffice:*)",
+                            "Bash(/opt/homebrew/bin/soffice:*)", "Bash(unoconv:*)")
+
+
 def static_disallowed(guard_cfg: dict[str, Any]) -> list[str]:
-    return [str(x) for x in guard_cfg.get("static_disallowed_tools") or []]
+    out = [str(x) for x in guard_cfg.get("static_disallowed_tools") or []]
+    if sys.platform == "darwin" and guard_cfg.get("block_soffice", True):
+        out += [x for x in OFFICE_DISALLOWED_DARWIN if x not in out]
+    return out
 
 
 def strip_for_tickets(patterns: list[str], tickets: list[dict[str, Any]]) -> tuple[list[str], list[str]]:

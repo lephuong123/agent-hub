@@ -28,6 +28,8 @@ SAFE_HELPERS = {"no_window_kwargs", "new_group_kwargs", "detached_kwargs"}
 
 # (file, hàm bao quanh) → lý do được spawn KHÔNG qua helper
 ALLOWLIST = {
+    ("office/cli.py", "cmd_install_agent"): "launchctl — chỉ macOS (nhánh khác thoát trước)",
+    ("office/server.py", "_run_once"): "soffice của dịch vụ chuyển đổi — chỉ cần trên macOS (LaunchAgent, start_new_session để giết cả nhóm)",
     ("tui/cli.py", "cmd_takeover"): "takeover TƯƠNG TÁC: `claude --resume` phải dùng console của người",
     ("tui/app.py", "takeover"): "takeover TƯƠNG TÁC từ TUI: dùng console của người",
     ("learning/skill_cli.py", "edit_text"): "`skill add|edit` mở $EDITOR TƯƠNG TÁC (vi/notepad): dùng console của người",

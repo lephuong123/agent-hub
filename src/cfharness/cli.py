@@ -1059,6 +1059,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_privacy_parsers(sub, common)
 
+    # chuyển đổi Office dùng chung của máy: cfharness office serve|status|install-agent (office/) — chỉ người
+    from .office.cli import add_parsers as _add_office_parsers
+
+    _add_office_parsers(sub, common)
+
     # đo hiệu năng: cfharness perf (perf.py) — chỉ người
     from .perf import add_parsers as _add_perf_parsers
 

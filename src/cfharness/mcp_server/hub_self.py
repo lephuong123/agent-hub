@@ -11,6 +11,7 @@ Bộ tool theo vai trò (`--role`):
 - M4-A — mọi vai trò trên + `skills_list`, `skill_view` (FR-RT-10); `knowledge` (run thường có skill): chỉ hai tool đó;
   `learning` (review fork, FR-LN-03): `skills_list`, `skill_view`, `memory_view`, `propose_*` → RPC `learnself.call`
   (pipeline học tự áp dụng; review KHÔNG ghi file trực tiếp).
+- `office_convert` (worker/lead): chuyển Word/Excel/PowerPoint → PDF… → RPC `officeself.call` (office/tools.py)
 - cổng cfharness: cờ `--fs ro|rw` (run có workspace thư mục chung chế độ lane) → thêm nhóm `fs_*` → RPC `fsself.call`
   (filehub/lane/tools.py — daemon ràng run, phạm vi, chỉ đọc).
 - `memory` (mọi vai trò trừ `learning`, bật bằng `learning.agent_memory_tool`): agent ghi MEMORY.md/USER.md tầng agent ngay trong
@@ -491,14 +492,31 @@ FS_TOOLS = {**FS_READ_TOOLS, **FS_WRITE_TOOLS}
 # run KHÔNG có workspace lane (`--fs browse`): chỉ đọc server, không cây làm việc (không fs_pull/fs_status)
 FS_BROWSE_TOOLS = ("fs_list", "fs_stat", "fs_read", "fs_versions", "fs_link")
 TOOLS.update(FS_TOOLS)
+# Chuyển đổi Office (office/tools.py): LibreOffice không chạy được trong sandbox của run (macOS) → DAEMON gọi dịch vụ chuyển đổi dùng chung
+# của máy, ghi kết quả cạnh tệp nguồn. RPC `officeself.call` (daemon ràng run + cwd).
+OFFICE_TOOLS: dict[str, dict[str, Any]] = {
+    "office_convert": _t("Convert an office document in your working directory with LibreOffice (run by cfharness OUTSIDE your sandbox — "
+                         "never run soffice/libreoffice yourself, it hangs here). Typical use: .docx/.doc/.xlsx/.xls/.pptx/.odt/.rtf/.csv → "
+                         "pdf; also docx, odt, xlsx, ods, pptx, odp, html, txt, csv. The result is written next to the source as "
+                         "<name>.<to> and its path is returned. Fails (no retry needed) when the shared converter of this machine is not "
+                         "running — then tell the human.",
+                         {"path": {"type": "string", "description": "file path relative to your cwd (or absolute inside it)"},
+                          "to": {"type": "string", "description": "target format, default pdf",
+                                 "enum": ["pdf", "docx", "odt", "xlsx", "ods", "pptx", "odp", "html", "txt", "csv"]},
+                          "overwrite": {"type": "boolean", "description": "replace an existing <name>.<to> (default false)"}},
+                         ["path"]),
+}
+TOOLS.update(OFFICE_TOOLS)
 MANAGER_READ_TOOLS = frozenset(n for n, t in MANAGER_TOOLS.items() if (t.get("annotations") or {}).get("readOnlyHint"))
 # Mọi tool đọc của hub-self (mọi vai trò)
 READ_ONLY_TOOLS = frozenset(n for n, t in {**TOOLS, **MANAGER_TOOLS}.items() if (t.get("annotations") or {}).get("readOnlyHint"))
 _KNOW = ("skills_list", "skill_view")
 ROLE_TOOLS = {
     # hardening H-14 (FR-MS-08): memory_search cho mọi vai trò trong task; graph memory: memory_recall (đọc) mọi vai trò trừ learning
-    "worker": ("task_show", "task_comment", "task_complete", "task_request_review", "task_block", "ask_human", "memory_search", "memory_recall", "memory") + _KNOW,
-    "lead": ("task_show", "task_comment", "task_complete", "task_request_review", "task_block", "ask_human", "task_create", "task_link", "team_roster", "memory_search", "memory_recall", "memory") + _KNOW,
+    "worker": ("task_show", "task_comment", "task_complete", "task_request_review", "task_block", "ask_human", "memory_search", "memory_recall", "memory",
+               "office_convert") + _KNOW,
+    "lead": ("task_show", "task_comment", "task_complete", "task_request_review", "task_block", "ask_human", "task_create", "task_link", "team_roster", "memory_search", "memory_recall", "memory",
+             "office_convert") + _KNOW,
     "reviewer": ("task_show", "task_comment", "memory_search", "memory_recall", "memory") + _KNOW,
     "knowledge": _KNOW + ("memory_recall", "memory"),
     "learning": tuple(LEARN_TOOLS),
@@ -586,8 +604,11 @@ def handle(msg: dict, run_id: str, sock: str, role: str, scopes: tuple[str, ...]
                 _text(mid, f"tool '{name}' is not available for role {role}", True)
                 return
             try:
+                timeout = 60
                 if name in FS_TOOLS:  # cổng cfharness: daemon ràng run + phạm vi workspace + chỉ đọc (filehub/lane/tools.py)
                     method = "fsself.call"
+                elif name in OFFICE_TOOLS:  # chuyển đổi Office: daemon gọi dịch vụ dùng chung của máy (office/tools.py) — có thể lâu
+                    method, timeout = "officeself.call", 240
                 elif name == "memory_search":  # hardening H-14: RPC riêng (mcp_server/surface_rpc.py), ràng với agent của run
                     method = "memory.search_self"
                 elif name == "memory_recall":  # graph memory: RPC riêng, ràng với agent của run (tầng + ghim canary của nó)
@@ -596,7 +617,7 @@ def handle(msg: dict, run_id: str, sock: str, role: str, scopes: tuple[str, ...]
                     method = "managerself.call"
                 else:
                     method = "learnself.call" if name in LEARN_TOOLS or name in MEMORY_TOOL else "taskself.call"
-                res = rpc_call(sock, method, {"run_id": run_id, "op": name, "args": p.get("arguments") or {}}, 60)
+                res = rpc_call(sock, method, {"run_id": run_id, "op": name, "args": p.get("arguments") or {}}, timeout)
             except Exception as e:  # best-effort: lỗi daemon trả về cho agent dạng kết quả tool lỗi
                 _text(mid, f"cfharness error: {e}", True)
                 return
@@ -636,7 +657,7 @@ def main() -> int:
         elif isinstance(msg, dict):
             handle(msg, run_id, sock, role, scopes, fs)
     for t in threads:
-        t.join(65)
+        t.join(245)
     return 0
 
 

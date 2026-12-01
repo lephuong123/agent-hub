@@ -245,7 +245,10 @@ def test_eval_overlay_prompt_matches_production_pdf_note(tmp_path: Path, monkeyp
     a = overlay.prompt_fingerprint(hub, "a1", tmp_path)
     monkeypatch.setattr(ps, "pdf_render_available", lambda cfg=None: True)
     b = overlay.prompt_fingerprint(hub, "a1", tmp_path)
-    assert seen == [ps.PDF_SYSTEM_NOTE, None] and a != b
+    from cfharness.office.protocol import system_note as office_note
+
+    # + khối "Office documents" trên macOS (office/protocol.py) — cùng hàm tools_note với run thật
+    assert seen == ["\n\n".join(x for x in (ps.PDF_SYSTEM_NOTE, office_note()) if x), office_note()] and a != b
 
 
 async def test_status_never_probes_on_event_loop(monkeypatch, no_system_pdftoppm, poppler: Path):
