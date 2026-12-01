@@ -10,7 +10,17 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
-- **Agent đổi được Word/Excel/PowerPoint sang PDF trên macOS.** Trước đây agent gọi `soffice` thì treo vô hạn: LibreOffice bản macOS cần WindowServer của phiên đăng nhập GUI và socket IPC trong `/tmp`, sandbox của run chặn cả hai, và hub chạy dạng LaunchDaemon thì không có WindowServer. Mỗi lần thử còn để lại một tiến trình `soffice` treo nhiều ngày. Nay agent (worker/lead) có tool `office_convert`: daemon gửi tệp tới **dịch vụ chuyển đổi dùng chung của máy** (`cfharness office serve`, chạy trong phiên GUI của người đăng nhập console, mỗi lần chuyển bọc `sandbox-exec`, hết giờ thì giết cả nhóm tiến trình) rồi ghi kết quả cạnh tệp gốc. `soffice`/`libreoffice` trong Bash bị chặn sẵn trên macOS (`guard.block_soffice`), system prompt chỉ agent dùng tool mới; `cfharness hub doctor` có mục kiểm dịch vụ. Cấu hình `tools.office.*`. **Lưu ý khi cập nhật:** người đăng nhập console của máy chạy MỘT lần `cfharness office install-agent --write` (cần LibreOffice: `brew install --cask libreoffice`); kiểm bằng `cfharness office status`. Chưa cài thì tool báo "converter unavailable" và agent báo lại cho bạn.
+---
+
+## v0.2.43 — 2026-12-01
+
+### Chuyển đổi tài liệu Office (#258)
+- **Agent đổi được Word/Excel/PowerPoint sang PDF trên macOS.** (#258) Trước đây agent chạy `soffice` thì treo vô hạn và điều phối viên báo "LibreOffice bị môi trường chạy chặn và treo". Nguyên nhân: LibreOffice bản macOS cần WindowServer của phiên đăng nhập GUI và socket IPC trong `/tmp`; sandbox của run chặn cả hai, còn hub chạy dạng LaunchDaemon thì không có WindowServer. Mỗi lần thử còn để lại một tiến trình `soffice` treo nhiều ngày. Nay agent (worker/lead) có tool `office_convert`: daemon gửi tệp tới **dịch vụ chuyển đổi dùng chung của máy** (`cfharness office serve`, chạy trong phiên GUI của người đăng nhập console; mỗi lần chuyển bọc `sandbox-exec`, hết giờ thì giết cả nhóm tiến trình) rồi ghi kết quả cạnh tệp gốc (pdf, docx, xlsx, pptx, odt, ods, odp, html, txt, csv). Không nhận tệp có macro (.docm/.xlsm/.pptm).
+- Trên macOS, `soffice`/`libreoffice` gọi trực tiếp trong Bash bị chặn sẵn (tắt: `cfharness config set guard.block_soffice false`); system prompt hướng agent dùng tool mới. Lệnh mới `cfharness office serve|status|install-agent` (chỉ người); `cfharness hub doctor` có mục kiểm dịch vụ chuyển đổi. Cấu hình `tools.office.*` (`enabled`, `socket`, `timeout_s`, `max_mb`).
+
+### Lưu ý khi cập nhật
+- Người đăng nhập console của máy chạy **một lần**: `cfharness office install-agent --write` (cần LibreOffice: `brew install --cask libreoffice`), rồi kiểm từ bất kỳ hub nào bằng `cfharness office status`. Chưa cài, hoặc người đó đăng xuất khỏi GUI, thì tool báo "converter unavailable" và agent báo lại cho bạn.
+- Tiến trình `soffice` treo từ trước của các user khác không tự mất — dọn bằng tay: `sudo pkill -u <user> -f LibreOffice.app`.
 
 ---
 
