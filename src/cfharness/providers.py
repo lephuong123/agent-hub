@@ -21,6 +21,31 @@ from urllib.parse import urlsplit
 from .errors import Blocked, HubError
 
 PROVIDERS = ("cloud", "ollama")
+AI_LABELS = {"claude": "Claude", "codex": "ChatGPT (Codex)", "grok": "Grok", "ollama": "Ollama (AI local)"}
+
+
+def agent_ai(agent: dict[str, Any], *, inherited: str = "default") -> str:
+    """Lựa chọn AI hiển thị cho cấu hình đã lưu, kể cả agent kế thừa provider của hub."""
+    runtime = agent.get("runtime") or "claude"
+    if runtime != "claude":
+        return runtime
+    provider = agent.get("provider")
+    if not provider:
+        return inherited
+    return "ollama" if provider == "ollama" else "claude"
+
+
+def ai_fields(ai: str) -> dict[str, Any]:
+    """Đổi lựa chọn của người thành runtime và provider cho lượt chạy mới."""
+    if ai == "default":
+        return {"runtime": "claude", "provider": None}
+    if ai not in AI_LABELS:
+        raise ValueError(f"AI không hợp lệ: {ai}")
+    if ai in ("claude", "ollama"):
+        return {"runtime": "claude", "provider": "cloud" if ai == "claude" else "ollama"}
+    return {"runtime": ai, "provider": None}
+
+
 DATA_POLICIES = ("local_only",)
 LOCAL_ONLY = "local_only"
 OLLAMA_PREFIX = "ollama/"

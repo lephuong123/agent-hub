@@ -24,6 +24,18 @@
     <div class="fgrid">
       {% if not agent %}<label>Mã agent (id) <input name="id" required pattern="[a-z0-9][a-z0-9_\-]{0,62}" value="{{ v.id or '' }}" placeholder="vd: nghien-cuu" autocomplete="off"><span class="hint">chữ thường, số, “-” hoặc “_”</span></label>{% endif %}
       <label>Tên hiển thị <input name="name" value="{{ v.name or '' }}" placeholder="vd: Trợ lý nghiên cứu"></label>
+      <label>AI chạy agent <select name="ai">
+        <option value="default" {{ 'selected' if not v.ai or v.ai == 'default' }}>{{ 'Theo mặc định hub' if agent else 'Theo mẫu hoặc mặc định hub' }}</option>
+        {% for k, label in ai_choices.items() %}<option value="{{ k }}" {{ 'selected' if v.ai == k }}>{{ label }}</option>{% endfor %}
+      </select></label>
+      <label>Model <select name="model" data-agent-model>
+        <option value="">Chọn model</option>
+        <option value="default" {{ 'selected' if error and v.model == 'default' }}>Model mặc định của AI</option>
+        <optgroup label="Claude" data-ai="claude">{% for tag in models %}<option value="{{ tag }}" {{ 'selected' if error and v.model == tag }}>{{ tag }}</option>{% endfor %}</optgroup>
+        <optgroup label="Ollama (AI local)" data-ai="ollama">{% for tag in local_config.model_options %}<option value="ollama/{{ tag }}" {{ 'selected' if error and v.model == 'ollama/' ~ tag }}>{{ tag }}</option>{% endfor %}</optgroup>
+        {% if v.model and v.model not in models and v.model != 'default' and not v.model.startswith('ollama/') and (v.ai != 'ollama' or v.model not in (local_config.model_options or [])) %}<option value="{{ v.model }}" data-ai="{{ v.ai }}" {{ 'selected' if error }}>{{ v.model }}</option>{% endif %}
+      </select>{% if agent and agent.model %}<span class="hint">Đang dùng: {{ agent.model }}</span>{% endif %}</label>
+      {% if not local_config.enabled %}<p class="hint span2">Bật Ollama tại <a href="/settings/accounts#local-model">Cài đặt › Tài khoản AI</a> để chạy agent bằng AI local.</p>{% endif %}
       <label>Vai trò <input name="role" value="{{ v.role or '' }}" placeholder="vd: Research analyst"></label>
       <label class="span2">Mô tả <input name="description" value="{{ v.description or '' }}" placeholder="Agent này làm gì — giúp hub giao việc đúng người"></label>
     </div>
@@ -56,10 +68,6 @@
   <details {{ 'open' if agent }}>
     <summary>Nâng cao</summary>
     <div class="fgrid">
-      <label>Runtime <select name="runtime">{% for k, label in runtimes %}<option value="{{ k }}" {{ 'selected' if (v.runtime or 'claude') == k }}>{{ label }}</option>{% endfor %}</select><span class="hint">codex/grok: đăng nhập tài khoản của chính bạn (<code>codex login</code> / <code>grok login</code>); không có connector claude.ai, plugin, subagent</span></label>
-      <label>Model <select name="model"><option value="">Chọn model</option>{% for x in models %}<option value="{{ x }}" {{ 'selected' if error and v.model == x }}>{{ x }}</option>{% endfor %}
-        {% if v.model and v.model not in models %}<option value="{{ v.model }}" {{ 'selected' if error }}>{{ v.model }}</option>{% endif %}</select>{% if agent and agent.model %}<span class="hint">Đang dùng: {{ agent.model }}</span>{% endif %}</label>
-      <label>Provider model <select name="provider"><option value="" {{ 'selected' if not v.provider }}>{{ '(theo mẫu)' if not agent else '(mặc định hub)' }}</option>{% for k, label in providers %}<option value="{{ k }}" {{ 'selected' if v.provider == k }}>{{ label }}</option>{% endfor %}</select><span class="hint">ollama = model local trên máy (không tốn hạn mức Claude; model theo <code>runtime.ollama.model</code> khi Model là mặc định). Chỉ runtime claude.</span></label>
       <label>Chính sách dữ liệu <select name="data_policy"><option value="" {{ 'selected' if not v.data_policy }}>(không giới hạn)</option>{% for k, label in data_policies %}<option value="{{ k }}" {{ 'selected' if v.data_policy == k }}>{{ label }}</option>{% endfor %}</select><span class="hint">local_only: không bao giờ chạy trên cloud (không fallback). Gỡ nhãn cần xác nhận 2 bước.</span></label>
       <label>Mức suy nghĩ (effort) <select name="effort"><option value="">(mặc định)</option>{% for x in efforts %}<option value="{{ x }}" {{ 'selected' if v.effort == x }}>{{ x }}</option>{% endfor %}</select></label>
       <label>Chế độ quyền <select name="permission_mode"><option value="">{{ '(theo mẫu)' if not agent else '(mặc định)' }}</option>{% for x in modes %}<option value="{{ x }}" {{ 'selected' if v.permission_mode == x }}>{{ x }}</option>{% endfor %}</select></label>

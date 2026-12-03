@@ -128,8 +128,8 @@ async def test_manager_setup_offers_all_runtimes(env):
     t = r.text
     if 'action="/do/manager_create"' not in t:
         pytest.skip("hub thử đã có điều phối viên")
-    assert "Old agent (old) — Claude" in t and "GPT (gpt) — ChatGPT (Codex)" in t  # agent cũ vẫn chỉ định được
-    for v, lab in (("claude", "Claude"), ("codex", "ChatGPT (Codex)"), ("grok", "Grok")):
+    assert "Old agent (old) — Theo mặc định hub" in t and "GPT (gpt) — ChatGPT (Codex)" in t  # agent cũ vẫn chỉ định được
+    for v, lab in (("claude", "Claude"), ("codex", "ChatGPT (Codex)"), ("grok", "Grok"), ("ollama", "Ollama (AI local)")):
         assert f'<option value="{v}">{lab}</option>' in t
 
 
@@ -138,6 +138,8 @@ def test_manager_create_params():
 
     p = _mgr_create_params({"runtime": "grok", "agent_id": "boss", "name": "  Sếp   Grok "})
     assert p == {"id": "boss", "template": "manager", "overrides": {"name": "Sếp Grok", "runtime": "grok"}}
+    local = _mgr_create_params({"runtime": "ollama", "agent_id": "boss"})
+    assert local["overrides"] == {"name": "Điều phối viên", "runtime": "claude", "provider": "ollama"}
     with pytest.raises(ValueError):
         _mgr_create_params({"runtime": "gemini", "agent_id": "x"})
     with pytest.raises(ValueError):

@@ -7,6 +7,22 @@
 (function () {
   "use strict";
 
+  var agentModel = document.querySelector("select[data-agent-model]");
+  if (agentModel) {
+    var agentAI = agentModel.form.elements.ai;
+    function filterModels() {
+      agentModel.querySelectorAll("[data-ai]").forEach(function (item) {
+        var ai = agentAI.value;
+        item.disabled = item.hidden = item.dataset.ai !== ai && !(ai === "default" && item.dataset.ai === "claude");
+      });
+    }
+    filterModels();
+    agentAI.addEventListener("change", function () {
+      agentModel.value = "";
+      filterModels();
+    });
+  }
+
   // ------------------------------------------------------------ toast
   document.addEventListener("click", function (e) {
     var x = e.target.closest && e.target.closest(".toast-x");

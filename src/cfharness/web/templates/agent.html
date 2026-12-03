@@ -40,6 +40,7 @@
 <section class="card">
   <div class="card-head"><h2>{{ m.icon('settings') }} Cấu hình</h2><a class="btn sm ghost" href="/agents/{{ a.id }}/edit">{{ m.icon('edit') }}Sửa</a></div>
   <dl class="kv cols">
+    <div><dt>AI chạy agent</dt><dd>{{ ai_choices.get(agent_ai(a), 'Theo mặc định hub') }}</dd></div>
     <div><dt>Model</dt><dd><code>{{ a.model }}</code>{% if a.effort %} · {{ a.effort }}{% endif %}</dd></div>
     <div><dt>Quyền</dt><dd>{{ (a.tool_policy or {}).permission_mode or 'default' }}</dd></div>
     <div><dt>Trình duyệt</dt><dd>{{ (a.tool_policy or {}).browser or 'none' }}</dd></div>

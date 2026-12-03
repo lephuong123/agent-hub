@@ -301,3 +301,40 @@ async def test_runtime_switch_refused_when_cli_missing_or_local_only(env, monkey
         await tool(d, m["run_id"], "ask_owner_permission", {"kind": "agent_update", "agent": "w1", "changes": {"runtime": "codex"}})
     assert "local_only" in str(ei.value)
     assert d.hub.questions.list("pending") == []
+
+
+@pytest.mark.parametrize("mode", ["human", "manager"])
+async def test_local_ai_switch_needs_owner_and_uses_provider(env, mode):
+    d, _ = env
+    m = await manager_run(d)
+    args = {"kind": "agent_update", "agent": "w1", "changes": {"runtime": "ollama", "model": "qwen2.5:14b"}}
+    with pytest.raises(HubError, match="Ollama chưa bật"):
+        await tool(d, m["run_id"], "ask_owner_permission", args)
+    d.hub.config.set("runtime.ollama.enabled", True)
+    d.hub.config.set("gates.mode", mode)
+    out = await tool(d, m["run_id"], "ask_owner_permission", args)
+    q = d.hub.questions.get(out["question_id"])
+    assert q["routed_to"] == "human" and "Claude (mặc định hub) → Ollama (AI local)" in q["text"]
+    assert d.hub.store.get_agent("w1")["provider"] is None
+    await _end_manager_turn(d, m["run_id"])
+    await rpc(d, "question.answer", {"id": q["id"], "keys": ["1"]})
+    await settle(lambda: d.hub.questions.get(q["id"])["resumed_run_id"])
+    row = d.hub.store.get_agent("w1")
+    assert (row["runtime"], row["provider"], row["model"]) == ("claude", "ollama", "qwen2.5:14b")
+    resumed = d.hub.questions.get(q["id"])["resumed_run_id"]
+    await wait_status(d, resumed)
+    details = await tool(d, resumed, "agent_get", {"id": "w1"})
+    assert details["provider"] == "ollama"
+    work = await tool(d, resumed, "run_start", {"agent": "w1", "prompt": "Reply OK."})
+    run = await wait_status(d, work["run_id"], ("completed",))
+    spec = d.hub.runs.runtime().specs[run["id"]]
+    assert (spec.provider, spec.model) == ("ollama", "qwen2.5:14b")
+    assert (run["provider"], run["cost_usd"]) == ("ollama", 0)
+
+    from cfharness.manager.owner_actions import build
+
+    action, desc = build(d.hub, "agent_update", {"agent": "w1", "changes": {"runtime": "claude"}})
+    assert "Ollama (AI local) → Claude" in desc and action["params"]["changes"]["provider"] == "cloud"
+    d.hub.agents.update("w1", {"data_policy": "local_only"})
+    with pytest.raises(HubError, match="local_only"):
+        build(d.hub, "agent_update", {"agent": "w1", "changes": {"runtime": "claude"}})

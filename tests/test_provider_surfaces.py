@@ -351,7 +351,8 @@ async def test_web_agent_form_provider_and_lower_privacy_step2(web):
     e.hub.config.set("runtime.ollama.enabled", True)
     e.hub.agents.create({"id": "loc", "name": "L"})
     r = await e.client.get("/agents/loc/edit")
-    assert 'name="provider"' in r.text and 'name="data_policy"' in r.text
+    assert 'name="ai"' in r.text and 'name="data_policy"' in r.text
+    assert 'value="ollama"' in r.text and "Ollama (AI local)" in r.text
     a = e.hub.store.get_agent("loc")
     base = {"name": "L", "role": a.get("role") or "", "description": "", "soul": a.get("soul") or "", "model": "sonnet"}
     # đổi provider = thay đổi quyền → xác nhận; nâng lên local_only là sửa thường
@@ -448,3 +449,20 @@ async def test_model_selects_start_empty(web):
         assert '<option value="" selected disabled>Chọn model</option>' in select
         assert '<option value="another:7b">another:7b</option>' in select
         assert select.count("selected") == 1
+
+
+async def test_web_ai_choice_create_switch_and_keep_model(web):
+    web.hub.config.set("runtime.ollama.enabled", True)
+    base = {"id": "local-ai", "name": "Local", "template": "researcher", "ai": "ollama", "confirm": "yes"}
+    response = await web.post("/agents/create", {**base, "model": "ollama/qwen2.5:14b"})
+    assert response.status_code == 303, response.text
+    row = web.hub.store.get_agent("local-ai")
+    assert (row["runtime"], row["provider"], row["model"]) == ("claude", "ollama", "qwen2.5:14b")
+    form = await web.client.get("/agents/local-ai/edit")
+    assert '<option value="ollama" selected>' in form.text
+    await web.post("/agents/local-ai/save", {**base, "model": ""})
+    assert web.hub.store.get_agent("local-ai")["model"] == "qwen2.5:14b"
+    response = await web.post("/agents/local-ai/save", {**base, "ai": "claude", "model": ""})
+    assert response.status_code == 303, response.text
+    row = web.hub.store.get_agent("local-ai")
+    assert (row["runtime"], row["provider"], row["model"]) == ("claude", "cloud", "sonnet")

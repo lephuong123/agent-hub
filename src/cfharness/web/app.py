@@ -37,6 +37,7 @@ from .. import auth as _auth
 from ..errors import BLOCKED
 from ..events import TERMINAL_RUN_EVENTS
 from ..paths import HubPaths
+from ..providers import AI_LABELS, agent_ai, ai_fields
 from ..rpc import METHOD_NOT_FOUND, DaemonUnavailable, RpcError
 from ..termsafe import one_line
 from ..tui.client import AsyncHubClient, subscribe
@@ -880,7 +881,7 @@ async def _agent_form_ctx(request: Request, agent: dict[str, Any] | None, values
         lim = agent.get("limits") or {}
         v = {
             "id": agent["id"], "name": agent.get("name"), "role": agent.get("role"), "description": agent.get("description"),
-            "runtime": agent.get("runtime") or "claude",
+            "ai": agent_ai(agent),
             "model": agent.get("model"), "effort": agent.get("effort") or "", "permission_mode": tp.get("permission_mode") or "",
             "browser": tp.get("browser") or "",
             "tools": ", ".join(tp.get("tools") or []),
@@ -899,14 +900,15 @@ async def _agent_form_ctx(request: Request, agent: dict[str, Any] | None, values
     opt_slugs = {o["slug"] for o in conn["connector_options"]}
     if values is None or "connectors_extra" not in v:
         v["connectors_extra"] = ", ".join(x for x in v["connector_slugs"] if x not in opt_slugs)
-    models = list(MODELS)
+    local_config = {}
     try:
         local = (await rpc(request, "provider.status")) or {}
-        models.extend("ollama/" + tag for tag in (local.get("config") or {}).get("model_options", []))
+        local_config = local.get("config") or {}
     except RpcError:
         pass
-    return {"nav": "agents", "agent": agent, "templates": templates_, "v": v, "error": error, "models": models, "efforts": EFFORTS,
-            "modes": PERMISSION_MODES, "browsers": BROWSERS, "runtimes": RUNTIME_CHOICES, "providers": PROVIDER_CHOICES,
+    return {"nav": "agents", "agent": agent, "templates": templates_, "v": v, "error": error, "models": MODELS, "efforts": EFFORTS,
+            "local_config": local_config,
+            "modes": PERMISSION_MODES, "browsers": BROWSERS,
             "data_policies": DATA_POLICY_CHOICES, **conn}
 
 
@@ -981,7 +983,7 @@ def _num(v: Any, kind: type, label: str) -> Any:
         raise ValueError(f"{label}: '{s}' không phải số") from None
 
 
-def agent_changes(form: FormData, *, creating: bool, from_template: bool) -> dict[str, Any]:
+def agent_changes(form: FormData, *, creating: bool, from_template: bool, current: dict[str, Any] | None = None) -> dict[str, Any]:
     """Form → `changes` cho agent.update / overrides cho agent.create_from_template. Ô trống khi tạo từ template = theo template."""
     sparse = creating and from_template
     ch: dict[str, Any] = {}
@@ -1013,6 +1015,17 @@ def agent_changes(form: FormData, *, creating: bool, from_template: bool) -> dic
             raise ValueError(f"{k} '{val}' không hợp lệ (chỉ {', '.join(dict(choices))})")
         if val or not sparse:
             ch[k] = val or None
+    if "ai" in form:
+        ai = str(form.get("ai") or "default")
+        if ai != "default" or not sparse:
+            ch.update(ai_fields(ai))
+        switched = current is not None and ai != agent_ai(current)
+        if "model" not in ch and (switched or (creating and ai == "ollama")):
+            ch["model"] = "default"
+        if ai in ("claude", "codex", "grok") and ch.get("data_policy", (current or {}).get("data_policy")) == "local_only":
+            raise ValueError("Agent có nhãn local_only chỉ dùng được Ollama.")
+        if ai != "ollama" and str(ch.get("model") or "").startswith("ollama/"):
+            raise ValueError("Hãy chọn Ollama (AI local) để dùng model Ollama.")
     tp: dict[str, Any] = {}
     pm = str(form.get("permission_mode") or "").strip()
     if pm and pm not in PERMISSION_MODES:
@@ -1062,6 +1075,8 @@ async def agent_create(request: Request) -> Response:
             msg = (f"Tạo agent {aid or '?'}" + (f" từ mẫu {tpl}" if tpl else "") + "?"
                    + f"\nChế độ quyền: {tp.get('permission_mode') or '(theo mẫu)'} · Tool: {', '.join(tp.get('tools') or []) or '(theo mẫu)'}"
                    + (f"\nConnector claude.ai: {', '.join(tp['connectors'])} (run nạp cấu hình user ~/.claude)" if tp.get("connectors") else ""))
+            if form.get("ai") in AI_LABELS:
+                msg += f"\nAI: {AI_LABELS[form['ai']]}"
             return await render(request, "confirm.html", {"message": msg, "fields": carry(form), "action": "/agents/create", "danger": False,
                                                           "back": "/agents/new", "note": None})
         if tpl:
@@ -1084,7 +1099,7 @@ async def agent_update(request: Request) -> Response:
     values["connector"] = form.getlist("connector")
     try:
         cur = await rpc(request, "agent.get", {"id": aid})
-        ch = agent_changes(form, creating=False, from_template=False)
+        ch = agent_changes(form, creating=False, from_template=False, current=cur)
         tp_old = cur.get("tool_policy") or {}
         tp_new = ch.get("tool_policy") or {}
         risky = []
@@ -1109,8 +1124,10 @@ async def agent_update(request: Request) -> Response:
             risky.append(f"tool: {', '.join(tp_old.get('tools') or []) or 'mặc định'} → {', '.join(tp_new.get('tools') or []) or 'mặc định'}")
         if "provider" in ch and (ch["provider"] or None) == (cur.get("provider") or None):
             ch.pop("provider")  # không đổi → không ghi lại
-        elif "provider" in ch:
+        elif "provider" in ch and "ai" not in form:
             risky.append(f"provider model: {cur.get('provider') or 'mặc định hub'} → {ch['provider'] or 'mặc định hub'}")
+        if "ai" in form and str(form["ai"]) != agent_ai(cur):
+            risky.append(f"AI: {AI_LABELS.get(agent_ai(cur), 'mặc định hub')} → {AI_LABELS.get(form['ai'], 'mặc định hub')} (phiên mới)")
         lowering = False
         if "data_policy" in ch and (ch["data_policy"] or None) == (cur.get("data_policy") or None):
             ch.pop("data_policy")
@@ -2464,7 +2481,8 @@ def make_templates() -> Jinja2Templates:
     t = TimedTemplates(directory=str(HERE / "templates"))
     env = t.env
     env.autoescape = True
-    env.globals.update({"agent_status": P.agent_status, "run_status": P.run_status, "task_status": lambda s: P.TASK_STATUS.get(s or "", (s or "—", "muted")),
+    env.globals.update({"ai_choices": AI_LABELS, "agent_ai": agent_ai,
+                        "agent_status": P.agent_status, "run_status": P.run_status, "task_status": lambda s: P.TASK_STATUS.get(s or "", (s or "—", "muted")),
                         "is_live_run": P.is_live_run, "action_view": P.action_view, "wait_reason": P.wait_reason, "tokens_of": P.tokens_of, "TASK_COLUMNS": P.TASK_COLUMNS,
                         "question_view": P.question_view, "run_title": P.run_title, "static": static_url, "cut_note": P.cut_note,
                         "run_state": P.run_state, "agent_state": P.agent_state, "board_columns": P.board_columns, "run_kind": P.run_kind,

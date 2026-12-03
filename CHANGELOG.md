@@ -8,6 +8,14 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## v0.2.45 — 2026-12-03
+
+### Chọn Ollama cho agent (#262)
+
+- Khi tạo hoặc sửa agent trên web, bạn có thể chọn **Ollama (AI local)** ngay ở mục **AI chạy agent**, cùng danh sách với Claude, ChatGPT và Grok. Bạn cũng có thể chọn Ollama khi tạo điều phối viên.
+- Trong chat, bạn có thể nhắn “Chuyển agent viết bài sang Ollama, dùng model qwen2.5:14b”. Hub hiển thị thay đổi để bạn xác nhận. Sau khi bạn bấm **Cho phép**, các phiên mới của agent sẽ dùng lựa chọn đó.
+- Nếu hub chưa bật Ollama, mở **Cài đặt → Tài khoản AI → Model local (Ollama)** và chọn **Bật model local**.
+
 ## v0.2.44 — 2026-12-03
 
 ### Đổi runtime từ cuộc trò chuyện (#260)

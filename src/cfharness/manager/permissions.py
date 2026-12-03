@@ -376,7 +376,7 @@ class ManagerPermissions:
                 return "không được bỏ qua phân quyền"
         extra = sorted(k for k in changes if k not in AGENT_FIELDS and not (k == "id" and changes[k] == target) and not (creating and k == "id"))
         if extra and "runtime" in extra and not creating:
-            return ("đổi runtime (claude | codex = ChatGPT | grok) chỉ người quyết — xin bằng nút: ask_owner_permission kind agent_update "
+            return ("đổi runtime (claude | codex = ChatGPT | grok | ollama = AI local) chỉ người quyết — xin bằng nút: ask_owner_permission kind agent_update "
                     f"{{agent: '{target}', changes: {{runtime: 'codex'}}}}; cfharness tự bỏ trường chỉ Claude có")
         if extra:
             return f"trường không được phép với điều phối viên: {', '.join(extra)} (được: {', '.join(sorted(AGENT_FIELDS))})"
@@ -388,7 +388,7 @@ class ManagerPermissions:
                         "{runtime: 'codex'}} (model mặc định của tài khoản ChatGPT)")
         if isinstance(changes.get("model"), str) and changes["model"].startswith("ollama/"):
             # plan-local-models PR1: cú pháp tắt đổi provider khi chuẩn hoá — provider chỉ người đặt (kiểm SAU chuẩn hoá = chặn ở đây)
-            return "model 'ollama/…' đổi provider của agent — chỉ người đặt (`cfharness agent edit <id> --provider`)"
+            return "model 'ollama/…' đổi provider của agent — chỉ người đặt; xin qua ask_owner_permission kind agent_update với runtime 'ollama'"
         if creating and changes.get("id") not in (None, target):
             return "id trong spec khác id agent"
         tp = changes.get("tool_policy")
