@@ -34,6 +34,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
+from ..providers import AI_LABELS, ai_fields
 from ..rpc import METHOD_NOT_FOUND, DaemonUnavailable, RpcError
 from ..tui.model import short_tool
 from . import present as P
@@ -753,7 +754,7 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
         goto=lambda r, f: "/manager")
     actions["manager_create"] = Action(
         "agent.create_from_template", _mgr_create_params,
-        lambda r, f: f"Đã tạo {f.get('agent_id')} ({_RT_LABEL.get(str(f.get('runtime')), 'Claude')}) và chỉ định làm điều phối viên",
+        lambda r, f: f"Đã tạo {f.get('agent_id')} ({AI_LABELS.get(str(f.get('runtime')), 'mặc định hub')}) và chỉ định làm điều phối viên",
         call=_mgr_create, danger=True, goto=lambda r, f: "/manager")
     actions["manager_unset"] = Action(
         "manager.set", lambda f: {"agent_id": None}, "Đã huỷ chỉ định điều phối viên — hub không còn điều phối viên",
@@ -761,19 +762,15 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
                           "tin chat/Telegram không còn được chuyển cho nó.", danger=True, goto=lambda r, f: "/manager")
 
 
-_RT_LABEL = {"claude": "Claude", "codex": "ChatGPT (Codex)", "grok": "Grok"}
-
-
 def _mgr_create_params(f: Any) -> dict[str, Any]:
-    """Form "tạo điều phối viên mới": runtime claude|codex|grok — THÊM lựa chọn (agent cũ vẫn chỉ định được ở form trên)."""
-    rt = str(f.get("runtime") or "claude")
-    if rt not in _RT_LABEL:
-        raise ValueError("runtime phải là claude, codex hoặc grok")
+    """Form "tạo điều phối viên mới": chọn AI để tạo agent từ mẫu manager."""
+    rt = str(f.get("runtime") or "default")
     aid = str(f.get("agent_id") or "").strip()
     if not aid:
         raise ValueError("cần mã agent")
     name = " ".join(str(f.get("name") or "").split())[:60] or "Điều phối viên"
-    return {"id": aid, "template": "manager", "overrides": {"name": name, "runtime": rt}}
+    fields = {k: v for k, v in ai_fields(rt).items() if v is not None}
+    return {"id": aid, "template": "manager", "overrides": {"name": name, **fields}}
 
 
 async def _mgr_create(request: Any, p: dict[str, Any]) -> Any:

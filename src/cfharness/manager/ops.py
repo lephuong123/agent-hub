@@ -184,6 +184,7 @@ class ManagerOps:
         agents = []
         for r in h.store.list_agents():
             agents.append({"id": r["id"], "name": r.get("name"), "role": r.get("role"), "description": (r.get("description") or "")[:240],
+                           "runtime": r.get("runtime") or "claude", "provider": r.get("provider"),
                            "model": r.get("model"), "status": r.get("status"), "cost_today_usd": round(h.store.cost_today(r["id"]), 4),
                            "max_concurrent_runs": capacity.agent_limit(r), "free_slots": capacity.free_slots(h, r),
                            "manager": r["id"] == self.mid, "teams": self.svc.perms.teams_of(r["id"])})
@@ -211,7 +212,7 @@ class ManagerOps:
 
     def op_agent_get(self, a: dict[str, Any]) -> dict[str, Any]:
         r = self.hub.agents.show(str(a.get("id") or ""))
-        keep = ("id", "name", "role", "description", "model", "effort", "fallback_model", "tool_policy", "limits", "workspace_default",
+        keep = ("id", "name", "role", "description", "runtime", "provider", "model", "effort", "fallback_model", "tool_policy", "limits", "workspace_default",
                 "status", "config_revision", "archived_at", "skills", "cost_today_usd", "recent_runs")
         out = {k: r.get(k) for k in keep}
         if isinstance(out.get("recent_runs"), list):  # PR5: run mang nhãn local_only → chỉ metadata
@@ -711,7 +712,8 @@ class ManagerOps:
         kind = str(a.get("kind") or "")
         action, desc = owner_actions.build(self.hub, kind, a)
         mode = gates_mode(self.hub.config)
-        if mode != "human":
+        provider_change = "provider" in (action["params"].get("changes") or {})
+        if mode != "human" and not provider_change:
             res = await owner_actions.execute(self.hub, action, by=f"manager:{self.mid}", channel="manager")
             self._action("ask_owner_permission", a, summary=f"tự áp dụng (gates.mode={mode}): {kind} {action.get('target')}")
             return {"applied": bool(res.get("ok")), "error": res.get("error"), "did": desc[:400],

@@ -312,7 +312,7 @@ MANAGER_TOOLS: dict[str, dict[str, Any]] = {
                       {"src": _S, "id": _S, "name": _S, "join_teams": {"type": "boolean"}, "rationale": _S}, ["src"]),
     "agent_update": _t("Change another agent: changes = subset of {name, role, description, model, effort, fallback_model, tool_policy, "
                        "limits, workspace_default}; soul = full new SOUL.md. Recorded in the ledger (rollback-able). You can ADD disallowed tool "
-                       "patterns but never remove ones the human set. Switching an agent to another AI (runtime: claude | codex = ChatGPT | grok) is not "
+                       "patterns but never remove ones the human set. Switching an agent to another AI (runtime: claude | codex = ChatGPT | grok | ollama = local AI) is not "
                        "here: ask the owner with ask_owner_permission kind agent_update {agent, changes: {runtime: 'codex'}}." + _DENIED,
                        {"id": _S, "changes": _O, "soul": _S, "rationale": _S}, ["id"]),
     "agent_archive": _t("Soft-delete (archive) an agent; recoverable with agent_restore." + _DENIED, {"id": _S, "detach_teams": {"type": "boolean"}}, ["id"]),
@@ -404,7 +404,7 @@ MANAGER_TOOLS: dict[str, dict[str, Any]] = {
         "destructive action an agent is waiting on), sandbox_localhost {agent} (let an agent's Bash reach localhost/127.0.0.1: local DBs "
         "such as NocoDB, dev servers, Docker), sandbox_domain {agent, domain} (outbound network to a host), agent_update {agent, changes} "
         "(config change beyond your own limits, e.g. a reviewer's tools, a budget above the cap, or runtime: claude | codex (ChatGPT, "
-        "the owner's ChatGPT plan) | grok — one question per agent; cfharness drops Claude-only fields and checks the CLI is installed). cfharness writes the question from the "
+        "the owner's ChatGPT plan) | grok | ollama (local AI, optional model tag) — one question per agent). cfharness writes the question from the "
         "real data; add a one-line `reason` (Vietnamese). End your turn after asking: the answer and the result come back to you as an "
         "owner message, then continue the blocked work right away (task_retry …).",
         {"kind": {"type": "string", "enum": ["approve_action", "sandbox_localhost", "sandbox_domain", "agent_update"]}, "approval_id": _S,

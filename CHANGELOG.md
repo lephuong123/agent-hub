@@ -8,6 +8,10 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+- Chọn **Ollama (AI local)** cùng danh sách với Claude, ChatGPT và Grok khi tạo, sửa agent hoặc tạo điều phối viên. Bạn cũng có thể nhờ điều phối viên chuyển một agent sang Ollama cho các phiên mới và xác nhận ngay trong chat.
+
 ## v0.2.44 — 2026-12-03
 
 ### Đổi runtime từ cuộc trò chuyện (#260)
