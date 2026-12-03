@@ -1,6 +1,6 @@
 """Fallback tự động model local (Ollama) → cloud + cầu dao provider (`hub.fallback`) — plan-local-models §4.3, PR3.
 
-Chủ repo chốt Q4: run KHÔNG `local_only` được tự chuyển sang cloud khi Ollama không dùng được (`runtime.ollama.fallback`, mặc định bật).
+Chủ repo chốt Q4: run KHÔNG `local_only` được tự chuyển sang cloud khi Ollama không dùng được (`runtime.ollama.fallback`; mặc định TẮT từ 2026-12-03 — chủ repo: lỗi thì báo lỗi, không sang cloud).
 Bất biến (AGENTS.md "Model local (Ollama)"):
 - Fallback LUÔN mở session MỚI (không bao giờ resume chéo backend — khối thinking có chữ ký Anthropic, session local không mang sang cloud).
 - Không bao giờ với nhãn `local_only` (run, agent, session, run cha, task/task gốc có run local_only) → chờ (`provider_down`).
@@ -257,7 +257,7 @@ class ProviderFallback:
 
     def enabled(self) -> bool:
         c = self.cfg()
-        return bool(c.get("enabled")) and bool(c.get("fallback", True))
+        return bool(c.get("enabled")) and bool(c.get("fallback", False))
 
     def fallback_after_s(self) -> float:
         try:

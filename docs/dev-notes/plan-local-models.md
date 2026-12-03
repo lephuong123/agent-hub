@@ -107,7 +107,7 @@ runtime:
     timeout_ms: 600000                 # → API_TIMEOUT_MS
     max_retries: 2                     # → CLAUDE_CODE_MAX_RETRIES (mặc định CLI chờ ~3 phút khi server chết)
     keep_alive: 30m
-    fallback: true                     # Q4 — chỉ cho run không local_only
+    fallback: false                    # Q4 — chỉ cho run không local_only; mặc định TẮT từ 2026-12-03 (chủ repo: lỗi thì báo, không sang cloud)
     fallback_usd_per_day: null         # trần riêng tiền cloud do fallback (null = chỉ ngân sách thường)
     busy_overflow_s: 600               # P1 chờ slot quá ngưỡng → tràn sang cloud
 ```
