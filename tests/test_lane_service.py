@@ -212,9 +212,11 @@ async def test_parallel_runs_same_root_see_each_others_writes(env):
     (ca / "yeu-cau.md").write_text("run A sửa\n")
     await until(lambda: lane.file("Báo cáo/yeu-cau.md") == "run A sửa\n".encode())
     await until(lambda: (cb / "yeu-cau.md").read_text() == "run A sửa\n")
+    # tệp về cây B TRƯỚC khi steer/event được ghi DB → chờ steer, không kiểm ngay (CI chậm hơn máy dev)
+    await until(lambda: steers(d, b["id"]))
     assert steers(d, b["id"]) == ["[cfharness] Another cfharness agent run changed yeu-cau.md on Không gian số just now. Re-Read it before editing."]
     assert steers(d, a["id"]) == []  # tiếng vọng của chính A
-    hc = [e for e in events(d, "filehub.human_changed") if e.run_id == b["id"]]
+    hc = await until(lambda: [e for e in events(d, "filehub.human_changed") if e.run_id == b["id"]])
     assert hc and hc[-1].payload.get("by") == "cfharness"
     # B sửa tệp khác → A kéo về; người sửa → câu "The human" như cũ
     (cb / "so-lieu.csv").write_text("a,b\n3,4\n")

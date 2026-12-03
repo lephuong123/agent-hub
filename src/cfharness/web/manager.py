@@ -239,7 +239,8 @@ async def _actions(request: Request, agent_id: str, workstream: str | None = Non
     except RpcError:
         return []
     acts = [P.mgr_action_item(e) for e in evs if e.get("type") == "manager.action"]
-    return sorted(acts, key=lambda a: str(a.get("ts") or ""))
+    # Daemon trả mới → cũ: đảo lại TRƯỚC khi sắp (ổn định) theo ts — thẻ trùng mili giây giữ đúng thứ tự phát (seq), không bị lật.
+    return sorted(reversed(acts), key=lambda a: str(a.get("ts") or ""))
 
 
 def own_runs(msgs: list[dict[str, Any]]) -> set[str]:

@@ -578,7 +578,8 @@ class ManagerService:
     def _active_runs(self, agent_id: str | None, cid: str | None = None) -> list[dict[str, Any]]:
         if not agent_id:
             return []
-        rows = self.conn.execute(f"SELECT id FROM runs WHERE agent_id=? AND kind='manager' AND status IN ({','.join('?' * len(LIVE))})",
+        # `+kind`: không cho SQLite chọn `runs_kind_queued` (v36) — index đó duyệt MỌI run manager cũ; phải đi `runs_agent_status`.
+        rows = self.conn.execute(f"SELECT id FROM runs WHERE agent_id=? AND +kind='manager' AND status IN ({','.join('?' * len(LIVE))})",
                                  (agent_id, *LIVE)).fetchall()
         out = [self.hub.store.get_run(r[0]) or {} for r in rows]
         if cid:

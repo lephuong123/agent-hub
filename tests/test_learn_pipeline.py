@@ -9,6 +9,7 @@ import pytest
 
 from cfharness.errors import Conflict
 from cfharness.hub import Hub
+from cfharness.store import now_iso
 
 SKILL_BODY = "# Daily report\n\n1. Collect the done items.\n2. Write one line per item.\n"
 
@@ -281,7 +282,7 @@ def test_rollback_refunds_rate_quota_and_wakes_deferred(hub):
     r = mem_add(hub, "The build uses Node 22 LTS.")
     assert r["status"] == "deferred_rate_limited" and P.get(r["proposal_id"])["not_before"] > "2001"
     hub.learning.ledger.rollback(b["ledger_entry_id"], actor="regression_monitor", reason="test")
-    assert P.get(r["proposal_id"])["not_before"] <= datetime.now(timezone.utc).isoformat()  # được đánh thức, không chờ nửa đêm
+    assert P.get(r["proposal_id"])["not_before"] <= now_iso()  # được đánh thức, không chờ nửa đêm (cùng định dạng với process_deferred)
     hub.learning.tick()
     assert P.get(r["proposal_id"])["status"] == "applied"  # entry đã rollback không còn chiếm suất
     assert P.agent_quota_full("r1") is not None
