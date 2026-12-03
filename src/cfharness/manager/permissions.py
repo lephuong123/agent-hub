@@ -36,6 +36,11 @@ if TYPE_CHECKING:
     from ..auth import Caller
     from ..hub import Hub
 
+def _foreign_model(m: str) -> bool:
+    """Tên model của nhà cung cấp khác (gpt-…, o3, grok-…, chatgpt) — để chỉ đường xin đổi runtime thay vì lỗi model khó hiểu."""
+    return bool(re.match(r"^(gpt|chatgpt|codex|o\d|grok)\b", m.strip().lower()))
+
+
 AGENT_FIELDS = frozenset({"name", "role", "description", "model", "effort", "fallback_model", "tool_policy", "limits", "workspace_default"})
 # `browser` (Claude in Chrome, browser.py): điều phối viên đặt được cho agent KHÁC; agent điều phối viên (kể cả chính nó) thì không —
 # chỉ người (luật "không đụng agent manager" bên dưới)
@@ -370,8 +375,17 @@ class ManagerPermissions:
             if leaf in ("dangerously_skip_permissions", "dangerouslyskippermissions"):
                 return "không được bỏ qua phân quyền"
         extra = sorted(k for k in changes if k not in AGENT_FIELDS and not (k == "id" and changes[k] == target) and not (creating and k == "id"))
+        if extra and "runtime" in extra and not creating:
+            return ("đổi runtime (claude | codex = ChatGPT | grok) chỉ người quyết — xin bằng nút: ask_owner_permission kind agent_update "
+                    f"{{agent: '{target}', changes: {{runtime: 'codex'}}}}; cfharness tự bỏ trường chỉ Claude có")
         if extra:
             return f"trường không được phép với điều phối viên: {', '.join(extra)} (được: {', '.join(sorted(AGENT_FIELDS))})"
+        if not creating and isinstance(changes.get("model"), str) and _foreign_model(changes["model"]):
+            row = self.hub.store.get_agent(target) or {}
+            if (row.get("runtime") or "claude") == "claude":
+                return (f"model '{changes['model']}' không phải model Claude — agent '{target}' đang chạy runtime claude. Muốn dùng ChatGPT/Grok "
+                        f"thì đổi runtime (chỉ người quyết): ask_owner_permission kind agent_update {{agent: '{target}', changes: "
+                        "{runtime: 'codex'}} (model mặc định của tài khoản ChatGPT)")
         if isinstance(changes.get("model"), str) and changes["model"].startswith("ollama/"):
             # plan-local-models PR1: cú pháp tắt đổi provider khi chuẩn hoá — provider chỉ người đặt (kiểm SAU chuẩn hoá = chặn ở đây)
             return "model 'ollama/…' đổi provider của agent — chỉ người đặt (`cfharness agent edit <id> --provider`)"
