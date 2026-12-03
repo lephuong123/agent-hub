@@ -65,6 +65,7 @@ def make_hub(hub_home):
         h = Hub(hub_home, runtime=rt)
         h.config.set("tasks.tick_s", 0.05)
         h.config.set("runtime.ollama.enabled", True)
+        h.config.set("runtime.ollama.fallback", True)  # mặc định TẮT (2026-12-03) — các ca đối chứng cần fallback bật
         h.config.set("eval.run_timeout_s", 20)
         for k, v in cfg.items():
             h.config.set(k, v)

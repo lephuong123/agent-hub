@@ -851,7 +851,7 @@ DEFAULTS: dict[str, Any] = {
             "timeout_ms": 1800000,  # → API_TIMEOUT_MS (rộng: có thể phải chờ lượt của hub khác trong Ollama)
             "max_retries": 2,  # → CLAUDE_CODE_MAX_RETRIES (mặc định CLI chờ ~3 phút khi server chết)
             "keep_alive": "30m",
-            "fallback": True,  # PR3 (provider_fallback.py): tự fallback sang cloud — session MỚI, không bao giờ với local_only
+            "fallback": False,  # PR3 (provider_fallback.py): bật = tự fallback sang cloud (session MỚI, không bao giờ với local_only). Mặc định TẮT (chủ repo 2026-12-03): Ollama lỗi → báo lỗi / chờ `provider_down`, không sang cloud
             "fallback_usd_per_day": None,  # trần riêng tiền cloud do fallback mỗi ngày (null = chỉ ngân sách thường)
             "fallback_after_s": 600,  # run đã có tác dụng phụ: Ollama down quá chừng này (kể từ lúc hỏng) → session cloud mới + prompt bàn giao
             "fallback_model": "sonnet",  # model cloud của run fallback khi model của agent không phải model Claude

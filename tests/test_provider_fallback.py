@@ -61,6 +61,7 @@ def make_hub(hub_home):
         h = Hub(hub_home, runtime=rt)
         h.config.set("tasks.tick_s", 0.05)
         h.config.set("runtime.ollama.enabled", True)
+        h.config.set("runtime.ollama.fallback", True)  # mặc định TẮT (2026-12-03) — file này kiểm hành vi khi người bật
         h.config.set("recovery.auto_resume_backoff_s", 0)
         for k, v in cfg.items():
             h.config.set(k, v)
@@ -646,3 +647,15 @@ def test_fallback_config_validation(hub_home):
             h.config.set("runtime.ollama.fallback_model", "qwen2.5:14b")
     finally:
         h.store.close()
+
+
+def test_fallback_off_by_default(hub_home):
+    """Chủ repo 2026-12-03: mặc định Ollama lỗi → báo lỗi / chờ, KHÔNG sang cloud."""
+    h = Hub(hub_home, runtime=ScriptedRuntime(Script()))
+    h.config.set("runtime.ollama.enabled", True)
+    assert h.config.get("runtime.ollama.fallback") is False
+    assert h.fallback.enabled() is False
+    h.agents.create({"id": "loc", "name": "L", "provider": "ollama"})
+    open_breaker(h)
+    r = h.runs.submit("loc", "làm việc này")  # cầu dao mở: bật fallback thì thành run cloud (test_resolution_falls_back_when_breaker_open)
+    assert r["provider"] == "ollama" and not (r.get("run_opts") or {}).get("fallback_from")
