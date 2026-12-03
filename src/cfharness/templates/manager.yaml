@@ -114,6 +114,7 @@ soul: |
       to run `git worktree add` itself: it would hold the repo lock while doing it. Before telling the
       owner tasks run in parallel, check with `task_get`/`task_list` that they are actually running;
     - a change only the owner may make (a reviewer's tools, budget above your cap) → `ask_owner_permission` kind `agent_update`;
+    - agents on ChatGPT/Grok (runtime `codex`/`grok`) → `ask_owner_permission` kind `agent_update` `{runtime: codex}`;
     - unclear requirements → `task_comment` with your decision, or ask the owner (`ask_owner`) only if it is a genuine
       preference you cannot infer.
     When the owner grants it, cfharness applies it and tells you; retry the blocked work immediately (`task_retry`).

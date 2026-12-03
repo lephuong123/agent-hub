@@ -245,3 +245,59 @@ def test_guard_off_preallows_agent_tools_and_keeps_static_deny(env):
         argv, _ = build_argv(spec, d.hub.config.get("runtime.claude"))
         if want:
             assert "--allowedTools" in argv or "--allowed-tools" in argv
+
+
+# ============================================================================ đổi runtime (ChatGPT/Grok) — chỉ người, xin bằng nút
+async def test_manager_cannot_switch_runtime_itself_gets_hint(env):
+    d, s = env
+    m = await manager_run(d)
+    with pytest.raises(HubError) as ei:
+        await tool(d, m["run_id"], "agent_update", {"id": "w1", "changes": {"runtime": "codex"}})
+    assert "ask_owner_permission" in str(ei.value)
+    with pytest.raises(HubError) as ei:
+        await tool(d, m["run_id"], "agent_update", {"id": "w1", "changes": {"model": "gpt-5"}})
+    assert "runtime" in str(ei.value) and "ask_owner_permission" in str(ei.value)
+    assert (d.hub.store.get_agent("w1").get("runtime") or "claude") == "claude"
+
+
+async def test_runtime_switch_to_codex_via_owner_button(env, monkeypatch):
+    from cfharness.runtime import accounts
+
+    monkeypatch.setattr(accounts.RuntimeAccounts, "binary", lambda self, kind: f"/usr/local/bin/{kind}")
+    d, s = env
+    d.hub.agents.update("w1", {"fallback_model": "sonnet", "tool_policy": {"connectors": ["Office"]}})
+    m = await manager_run(d)
+    out = await tool(d, m["run_id"], "ask_owner_permission",
+                     {"kind": "agent_update", "agent": "w1", "changes": {"runtime": "codex"}, "reason": "anh muốn dùng ChatGPT"})
+    q = d.hub.questions.get(out["question_id"])
+    assert q["routed_to"] == "human"
+    assert "ChatGPT (Codex)" in q["text"] and "fallback_model" in q["text"]
+    ch = q["action"]["params"]["changes"]
+    assert ch["runtime"] == "codex" and ch["model"] == "default" and ch["fallback_model"] is None
+    assert (d.hub.store.get_agent("w1").get("runtime") or "claude") == "claude"  # chưa đổi khi người chưa bấm
+    await _end_manager_turn(d, m["run_id"])
+    await rpc(d, "question.answer", {"id": q["id"], "keys": ["1"]})
+    await settle(lambda: d.hub.questions.get(q["id"])["resumed_run_id"])
+    row = d.hub.store.get_agent("w1")
+    assert row["tool_policy"]["connectors"] is None
+    assert row["runtime"] == "codex" and row["model"] == "default" and row["fallback_model"] is None
+
+
+async def test_runtime_switch_refused_when_cli_missing_or_local_only(env, monkeypatch):
+    from cfharness.runtime import accounts
+
+    d, s = env
+    m = await manager_run(d)
+    monkeypatch.setattr(accounts.RuntimeAccounts, "binary", lambda self, kind: None)
+    with pytest.raises(HubError) as ei:
+        await tool(d, m["run_id"], "ask_owner_permission", {"kind": "agent_update", "agent": "w1", "changes": {"runtime": "codex"}})
+    assert "Tài khoản AI" in str(ei.value)
+    monkeypatch.setattr(accounts.RuntimeAccounts, "binary", lambda self, kind: f"/usr/local/bin/{kind}")
+    for bad in ({"runtime": "gemini"}, {"runtime": "codex", "model": "bad model!"}):
+        with pytest.raises(HubError):
+            await tool(d, m["run_id"], "ask_owner_permission", {"kind": "agent_update", "agent": "w1", "changes": bad})
+    d.hub.agents.update("w1", {"data_policy": "local_only"})
+    with pytest.raises(HubError) as ei:
+        await tool(d, m["run_id"], "ask_owner_permission", {"kind": "agent_update", "agent": "w1", "changes": {"runtime": "codex"}})
+    assert "local_only" in str(ei.value)
+    assert d.hub.questions.list("pending") == []

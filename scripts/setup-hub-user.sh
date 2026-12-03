@@ -17,6 +17,9 @@
 #   Kèm model local (Ollama dùng chung của máy — KHÔNG tải model mới, plan-local-models §2): thêm OLLAMA=1 (mặc định TẮT);
 #   tuỳ chọn OLLAMA_MODEL=qwen2.5:14b OLLAMA_CTX=16384 OLLAMA_URL=http://127.0.0.1:11434. Script IN các lệnh sẽ đặt rồi mới chạy.
 #   Hub ĐÃ có, chỉ bật model local: sudo ONLY_OLLAMA=1 OLLAMA=1 bash scripts/setup-hub-user.sh vanha
+#   CLI `codex` (runtime ChatGPT) cài cùng bước 2; bỏ qua: CODEX=0. Hub ĐÃ có, chỉ cài/nâng codex (không đụng gì khác):
+#     sudo ONLY_CODEX=1 bash scripts/setup-hub-user.sh vanha
+#     sudo bash -c 'for u in bbvilla cchcadmin hubadmin lamlinh tat tienhoang vanha; do ONLY_CODEX=1 bash scripts/setup-hub-user.sh $u; done'
 # MỘT lệnh làm hết: user, cài đặt, token, cấu hình, LaunchDaemon, tunnel + DNS, thư mục chung (nếu có KGS), TOTP.
 # Đừng `| tee` ra file: màn hình có token Claude (bước 3) và link đăng ký TOTP (bước 8).
 # Chạy lại được (bỏ qua bước đã xong).
@@ -34,6 +37,8 @@ CONNECTORS="${CONNECTORS:-}"              # connector claude.ai, phân cách d�
                                           # connectors.auto: mọi agent tự nạp mọi connector tài khoản đã Connect; trống = bỏ qua
 CONNECTOR_AGENTS="${CONNECTOR_AGENTS:-}"  # agent bật connector, cách nhau dấu cách, hoặc "all" = mọi agent; GỘP với connector sẵn có; điều phối viên → manager capabilities (cần --mcp trusted)
 ONLY_CONNECTORS="${ONLY_CONNECTORS:-}"    # 1 = hub đã có: chỉ bước 2 (nâng cfharness) + nối connector, rồi dừng
+ONLY_CODEX="${ONLY_CODEX:-}"              # 1 = hub đã có: chỉ cài/nâng CLI codex (ChatGPT) cho user, rồi dừng
+CODEX="${CODEX:-1}"                       # 0 = không cài CLI codex
 ONLY_KGS="${ONLY_KGS:-}"                  # 1 = hub đã có: chỉ bước 10 (nối Không gian số qua cổng cfharness), rồi dừng
 KGS="${KGS:-}"          # URL Không gian số để nối thư mục chung (trống = bỏ qua bước 10)
 OLLAMA="${OLLAMA:-}"                      # 1 = bật model local (Ollama dùng chung) cho hub này; trống = bỏ qua (mặc định)
@@ -164,6 +169,28 @@ ollama_step() {
 [ -n "$ADMIN" ] && [ "$ADMIN" != root ] || { echo "Chạy bằng 'sudo' từ user admin (không chạy trực tiếp bằng root)"; exit 1; }
 cd /
 
+# CLI codex (runtime ChatGPT): trình cài chính thức của OpenAI → $H/.local/bin/codex (gói ở $H/.codex/packages/standalone).
+# Daemon thấy ngay (PATH của LaunchDaemon có $H/.local/bin) — không cần khởi động lại; đăng nhập ChatGPT làm ở web: Cài đặt › Tài khoản AI.
+codex_step() {
+  [ "$CODEX" = 0 ] && { ok "bỏ qua codex (CODEX=0)"; return 0; }
+  if [ -x "$H/.local/bin/codex" ] && [ "$ONLY_CODEX" != 1 ]; then ok "codex $(as_u "$H/.local/bin/codex" --version 2>/dev/null | awk '{print $NF}') (đã có)"; return 0; fi
+  if (cd "$H" && as_u env CODEX_NON_INTERACTIVE=true bash -o pipefail -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh') >/dev/null 2>&1 \
+     && [ -x "$H/.local/bin/codex" ]; then
+    ok "codex $(as_u "$H/.local/bin/codex" --version 2>/dev/null | awk '{print $NF}') → $H/.local/bin/codex"
+  else
+    warn "cài codex cho $U lỗi — thử tay: sudo -u $U -i sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'"
+    return 1
+  fi
+}
+
+if [ "$ONLY_CODEX" = 1 ]; then
+  id "$U" >/dev/null 2>&1 && [ -x "$H/.local/bin/cfharness" ] || { echo "Chưa có hub của $U — chạy script đủ (không ONLY_CODEX) trước"; exit 1; }
+  step "CLI codex (ChatGPT) cho $U"
+  codex_step
+  printf '\n\033[1;32mXONG %s.\033[0m Web của %s › Cài đặt › Tài khoản AI › ChatGPT (Codex): bấm Kiểm tra / Thêm tài khoản.\n' "$U" "$U"
+  exit 0
+fi
+
 if [ "$ONLY_KGS" = 1 ]; then
   id "$U" >/dev/null 2>&1 && [ -x "$H/.local/bin/cfharness" ] || { echo "Chưa có hub của $U — chạy script đủ (không ONLY_KGS) trước"; exit 1; }
   [ -n "$KGS" ] || { echo "ONLY_KGS=1 cần KGS=<URL Không gian số>"; exit 1; }
@@ -215,6 +242,7 @@ ok "home 0700, workspace $WS"
 step "2/11 Cài uv, claude, cfharness $VER (riêng cho $U)"
 [ -x "$H/.local/bin/uv" ] || as_u sh -c 'curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh' >/dev/null
 [ -x "$H/.local/bin/claude" ] || as_u bash -c 'curl -fsSL https://claude.ai/install.sh | bash' >/dev/null
+codex_step || warn "Tiếp tục cài hub; có thể cài lại Codex bằng ONLY_CODEX=1."
 as_u "$H/.local/bin/uv" tool install --force --python 3.13 "git+https://github.com/lephuong123/agent-hub@$VER" 2>&1 | tail -1
 ok "uv $(as_u "$H/.local/bin/uv" --version | awk '{print $2}') · claude $(as_u "$H/.local/bin/claude" --version | awk '{print $1}') · $(cfh --version 2>/dev/null || echo cfharness)"
 

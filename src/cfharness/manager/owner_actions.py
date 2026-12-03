@@ -27,6 +27,10 @@ ALLOW_KEY = "1"
 # trường cấu hình agent người có thể cho phép qua nút (mọi thứ khác → người tự sửa bằng web/CLI)
 AGENT_FIELDS = ("name", "role", "description", "model", "effort", "fallback_model", "tool_policy", "limits", "workspace_default")
 TOOL_POLICY_FIELDS = ("permission_mode", "tools", "allowed_tools", "disallowed_tools", "browser", "web_allow_domains")
+# `runtime` (claude|codex|grok — plan-codex-grok-runtime): chỉ người đặt, KHÔNG có trong quyền tự sửa của điều phối viên
+# (permissions.AGENT_FIELDS) vì codex/grok không có hook guard hỏi người giữa chừng — nhưng xin phép bằng nút được: người bấm.
+OWNER_ONLY_FIELDS = ("runtime",)
+RUNTIME_LABELS = {"claude": "Claude (Claude Code)", "codex": "ChatGPT (Codex)", "grok": "Grok"}
 _DOMAIN_RE = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$|^localhost$", re.I)
 PREVIEW_MAX = 1200
 
@@ -94,9 +98,10 @@ def build(hub: "Hub", kind: str, args: dict[str, Any]) -> tuple[dict[str, Any], 
     changes = args.get("changes")
     if not isinstance(changes, dict) or not changes:
         raise HubError("agent_update cần 'changes' (object)")
-    bad = [k for k in changes if k not in AGENT_FIELDS]
+    bad = [k for k in changes if k not in AGENT_FIELDS + OWNER_ONLY_FIELDS]
     if bad:
-        raise HubError(f"không xin phép được các trường: {', '.join(bad)} (được: {', '.join(AGENT_FIELDS)})")
+        raise HubError(f"không xin phép được các trường: {', '.join(bad)} (được: {', '.join(AGENT_FIELDS + OWNER_ONLY_FIELDS)})")
+    notes: list[str] = []
     tp = changes.get("tool_policy")
     if tp is not None:
         if not isinstance(tp, dict):
@@ -107,11 +112,74 @@ def build(hub: "Hub", kind: str, args: dict[str, Any]) -> tuple[dict[str, Any], 
         if tp.get("permission_mode") == "bypassPermissions":
             raise HubError("bypassPermissions không xin qua nút — người tự đặt nếu thật sự cần")
         changes = {**changes, "tool_policy": {**(row.get("tool_policy") or {}), **tp}}
+    if "runtime" in changes:
+        changes, notes = _runtime_change(hub, row, dict(changes))
+    _check_config(hub, row, changes)
     lines = [f"Đổi cấu hình agent `{row['id']}`:"]
     for k, v in changes.items():
+        if k == "runtime":
+            lines.append(f"- runtime: {RUNTIME_LABELS.get(row.get('runtime') or 'claude')} → {RUNTIME_LABELS.get(v, v)}")
+            continue
         lines.append(f"- {k}: {_short(row.get(k))} → {_short(v)}")
+    lines += notes
     return ({"kind": kind, "method": "agent.update", "params": {"id": row["id"], "changes": changes}, "target": f"agent:{row['id']}"},
             "\n".join(lines))
+
+
+def _runtime_change(hub: "Hub", row: dict[str, Any], changes: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Đổi runtime: kiểm CLI đã cài, nhãn local_only, và bỏ các trường chỉ runtime claude có (nêu rõ trong câu hỏi)."""
+    from ..agents import RUNTIMES
+
+    rt = changes.get("runtime")
+    if rt not in RUNTIMES:
+        raise HubError(f"runtime phải là một trong {', '.join(RUNTIMES)} (codex = ChatGPT, grok = Grok)")
+    cur = row.get("runtime") or "claude"
+    if rt == cur:
+        changes.pop("runtime")
+        if not changes:
+            raise HubError(f"agent '{row['id']}' đã chạy runtime {rt}")
+        return changes, []
+    notes: list[str] = []
+    if rt == "claude":
+        if "model" not in changes:
+            changes["model"] = "sonnet"
+        return changes, notes
+    if row.get("data_policy") == "local_only":
+        raise HubError(f"agent '{row['id']}' có nhãn local_only (dữ liệu không rời máy) — không chuyển sang {RUNTIME_LABELS[rt]} (cloud)")
+    from ..runtime.accounts import RuntimeAccounts
+
+    if RuntimeAccounts(hub).binary(rt) is None:
+        raise HubError(f"máy này chưa cài CLI `{rt}` ({RUNTIME_LABELS[rt]}) — người cài và đăng nhập ở web: Cài đặt › Tài khoản AI, "
+                       "rồi xin phép lại")
+    if "model" not in changes:
+        changes["model"] = "default"
+    dropped: list[str] = []
+    for k, empty in (("fallback_model", None), ("subagents", None), ("result_schema", None), ("plugins", []), ("provider", None)):
+        if row.get(k) and k not in changes:
+            changes[k] = empty
+            dropped.append(k)
+    tp = changes.get("tool_policy") or row.get("tool_policy") or {}
+    if tp.get("connectors"):
+        changes["tool_policy"] = {**(row.get("tool_policy") or {}), **(changes.get("tool_policy") or {}), "connectors": None}
+        dropped.append("connector claude.ai")
+    if dropped:
+        notes.append(f"- bỏ (chỉ runtime Claude có): {', '.join(dropped)}")
+    notes.append(f"- {RUNTIME_LABELS[rt]} dùng tài khoản đang chọn ở Cài đặt › Tài khoản AI.")
+    return changes, notes
+
+
+def _check_config(hub: "Hub", row: dict[str, Any], changes: dict[str, Any]) -> None:
+    """Kiểm cấu hình SAU khi đổi ngay lúc xin (lỗi về điều phối viên, không tạo câu hỏi người bấm rồi mới hỏng)."""
+    from pydantic import ValidationError
+
+    from ..agents import AgentConfig, _validation_message
+
+    cur = hub.agents.config_of(row).model_dump()
+    try:
+        AgentConfig.model_validate({**cur, **{k: ({**cur[k], **v} if isinstance(v, dict) and isinstance(cur.get(k), dict) else v)
+                                              for k, v in changes.items()}})
+    except ValidationError as e:
+        raise HubError(_validation_message(e)[0]) from None
 
 
 def question_text(desc: str, reason: Any) -> str:

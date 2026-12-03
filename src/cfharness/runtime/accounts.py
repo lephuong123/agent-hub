@@ -117,7 +117,7 @@ def candidates(kind: str) -> list[str]:
         out.append(w)
     if kind == "codex":
         extra = [la / "Volta" / "bin" / "codex.cmd", ad / "npm" / "codex.cmd"] if IS_WINDOWS else \
-                [home / ".volta" / "bin" / "codex", Path("/opt/homebrew/bin/codex"), Path("/usr/local/bin/codex"), home / ".npm-global" / "bin" / "codex"]
+                [home / ".local" / "bin" / "codex", home / ".volta" / "bin" / "codex", Path("/opt/homebrew/bin/codex"), Path("/usr/local/bin/codex"), home / ".npm-global" / "bin" / "codex"]
     else:
         extra = [home / ".grok" / "bin" / ("grok.exe" if IS_WINDOWS else "grok")]
     out += [str(p) for p in extra if p.exists()]
