@@ -138,7 +138,8 @@ class AccountService:
         return v or None
 
     def _rows(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self.store.conn.execute("SELECT * FROM claude_accounts ORDER BY created_at, id")]
+        # trùng mốc created_at → thứ tự thêm (rowid), không theo id ngẫu nhiên
+        return [dict(r) for r in self.store.conn.execute("SELECT * FROM claude_accounts ORDER BY created_at, rowid")]
 
     def _row(self, account_id: str) -> dict[str, Any] | None:
         r = self.store.conn.execute("SELECT * FROM claude_accounts WHERE id=?", (account_id,)).fetchone()

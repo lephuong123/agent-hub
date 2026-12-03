@@ -14,7 +14,7 @@ IN = ",".join("?" * len(LIVE))
 # Hình dạng các câu thật: manager/service._active_runs, learning/review.agent_idle, auto_resume / runs.py / dispatch/rpc (session),
 # teams.py (team).
 CASES = [
-    (f"SELECT id FROM runs WHERE agent_id=? AND kind='manager' AND status IN ({IN})", ("m", *LIVE), "runs_agent_status"),
+    (f"SELECT id FROM runs WHERE agent_id=? AND +kind='manager' AND status IN ({IN})", ("m", *LIVE), "runs_agent_status"),
     (f"SELECT COUNT(*) FROM runs WHERE agent_id=? AND status IN ({IN})", ("m", *LIVE), "runs_agent_status"),
     ("SELECT id, status FROM runs WHERE session_id=? AND status IN ('queued','running','waiting_human') LIMIT 1", ("s",), "runs_session_status"),
     ("SELECT id FROM runs WHERE team_id=? AND status IN ('queued','running','waiting_human')", ("t",), "runs_team_status"),
