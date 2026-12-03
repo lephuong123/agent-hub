@@ -8,11 +8,17 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.44 — 2026-12-03
 
-- Trên macOS, script tạo hub cài Codex CLI cho từng người dùng. Dùng `CODEX=0` để bỏ qua hoặc `ONLY_CODEX=1` để cài hay nâng riêng Codex cho hub đã có. Hub tự tìm Codex trong `~/.local/bin`.
+### Đổi runtime từ cuộc trò chuyện (#260)
 
-- Điều phối viên: nhờ "chuyển agent sang ChatGPT/Grok" không còn bị trả lời "hệ thống chỉ chạy Claude" — điều phối viên gửi câu hỏi xin phép có nút **Cho phép** để đổi runtime của từng agent (`codex` = ChatGPT, `grok`); hub tự bỏ các trường chỉ Claude có (fallback_model, subagents, plugin, connector…), từ chối khi máy chưa cài CLI hoặc agent có nhãn `local_only`. Đổi runtime vẫn chỉ người quyết.
+- Bạn có thể nhờ điều phối viên chuyển một agent sang ChatGPT (Codex), Grok hoặc Claude. Hub hiển thị runtime cũ, runtime mới và các thay đổi cấu hình. Agent chỉ chuyển sau khi bạn bấm **Cho phép**.
+- Khi chuyển sang Codex hoặc Grok, hub kiểm tra CLI đã cài và liệt kê các thiết lập riêng của Claude sẽ được gỡ, gồm model dự phòng, subagent, plugin và connector. Agent có nhãn `local_only` được bảo vệ khỏi việc chuyển sang Codex hoặc Grok.
+
+### Cài Codex cho hub trên macOS (#260)
+
+- Script `scripts/setup-hub-user.sh` cài Codex CLI cho từng người dùng khi tạo hub. Đặt `CODEX=0` để bỏ qua bước này. Với hub đã có, chạy `sudo ONLY_CODEX=1 bash scripts/setup-hub-user.sh <user>` để cài hoặc nâng riêng Codex.
+- Hub tự tìm Codex tại `~/.local/bin/codex` cả khi thư mục này chưa có trong `PATH` của daemon.
 
 ---
 
