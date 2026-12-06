@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Thông báo{% endblock %}
+{% block main %}
+<div class="p-card p-card--raised" role="{{ 'alert' if code in ('removed', 'demoted') else 'status' }}">
+{% set sname = (n and n.studio_name) or "Studio" %}
+{% if code == "removed" %}
+  <h1 class="p-h1">Bạn không còn ở trong {{ sname }}</h1>
+  <p class="p-muted">{% if n and n.by_name %}{{ n.by_name }}{% if n.by_role %} ({{ n.by_role | role_vi }}){% endif %} đã gỡ bạn khỏi Studio lúc {{ n.created_at | date }}.{% else %}Bạn đã được gỡ khỏi Studio.{% endif %} Muốn quay lại, nhờ một Quản trị của Studio mời lại.</p>
+{% elif code == "demoted" %}
+  <h1 class="p-h1">Vai trò của bạn ở {{ sname }} vừa thay đổi</h1>
+  <p class="p-muted">Để áp quyền mới, phiên cũ đã kết thúc.{% if n and n.role %} Vai trò mới: {{ n.role | role_vi }}.{% endif %}</p>
+  {% if n %}<div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ n.slug }}">Vào lại Studio</a></div>{% endif %}
+{% elif code == "promoted" %}
+  <h1 class="p-h1">Bạn vừa được nâng vai trò ở {{ sname }}</h1>
+  <p class="p-muted">{% if n and n.role %}Vai trò mới: {{ n.role | role_vi }}. {% endif %}Tải lại Studio để thấy nút mới.</p>
+  {% if n %}<div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ n.slug }}">Mở Studio</a></div>{% endif %}
+{% elif code == "transfer_offer" %}
+  <h1 class="p-h1">Bạn có đề nghị nhận quyền sở hữu {{ sname }}</h1>
+  <div class="p-actions"><a class="p-btn p-btn--primary" href="/start?choose=1">Xem đề nghị</a></div>
+{% elif code == "transfer_done" %}
+  <h1 class="p-h1">Đã chuyển quyền sở hữu {{ sname }}</h1>
+  <p class="p-muted">{% if n and n.by_name %}{{ n.by_name }} là Chủ Studio mới.{% endif %}{% if n and n.role %} Vai trò của bạn: {{ n.role | role_vi }}.{% endif %}</p>
+{% elif code == "deleted" %}
+  <h1 class="p-h1">Studio này đã bị xoá</h1>
+{% elif code == "locked" %}
+  <h1 class="p-h1">Studio đang tạm khoá</h1>
+  <p class="p-muted">Quản trị hệ tạm khoá Studio này. Liên hệ Chủ Studio để biết thêm.</p>
+{% else %}
+  <h1 class="p-h1">Không có thông báo mới</h1>
+{% endif %}
+  <nav class="p-linkrow"><a href="/start?choose=1">Studio của tôi</a></nav>
+</div>
+{% endblock %}

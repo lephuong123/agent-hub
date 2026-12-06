@@ -1,0 +1,17 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Xem trước addon{% endblock %}
+{% block admin %}
+<div class="p-card">
+  <p class="p-confirm__step">Bước 2 / 2 · Xem trước</p>
+  <h1 class="p-h2">{{ pv.addon.description }} cho {{ pv.account.name }}</h1>
+  <p class="p-delta"><span class="p-delta__from{% if pv.before == pv.after %} p-delta__from--same{% endif %} p-mono">{{ pv.before if pv.before is not none else "—" }}</span> <span class="p-delta__arrow" aria-hidden="true">→</span> <span class="p-delta__to{% if pv.before == pv.after %} p-delta__to--same{% endif %} p-mono">{{ pv.after if pv.after is not none else "—" }}</span></p>
+  <p class="p-muted">{% if pv.expires_at %}Hết hạn {{ pv.expires_at | date }} — sau đó về mặc định của hệ.{% else %}Không hết hạn.{% endif %} Áp dụng cho {{ "Studio người này sở hữu" if pv.addon.scope == "studio" else "các lượt người này giao, ở mọi Studio" }}:</p>
+  <ul class="p-confirm__list">{% for s in pv.studios %}<li>{{ s.name }} <span class="p-mono">{{ s.slug }}.{{ realm.zone }}</span></li>{% else %}<li class="p-muted">Chưa có Studio nào chịu tác dụng.</li>{% endfor %}</ul>
+  {% if pv.warn %}{{ alert("warn", pv.warn) }}{% endif %}
+  <form action="/admin/accounts/{{ pv.account.id }}/addons" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm" value="1">
+    {% for k in ("addon", "value", "days", "note") %}<input type="hidden" name="{{ k }}" value="{{ f[k] or '' }}">{% endfor %}
+    <div class="p-actions"><a class="p-btn p-btn--ghost" href="/admin/accounts/{{ pv.account.id }}/addons?addon={{ pv.addon.id }}">Sửa lại</a><button class="p-btn p-btn--primary" type="submit">Lưu addon</button></div>
+  </form>
+</div>
+{% endblock %}

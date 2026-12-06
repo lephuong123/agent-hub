@@ -457,6 +457,9 @@ def attach(hub: "Hub") -> IntegrityMonitor:
     evals = getattr(hub, "evals", None)
     if evals is not None and getattr(evals, "golden", None) is not None:
         _after(evals.golden, "_mirror", rb)
+    studio = getattr(hub, "studio", None)
+    if studio is not None:  # plan-studio-portal S2: policy/entitlements.json do studio.entitlements_sync ghi (chỉ quản trị máy)
+        _after(studio, "write_entitlements", rb)
     _after(hub.config, "set", rb)
     return mon
 

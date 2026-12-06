@@ -1,0 +1,23 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Nhật ký &amp; cảnh báo{% endblock %}
+{% block admin %}
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Nhật ký &amp; cảnh báo</h1></div><div class="p-phead__actions"><a class="p-btn p-btn--secondary" href="/admin/audit?verify=1">Kiểm chuỗi băm</a></div></div>
+{% if verify %}{% if verify.ok %}{{ alert("ok", "Chuỗi băm nhật ký khớp (" ~ verify.rows ~ " dòng).") }}{% else %}{{ alert("danger", "Chuỗi băm KHÔNG khớp tại dòng " ~ verify.seq ~ " (" ~ verify.reason ~ ").", role="alert") }}{% endif %}{% endif %}
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Cảnh báo</h2></div>
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Cảnh báo</th><th scope="col">Trạng thái</th><th scope="col">Mở lúc</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead><tbody>
+{% for a in alerts %}<tr><td><span class="p-tag p-tag--{{ a.level }}">{{ "Nghiêm trọng" if a.level == "danger" else "Chú ý" }}</span> {{ a.text }}<div class="p-table__sub p-mono">{{ a.code }}</div></td>
+  <td>{{ {"open": "Mở", "acked": "Đã nhận", "resolved": "Đã đóng"}.get(a.state, a.state) }}{% if a.muted %} · tắt tiếng tới {{ a.muted_until | hhmm }}{% endif %}</td>
+  <td>{{ a.opened_at | date }} {{ a.opened_at | hhmm }}</td>
+  <td class="p-table__act">{% if a.state != "resolved" %}{% for h in (0, 4, 24) %}<form action="/admin/alerts/{{ a.code }}/ack" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mute" value="{{ h }}"><input type="hidden" name="back" value="/admin/audit"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">{{ "Đã nhận" if h == 0 else "Tắt tiếng " ~ h ~ " giờ" }}</button></form>{% endfor %}{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="p-muted">Không có cảnh báo.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Nhật ký của hệ</h2></div>
+<form class="p-filterbar" action="/admin/audit" method="get"><div class="p-filterbar__fields"><label class="p-sr" for="q">Tìm</label><input class="p-input" id="q" name="q" value="{{ q }}" placeholder="Mã thao tác, đối tượng, người làm"></div><div class="p-filterbar__actions"><button class="p-btn p-btn--secondary" type="submit">Lọc</button></div></form>
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col" class="p-table__num">#</th><th scope="col">Lúc</th><th scope="col">Thao tác</th><th scope="col">Người làm</th><th scope="col">Đối tượng</th><th scope="col">Kết quả</th></tr></thead><tbody>
+{% for r in rows %}<tr><td class="p-table__num">{{ r.seq }}</td><td>{{ r.ts | date }} {{ r.ts | hhmm }}</td><td class="p-mono">{{ r.op }}</td><td class="p-mono">{{ r.actor or "—" }}</td><td class="p-mono">{{ r.target or "—" }}</td><td>{{ r.outcome }}{% if r.error_code %} <span class="p-mono">{{ r.error_code }}</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="p-muted">Không có dòng nào.</td></tr>{% endfor %}
+</tbody></table></div>
+{% if rows | length >= 100 %}<div class="p-pager"><a class="p-btn p-btn--secondary" href="/admin/audit?before={{ rows[-1].seq }}{% if q %}&amp;q={{ q | urlencode }}{% endif %}">Cũ hơn</a></div>{% endif %}
+</section>
+{% endblock %}

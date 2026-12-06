@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đang tạo Studio · Tổ Một cửa · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="../assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">TM</span><span class="p-ctx__studio-name">Tổ Một cửa</span><span class="p-chip p-chip--owner">Chủ Studio</span></span>
+  <a class="p-ctx__account" href="11-account.html" aria-label="Tài khoản: Trần Thanh Bình, binh.tran@cchchn.vn"><span class="p-avatar p-avatar--sm" aria-hidden="true">TB</span><span class="p-ctx__who"><span class="p-ctx__name">Trần Thanh Bình</span><span class="p-ctx__email">binh.tran@cchchn.vn</span></span></a>
+</header>
+
+<main id="main" class="p-auth">
+  <div class="p-card p-card--raised">
+    <div class="p-row p-row--between"><h1 class="p-h1">Đang tạo Studio</h1><span class="p-tag p-tag--info p-tag--busy">Đang tạo</span></div>
+    <p class="p-muted p-mono p-small">to-mot-cua.cchchn.com</p>
+
+    <progress class="p-progress" max="6" value="3" aria-labelledby="pg-l" aria-describedby="pg-meta"></progress>
+    <p class="p-progress-meta" id="pg-meta"><span id="pg-l">Bước 3 / 6</span><span>khoảng 1 phút nữa</span></p>
+    <p class="p-sr" role="status" aria-live="polite">Đang cài Studio, bước 3 trên 6.</p>
+
+    <ol class="p-steps">
+      <li class="p-step p-step--done"><span class="p-step__title">Giữ địa chỉ Studio</span></li>
+      <li class="p-step p-step--done"><span class="p-step__title">Chuẩn bị không gian riêng</span><span class="p-step__note">Mỗi Studio có vùng dữ liệu tách biệt, Studio khác không đọc được.</span></li>
+      <li class="p-step" aria-current="step"><span class="p-step__title">Cài Studio</span><span class="p-step__note">Cài điều phối viên và các công cụ.</span></li>
+      <li class="p-step"><span class="p-step__title">Mở địa chỉ trên Internet</span></li>
+      <li class="p-step"><span class="p-step__title">Kết nối AI dùng chung</span></li>
+      <li class="p-step"><span class="p-step__title">Kiểm tra lần cuối</span></li>
+    </ol>
+
+    <p class="p-hint">Bạn có thể đóng trang này. Lần sau đăng nhập, Studio sẽ tự mở khi đã xong.</p>
+    <label class="p-check"><input type="checkbox" checked><span>Gửi thư cho tôi khi Studio sẵn sàng<span class="p-check__sub">Tới binh.tran@cchchn.vn</span></span></label>
+  </div>
+
+  <section class="p-variant" aria-labelledby="vq">
+    <h2 class="p-variant__label" id="vq">Trạng thái 0 · đang xếp hàng (máy chủ đang tạo Studio khác)</h2>
+    <div class="p-card">
+      <h2 class="p-h2">Đang chờ tới lượt tạo</h2>
+      <progress class="p-progress" aria-label="Đang chờ"></progress>
+      <p class="p-progress-meta"><span>Trước bạn còn 2 Studio</span><span>khoảng 4 phút nữa</span></p>
+      <p class="p-hint">Máy chủ tạo từng Studio một để chạy ổn định. Địa chỉ to-mot-cua.cchchn.com đã được giữ cho bạn.</p>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vd">
+    <h2 class="p-variant__label" id="vd">Trạng thái cuối · xong, tự chuyển vào Studio</h2>
+    <div class="p-card p-card--raised">
+      <div class="p-row p-row--between"><h2 class="p-h1">Studio đã sẵn sàng</h2><span class="p-tag p-tag--ok">Sẵn sàng</span></div>
+      <progress class="p-progress" max="6" value="6" aria-label="Hoàn tất 6 trên 6 bước"></progress>
+      <p class="p-progress-meta"><span>6 / 6 bước</span><span>xong sau 2 phút 10 giây</span></p>
+      <div class="p-alert p-alert--ok" role="status">
+        <span class="p-alert__ic" aria-hidden="true">✓</span>
+        <div class="p-alert__body"><p>Đang mở Tổ Một cửa. Việc đầu tiên trong Studio: chọn điều phối viên — chỉ mất một phút.</p></div>
+      </div>
+      <div class="p-actions"><a class="p-btn p-btn--primary" href="09-opening-studio.html">Vào Studio</a></div>
+    </div>
+  </section>
+</main>
+<footer class="p-foot">CCHC Hà Nội · hub.cchchn.com</footer>
+</body>
+</html>

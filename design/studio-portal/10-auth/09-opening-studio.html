@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đang mở Studio · Phòng Kế hoạch · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="../assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--admin">Quản trị</span></span>
+  <a class="p-ctx__account" href="11-account.html" aria-label="Tài khoản: Trần Bích Ngọc, ngoc.tran@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">TN</span><span class="p-ctx__who"><span class="p-ctx__name">Trần Bích Ngọc</span><span class="p-ctx__email">ngoc.tran@gmail.com</span></span></a>
+</header>
+
+<main id="main" class="p-auth">
+  <!-- Trạng thái A: handoff thường (1–3 giây). Sản phẩm: form POST tự gửi tới https://<slug>.<zone>/login/portal bằng tệp JS 'self';
+       không JS → người bấm nút "Mở Studio". Token KHÔNG nằm trong URL. -->
+  <form class="p-card p-card--raised p-wait" action="#" method="post" aria-busy="true">
+    <span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">PK</span>
+    <h1 class="p-h1">Đang mở Studio…</h1>
+    <p class="p-wait__who"><b>Phòng Kế hoạch</b><span class="p-chip p-chip--admin">Quản trị</span></p>
+    <p class="p-muted p-small">Bằng tài khoản <b>ngoc.tran@gmail.com</b> · <span class="p-mono">phongkehoach.cchchn.com</span></p>
+    <progress class="p-progress" aria-label="Đang mở Studio"></progress>
+    <p class="p-sr" role="status">Đang mở Studio Phòng Kế hoạch.</p>
+    <p class="p-hint">Trang không tự chuyển sau vài giây? Bấm nút dưới đây.</p>
+    <div class="p-actions">
+      <a class="p-btn p-btn--ghost" href="#">Đổi Studio</a>
+      <button class="p-btn p-btn--primary" type="submit">Mở Studio</button>
+    </div>
+  </form>
+
+  <section class="p-variant" aria-labelledby="vb">
+    <h2 class="p-variant__label" id="vb">Trạng thái B · Studio đang ngủ, đang đánh thức (10–30 giây)</h2>
+    <div class="p-card p-card--raised p-wait">
+      <span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">PK</span>
+      <h2 class="p-h1">Đang đánh thức Studio…</h2>
+      <p class="p-wait__who"><b>Phòng Kế hoạch</b><span class="p-tag">Đang ngủ</span></p>
+      <p class="p-muted">Studio tự ngủ sau 7 ngày không ai dùng để nhường tài nguyên. Mọi việc, tệp và cài đặt vẫn còn nguyên. Thường mất khoảng nửa phút.</p>
+      <progress class="p-progress" max="3" value="1" aria-label="Bước 2 trên 3"></progress>
+      <p class="p-sr" role="status" aria-live="polite">Đang mở giao diện Studio, bước 2 trên 3.</p>
+      <ol class="p-steps">
+        <li class="p-step p-step--done"><span class="p-step__title">Khởi động Studio</span></li>
+        <li class="p-step" aria-current="step"><span class="p-step__title">Mở giao diện</span></li>
+        <li class="p-step"><span class="p-step__title">Kiểm tra kết nối AI</span></li>
+      </ol>
+      <p class="p-hint">Xong là tự vào Studio. Bạn có thể để trang này chạy nền.</p>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vc">
+    <h2 class="p-variant__label" id="vc">Trạng thái C · đánh thức lâu hơn thường lệ (&gt; 60 giây)</h2>
+    <div class="p-alert p-alert--warn" role="status">
+      <span class="p-alert__ic" aria-hidden="true">!</span>
+      <div class="p-alert__body"><p class="p-alert__title">Lâu hơn thường lệ</p>
+        <p>Máy chủ đang bận. Chúng tôi vẫn đang mở Studio — bạn chờ thêm, hoặc quay lại sau; Studio vẫn tiếp tục thức dậy.</p></div>
+    </div>
+    <div class="p-actions">
+      <a class="p-btn p-btn--secondary" href="#">Về danh sách Studio</a>
+      <button class="p-btn p-btn--primary" type="button">Thử mở lại</button>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vd">
+    <h2 class="p-variant__label" id="vd">Trạng thái D · không vào được (Studio bị khoá / bạn không còn là thành viên)</h2>
+    <div class="p-card">
+      <h2 class="p-h2">Chưa vào được Phòng Kế hoạch</h2>
+      <div class="p-alert p-alert--danger" role="alert">
+        <span class="p-alert__ic" aria-hidden="true">!</span>
+        <div class="p-alert__body"><p>Studio này đang tạm khoá. Chủ Studio hoặc quản trị hệ mở khoá thì bạn vào lại được.</p></div>
+      </div>
+      <p class="p-small p-muted">Câu thay thế khi bị gỡ khỏi Studio: "Bạn không còn là thành viên của Phòng Kế hoạch. Nhờ Chủ Studio mời lại nếu cần."</p>
+      <div class="p-actions"><a class="p-btn p-btn--primary" href="#">Về danh sách Studio</a></div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="ve">
+    <h2 class="p-variant__label" id="ve">Trạng thái E · Studio mở rồi, AI dùng chung đang xếp hàng (banner đầu trang trong Studio)</h2>
+    <div class="p-banner p-banner--info" role="status"><span class="p-banner__text">AI dùng chung đang bận: việc của bạn đứng thứ 3 trong hàng, khoảng 4 phút nữa tới lượt. Bạn cứ làm việc khác — kết quả sẽ báo về đây.</span></div>
+  </section>
+</main>
+<footer class="p-foot">CCHC Hà Nội · hub.cchchn.com</footer>
+</body>
+</html>

@@ -1,0 +1,49 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Tổng quan{% endblock %}
+{% block admin %}
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Tổng quan</h1><p class="p-muted">Số liệu chung của máy (dùng chung với hệ khác) và Studio của {{ realm.display_name }}.</p></div></div>
+{% set g = o.gauges %}
+{% if g.swap_pct is not none and g.swap_pct > 70 %}{{ alert("danger", "Máy đang dùng swap " ~ g.swap_pct ~ " % (" ~ g.swap_used_gb ~ " / " ~ g.swap_total_gb ~ " GB) — vượt ngưỡng 70 %. Studio sẽ chậm: cho bớt Studio ngủ hoặc giảm model AI local.", role="alert") }}{% endif %}
+{% for a in o.alerts if not a.muted %}{{ alert(a.level, a.text, title="Cảnh báo") }}{% endfor %}
+{% if o.estop %}{% if o.estop.machine.on %}<div class="p-estop" role="alert"><div class="p-estop__body"><p class="p-estop__title">Dừng khẩn cấp TOÀN MÁY đang bật</p><p>{% if o.estop.machine.mine %}Do hệ này bật — bạn gỡ được.{% else %}Do nơi khác bật — hệ này không gỡ được.{% endif %}</p></div>{% if o.estop.machine.mine %}<form action="/admin/estop" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="0"><input type="hidden" name="scope" value="machine"><button class="p-btn p-btn--secondary" type="submit">Gỡ dừng toàn máy</button></form>{% endif %}</div>{% endif %}{% endif %}
+{% if not o.stats %}{{ alert("warn", "Chưa lấy được số liệu máy từ admind. Thử tải lại sau ít phút.") }}{% endif %}
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Máy</h2></div>
+<div class="p-kpis">
+  <div class="p-kpi{% if g.swap_pct and g.swap_pct > 70 %} p-kpi--danger{% endif %}"><span class="p-kpi__label">Swap</span><span class="p-kpi__value">{{ g.swap_pct if g.swap_pct is not none else "—" }}</span><span class="p-kpi__unit">%</span>{% if g.swap_total_gb %}<span class="p-kpi__sub">{{ g.swap_used_gb }} / {{ g.swap_total_gb }} GB · ngưỡng 70 %</span>{% endif %}</div>
+  <div class="p-kpi"><span class="p-kpi__label">RAM</span><span class="p-kpi__value">{{ g.ram_total_gb or "—" }}</span><span class="p-kpi__unit">GB</span></div>
+  <div class="p-kpi"><span class="p-kpi__label">CPU (tải 1 phút)</span><span class="p-kpi__value">{{ g.cpu_pct if g.cpu_pct is not none else "—" }}</span><span class="p-kpi__unit">%</span><span class="p-kpi__sub">{{ o.stats.cpus if o.stats else "?" }} lõi · tải {{ g.load1 if g.load1 is not none else "—" }}</span></div>
+  <div class="p-kpi{% if g.disk_free_gb is not none and g.disk_free_gb < 15 %} p-kpi--danger{% elif g.disk_free_gb is not none and g.disk_free_gb < 40 %} p-kpi--warn{% endif %}"><span class="p-kpi__label">Đĩa trống</span><span class="p-kpi__value">{{ g.disk_free_gb if g.disk_free_gb is not none else "—" }}</span><span class="p-kpi__unit">GB</span>{% if g.disk_total_gb %}<span class="p-kpi__sub">trên {{ g.disk_total_gb }} GB</span>{% endif %}</div>
+  {% if o.stats %}<div class="p-kpi"><span class="p-kpi__label">Studio cả máy</span><span class="p-kpi__value">{{ o.stats.machine.studios }}</span><span class="p-kpi__sub">tối đa {{ o.stats.machine.max_studios }}</span></div>{% endif %}
+</div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Hàng đợi AI local</h2><a href="/admin/ai">Trang AI</a></div>
+{% if o.queue %}<div class="p-kpis">
+  <div class="p-kpi"><span class="p-kpi__label">Đang chạy</span><span class="p-kpi__value">{{ o.queue.running if o.queue.running is defined else "—" }}</span>{% if o.queue.slots is defined %}<span class="p-kpi__sub">{{ o.queue.slots }} khe</span>{% endif %}</div>
+  <div class="p-kpi"><span class="p-kpi__label">Đang chờ</span><span class="p-kpi__value">{{ o.queue.waiting if o.queue.waiting is defined else "—" }}</span>{% if o.queue.max_wait_s is defined %}<span class="p-kpi__sub">lâu nhất {{ (o.queue.max_wait_s / 60) | round(1) }} phút</span>{% endif %}</div>
+  <div class="p-kpi"><span class="p-kpi__label">Từ chối (1 giờ)</span><span class="p-kpi__value">{{ o.queue.rejected_1h if o.queue.rejected_1h is defined else "—" }}</span></div>
+</div>{% else %}<p class="p-muted">Chưa có số liệu hàng đợi (đặt "Hàng đợi AI local" ở <a href="/admin/settings">Cài đặt hệ</a>).</p>{% endif %}
+</section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Studio &amp; đăng ký</h2></div>
+<div class="p-kpis">
+  <div class="p-kpi"><span class="p-kpi__label">Sẵn sàng</span><span class="p-kpi__value">{{ o.studios.ready or 0 }}</span><span class="p-kpi__sub">tối đa {{ realm.limits.max_studios }} Studio</span></div>
+  <div class="p-kpi"><span class="p-kpi__label">Đang ngủ</span><span class="p-kpi__value">{{ o.studios.sleeping or 0 }}</span></div>
+  <div class="p-kpi{% if o.studios.failed %} p-kpi--warn{% endif %}"><span class="p-kpi__label">Lỗi / tạm khoá</span><span class="p-kpi__value">{{ (o.studios.failed or 0) + (o.studios.locked or 0) }}</span></div>
+  <div class="p-kpi"><span class="p-kpi__label">Đăng ký 24 giờ</span><span class="p-kpi__value">{{ o.signups_today }}</span><span class="p-kpi__sub">{{ o.counts.accounts }} tài khoản</span></div>
+</div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Dừng khẩn cấp</h2>{% if o.estop %}<span class="p-section__meta">Studio của hệ đang dừng: {{ o.estop.realm.own + o.estop.realm.other }} / {{ o.estop.realm.studios }}</span>{% endif %}</div>
+<div class="p-grid p-grid--2">
+  <form class="p-card" action="/admin/estop" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="realm">
+    <h3 class="p-h3">Mọi Studio của hệ</h3><p class="p-muted">Dừng giao việc mới ở mọi Studio của {{ realm.display_name }}. Gỡ chỉ cờ do hệ này bật.</p>
+    <div class="p-field"><label class="p-label" for="r1">Lý do</label><select class="p-select" id="r1" name="reason">{% for r in reasons %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+    <div class="p-actions"><button class="p-btn p-btn--danger" type="submit" name="on" value="1">Dừng mọi Studio của hệ</button><button class="p-btn p-btn--secondary" type="submit" name="on" value="0">Gỡ dừng</button></div>
+  </form>
+  <form class="p-card p-card--danger" action="/admin/estop" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="scope" value="machine"><input type="hidden" name="on" value="1">
+    <h3 class="p-h3">Toàn máy</h3><p class="p-muted">Dừng MỌI Studio trên máy, kể cả hệ khác. Có bước xác nhận.</p>
+    <div class="p-field"><label class="p-label" for="r2">Lý do</label><select class="p-select" id="r2" name="reason">{% for r in reasons %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+    <div class="p-actions"><button class="p-btn p-btn--danger-solid" type="submit">Dừng toàn máy…</button></div>
+  </form>
+</div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Studio mới nhất</h2><a href="/admin/studios">Xem tất cả</a></div>
+{% include "admin/_studios_table.html" %}
+</section>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Đã cấp tài khoản{% endblock %}
+{% block admin %}
+<h1 class="p-h1">{% if res.reset %}Đã đặt lại mật khẩu{% else %}Đã cấp tài khoản{% endif %}</h1>
+<dl class="p-kv">
+  <dt>Họ tên</dt><dd>{{ res.account.name }}</dd>
+  <dt>Tên đăng nhập</dt><dd class="p-mono">{{ res.account.username }}</dd>
+  {% if res.studio %}<dt>Studio</dt><dd>{{ res.studio.name }} <span class="p-mono">{{ res.studio.slug }}.{{ realm.zone }}</span></dd>{% endif %}
+  <dt>Địa chỉ đăng nhập</dt><dd class="p-mono">{{ realm.portal_origin }}/login</dd>
+</dl>
+<div class="p-reveal" aria-labelledby="rv-t">
+  <p class="p-reveal__title" id="rv-t">Mật khẩu tạm — chỉ hiện một lần</p>
+  <p class="p-reveal__note">Rời trang hoặc tải lại là không xem lại được. Người dùng phải đổi mật khẩu ở lần đăng nhập đầu. Không gửi qua tin nhắn công khai.</p>
+  <div class="p-reveal__value"><label class="p-sr" for="tmp-pw">Mật khẩu tạm</label><input class="p-input p-input--mono" id="tmp-pw" readonly value="{{ res.temp_password }}"><button class="p-btn p-btn--secondary" type="button" data-copy="tmp-pw">Chép</button></div>
+</div>
+{% if res.mailed %}{{ alert("ok", "Đã gửi thông tin đăng nhập tới " ~ res.account.email ~ ".") }}{% endif %}
+<div class="p-actions"><a class="p-btn p-btn--primary" href="/admin/accounts">Về danh sách tài khoản</a></div>
+{% endblock %}

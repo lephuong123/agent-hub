@@ -1,0 +1,23 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}AI{% endblock %}
+{% block admin %}
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">AI</h1><p class="p-muted">Studio mới dùng AI local. Studio có addon <span class="p-mono">ai.claude</span> dùng Claude cloud từ kho của hệ; <span class="p-mono">ai.byok</span> cho chủ Studio tự dán khoá API.</p></div></div>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Hàng đợi AI local</h2></div>
+{% if queue %}<dl class="p-kv">{% for k, v in queue.items() %}<dt class="p-mono">{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+{% elif queue_url %}{{ alert("warn", "Chưa đọc được hàng đợi ở " ~ queue_url ~ ".") }}{% else %}<p class="p-muted">Chưa cấu hình — đặt "Hàng đợi AI local" ở <a href="/admin/settings">Cài đặt hệ</a>.</p>{% endif %}
+</section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Kho Claude của hệ</h2>
+  <form action="/admin/ai/claude" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--primary p-btn--sm" type="submit">Thêm tài khoản Claude…</button></form></div>
+{% if claude is none %}{{ alert("warn", "Chưa đọc được kho từ admind.") }}{% else %}
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Tên</th><th scope="col">Mã</th><th scope="col">Trạng thái</th><th scope="col" class="p-table__num">Tuổi khoá (ngày)</th><th scope="col" class="p-table__num">Studio đang dùng</th></tr></thead><tbody>
+{% for c in claude %}<tr><td>{{ c.name }}</td><td class="p-mono">{{ c.id }}</td><td>{{ c.state }}</td><td class="p-table__num">{{ c.age_days if c.age_days is not none else "—" }}</td><td class="p-table__num">{{ c.hub_refs | length }}</td></tr>
+{% else %}<tr><td colspan="5" class="p-muted">Kho trống.</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+</section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Tài khoản có AI Claude</h2></div>
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Người</th><th scope="col">Giá trị</th><th scope="col">Hạn</th></tr></thead><tbody>
+{% for u in users %}<tr><td><a href="/admin/accounts/{{ u.account_id }}/view">{{ u.name }}</a><div class="p-table__sub">{{ u.email or "" }}</div></td><td class="p-mono">{{ u.value }}</td><td>{{ u.expires_at | date if u.expires_at else "—" }}</td></tr>
+{% else %}<tr><td colspan="3" class="p-muted">Chưa ai có — gán ở trang chi tiết tài khoản (addon <span class="p-mono">ai.claude</span>).</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

@@ -97,9 +97,11 @@ SETTINGS: dict[str, tuple[type, Any]] = {
     "smtp.from": (str, ""),
     "domain.reserved": (list, ["superadmin", "www", "mail", "api", "admin", "smtp", "ftp", "ns1", "ns2", "status", "cdn", "static"]),
     "domain.redirect_days": (int, 7),
+    "machine.max_studios": (int, 60),  # plan-studio-portal §5.4: trần Studio của MỌI hệ trên máy (theo RAM/CPU)
 }
 LIMITS = {"defaults.port_min": (1024, 65000), "defaults.port_max": (1024, 65535), "report.keep_days": (7, 3650),
-          "history.keep_days": (7, 3650), "smtp.port": (1, 65535), "domain.redirect_days": (0, 90)}
+          "history.keep_days": (7, 3650), "smtp.port": (1, 65535), "domain.redirect_days": (0, 90),
+          "machine.max_studios": (1, 5000)}
 TIME_KEYS = ("report.close_time", "report.send_time")
 
 

@@ -311,6 +311,9 @@ DEFAULTS: dict[str, Any] = {
     },
     # Web public qua tunnel TLS (docs/dev-notes/web-public.md). Nhánh `web` ∈ integrity.SECURITY_KEYS; `config.set` chỉ người;
     # KHÔNG có trong danh mục Cài đặt của web (settings_schema). Bind vẫn loopback — tunnel (cloudflared/tailscale) proxy về 127.0.0.1.
+    # Studio nhiều người qua cổng (plan-studio-portal S6, studio/permissions.py) — chỉ có tác dụng khi `web.login_mode=portal`.
+    # assigner_first_s: câu hỏi của agent — người giao việc được trả lời trước trong khoảng này, sau đó ai có `answer_questions`.
+    "studio": {"assigner_first_s": 900},
     "web": {
         "public_origin": None,  # vd "https://an.example.com" — chỉ https, không path; null = chỉ dùng trên máy này
         # cổng cố định của web hub này (`cfharness web --json --ensure`, app desktop); null = 8765 cho home mặc định, hub khác
@@ -328,6 +331,12 @@ DEFAULTS: dict[str, Any] = {
         # tối đa N thiết bị (1..20); token xoay mỗi lần dùng, token cũ còn hợp lệ rotate_grace_s (0..300). `allow_port`: bật cả khi
         # public_origin có cổng ≠ 443 (Funnel nhiều hub cùng host — cookie không tách cổng nên mặc định tắt). Đổi → khởi động lại web.
         "trusted_devices": {"enabled": True, "ttl_days": 30, "max_devices": 5, "rotate_grace_s": 60, "allow_port": False},
+        # plan-studio-portal S2 (docs/dev-notes/studio-s2.md): `portal` = host public chỉ vào bằng token handoff của cổng đăng nhập
+        # (`POST /login/portal`); TOTP/`/enroll`/thiết bị tin cậy tắt; `cfharness.localhost` + link một lần CLI giữ nguyên. Admind đặt
+        # lúc tạo Studio; đổi chế độ → khởi động lại web. `pubkey` = khoá CÔNG KHAI Ed25519 (32 byte base64url) của hệ, `origin` =
+        # https://hub.<zone>, `realm` = mã hệ (iss của token).
+        "login_mode": "local",
+        "portal": {"pubkey": None, "origin": None, "realm": None},
     },
     # M1 luồng A — MCP server của hub (FR-MS-*)
     "mcp_server": {

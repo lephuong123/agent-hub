@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Giới thiệu{% endblock %}
+{% block header %}{% endblock %}
+{% block main %}
+<div class="p-card p-card--raised">
+  <div class="p-auth__brand">
+    {% if logo %}<img class="p-auth__logo" src="{{ logo }}" alt="">{% endif %}
+    <h1 class="p-h1">{{ realm.display_name }}</h1>
+    <p class="p-auth__host">{{ realm.zone }}</p>
+  </div>
+  <p class="p-lead">{{ tagline or ("Studio làm việc cùng điều phối viên AI cho các nhóm của " ~ realm.display_name ~ ". Mỗi Studio có không gian và dữ liệu riêng.") }}</p>
+  <div class="p-actions"><a class="p-btn p-btn--primary p-btn--block" href="https://{{ realm.portal_host }}/login">Đăng nhập</a></div>
+</div>
+<p class="p-small p-muted p-center"><a href="https://{{ realm.portal_host }}/terms">Điều khoản sử dụng</a> · <a href="https://{{ realm.portal_host }}/privacy">Chính sách quyền riêng tư</a></p>
+{% endblock %}
+{% block foot %}{% endblock %}

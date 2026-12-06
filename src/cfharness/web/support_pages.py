@@ -79,6 +79,17 @@ async def download_link(request: Request) -> Response:
     name = str(form.get("name") or "")
     if not SB.NAME_RE.match(name):
         return flash_redirect(request, "/settings/support", "error", "Tên gói chẩn đoán không hợp lệ")
+    # Cấp link tải CHỈ sau một RPC có kiểm quyền (`support.list` — portal: view_audit qua `_studio_gate`) và gói phải có trong kết quả:
+    # route này đọc file thẳng từ HUB_HOME/exports nên nếu không gọi RPC thì bảng vai trò Studio không bao giờ được áp.
+    try:
+        listed = await rpc(request, "support.list") or {}
+    except (DaemonUnavailable, OSError):
+        return flash_redirect(request, "/settings/support", "error", "Hub đang dừng — chưa tải được gói chẩn đoán")
+    except RpcError as e:
+        return flash_redirect(request, "/settings/support", "error", err_text(e))
+    names = {str(b.get("name") or "") for b in (listed.get("bundles") or []) if isinstance(b, dict)}
+    if name not in names:
+        return flash_redirect(request, "/settings/support", "error", "Không có gói chẩn đoán này")
     return RedirectResponse(f"/support/download/{mint_download(request, sess, name, NS)}", status_code=303)
 
 

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rời Studio · Phòng Kế hoạch · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="01-my-studios.html"><img class="p-ctx__logo" src="../assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--admin">Quản trị</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Trần Bích Ngọc, ngoc.tran@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">TN</span><span class="p-ctx__who"><span class="p-ctx__name">Trần Bích Ngọc</span><span class="p-ctx__email">ngoc.tran@gmail.com</span></span></a>
+</header>
+
+<!-- Có JS: <dialog> mở từ "Rời Studio". Không JS: trang riêng như dưới. Thao tác lên CHÍNH MÌNH = 2 bước (00-design-system §8.6). -->
+<div class="p-dialog-stage p-dialog-stage--page">
+  <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="s1-t" aria-describedby="s1-b">
+    <p class="p-confirm__step">Bước 1/2</p>
+    <h1 class="p-dialog__title" id="s1-t">Rời Phòng Kế hoạch?</h1>
+    <div class="p-dialog__body" id="s1-b">
+      <ul class="p-confirm__list">
+        <li>Bạn mất quyền vào Studio ngay. Muốn quay lại phải được mời lại.</li>
+        <li>2 lượt chạy bạn đã giao vẫn chạy hết; kết quả ở lại Studio.</li>
+        <li>3 phê duyệt đang chờ bạn chuyển sang Quản trị khác hoặc Chủ Studio.</li>
+        <li>Lịch “Báo cáo sáng” bạn tạo vẫn chạy, đứng tên Chủ Studio (Nguyễn Văn An).</li>
+        <li>1 lời mời bạn đã gửi bị huỷ. Telegram của bạn thôi nhận tin từ Studio này.</li>
+      </ul>
+    </div>
+    <div class="p-actions"><button class="p-btn" type="button">Ở lại Studio</button><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+  </div>
+</div>
+
+<main class="p-container" id="main">
+  <p class="p-annot">Bước 2/2</p>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="s2-t">
+      <p class="p-confirm__step">Bước 2/2</p>
+      <h2 class="p-dialog__title" id="s2-t">Gõ địa chỉ Studio để rời</h2>
+      <div class="p-field"><label class="p-label" for="s2-in">Gõ <span class="p-confirm__target">phongkehoach</span></label><input class="p-input p-input--mono" id="s2-in" autocomplete="off" spellcheck="false"></div>
+      <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--danger-solid" type="button">Rời Studio</button></div>
+    </div>
+  </div>
+
+  <p class="p-annot">Sau khi rời — về “Studio của tôi” + toast</p>
+  <div class="p-toasts p-toasts--static" aria-live="polite"><div class="p-toast p-toast--ok"><span class="p-toast__text">Bạn đã rời Phòng Kế hoạch. Nguyễn Văn An được báo.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div></div>
+
+  <p class="p-annot">Chủ Studio bấm “Rời Studio” — khoá có lý do + lối đi tiếp</p>
+  <section class="p-card" aria-labelledby="own-t">
+    <h2 class="p-card__title" id="own-t">Rời Studio</h2>
+    <div class="p-locked">
+      <button class="p-btn p-btn--danger" type="button" aria-disabled="true" aria-describedby="why-own">Rời Studio</button>
+      <span class="p-locked__reason" id="why-own">Bạn là Chủ Studio duy nhất. Chuyển quyền sở hữu cho một thành viên trước, rồi mới rời được. Hoặc xoá Studio.</span>
+    </div>
+    <div class="p-card__foot"><a class="p-btn p-btn--secondary" href="08-transfer-ownership.html">Chuyển quyền sở hữu</a></div>
+  </section>
+
+  <p class="p-annot">Rời khi đang có việc chờ chính mình trả lời — cảnh báo thêm ở bước 1</p>
+  <div class="p-alert p-alert--warn" role="status"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Agent đang chờ bạn trả lời 1 câu hỏi</p><p>Câu hỏi sẽ chuyển cho Thành viên khác. Trả lời trước khi rời để agent không phải chờ.</p></div></div>
+</main>
+</body>
+</html>

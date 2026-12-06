@@ -1,0 +1,16 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Addon{% endblock %}
+{% block admin %}
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Addon</h1><p class="p-muted">Quyền hiệu lực = mặc định của hệ ⊕ cấp riêng còn hạn. Addon cấp Studio theo chủ Studio; addon theo người theo người giao việc. Gán cho một người ở trang chi tiết tài khoản.</p></div></div>
+{% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
+<div class="p-tablewrap"><table class="p-table">
+  <thead><tr><th scope="col">Addon</th><th scope="col">Phạm vi</th><th scope="col">Mặc định gốc</th><th scope="col">Mặc định của hệ</th><th scope="col" class="p-table__num">Đang cấp</th></tr></thead>
+  <tbody>{% for c in catalog %}<tr>
+    <td>{{ c.description }}<div class="p-table__sub p-mono">{{ c.id }} · {{ c.kind }}</div></td>
+    <td>{{ "Studio (theo chủ)" if c.scope == "studio" else "Theo người" }}</td>
+    <td class="p-mono">{{ c.code if c.code is not none else "—" }}</td>
+    <td>{% if c.id == "ai.claude" %}<span class="p-muted">gán theo tài khoản</span>{% else %}<form class="p-inline" action="/admin/addons/{{ c.id }}/default" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="p-sr" for="d-{{ c.id }}">Mặc định {{ c.id }}</label><input class="p-input p-input--mono" id="d-{{ c.id }}" name="value" value="{{ c.default | lower if c.kind == 'flag' else c.default }}" size="6"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">Lưu</button></form>{% endif %}</td>
+    <td class="p-table__num">{{ c.grants }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endblock %}

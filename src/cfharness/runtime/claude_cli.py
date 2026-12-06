@@ -348,6 +348,21 @@ def oauth_token(secrets: Any) -> str | None:
     return v or None
 
 
+BYOK_SECRET = "ANTHROPIC_API_KEY"  # plan-studio-portal Q10: khoá API chủ Studio tự đặt (chỉ dùng khi RunSpec.byok)
+
+
+def byok_key(secrets: Any) -> str | None:
+    """Giá trị secret `ANTHROPIC_API_KEY` của hub (secret store, không env-fallback) — chỉ đọc khi run được đánh dấu byok."""
+    if secrets is None:
+        return None
+    try:
+        v = secrets.get(BYOK_SECRET)
+    except Exception:  # noqa: BLE001 — secret store hỏng → như chưa đặt
+        return None
+    v = (v or "").strip()
+    return v or None
+
+
 PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 LOOPBACK_NO_PROXY = ("127.0.0.1", "localhost", "::1")
 
@@ -587,6 +602,10 @@ class ClaudeCliRuntime(AgentRuntime):
         tok = oauth_token(self.secrets)
         if tok:  # token của hub thắng mọi giá trị cùng tên (env_extra của run không ghi đè được)
             env[OAUTH_TOKEN_SECRET] = tok
+        elif getattr(spec, "byok", False):  # Studio có addon ai.byok, chưa gán tài khoản Claude: khoá API của chủ Studio (secret store)
+            key = byok_key(self.secrets)
+            if key:
+                env[BYOK_SECRET] = key
         if getattr(spec, "path_extra", None):  # vd poppler (`tools.poppler_path`): thêm CUỐI PATH — không che lệnh sẵn có
             from ..pdf_support import append_path
 

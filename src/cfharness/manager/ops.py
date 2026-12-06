@@ -90,6 +90,11 @@ class ManagerOps:
             if isinstance(out, dict):
                 out["_untrusted"] = UNTRUSTED_NOTE
             return out
+        from ..studio.permissions import op_block
+
+        why = op_block(self.hub, self.run, op, args)  # Studio (portal) lớp 1: giao vai trò của người mà run làm thay
+        if why:
+            self._denied(op, None, why, args)
         try:
             res = await self._maybe_await(fn(args))
         except HubError as e:
@@ -163,6 +168,10 @@ class ManagerOps:
 
     async def _rpc(self, op: str, method: str, params: dict[str, Any], args: dict[str, Any], summary: str) -> Any:
         why = self.svc.perms.check_rpc(self.caller, method, params) if method in _auth.MANAGER_ALLOWED else f"method {method} ngoài quyền"
+        if not why:
+            from ..studio.permissions import manager_block
+
+            why = manager_block(self.hub, self.run["id"], method, params)  # Studio (portal) lớp 1, cùng cổng với lớp 2 (daemon)
         if why:
             self._denied(op, method, why, args)
         d = self.svc.daemon

@@ -178,6 +178,11 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "filehub.remove", "filehub.rename", "filehub.resume",
         # Cổng cfharness (filehub/lane/, plan-filehub-lane.md): khoá hub của người (secret store) — nhập/thử/xoá/thêm thư mục/cây mồ côi
         "filehub.lane_setup", "filehub.lane_disable", "filehub.lane_test", "filehub.lane_orphan", "filehub.lane_add",
+        # Studio qua cổng đăng nhập (studio/rpc.py, plan-studio-portal S2): đăng nhập bằng token handoff (chỉ tiến trình web), sổ thành
+        # viên / entitlements / thu hồi phiên (chỉ CLI của người trên máy — admind) — không MANAGER_ALLOWED
+        "studio.status", "studio.portal_login", "studio.members_sync", "studio.entitlements_sync", "studio.sessions_revoke",
+        # S6: vai trò của người đang gọi (template web) + ghép nối Telegram/Slack CÁ NHÂN (studio/chat_links.py)
+        "studio.me", "studio.chat_pair_me", "studio.chat_unpair",
     }
 )
 DOWNGRADE = frozenset({"learn.propose"})
@@ -282,7 +287,8 @@ def all_mutating() -> frozenset[str]:
                       ("cfharness.admin_rpc", "MUTATING_ADMIN"), ("cfharness.admin_directory", "MUTATING_DIRECTORY"),
                       ("cfharness.fileview", "MUTATING_FILES"), ("cfharness.filehub.rpc", "MUTATING_FILEHUB"), ("cfharness.accounts.rpc", "MUTATING_ACCOUNTS"),
                       ("cfharness.team_inbox", "MUTATING_INBOX"), ("cfharness.housekeeping", "MUTATING_WORKTREE"),
-                      ("cfharness.provider_rpc", "MUTATING_PROVIDER"), ("cfharness.privacy_rpc", "MUTATING_PRIVACY")):
+                      ("cfharness.provider_rpc", "MUTATING_PROVIDER"), ("cfharness.privacy_rpc", "MUTATING_PRIVACY"),
+                      ("cfharness.studio.rpc", "MUTATING_STUDIO")):
         try:
             import importlib
 
@@ -657,6 +663,7 @@ def slack_caller(hub: "Hub", chat_id: Any, user_id: Any = None) -> Caller:
 
 # ============================================================================ danh tính do daemon chứng thực (L3, plan-logging.md A2)
 _REF_RE = re.compile(r"(dev|sess)_[0-9a-f]{8}")
+_PORTAL_RE = re.compile(r"[a-z][a-z0-9_-]{0,7}:[A-Za-z0-9_-]{3,40}")  # = studio.handoff REALM_RE ":" ACCOUNT_RE
 _SAFE_RE = re.compile(r"[A-Za-z0-9_.@\-]{1,48}")
 HUMAN_DECLARED = ("cli", "tui")  # kênh client token người (CLI/TUI) được tự khai — token không phân biệt được, cả hai đều là chủ máy
 _OS_USER: str | None = None
@@ -701,6 +708,15 @@ def clean_client_meta(caller: "Caller", raw: Any) -> dict[str, str]:
                 out["ip"] = str(ipaddress.ip_address(ip.strip().strip("[]")))
             except ValueError:
                 pass
+        # plan-studio-portal S2: phiên tạo bằng token handoff của cổng → `<realm>:<account_id>` + vai trò (web chỉ gửi ở login_mode=portal)
+        ref = raw.get("portal")
+        if isinstance(ref, str) and _PORTAL_RE.fullmatch(ref):
+            out["portal"] = ref
+            if raw.get("portal_role") in ("owner", "admin", "member", "viewer"):
+                out["portal_role"] = str(raw["portal_role"])
+            seq = raw.get("portal_seq")
+            if isinstance(seq, str) and seq.isdigit() and len(seq) <= 16:
+                out["portal_seq"] = seq
     elif caller.cred == "mcp":
         if raw.get("transport") in ("stdio", "http"):
             out["transport"] = str(raw["transport"])
@@ -711,7 +727,7 @@ def clean_client_meta(caller: "Caller", raw: Any) -> dict[str, str]:
 
 def principal_of(caller: "Caller", client: dict[str, str] | None = None, *, internal_channel: str | None = None) -> str:
     """Nhãn danh tính ổn định do daemon xác định (không tin client tự khai):
-    `os:<user>` (token người CLI/TUI), `web:dev_<8>`/`web:sess_<8>` (token web), `mcp:stdio`/`mcp:http:<level>` (token MCP),
+    `os:<user>` (token người CLI/TUI), `web:dev_<8>`/`web:sess_<8>` (token web), `portal:<realm>:<account_id>` (token web, phiên qua cổng), `mcp:stdio`/`mcp:http:<level>` (token MCP),
     `telegram:<from_id>`, `slack:<user_id>`, `manager:<agent>`, `agent:<id>`, `hub:<service>` (nội bộ), `anon:socket` (thiếu token)."""
     client = client or {}
     if caller.manager:
@@ -728,6 +744,8 @@ def principal_of(caller: "Caller", client: dict[str, str] | None = None, *, inte
     if not caller.token_ok:
         return "anon:socket"
     if caller.cred == "web":
+        if client.get("portal"):
+            return f"portal:{client['portal']}"
         return f"web:{client['session_ref']}" if client.get("session_ref") else "web:anon"
     if caller.cred == "mcp":
         if client.get("transport") == "http":

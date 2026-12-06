@@ -1,0 +1,25 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert, pwfield %}
+{% block title %}Kích hoạt quản trị hệ{% endblock %}
+{% block mainclass %}p-auth{% endblock %}
+{% block bare %}
+<div class="p-card p-card--raised">
+  <h1 class="p-h1">Kích hoạt tài khoản quản trị hệ</h1>
+  <p class="p-muted">{{ acct.name }} · <span class="p-mono">{{ acct.username or acct.email }}</span></p>
+  {% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
+  <form action="/admin/activate" method="post" novalidate>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="t" value="{{ token }}">
+    <input class="p-sr" type="text" autocomplete="username" value="{{ acct.username or acct.email or '' }}" tabindex="-1" aria-hidden="true" readonly>
+    {{ pwfield("password", "Mật khẩu", rules={"len": False, "no_username": True, "not_common": True}) }}
+    {{ pwfield("password2", "Gõ lại mật khẩu") }}
+    <div class="p-field">
+      <span class="p-label">Ứng dụng xác thực (bắt buộc)</span>
+      <div class="p-center">{{ qr | safe }}</div>
+      <p class="p-hint">Quét mã bằng Google Authenticator / 1Password… hoặc nhập khoá: <span class="p-mono">{{ secret }}</span></p>
+    </div>
+    <div class="p-field"><label class="p-label" for="code">Mã 6 số trên ứng dụng</label><input class="p-input p-otp" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>
+    <button class="p-btn p-btn--primary p-btn--block" type="submit">Kích hoạt</button>
+  </form>
+</div>
+{% endblock %}

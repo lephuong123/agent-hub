@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hệ đang đủ chỗ · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="../assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+  <a class="p-ctx__account" href="11-account.html" aria-label="Tài khoản: Đỗ Quang Huy, huy.do@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">ĐH</span><span class="p-ctx__who"><span class="p-ctx__name">Đỗ Quang Huy</span><span class="p-ctx__email">huy.do@gmail.com</span></span></a>
+</header>
+
+<main id="main" class="p-auth">
+  <div class="p-card p-card--raised">
+    <h1 class="p-h1 p-center">Hệ đang đủ chỗ</h1>
+    <p class="p-center">Trung tâm DHS chạy trên một máy chủ chung và hiện đã đủ số Studio có thể phục vụ tốt. Tài khoản của bạn vẫn được giữ — chỉ là chưa tạo được Studio mới lúc này.</p>
+
+    <form action="#sent" method="get" novalidate>
+      <div class="p-field">
+        <label class="p-label" for="em">Báo cho tôi qua email khi có chỗ</label>
+        <input class="p-input" id="em" type="email" autocomplete="email" inputmode="email" value="huy.do@gmail.com" aria-describedby="em-hint">
+        <p class="p-hint" id="em-hint">Chỉ một thư, khi có chỗ. Địa chỉ Studio bạn chọn không được giữ trong lúc chờ.</p>
+      </div>
+      <div class="p-actions">
+        <a class="p-btn p-btn--secondary" href="07-create-studio.html">Thử lại</a>
+        <button class="p-btn p-btn--primary" type="submit">Báo cho tôi khi có chỗ</button>
+      </div>
+    </form>
+    <p class="p-small p-muted">Trong lúc chờ, bạn vẫn vào được Studio người khác mời. Nhờ đồng nghiệp đã có Studio mời bạn là cách nhanh nhất.</p>
+  </div>
+
+  <section class="p-variant" id="sent" aria-labelledby="vb">
+    <h2 class="p-variant__label" id="vb">Trạng thái B · đã ghi nhận email</h2>
+    <div class="p-alert p-alert--ok" role="status">
+      <span class="p-alert__ic" aria-hidden="true">✓</span>
+      <div class="p-alert__body"><p>Đã ghi nhận. Khi có chỗ, chúng tôi gửi một thư tới <b>huy.do@gmail.com</b>. Bạn có thể đóng trang.</p></div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vc">
+    <h2 class="p-variant__label" id="vc">Trạng thái C · đủ chỗ HOẠT ĐỘNG cùng lúc (mở Studio đang ngủ khi máy chủ đầy)</h2>
+    <div class="p-card">
+      <h2 class="p-h2">Đang chờ chỗ để mở Studio</h2>
+      <p>Máy chủ đang phục vụ nhiều Studio cùng lúc. Studio "Kho dữ liệu DHS" của bạn vẫn an toàn — chỉ cần chờ một Studio khác nghỉ.</p>
+      <progress class="p-progress" aria-label="Đang chờ chỗ"></progress>
+      <p class="p-progress-meta"><span>Bạn đứng thứ 2 trong hàng</span><span>thường dưới 5 phút</span></p>
+      <p class="p-sr" role="status" aria-live="polite">Bạn đứng thứ 2 trong hàng chờ mở Studio.</p>
+      <p class="p-hint">Giữ trang này mở để tự vào khi tới lượt. Đóng trang thì bạn rời hàng chờ.</p>
+      <div class="p-actions"><a class="p-btn p-btn--secondary" href="#">Rời hàng chờ</a></div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vd">
+    <h2 class="p-variant__label" id="vd">Trạng thái D · tài khoản mật khẩu chưa có email</h2>
+    <div class="p-field">
+      <label class="p-label" for="em2">Báo cho tôi qua email khi có chỗ <span class="p-label__opt">(không bắt buộc)</span></label>
+      <input class="p-input" id="em2" type="email" autocomplete="email" inputmode="email">
+      <p class="p-hint">Không để lại email thì hãy quay lại thử sau, hoặc nhờ quản trị hệ.</p>
+    </div>
+  </section>
+</main>
+<footer class="p-foot">Trung tâm DHS · hub.trungtamdhs.com</footer>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Cấp tài khoản · Quản trị hệ thống</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body class="p-page p-admin">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+
+<header class="p-ctx">
+  <a class="p-ctx__brand" href="01-overview.html"><span class="p-ctx__brand-mark" aria-hidden="true">⚙</span><span>Quản trị hệ thống</span></a>
+  <nav class="p-realmfilter" aria-label="Lọc theo hệ"><a href="?realm=all" aria-current="true">Tất cả hệ</a><a href="?realm=tt"><img src="../assets/realm-tt.svg" alt="">Trung tâm DHS</a><a href="?realm=cc"><img src="../assets/realm-cc.svg" alt="">CCHC Hà Nội</a></nav>
+  <div class="p-ctx__tools"><a class="p-stepup" href="13-critical-confirm.html#stepup" title="Thao tác mức Cao không hỏi lại mã trong thời gian này">Đã xác thực lại — còn 4 phút</a><a class="p-btn p-btn--danger p-btn--sm" href="01-overview.html#estop">Dừng khẩn cấp</a><span class="p-arole p-arole--super p-admin__rolechip">Super Admin</span></div>
+  <a class="p-ctx__account" href="#account"><span class="p-avatar p-avatar--sm" aria-hidden="true">LP</span><span class="p-ctx__who"><span class="p-ctx__name">Lê Quý Phương <span class="p-arole p-arole--super">Super Admin</span></span><span class="p-ctx__email">lequyphuong@trungtamdhs.vn</span></span></a>
+</header>
+<div class="p-shell">
+<aside class="p-shell__side"><nav class="p-snav" aria-label="Mục quản trị"><div class="p-snav__group" role="group" aria-label="Giám sát"><span class="p-snav__label" aria-hidden="true">Giám sát</span><a href="01-overview.html">Tổng quan</a><a href="11-audit-alerts.html">Nhật ký & cảnh báo <span class="p-badge p-badge--danger p-snav__count">3<span class="p-sr"> mục</span></span></a></div><div class="p-snav__group" role="group" aria-label="Người dùng"><span class="p-snav__label" aria-hidden="true">Người dùng</span><a href="02-accounts.html">Tài khoản</a><a href="04-issue-account.html" aria-current="page">Cấp tài khoản</a><a href="05-studios.html">Studio</a><a href="07-addons.html">Addon</a></div><div class="p-snav__group" role="group" aria-label="Máy"><span class="p-snav__label" aria-hidden="true">Máy</span><a href="09-ai.html">AI</a><a href="10-infra.html">Hạ tầng</a></div><div class="p-snav__group" role="group" aria-label="Cấu hình"><span class="p-snav__label" aria-hidden="true">Cấu hình</span><a href="12-realm-settings.html">Cài đặt hệ</a><a href="13-critical-confirm.html">Yêu cầu chờ duyệt <span class="p-badge p-snav__count">1<span class="p-sr"> mục</span></span></a></div></nav></aside>
+<main class="p-shell__main" id="main" tabindex="-1">
+
+<ol class="p-crumbs"><li><a href="02-accounts.html">Tài khoản</a></li><li aria-current="page">Cấp tài khoản</li></ol>
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Cấp tài khoản mật khẩu</h1>
+<p class="p-lead">Dành cho người không dùng Gmail. Người dùng có Gmail nên tự đăng nhập bằng Google — không cần cấp.</p></div></div>
+
+<div class="p-split">
+<form class="p-card" action="#result" method="post" novalidate>
+  <div class="p-errsum" role="alert" tabindex="-1" id="errsum" hidden><p class="p-errsum__title">Còn 1 chỗ cần sửa</p><ul><li><a href="#u-name">Tên đăng nhập đã có người dùng</a></li></ul></div>
+  <fieldset class="p-field">
+    <legend class="p-label">Hệ</legend>
+    <label class="p-check"><input type="radio" name="realm" value="tt" checked><span>Trung tâm DHS <span class="p-check__sub">hub.trungtamdhs.com · SMTP đã bật</span></span></label>
+    <label class="p-check"><input type="radio" name="realm" value="cc"><span>CCHC Hà Nội <span class="p-check__sub">hub.cchchn.com · chưa cấu hình SMTP</span></span></label>
+  </fieldset>
+  <div class="p-field"><label class="p-label" for="u-full">Họ tên</label><input class="p-input" id="u-full" name="name" autocomplete="off" value="Hoàng Minh Đức"></div>
+  <div class="p-field"><label class="p-label" for="u-name">Tên đăng nhập</label>
+    <input class="p-input" id="u-name" name="username" autocomplete="off" spellcheck="false" value="duc.hm" aria-invalid="true" aria-describedby="u-name-h u-name-e">
+    <p class="p-hint" id="u-name-h">3–32 ký tự: chữ thường không dấu, số, dấu chấm, gạch dưới.</p>
+    <p class="p-error" id="u-name-e">"duc.hm" đã có người dùng ở Trung tâm DHS. Thử "duc.hm2" hoặc "hoangminhduc".</p></div>
+  <div class="p-field"><label class="p-label" for="u-mail">Email <span class="p-label__opt">(tuỳ chọn — để gửi thông tin đăng nhập, đặt lại mật khẩu)</span></label>
+    <input class="p-input" id="u-mail" name="email" type="email" inputmode="email" autocomplete="off" value="duc.hm@trungtamdhs.vn"></div>
+  <div class="p-field"><span class="p-label">Mật khẩu tạm</span><p class="p-hint">Hệ tự sinh 12 ký tự và chỉ hiện MỘT lần sau khi cấp. Người dùng phải đổi ngay lần đăng nhập đầu.</p></div>
+  <label class="p-check"><input type="checkbox" name="studio" checked><span>Tạo sẵn Studio cho tài khoản này<span class="p-check__sub">Người dùng vào là có Studio, AI local mặc định. Mỗi tài khoản sở hữu tối đa 1 Studio.</span></span></label>
+  <div class="p-field"><label class="p-label" for="s-name">Tên Studio</label><input class="p-input" id="s-name" name="studio_name" value="Đào tạo nội bộ"></div>
+  <div class="p-field"><label class="p-label" for="s-slug">Địa chỉ Studio</label>
+    <div class="p-row"><input class="p-input p-input--mono" id="s-slug" name="slug" value="daotao" aria-describedby="s-slug-h"><span class="p-mono p-muted">.trungtamdhs.com</span></div>
+    <p class="p-hint" id="s-slug-h">Còn trống. Studio ID sẽ được hệ cấp (dạng st_…).</p></div>
+  <div class="p-field"><label class="p-label" for="note">Ghi chú quản trị <span class="p-label__opt">(chỉ quản trị thấy)</span></label><textarea class="p-input" id="note" name="note">Phòng Đào tạo, đề nghị qua công văn 412/TTDHS ngày 05/12.</textarea></div>
+  <div class="p-actions"><a class="p-btn p-btn--secondary" href="02-accounts.html">Huỷ</a><button class="p-btn p-btn--primary" type="submit">Cấp tài khoản</button></div>
+</form>
+
+<div id="result">
+  <h2 class="p-h2">Sau khi bấm "Cấp tài khoản"</h2>
+  <div class="p-alert p-alert--ok" role="status"><span class="p-alert__ic" aria-hidden="true">✓</span><div class="p-alert__body"><p class="p-alert__title">Đã cấp tài khoản hoangminhduc</p><p>Trung tâm DHS · đăng nhập tại hub.trungtamdhs.com</p></div></div>
+  <div class="p-reveal" aria-labelledby="rv-t">
+    <p class="p-reveal__title" id="rv-t">Mật khẩu tạm — chỉ hiện một lần</p>
+    <p class="p-reveal__note">Rời trang hoặc tải lại là không xem lại được. Không gửi qua tin nhắn công khai.</p>
+    <div class="p-reveal__value"><label class="p-sr" for="tmp-pw">Mật khẩu tạm</label><input class="p-input" id="tmp-pw" readonly value="Bm7q-Xk4t-Tr9p"><button class="p-btn p-btn--secondary" type="button">Chép</button></div>
+  </div>
+  <div class="p-card">
+    <h3 class="p-h3">Gửi cho người dùng</h3>
+    <p class="p-small">Thư gồm tên đăng nhập, mật khẩu tạm, địa chỉ hub.trungtamdhs.com. Gửi một lần, không lưu nội dung thư.</p>
+    <button class="p-btn p-btn--primary" type="button">Gửi qua email</button><p class="p-hint">Tới duc.hm@trungtamdhs.vn</p>
+    <hr class="p-sep">
+    <p class="p-small p-muted">Biến thể khi hệ chưa có SMTP (CCHC Hà Nội):</p>
+    <div class="p-locked"><button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="why-smtp">Gửi qua email</button><span class="p-locked__reason" id="why-smtp">CCHC Hà Nội chưa cấu hình SMTP. Chép mật khẩu để tự gửi, hoặc bật SMTP ở <a href="12-realm-settings.html#smtp">Cài đặt hệ</a>.</span></div>
+  </div>
+  <div class="p-card">
+    <h3 class="p-h3">Studio "Đào tạo nội bộ"</h3>
+    <ol class="p-steps">
+      <li class="p-step p-step--done"><span class="p-step__title">Ghi Studio vào hệ</span></li>
+      <li class="p-step p-step--done"><span class="p-step__title">Tạo người dùng hệ thống ẩn</span></li>
+      <li class="p-step" aria-current="step"><span class="p-step__title">Cấp tên miền daotao.trungtamdhs.com</span><span class="p-step__note">khoảng 1 phút nữa · bạn có thể rời trang</span></li>
+      <li class="p-step"><span class="p-step__title">Khởi động Studio</span></li>
+    </ol>
+    <progress class="p-progress" value="55" max="100">55 %</progress>
+    <p class="p-progress-meta" aria-live="polite"><span>Bước 3/4</span><span>Việc #J-2207</span></p>
+  </div>
+  <p class="p-reveal__gone">Ví dụ sau khi tải lại trang: "Mật khẩu tạm đã ẩn và không xem lại được. Cần cấp lại? Dùng Đặt lại mật khẩu ở trang tài khoản."</p>
+</div>
+</div>
+
+</main>
+</div>
+</body>
+</html>

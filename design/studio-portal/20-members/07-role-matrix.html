@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ai được làm gì trong Studio · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="01-my-studios.html"><img class="p-ctx__logo" src="../assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--member">Thành viên</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Phạm Minh Đức, duc.pm@trungtamdhs.vn"><span class="p-avatar p-avatar--sm" aria-hidden="true">PĐ</span><span class="p-ctx__who"><span class="p-ctx__name">Phạm Minh Đức</span><span class="p-ctx__email">duc.pm@trungtamdhs.vn</span></span></a>
+</header>
+
+<main class="p-container" id="main">
+  <p class="p-small p-muted"><a href="#">Trợ giúp</a> › Thành viên</p>
+  <h1 class="p-h1">Ai được làm gì trong Studio</h1>
+  <p class="p-lead">Studio có 4 vai trò. Vai trò sau làm được mọi việc của vai trò trước, cộng thêm vài việc. Bạn đang là <span class="p-chip p-chip--member">Thành viên</span>.</p>
+
+  <div class="p-grid p-grid--2">
+    <div class="p-card"><p class="p-h3"><span class="p-chip p-chip--viewer">Người xem</span></p><p class="p-small">Theo dõi, không thao tác. Cho lãnh đạo, đối tác.</p></div>
+    <div class="p-card"><p class="p-h3"><span class="p-chip p-chip--member">Thành viên</span></p><p class="p-small">Làm việc cùng agent hằng ngày. Mặc định khi mời.</p></div>
+    <div class="p-card"><p class="p-h3"><span class="p-chip p-chip--admin">Quản trị</span></p><p class="p-small">Cùng quản lý Studio: agent, luật an toàn, khoá bí mật, thành viên.</p></div>
+    <div class="p-card"><p class="p-h3"><span class="p-chip p-chip--owner">Chủ Studio</span></p><p class="p-small">Người chịu trách nhiệm cuối. Xoá Studio, chuyển quyền sở hữu.</p></div>
+  </div>
+
+  <h2 class="p-h2" id="h-mx">Bảng đầy đủ</h2>
+  <table class="p-table" aria-labelledby="h-mx">
+    <thead><tr><th scope="col">Việc</th><th scope="col">Người xem</th><th scope="col">Thành viên</th><th scope="col">Quản trị</th><th scope="col">Chủ Studio</th></tr></thead>
+    <tbody>
+      <tr class="p-table__group"><th scope="rowgroup" colspan="5">Xem</th></tr>
+      <tr><th scope="row">Xem agent, lượt chạy, công việc, kết quả</th><td data-label="Người xem"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Thành viên"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Xem hội thoại với điều phối viên của mọi người<sup><a href="#n1">1</a></sup></th><td data-label="Người xem"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Thành viên"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Xem nhật ký: ai đã làm gì, lúc nào</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+
+      <tr class="p-table__group"><th scope="rowgroup" colspan="5">Làm việc với agent</th></tr>
+      <tr><th scope="row">Trò chuyện với điều phối viên</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Giao việc, chạy agent</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Trả lời câu hỏi của agent<sup><a href="#n2">2</a></sup></th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Nối Telegram/Slack của riêng mình<sup><a href="#n3">3</a></sup></th><td data-label="Người xem"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Thành viên"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+
+      <tr class="p-table__group"><th scope="rowgroup" colspan="5">Duyệt thao tác của agent</th></tr>
+      <tr><th scope="row">Duyệt thao tác thường (ghi tệp, chạy lệnh)<sup><a href="#n4">4</a></sup></th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--part">Việc mình giao</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Duyệt thao tác nguy hiểm (xoá, ghi đè, vùng được bảo vệ)</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Đặt “Luôn cho phép”, cấp quyền theo luật</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+
+      <tr class="p-table__group"><th scope="rowgroup" colspan="5">An toàn</th></tr>
+      <tr><th scope="row">Bật Dừng khẩn cấp (dừng mọi agent)</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Tắt Dừng khẩn cấp</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+
+      <tr class="p-table__group"><th scope="rowgroup" colspan="5">Quản lý Studio</th></tr>
+      <tr><th scope="row">Tạo, sửa agent và team</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Đổi luật an toàn, cổng duyệt</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Khoá bí mật (token, mật khẩu dịch vụ)</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Chọn AI cho Studio</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Tích hợp chung của Studio (Telegram/Slack của Studio, MCP)</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+
+      <tr class="p-table__group"><th scope="rowgroup" colspan="5">Thành viên</th></tr>
+      <tr><th scope="row">Mời, đổi vai trò, gỡ thành viên</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--part">Trừ Chủ Studio</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Rời Studio</th><td data-label="Người xem"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Thành viên"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Quản trị"><span class="p-mark p-mark--yes">Được</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--part">Sau khi chuyển quyền</span></td></tr>
+
+      <tr class="p-table__group"><th scope="rowgroup" colspan="5">Sở hữu</th></tr>
+      <tr><th scope="row">Chuyển quyền sở hữu</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--no">Không</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+      <tr><th scope="row">Xoá Studio</th><td data-label="Người xem"><span class="p-mark p-mark--no">Không</span></td><td data-label="Thành viên"><span class="p-mark p-mark--no">Không</span></td><td data-label="Quản trị"><span class="p-mark p-mark--no">Không</span></td><td data-label="Chủ Studio"><span class="p-mark p-mark--yes">Được</span></td></tr>
+    </tbody>
+  </table>
+
+  <section aria-labelledby="h-notes">
+    <h2 class="p-h2" id="h-notes">Ghi chú</h2>
+    <ol class="p-small">
+      <li id="n1">Hiện tại mọi người trong Studio đều xem được mọi hội thoại. Hội thoại riêng theo người sẽ có sau.</li>
+      <li id="n2">Câu hỏi của agent đến trước tiên với người đã giao việc đó; nếu người đó chưa trả lời, Thành viên khác trả lời được.</li>
+      <li id="n3">Lệnh gõ trong Telegram/Slack mang đúng vai trò của bạn. Người xem chỉ nhận thông báo, không duyệt được.</li>
+      <li id="n4">Thành viên duyệt được thao tác thường của việc chính mình giao. Việc người khác giao: người đó hoặc Quản trị duyệt.</li>
+    </ol>
+  </section>
+
+  <section class="p-card" aria-labelledby="h-mgr">
+    <h2 class="p-card__title" id="h-mgr">Điều phối viên làm thay bạn thì sao?</h2>
+    <p class="p-small">Điều phối viên không có quyền riêng. Khi bạn nhờ nó làm, nó chỉ làm được những gì <b>bạn</b> được làm. Hội thoại có nhiều người tham gia thì nó chỉ làm được việc mà <b>mọi người</b> trong đó đều được làm. Việc tự chạy theo lịch hoặc theo nhịp (không có ai ra lệnh) chỉ có quyền của Người xem — muốn hơn thì phải có người duyệt.</p>
+  </section>
+
+  <section class="p-card" aria-labelledby="h-why">
+    <h2 class="p-card__title" id="h-why">Vì sao một nút bị mờ?</h2>
+    <p class="p-small">Nút có viền đứt và biểu tượng khoá nghĩa là vai trò của bạn chưa làm được việc đó. Dòng chữ ngay dưới nút nói ai làm được. Muốn làm, nhờ người đó hoặc nhờ họ đổi vai trò cho bạn.</p>
+    <div class="p-locked">
+      <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="why-ex">Duyệt thao tác nguy hiểm</button>
+      <span class="p-locked__reason" id="why-ex">Bạn đang là Thành viên. Cần Quản trị hoặc Chủ Studio duyệt.</span>
+    </div>
+  </section>
+</main>
+<footer class="p-foot">hub.trungtamdhs.com</footer>
+</body>
+</html>

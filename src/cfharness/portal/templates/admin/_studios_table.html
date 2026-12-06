@@ -1,0 +1,12 @@
+<div class="p-tablewrap"><table class="p-table">
+  <thead><tr><th scope="col">Studio</th><th scope="col">Chủ</th><th scope="col">Trạng thái</th><th scope="col" class="p-table__num">Thành viên</th><th scope="col">Tạo lúc</th></tr></thead>
+  <tbody>
+  {% for s in studios %}
+    <tr><td><a href="/admin/studios/{{ s.id }}/view"><b>{{ s.name }}</b></a><div class="p-table__sub p-mono">{{ s.slug }}.{{ realm.zone }}</div></td><td>{{ s.owner_name }}<div class="p-table__sub">{{ s.owner_email or "" }}</div></td>
+      <td><span class="p-tag{% if s.state == 'ready' %} p-tag--ok{% elif s.state == 'failed' %} p-tag--danger{% elif s.state == 'locked' %} p-tag--warn{% elif s.state == 'provisioning' %} p-tag--info{% endif %}">{{ {"ready": "Sẵn sàng", "sleeping": "Đang ngủ", "provisioning": "Đang tạo", "failed": "Tạo lỗi", "locked": "Tạm khoá", "deleting": "Đang xoá"}.get(s.state, s.state) }}</span></td>
+      <td class="p-table__num">{{ s.members }}</td><td>{{ s.created_at | date }}</td></tr>
+  {% else %}
+    <tr><td colspan="5" class="p-muted">Chưa có Studio.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>

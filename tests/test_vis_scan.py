@@ -79,7 +79,7 @@ def test_cli_admin_commands_hidden(monkeypatch):
     from cfharness.cli import _top_commands, build_parser
 
     top = {name for name, _ in _top_commands(build_parser())}
-    assert not top & {"admin", "admind", "superadmin"}, top & {"admin", "admind", "superadmin"}
+    assert not top & {"admin", "admind", "superadmin", "realm"}, top & {"admin", "admind", "superadmin", "realm"}
     help_text = build_parser().format_help()
     assert not TRACES.search(help_text)
 

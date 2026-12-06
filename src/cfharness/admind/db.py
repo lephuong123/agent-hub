@@ -121,6 +121,23 @@ MIGRATIONS: list[str] = [
     );
     CREATE TABLE user_claude (user_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, assigned_at REAL NOT NULL);
     """,
+    # v5 — hệ (realm) của hub/user (plan-studio-portal §2.1, §7): NULL = hub ngoài mọi hệ (SAC quản như cũ). Op `realm.*` chỉ chạm hàng
+    # có `realm` = hệ của người gọi. `studio_id` = Studio ID (st_…) của Studio tạo qua portal (hub nhập từ trước: NULL).
+    """
+    ALTER TABLE hubs ADD COLUMN realm TEXT;
+    ALTER TABLE hub_users ADD COLUMN realm TEXT;
+    ALTER TABLE hub_users ADD COLUMN studio_id TEXT;
+    CREATE INDEX hub_users_realm ON hub_users(realm) WHERE realm IS NOT NULL;
+    CREATE UNIQUE INDEX hub_users_studio ON hub_users(studio_id) WHERE studio_id IS NOT NULL AND state != 'deleted';
+    """,
+    # v6 — trang Admin của hệ (plan-studio-portal §6b, S6b): ESTOP do hệ nào bật (hệ chỉ gỡ được cờ do CHÍNH mình bật), kho tài khoản
+    # Claude theo hệ (NULL = kho của SAC; hai hệ không thấy kho của nhau)
+    """
+    CREATE TABLE realm_estops (
+        target TEXT PRIMARY KEY, realm TEXT NOT NULL, reason_code TEXT NOT NULL, set_at REAL NOT NULL
+    );
+    ALTER TABLE claude_accounts ADD COLUMN realm TEXT;
+    """,
 ]
 
 

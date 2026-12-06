@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert, errof %}
+{% block title %}Tạo Studio{% endblock %}
+{% block head %}{% if turnstile_key %}<script src="{{ turnstile_src }}" async defer></script>{% endif %}{% endblock %}
+{% block main %}
+<h1 class="p-h1">Tạo Studio của bạn</h1>
+{% if owned %}
+  {{ alert("info", "Mỗi tài khoản sở hữu một Studio. Bạn đã có Studio — vẫn tham gia Studio của người khác được khi được mời.", title="Bạn đã có Studio") }}
+  <div class="p-actions"><a class="p-btn p-btn--primary" href="/start?choose=1">Về Studio của tôi</a></div>
+{% else %}
+<p class="p-lead">Studio là nơi bạn và nhóm làm việc cùng điều phối viên AI. Mất khoảng 1–3 phút. Bạn đổi được tên sau; địa chỉ thì giữ cố định.</p>
+{% if errs %}
+<div class="p-errsum" role="alert" tabindex="-1"><p class="p-errsum__title">Chưa tạo được Studio</p><ul>{% for f, m in errs %}<li>{{ m }}</li>{% endfor %}</ul></div>
+{% endif %}
+<form class="p-card" action="/studios/new" method="post" novalidate data-create>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="p-field">
+    <label class="p-label" for="name">Tên Studio</label>
+    <input class="p-input" id="name" name="name" autocomplete="organization" maxlength="60" value="{{ name }}" aria-describedby="name-hint"{% if errof(errs, 'name') %} aria-invalid="true"{% endif %} required>
+    <p class="p-hint" id="name-hint">Tên hiện cho bạn và người được mời. Ví dụ: tên phòng, nhóm, dự án.</p>
+  </div>
+  <div class="p-field">
+    <label class="p-label" for="slug">Địa chỉ Studio</label>
+    <div class="p-affix">
+      <input class="p-input p-input--mono" id="slug" name="slug" autocapitalize="none" spellcheck="false" inputmode="url" maxlength="40" value="{{ slug }}" aria-describedby="slug-st slug-hint"{% if errof(errs, 'slug') %} aria-invalid="true"{% endif %} data-check="/studios/check" required>
+      <span class="p-affix__suffix" aria-hidden="true">.{{ realm.zone }}</span>
+    </div>
+    <p class="{{ 'p-error' if errof(errs, 'slug') else 'p-status' }}" id="slug-st" role="status">{{ errof(errs, 'slug') }}</p>
+    {% if chk and chk.suggestions %}<ul class="p-suggest" aria-label="Gợi ý địa chỉ còn trống">{% for x in chk.suggestions %}<li><button type="button" data-suggest="{{ x }}">{{ x }}</button></li>{% endfor %}</ul>{% endif %}
+    <p class="p-hint" id="slug-hint">Tự gợi ý từ tên Studio. Chữ thường không dấu, số và dấu gạch ngang, 3–40 ký tự.</p>
+  </div>
+  {{ alert("info", "Studio dùng sẵn AI chạy trên máy chủ chung của " ~ realm.display_name ~ " — không tốn phí, dữ liệu không ra khỏi máy chủ. Khi nhiều người cùng dùng, việc của bạn có thể chờ vài phút. Quản trị hệ có thể gắn AI khác cho Studio sau.", title="Về AI của Studio mới", role="note") }}
+  {% if turnstile_key %}
+  <div class="p-field">
+    <span class="p-label" id="ts-l">Xác minh</span>
+    <div class="cf-turnstile" data-sitekey="{{ turnstile_key }}" data-language="vi" role="group" aria-labelledby="ts-l"></div>
+    {% if errof(errs, 'turnstile') %}<p class="p-error">{{ errof(errs, 'turnstile') }}</p>{% endif %}
+  </div>
+  {% endif %}
+  <label class="p-check"><input id="terms" name="terms" value="1" type="checkbox"{% if errof(errs, 'terms') %} aria-invalid="true"{% endif %}><span>Tôi đồng ý với <a href="{{ terms_url }}">Điều khoản sử dụng</a> và <a href="{{ privacy_url }}">Chính sách quyền riêng tư</a> của {{ realm.display_name }}<span class="p-check__sub">Gồm: không dùng Studio cho nội dung trái pháp luật; Studio không dùng {{ realm.limits.sleep_after_days }} ngày sẽ ngủ và tự thức khi bạn mở lại.</span></span></label>
+  <div class="p-actions">
+    <a class="p-btn p-btn--ghost" href="/start?choose=1">Để sau</a>
+    <button class="p-btn p-btn--primary" type="submit">Tạo Studio</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

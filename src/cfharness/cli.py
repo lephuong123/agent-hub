@@ -1060,6 +1060,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_privacy_parsers(sub, common)
 
+    # Studio qua cổng đăng nhập: cfharness studio status|members-sync|entitlements-sync|sessions-revoke (studio/rpc.py, S2) — quản trị máy
+    from .studio.rpc import add_parsers as _add_studio_parsers
+
+    _add_studio_parsers(sub, common)
+
     # chuyển đổi Office dùng chung của máy: cfharness office serve|status|install-agent (office/) — chỉ người
     from .office.cli import add_parsers as _add_office_parsers
 
@@ -1094,6 +1099,16 @@ def build_parser() -> argparse.ArgumentParser:
     from .admind.cli import add_parsers as _add_admind_parsers
 
     _add_admind_parsers(sub, common)
+
+    # Hệ cổng đăng nhập + Studio: cfharness realm init|show|admin-create (realm/cli.py) — chỉ root / user dịch vụ của hệ thấy
+    from .realm.cli import add_parsers as _add_realm_parsers
+
+    _add_realm_parsers(sub, common)
+
+    # Cổng đăng nhập của hệ: cfharness portal serve|settings|secret (portal/cli.py) — chỉ root / user dịch vụ của hệ thấy
+    from .portal.cli import add_parsers as _add_portal_parsers
+
+    _add_portal_parsers(sub, common)
 
     # tự kiểm bảo mật với claude thật trên hub tạm: cfharness selftest [--live|--dry-run] (selftest.py)
     from .selftest import add_parsers as _add_selftest_parsers

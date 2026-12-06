@@ -1,0 +1,19 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert, pwfield %}
+{% block title %}Đăng nhập quản trị hệ{% endblock %}
+{% block mainclass %}p-auth{% endblock %}
+{% block bare %}
+<div class="p-card p-card--raised">
+  <div class="p-auth__brand"><h1 class="p-h1">Quản trị hệ {{ realm.display_name }}</h1><p class="p-auth__host">{{ realm.portal_host }}/admin</p></div>
+  {% if activated %}{{ alert("ok", "Đã kích hoạt. Đăng nhập bằng mật khẩu vừa đặt và mã trên ứng dụng xác thực.") }}{% endif %}
+  {% if result == "locked" %}{{ alert("danger", "Đăng nhập sai nhiều lần. Thử lại sau " ~ (until | hhmm) ~ ".", role="alert") }}
+  {% elif result %}{{ alert("danger", "Tên đăng nhập, mật khẩu hoặc mã xác minh chưa đúng.", role="alert") }}{% endif %}
+  <form action="/admin/login" method="post" novalidate>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="p-field"><label class="p-label" for="username">Tên đăng nhập hoặc email</label><input class="p-input" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{ username or '' }}" required></div>
+    {{ pwfield("password", "Mật khẩu", ac="current-password") }}
+    <div class="p-field"><label class="p-label" for="code">Mã 6 số trên ứng dụng xác thực</label><input class="p-input p-otp" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></div>
+    <button class="p-btn p-btn--primary p-btn--block" type="submit">Đăng nhập</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>10-auth · Bộ màn đăng nhập và tạo Studio · Studio Portal</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<main id="main" class="p-container">
+  <h1 class="p-h1">10-auth — đăng nhập, vào Studio, tạo Studio</h1>
+  <p class="p-lead">Mockup tĩnh theo chuẩn <a href="../00-design-system.md">00-design-system.md</a>. Mỗi tệp là một màn; trạng thái phụ xếp bên dưới, ngăn bằng đường gạch có nhãn. Luồng, mọi trạng thái, bảng chữ, khả năng tiếp cận và câu hỏi còn mở: <a href="FLOW.md">FLOW.md</a>.</p>
+
+  <ul class="p-choices" aria-label="Danh sách màn">
+    <li><a class="p-card p-card--link" href="01-login.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">01</span><span class="p-card__main"><span class="p-row"><b>Đăng nhập</b></span><span class="p-card__meta">Google (tự đăng ký) trên, tài khoản do quản trị cấp dưới; đến từ thư mời. Trung tâm DHS · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="02-login-error-locked.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">02</span><span class="p-card__main"><span class="p-row"><b>Lỗi đăng nhập</b></span><span class="p-card__meta">Sai mật khẩu, tạm khoá, Google lệch tài khoản, email bị chặn, huỷ Google, tài khoản bị khoá. CCHC Hà Nội · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="03-first-password-change.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">03</span><span class="p-card__main"><span class="p-row"><b>Đổi mật khẩu lần đầu</b></span><span class="p-card__meta">Bắt buộc sau mật khẩu tạm; điều kiện rõ ràng, tóm tắt lỗi, email khôi phục tuỳ chọn. Trung tâm DHS · tối</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="04-forgot-password.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">04</span><span class="p-card__main"><span class="p-row"><b>Quên mật khẩu</b></span><span class="p-card__meta">Nhập email → câu trả lời chung "nếu có…"; hệ chưa gửi được thư. CCHC Hà Nội · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="05-reset-password.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">05</span><span class="p-card__main"><span class="p-row"><b>Đặt lại mật khẩu</b></span><span class="p-card__meta">Từ link trong thư; xong, link hết hạn, đang đăng nhập tài khoản khác. Trung tâm DHS · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="06-start-choose.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">06</span><span class="p-card__main"><span class="p-row"><b>Bắt đầu: lời mời hay tạo Studio</b></span><span class="p-card__meta">Có lời mời chờ → chọn Studio được mời hoặc tạo Studio của tôi. CCHC Hà Nội · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="07-create-studio.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">07</span><span class="p-card__main"><span class="p-row"><b>Tạo Studio</b></span><span class="p-card__meta">Tên, địa chỉ + 6 trạng thái kiểm địa chỉ, xác minh, điều khoản, kỳ vọng về AI dùng chung. Trung tâm DHS · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="08-provisioning.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">08</span><span class="p-card__main"><span class="p-row"><b>Đang tạo Studio</b></span><span class="p-card__meta">Xếp hàng → 6 bước có tên dễ hiểu → xong, vào Studio. CCHC Hà Nội · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="08b-provisioning-failed.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">08b</span><span class="p-card__main"><span class="p-row"><b>Tạo Studio lỗi</b></span><span class="p-card__meta">Thử lại từ bước lỗi, báo quản trị kèm mã, huỷ tạo; lỗi cần quản trị. Trung tâm DHS · tối</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="09-opening-studio.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">09</span><span class="p-card__main"><span class="p-row"><b>Đang mở Studio</b></span><span class="p-card__meta">Chuyển vào Studio, đánh thức Studio ngủ, chậm, bị khoá, AI đang xếp hàng. CCHC Hà Nội · tối</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="10-capacity-full.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">10</span><span class="p-card__main"><span class="p-row"><b>Hệ đang đủ chỗ</b></span><span class="p-card__meta">Không tạo được Studio mới → để lại email / thử lại; hàng chờ mở Studio. Trung tâm DHS · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="11-account.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">11</span><span class="p-card__main"><span class="p-row"><b>Tài khoản</b></span><span class="p-card__meta">Hồ sơ, liên kết Google, đổi mật khẩu, nơi đang đăng nhập, đăng xuất mọi nơi. CCHC Hà Nội · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+    <li><a class="p-card p-card--link" href="12-logged-out.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">12</span><span class="p-card__main"><span class="p-row"><b>Đã đăng xuất</b></span><span class="p-card__meta">Đăng xuất thường, mọi nơi, hết phiên, bị đăng xuất vì đổi mật khẩu. Trung tâm DHS · sáng</span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+  </ul>
+  <p class="p-small p-muted">Thành phần mới của bộ này (chỉ ở <span class="p-mono">10-auth/screens.css</span>): p-auth__brand/__logo/__host, p-center, p-linkrow, p-affix, p-status, p-suggest, p-turnstile, p-wait, p-choices, p-provider-ic; p-variant chỉ để trình bày mockup.</p>
+</main>
+<footer class="p-foot">Studio Portal · design/studio-portal/10-auth</footer>
+</body>
+</html>

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chưa đăng nhập được · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<main id="main" class="p-auth">
+
+  <section aria-labelledby="va">
+    <h2 class="p-variant__label" id="va">Trạng thái A · sai tên đăng nhập hoặc mật khẩu (còn lượt thử)</h2>
+    <div class="p-card p-card--raised">
+      <div class="p-auth__brand">
+        <img class="p-auth__logo" src="../assets/realm-cc.svg" alt="">
+        <h1 class="p-h1">Đăng nhập CCHC Hà Nội</h1>
+        <p class="p-auth__host">hub.cchchn.com</p>
+      </div>
+      <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="../assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+      <div class="p-or">hoặc tài khoản do quản trị cấp</div>
+      <form action="#" method="get" novalidate>
+        <div class="p-alert p-alert--danger" role="alert" id="err-a" tabindex="-1">
+          <span class="p-alert__ic" aria-hidden="true">!</span>
+          <div class="p-alert__body"><p>Tên đăng nhập hoặc mật khẩu chưa đúng. Còn 2 lần thử trước khi tạm khoá 15 phút.</p></div>
+        </div>
+        <div class="p-field">
+          <label class="p-label" for="ua">Tên đăng nhập</label>
+          <input class="p-input" id="ua" autocomplete="username" autocapitalize="none" spellcheck="false" value="tran.binh" aria-describedby="err-a">
+        </div>
+        <div class="p-field">
+          <label class="p-label" for="pwa">Mật khẩu</label>
+          <div class="p-password"><input class="p-input" id="pwa" type="password" autocomplete="current-password" aria-describedby="err-a"><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="pwa">Hiện</button></div>
+          <p class="p-hint">Mật khẩu phân biệt chữ hoa và chữ thường.</p>
+        </div>
+        <div class="p-linkrow p-linkrow--end"><a href="04-forgot-password.html">Quên mật khẩu?</a></div>
+        <button class="p-btn p-btn--primary p-btn--block" type="submit">Đăng nhập</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vb">
+    <h2 class="p-variant__label" id="vb">Trạng thái B · tạm khoá sau 5 lần sai</h2>
+    <div class="p-card p-card--raised">
+      <h2 class="p-h2">Tạm khoá đăng nhập bằng mật khẩu</h2>
+      <div class="p-alert p-alert--warn" role="status">
+        <span class="p-alert__ic" aria-hidden="true">!</span>
+        <div class="p-alert__body"><p class="p-alert__title">Thử lại sau 15 phút, lúc <time datetime="2026-12-06T14:35">14:35</time></p>
+          <p>Có 5 lần nhập sai liên tiếp nên đăng nhập bằng mật khẩu cho tài khoản này tạm dừng để bảo vệ bạn.</p></div>
+      </div>
+      <p>Trong lúc chờ, bạn có thể:</p>
+      <ul>
+        <li>Đặt lại mật khẩu qua email, nếu tài khoản có email.</li>
+        <li>Đăng nhập bằng Google, nếu tài khoản đã liên kết Google.</li>
+        <li>Nhờ quản trị hệ mở khoá hoặc đặt lại mật khẩu cho bạn.</li>
+      </ul>
+      <div class="p-actions">
+        <a class="p-btn p-btn--secondary" href="#">Đăng nhập bằng Google</a>
+        <a class="p-btn p-btn--primary" href="04-forgot-password.html">Đặt lại mật khẩu</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vc">
+    <h2 class="p-variant__label" id="vc">Trạng thái C · email đã gắn với tài khoản Google khác</h2>
+    <div class="p-card p-card--raised">
+      <h2 class="p-h2">Tài khoản Google này chưa dùng được ở đây</h2>
+      <div class="p-alert p-alert--danger" role="alert">
+        <span class="p-alert__ic" aria-hidden="true">!</span>
+        <div class="p-alert__body"><p>Email <b>binh.tran@gmail.com</b> đã liên kết với một tài khoản Google khác trong CCHC Hà Nội. Để giữ an toàn, chúng tôi không tự đổi liên kết.</p></div>
+      </div>
+      <p>Hãy đăng nhập bằng đúng tài khoản Google đã dùng lần trước. Nếu bạn đã đổi hoặc mất tài khoản Google đó, liên hệ quản trị hệ và gửi kèm mã bên dưới.</p>
+      <p class="p-small p-muted">Mã để báo quản trị: <span class="p-mono">AUTH-GSUB · 06/12/2026 14:20</span></p>
+      <div class="p-actions">
+        <a class="p-btn p-btn--secondary" href="#">Liên hệ quản trị hệ</a>
+        <a class="p-btn p-btn--primary" href="#">Chọn tài khoản Google khác</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vd">
+    <h2 class="p-variant__label" id="vd">Trạng thái D · email / tên miền bị chặn đăng ký</h2>
+    <div class="p-card p-card--raised">
+      <h2 class="p-h2">Email này chưa dùng được để đăng ký</h2>
+      <div class="p-alert p-alert--danger" role="alert">
+        <span class="p-alert__ic" aria-hidden="true">!</span>
+        <div class="p-alert__body"><p>CCHC Hà Nội không nhận đăng ký mới bằng <b>khach123@tempmail.example</b>.</p></div>
+      </div>
+      <p>Nếu bạn nghĩ đây là nhầm lẫn, liên hệ quản trị hệ. Bạn cũng có thể dùng một tài khoản Google khác.</p>
+      <div class="p-actions">
+        <a class="p-btn p-btn--secondary" href="#">Liên hệ quản trị hệ</a>
+        <a class="p-btn p-btn--primary" href="01-login.html">Quay lại đăng nhập</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="ve">
+    <h2 class="p-variant__label" id="ve">Trạng thái E · bạn đã huỷ ở màn Google / Google không trả kết quả</h2>
+    <div class="p-alert p-alert--warn" role="status">
+      <span class="p-alert__ic" aria-hidden="true">!</span>
+      <div class="p-alert__body"><p>Chưa đăng nhập bằng Google xong. Bạn có thể thử lại — chưa có gì thay đổi.</p></div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vf">
+    <h2 class="p-variant__label" id="vf">Trạng thái F · tài khoản bị quản trị hệ khoá</h2>
+    <div class="p-alert p-alert--danger" role="alert">
+      <span class="p-alert__ic" aria-hidden="true">!</span>
+      <div class="p-alert__body"><p class="p-alert__title">Tài khoản đang bị khoá</p>
+        <p>Quản trị hệ đã tạm khoá tài khoản này. Liên hệ quản trị hệ để biết thêm.</p></div>
+    </div>
+    <p class="p-small p-muted">Chỉ hiện SAU khi mật khẩu đúng (hoặc Google xác nhận), để không lộ tài khoản nào tồn tại.</p>
+  </section>
+</main>
+<footer class="p-foot">CCHC Hà Nội · hub.cchchn.com</footer>
+</body>
+</html>

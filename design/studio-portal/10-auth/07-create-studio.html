@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tạo Studio · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="../assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+  <a class="p-ctx__account" href="11-account.html" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+</header>
+
+<main id="main" class="p-auth">
+  <h1 class="p-h1">Tạo Studio của bạn</h1>
+  <p class="p-lead">Studio là nơi bạn và nhóm làm việc cùng điều phối viên AI. Mất khoảng 1–3 phút. Bạn đổi được tên sau; địa chỉ thì giữ cố định.</p>
+
+  <form class="p-card" action="08-provisioning.html" method="get" novalidate>
+    <div class="p-field">
+      <label class="p-label" for="name">Tên Studio</label>
+      <input class="p-input" id="name" autocomplete="organization" maxlength="60" value="Phòng Kế hoạch" aria-describedby="name-hint">
+      <p class="p-hint" id="name-hint">Tên hiện cho bạn và người được mời. Ví dụ: tên phòng, nhóm, dự án.</p>
+    </div>
+
+    <div class="p-field">
+      <label class="p-label" for="addr">Địa chỉ Studio</label>
+      <div class="p-affix">
+        <input class="p-input p-input--mono" id="addr" autocapitalize="none" spellcheck="false" inputmode="url" maxlength="30" value="phong-ke-hoach" aria-describedby="addr-st addr-hint">
+        <span class="p-affix__suffix" aria-hidden="true">.trungtamdhs.com</span>
+      </div>
+      <p class="p-status p-status--ok" id="addr-st" role="status">Dùng được: https://phong-ke-hoach.trungtamdhs.com</p>
+      <p class="p-hint" id="addr-hint">Tự gợi ý từ tên Studio. Chữ thường không dấu, số và dấu gạch ngang, 3–30 ký tự.</p>
+    </div>
+
+    <div class="p-alert p-alert--info" role="note">
+      <span class="p-alert__ic" aria-hidden="true">i</span>
+      <div class="p-alert__body"><p class="p-alert__title">Về AI của Studio mới</p>
+        <p>Studio dùng sẵn AI chạy trên máy chủ chung của Trung tâm DHS — không tốn phí, dữ liệu không ra khỏi máy chủ. Khi nhiều người cùng dùng, việc của bạn có thể chờ vài phút; Studio sẽ cho biết bạn đang ở vị trí nào. Quản trị hệ có thể gắn AI khác cho Studio sau.</p></div>
+    </div>
+
+    <div class="p-field">
+      <span class="p-label" id="ts-l">Xác minh</span>
+      <div class="p-turnstile" data-state="ok" role="group" aria-labelledby="ts-l"><span class="p-turnstile__box" aria-hidden="true"></span><span>Đã xác minh bạn không phải máy tự động (Cloudflare Turnstile)</span></div>
+    </div>
+
+    <label class="p-check"><input id="terms" type="checkbox" checked><span>Tôi đồng ý với <a href="#">Điều khoản sử dụng</a> và <a href="#">Chính sách quyền riêng tư</a> của Trung tâm DHS<span class="p-check__sub">Gồm: không dùng Studio cho nội dung trái pháp luật; Studio không dùng 7 ngày sẽ ngủ và tự thức khi bạn mở lại.</span></span></label>
+
+    <div class="p-actions">
+      <a class="p-btn p-btn--ghost" href="06-start-choose.html">Để sau</a>
+      <button class="p-btn p-btn--primary" type="submit">Tạo Studio</button>
+    </div>
+  </form>
+
+  <section class="p-variant" aria-labelledby="v-addr">
+    <h2 class="p-variant__label" id="v-addr">Các trạng thái của ô "Địa chỉ Studio" (kiểm khi rời ô, và 400 ms sau khi ngừng gõ)</h2>
+    <div class="p-stack">
+      <div class="p-field">
+        <label class="p-label" for="a1">Đang kiểm</label>
+        <div class="p-affix"><input class="p-input p-input--mono" id="a1" value="phong-ke-hoach" aria-describedby="a1-st"><span class="p-affix__suffix" aria-hidden="true">.trungtamdhs.com</span></div>
+        <p class="p-status" id="a1-st" aria-busy="true" role="status">Đang kiểm địa chỉ…</p>
+      </div>
+      <div class="p-field">
+        <label class="p-label" for="a2">Đã có người dùng</label>
+        <div class="p-affix"><input class="p-input p-input--mono" id="a2" value="ke-hoach" aria-invalid="true" aria-describedby="a2-err"><span class="p-affix__suffix" aria-hidden="true">.trungtamdhs.com</span></div>
+        <p class="p-error" id="a2-err">Địa chỉ này đã có Studio khác dùng. Chọn một gợi ý hoặc thêm chữ:</p>
+        <ul class="p-suggest" aria-label="Gợi ý địa chỉ còn trống"><li><button type="button">ke-hoach-dhs</button></li><li><button type="button">phong-ke-hoach</button></li><li><button type="button">ke-hoach-an</button></li></ul>
+      </div>
+      <div class="p-field">
+        <label class="p-label" for="a3">Có ký tự không dùng được</label>
+        <div class="p-affix"><input class="p-input p-input--mono" id="a3" value="Phòng_KH" aria-invalid="true" aria-describedby="a3-err"><span class="p-affix__suffix" aria-hidden="true">.trungtamdhs.com</span></div>
+        <p class="p-error" id="a3-err">Chỉ dùng chữ thường không dấu, số và dấu gạch ngang. Gợi ý: phong-kh</p>
+      </div>
+      <div class="p-field">
+        <label class="p-label" for="a4">Quá ngắn</label>
+        <div class="p-affix"><input class="p-input p-input--mono" id="a4" value="kh" aria-invalid="true" aria-describedby="a4-err"><span class="p-affix__suffix" aria-hidden="true">.trungtamdhs.com</span></div>
+        <p class="p-error" id="a4-err">Địa chỉ cần ít nhất 3 ký tự.</p>
+      </div>
+      <div class="p-field">
+        <label class="p-label" for="a5">Tên dành riêng của hệ</label>
+        <div class="p-affix"><input class="p-input p-input--mono" id="a5" value="admin" aria-invalid="true" aria-describedby="a5-err"><span class="p-affix__suffix" aria-hidden="true">.trungtamdhs.com</span></div>
+        <p class="p-error" id="a5-err">"admin" là tên dành riêng của Trung tâm DHS. Chọn tên khác.</p>
+      </div>
+      <div class="p-field">
+        <label class="p-label" for="a6">Bắt đầu / kết thúc bằng gạch ngang, hoặc hai gạch liền</label>
+        <div class="p-affix"><input class="p-input p-input--mono" id="a6" value="-ke--hoach" aria-invalid="true" aria-describedby="a6-err"><span class="p-affix__suffix" aria-hidden="true">.trungtamdhs.com</span></div>
+        <p class="p-error" id="a6-err">Dấu gạch ngang chỉ nằm giữa các chữ, không đứng đầu, cuối hay liền nhau. Gợi ý: ke-hoach</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="v-sum">
+    <h2 class="p-variant__label" id="v-sum">Trạng thái · gửi khi còn 2 lỗi (tóm tắt đầu form, focus vào đây)</h2>
+    <div class="p-errsum" role="alert" tabindex="-1">
+      <p class="p-errsum__title">Còn 2 chỗ cần sửa trước khi tạo Studio</p>
+      <ul><li><a href="#a2">Địa chỉ Studio đã có người dùng</a></li><li><a href="#terms">Cần đồng ý Điều khoản sử dụng</a></li></ul>
+    </div>
+    <div class="p-turnstile" role="group" aria-label="Xác minh"><span class="p-turnstile__box" aria-hidden="true"></span><span>Bấm để xác minh bạn không phải máy tự động</span></div>
+    <p class="p-error">Chưa xác minh được. Bấm lại ô xác minh; nếu vẫn lỗi, tải lại trang.</p>
+  </section>
+
+  <section class="p-variant" aria-labelledby="v-own">
+    <h2 class="p-variant__label" id="v-own">Trạng thái · đã sở hữu một Studio (mở lại /start bằng link cũ)</h2>
+    <div class="p-alert p-alert--info" role="status">
+      <span class="p-alert__ic" aria-hidden="true">i</span>
+      <div class="p-alert__body"><p>Bạn đã có Studio "Phòng Kế hoạch". Mỗi tài khoản sở hữu một Studio.</p></div>
+    </div>
+    <a class="p-btn p-btn--primary p-btn--block" href="09-opening-studio.html">Mở Phòng Kế hoạch</a>
+  </section>
+</main>
+<footer class="p-foot">Trung tâm DHS · hub.trungtamdhs.com</footer>
+</body>
+</html>

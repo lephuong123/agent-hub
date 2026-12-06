@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert %}
+{% import "_studio.html" as S %}
+{% set st = v.studio %}
+{% block title %}Thành viên · {{ st.name }}{% endblock %}
+{% block ctx_studio %}{{ S.ctx(st, v.role) }}{% endblock %}
+{% block mainclass %}p-container{% endblock %}
+{% block main %}
+{{ S.tabs(st, "members") }}
+<div class="p-row p-row--between">
+  <h1 class="p-h1">Thành viên</h1>
+  {% if v.invite_lock %}{{ S.locked_btn("Mời thành viên", v.invite_lock, "why-invite", "p-btn p-btn--primary") }}
+  {% else %}<a class="p-btn p-btn--primary" href="/studios/{{ st.slug }}/members/invite">Mời thành viên</a>{% endif %}
+</div>
+<p class="p-lead">Người trong danh sách vào được Studio bằng tài khoản của chính họ. Mọi thành viên đều xem được toàn bộ agent, lượt chạy và hội thoại với điều phối viên.</p>
+{% if toast %}{{ alert("ok", toast) }}{% endif %}
+{% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
+{% if v.transfer %}
+{{ alert("info", "Đang chờ " ~ (v.transfer.to_name or v.transfer.to_username or "") ~ " nhận quyền sở hữu (hết hạn " ~ (v.transfer.exp | date) ~ ").", title="Đề nghị chuyển quyền sở hữu") }}
+{% endif %}
+
+<section class="p-card" aria-labelledby="h-cap">
+  <div class="p-card__head"><h2 class="p-card__title" id="h-cap">Chỗ thành viên</h2>{% if v.cap.free <= 0 %}<span class="p-tag p-tag--warn">Đã đủ chỗ</span>{% endif %}</div>
+  <progress class="p-progress" max="{{ v.cap.max }}" value="{{ [v.cap.used, v.cap.max] | min }}" aria-labelledby="h-cap" aria-describedby="cap-meta">{{ v.cap.used }}/{{ v.cap.max }}</progress>
+  <p class="p-progress-meta" id="cap-meta"><span>{{ v.cap.used }}/{{ v.cap.max }} — {{ v.cap.members }} thành viên + {{ v.cap.pending }} lời mời đang chờ</span><span>Giới hạn của Chủ Studio: tối đa {{ v.cap.max }}</span></p>
+  {% if v.cap.free <= 0 and v.manage %}
+  {{ alert("warn", "Lời mời đang chờ cũng giữ một chỗ. Muốn nhiều người hơn, quản trị hệ cần nâng giới hạn thành viên cho Chủ Studio.", title=v.cap.used ~ "/" ~ v.cap.max ~ " — cần thêm chỗ để mời người mới") }}
+  {% endif %}
+</section>
+
+<section aria-labelledby="h-list">
+  <h2 class="p-h2" id="h-list">Đang trong Studio <span class="p-muted p-small">· {{ v.members | length }} người</span></h2>
+  <table class="p-table">
+    <caption class="p-sr">Thành viên Studio {{ st.name }}</caption>
+    <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th><th scope="col">Đăng nhập gần nhất</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+    <tbody>
+    {% for m in v.members %}{% set name = m.name or m.username or m.email %}
+      <tr{% if m.account_id == acct.id %} data-self="true"{% endif %}>
+        <td class="p-table__main">{{ S.person(name, m.email or ("tài khoản cấp: " ~ m.username if m.username else ""), you=m.account_id == acct.id) }}</td>
+        <td data-label="Vai trò"><span class="p-chip p-chip--{{ m.role }}">{{ m.role | role_vi }}</span></td>
+        <td data-label="Tham gia"><time>{{ m.joined_at | date }}</time></td>
+        <td data-label="Đăng nhập gần nhất">{% if m.last_login_at %}<time>{{ m.last_login_at | date }}</time>{% else %}—{% endif %}</td>
+        <td class="p-table__act">
+        {% if m.account_id == acct.id %}
+          {% if m.role == "owner" %}<a class="p-btn p-btn--sm p-btn--ghost" href="/studios/{{ st.slug }}/transfer">Chuyển quyền sở hữu</a>
+          {% else %}{% if v.manage %}<a class="p-btn p-btn--sm" href="/studios/{{ st.slug }}/members/{{ m.account_id }}/role" aria-label="Hạ vai trò của tôi">Hạ vai trò của tôi</a> {% endif %}<a class="p-btn p-btn--sm p-btn--ghost" href="/studios/{{ st.slug }}/leave">Rời Studio</a>{% endif %}
+        {% elif m.role == "owner" %}
+          {% if v.manage %}{{ S.locked_btn("Đổi vai trò", "Chỉ Chủ Studio đổi hoặc gỡ được Chủ Studio.", "why-own-" ~ loop.index, "p-btn p-btn--sm") }}{% endif %}
+        {% elif v.manage %}
+          <a class="p-btn p-btn--sm" href="/studios/{{ st.slug }}/members/{{ m.account_id }}/role" aria-label="Đổi vai trò của {{ name }}">Đổi vai trò</a>
+          <a class="p-btn p-btn--sm p-btn--danger" href="/studios/{{ st.slug }}/members/{{ m.account_id }}/remove" aria-label="Gỡ {{ name }} khỏi Studio">Gỡ</a>
+        {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section aria-labelledby="h-pend">
+  <h2 class="p-h2" id="h-pend">Lời mời đang chờ <span class="p-muted p-small">· {{ v.pending }}</span></h2>
+  {% if not v.manage %}
+  <p class="p-muted">{% if v.pending %}Có {{ v.pending }} lời mời đang chờ. Chỉ Quản trị và Chủ Studio thấy địa chỉ người được mời.{% else %}Không có lời mời nào đang chờ.{% endif %}</p>
+  {% elif v.invites %}
+  <table class="p-table">
+    <caption class="p-sr">Lời mời chưa được nhận</caption>
+    <thead><tr><th scope="col">Gửi tới</th><th scope="col">Vai trò</th><th scope="col">Người mời</th><th scope="col">Hết hạn</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+    <tbody>
+    {% for i in v.invites %}{% set to = i.email or i.username %}
+      <tr>
+        <td class="p-table__main">{{ S.person(to, ("Gửi lần cuối " ~ (i.last_sent_at | date)) if i.last_sent_at else "") }}</td>
+        <td data-label="Vai trò"><span class="p-chip p-chip--{{ i.role }}">{{ i.role | role_vi }}</span></td>
+        <td data-label="Người mời">{{ i.inviter_name or "—" }}</td>
+        <td data-label="Hết hạn"><time>{{ i.exp | date }}</time></td>
+        <td class="p-table__act">
+          <form class="p-inline" action="/studios/{{ st.slug }}/invites/{{ i.id }}/resend" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--sm" type="submit" aria-label="Gửi lại lời mời tới {{ to }}">Gửi lại</button></form>
+          <form class="p-inline" action="/studios/{{ st.slug }}/invites/{{ i.id }}/revoke" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--sm p-btn--ghost" type="submit" aria-label="Thu hồi lời mời gửi {{ to }}">Thu hồi</button></form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="p-small p-muted">Lời mời chỉ nhận được bằng tài khoản có đúng email/tên đăng nhập ở trên, trong 7 ngày. “Gửi lại” tạo link mới và huỷ link cũ.</p>
+  {% else %}<p class="p-muted">Không có lời mời nào đang chờ.</p>{% endif %}
+</section>
+
+{% if v.is_owner %}
+<section class="p-card p-card--danger" aria-labelledby="h-own">
+  <h2 class="p-card__title" id="h-own">Quyền sở hữu</h2>
+  <p class="p-small">Studio luôn có một Chủ Studio. Muốn rời Studio, bạn cần chuyển quyền sở hữu cho một thành viên chưa sở hữu Studio nào.</p>
+  <div class="p-card__foot">
+  {% if v.transfer %}
+    <form class="p-inline" action="/studios/{{ st.slug }}/transfer/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn" type="submit">Huỷ đề nghị chuyển quyền</button></form>
+  {% else %}<a class="p-btn p-btn--danger" href="/studios/{{ st.slug }}/transfer">Chuyển quyền sở hữu</a>{% endif %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

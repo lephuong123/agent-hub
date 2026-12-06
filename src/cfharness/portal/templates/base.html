@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="vi"{% if realm_attr %} data-realm="{{ realm_attr }}"{% endif %}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ title or "Cổng" }}{% endblock %} · {{ realm.display_name }}</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/components.css">
+<link rel="stylesheet" href="/static/screens.css">
+{% block css %}{% endblock %}
+<script src="/static/portal.js" defer></script>
+{% block head %}{% endblock %}
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+{% block header %}
+{% if acct %}
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="/start">{% if logo %}<img class="p-ctx__logo" src="{{ logo }}" alt="">{% endif %}<span class="p-ctx__realm-name">{{ realm.display_name }}</span></a>
+  {% block ctx_studio %}{% endblock %}
+  <a class="p-ctx__account" href="/account" aria-label="Tài khoản: {{ acct.name or acct.username }}"><span class="p-avatar p-avatar--sm" aria-hidden="true">{{ (acct.name or acct.username) | initials }}</span><span class="p-ctx__who"><span class="p-ctx__name">{{ acct.name or acct.username }}</span><span class="p-ctx__email">{{ acct.email or acct.username or "" }}</span></span></a>
+</header>
+{% endif %}
+{% endblock %}
+<main id="main" class="{% block mainclass %}p-auth{% endblock %}">
+{% block main %}{% endblock %}
+</main>
+<footer class="p-foot">{{ realm.display_name }} · {{ realm.portal_host }}{% block foot %} · Chỉ nhập mật khẩu khi thanh địa chỉ đúng tên miền này.{% endblock %}</footer>
+</body>
+</html>

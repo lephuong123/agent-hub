@@ -1,0 +1,99 @@
+"""S6b/S7 plan-studio-portal: op `realm.*` cho trang Admin (admind/ops_realm_admin.py) — ESTOP của hệ (chỉ gỡ cờ mình bật), kho Claude
+theo hệ, hạ tầng chỉ đọc, nhập hub cũ + bật/tắt đăng nhập qua cổng. Runner/máy GIẢ — không sudo/launchctl/cloudflared thật."""
+
+from __future__ import annotations
+
+import json
+
+from cfharness import admin_control as AC
+from cfharness.realm.ids import os_user_for
+from cfharness.realm.keys import key_id
+
+from test_realm_admind import SID, SID2, _studio, env, realm_root  # noqa: F401 — fixture dùng chung
+
+TOKEN = "sk-ant-oat01-" + "a" * 60
+
+
+def test_realm_estop_own_flags_only(env):
+    _studio(env, "tt")
+    _studio(env, "cc", SID2, "vanha")
+    tt_user, cc_user = os_user_for(SID), os_user_for(SID2)
+    assert env.rok("tt", "realm.estop_on", {"scope": "realm", "reason_code": "maintenance"})["studios"] == 1
+    users = {f["user"] for f in AC.list_flags()}
+    assert tt_user in users and cc_user not in users
+    # hệ cc không gỡ được cờ của tt
+    assert env.rok("cc", "realm.estop_off", {"scope": "realm"})["studios"] == 0
+    assert tt_user in {f["user"] for f in AC.list_flags()}
+    st = env.rok("tt", "realm.estop_status")
+    assert st["realm"]["own"] == 1 and st["machine"]["on"] is False
+    assert env.rok("cc", "realm.estop_status")["realm"]["own"] == 0
+    assert env.rok("tt", "realm.estop_off", {"scope": "realm"})["studios"] == 1
+    assert not AC.list_flags()
+    # ESTOP toàn máy do SAC bật → hệ không gỡ được
+    AC.set_flag(True, None, reason_code="security", by="boss")
+    assert env.rerr("tt", "realm.estop_off", {"scope": "machine"}) == "forbidden"
+    AC.set_flag(False, None)
+    # do hệ tt bật → tt gỡ được, cc thì không
+    env.rok("tt", "realm.estop_on", {"scope": "machine", "reason_code": "incident"})
+    m = env.rok("cc", "realm.estop_status")["machine"]
+    assert m["on"] is True and m["mine"] is False and env.rok("tt", "realm.estop_status")["machine"]["mine"] is True
+    assert env.rerr("cc", "realm.estop_off", {"scope": "machine"}) == "forbidden"
+    env.rok("tt", "realm.estop_off", {"scope": "machine"})
+    assert not AC.list_flags()
+    assert env.rerr("tt", "realm.estop_on", {"scope": "realm", "reason_code": "bogus"}) == "invalid"
+
+
+def test_realm_claude_store_isolated(env):
+    m, cf, r = env.fakes
+    ref_tt = _studio(env, "tt")["hub_ref"]
+    ref_cc = _studio(env, "cc", SID2, "vanha")["hub_ref"]
+    a = env.rok("tt", "realm.claude_add", {"name": "acc-tt", "token": TOKEN})["id"]
+    lst = env.rok("tt", "realm.claude_list")
+    assert [x["id"] for x in lst] == [a] and TOKEN not in json.dumps(lst)
+    assert env.rok("cc", "realm.claude_list") == []
+    assert env.rerr("cc", "realm.claude_assign", {"hub_ref": ref_cc, "account_id": a}) == "not_found"
+    assert env.rerr("tt", "realm.claude_assign", {"hub_ref": ref_cc, "account_id": a}) == "forbidden"
+    assert env.rok("tt", "realm.claude_assign", {"hub_ref": ref_tt, "account_id": a}) == {"hub_ref": ref_tt, "account_id": a}
+    assert all(TOKEN not in " ".join(a) for a, _ in r.calls)  # token không bao giờ ở argv (chỉ stdin)
+    assert any(s and TOKEN in s for _, s in r.calls)
+    assert env.rok("tt", "realm.claude_list")[0]["hub_refs"] == [ref_tt]
+    assert env.rerr("cc", "realm.claude_unassign", {"hub_ref": ref_tt}) == "forbidden"
+    assert env.rok("tt", "realm.claude_unassign", {"hub_ref": ref_tt})["hub_ref"] == ref_tt
+    assert r.ran("secret rm CLAUDE_CODE_OAUTH_TOKEN")
+    assert env.rok("tt", "realm.claude_list")[0]["hub_refs"] == []
+    assert env.rerr("tt", "realm.claude_add", {"name": "bad", "token": "short"}) == "invalid"
+
+
+def test_realm_infra_read_only_plan(env):
+    m, cf, r = env.fakes
+    _studio(env, "tt")
+    n = len(r.calls)
+    out = env.rok("tt", "realm.infra")
+    assert out["zone"] == "example.com" and out["ingress_ok"] is True
+    assert out["hosts"] and all(h["fqdn"].endswith(".example.com") for h in out["hosts"])
+    assert len(r.calls) == n  # chỉ đọc — không chạy lệnh nào
+    assert "cchc.vn" not in json.dumps(out)
+
+
+def test_realm_import_scan_and_portal_enable(env, realm_root):  # noqa: F811
+    m, cf, r = env.fakes
+    db = env.state.db
+    zid = db.one("SELECT id FROM zones WHERE name='example.com'")["id"]
+    db.exec("INSERT INTO hub_users(id, host_id, os_user, full_name, email, state, created_at) VALUES "
+            "('u_00000000000000b1', ?, 'cuhub', 'Cũ Hub', 'Old@Ex.com', 'active', 0)", (db.host_id,))
+    db.exec("INSERT INTO hubs(id, host_id, user_id, web_port, mcp_port) VALUES ('hub_b', ?, 'u_00000000000000b1', 8731, 8732)", (db.host_id,))
+    db.exec("INSERT INTO domains(id, host_id, hub_user_id, zone_id, sub, kind, state, created_at) VALUES "
+            "('d_00000000000000b1', ?, 'u_00000000000000b1', ?, 'cuhub', 'hub', 'healthy', 0)", (db.host_id, zid))
+    scan = env.rok("tt", "realm.import_scan")
+    assert [s["os_user"] for s in scan] == ["cuhub"] and scan[0]["email"] == "old@ex.com"
+    assert env.rok("cc", "realm.import_scan") == []
+    assert env.rerr("tt", "realm.portal_enable", {"hub_ref": "u_00000000000000b1"}) == "forbidden"
+    env.rok("tt", "realm.import_existing", {"os_user": "cuhub"})
+    assert env.rok("tt", "realm.import_scan") == []
+    out = env.rok("tt", "realm.portal_enable", {"hub_ref": "u_00000000000000b1"})
+    pub = (realm_root / "data" / "tt" / "handoff.pub").read_text().strip()
+    assert out["kid"] == key_id(pub)
+    assert r.ran("config set web.login_mode portal") and r.ran(f"config set web.portal.pubkey {pub}")
+    assert env.rerr("cc", "realm.portal_disable", {"hub_ref": "u_00000000000000b1"}) == "forbidden"
+    assert env.rok("tt", "realm.portal_disable", {"hub_ref": "u_00000000000000b1"})["login_mode"] == "local"
+    assert r.ran("config set web.login_mode local")

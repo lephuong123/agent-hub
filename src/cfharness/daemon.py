@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from . import auth as _auth
+from .studio.permissions import PORTAL_ACTOR as _PORTAL_ACTOR
 from . import trace as _trace
 from . import transport
 from .config import HubConfig
@@ -236,6 +237,11 @@ class Daemon:
         from .privacy_rpc import register_rpc as _register_privacy
 
         _register_privacy(self)
+        # Studio qua cổng đăng nhập (plan-studio-portal S2): studio.status (đọc) + portal_login|members_sync|entitlements_sync|sessions_revoke
+        # (HUMAN_ONLY, tự bọc audit; sync/revoke chỉ CLI của người trên máy) — studio/rpc.py
+        from .studio.rpc import register_rpc as _register_studio
+
+        _register_studio(self)
         # M1 luồng A: thêm mcp.*/secret.*/audit.*/feedback.* và bọc audit các method thay đổi trạng thái.
         # GIỮ Ở CUỐI __init__ — method thêm sau dòng này sẽ không được audit tự động.
         from .mcp_server.rpc import register_rpc
@@ -538,6 +544,7 @@ class Daemon:
             new = _trace.new_req_id()
             ctx["parent_req_id"] = run_req if _trace.valid_req_id(run_req) else ctx.get("parent_req_id")
             ctx["req_id"] = info["req_id"] = new
+        info["client_clean"] = client
         ctx["principal"] = info["principal"] = _trace._clean_channel(_auth.principal_of(caller, client, internal_channel=info.get("outer_channel")))
         ctx["declared_channel"] = _trace._clean_channel(declared) if declared is not None else None
         ctx["session_ref"] = client.get("session_ref")
@@ -639,6 +646,7 @@ class Daemon:
                 params.pop(_auth.AUTH_PARAM, None)
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": METHOD_NOT_FOUND, "message": f"không có method {method}"}}
         ctx_token = None
+        actor_token = None
         try:
             if as_caller is not None:  # kênh người trong daemon (Telegram): danh tính do kênh xác lập, không tin `_auth`
                 if isinstance(params, dict):
@@ -671,6 +679,9 @@ class Daemon:
                 why = self.hub.manager.check_rpc(caller, method, params if isinstance(params, dict) else {})
                 if why:
                     raise self._deny_caller(method, caller, why=why)
+                why = self._studio_manager_block(caller, method, params)  # Studio (portal): giao vai trò người mà run làm thay
+                if why:
+                    raise self._deny_caller(method, caller, why=why)
             elif not caller.human and (why := self.hub.manager.agent_target_block(method, params if isinstance(params, dict) else {})
                                        or self.hub.manager.run_socket_block(caller, method)):
                 # M7 MGR-3: agent/tiến trình không phải người không điều khiển được run/agent điều phối viên
@@ -680,6 +691,9 @@ class Daemon:
                     params.pop("_audit", None)
                     return {"jsonrpc": "2.0", "id": rid, "result": self._agent_propose(params, caller)}
                 raise self._deny_caller(method, caller)
+            actor = self._studio_gate(method, caller, params, info)  # plan-studio-portal S6: vai trò Studio (chỉ login_mode=portal)
+            if actor is not None:
+                actor_token = _PORTAL_ACTOR.set(actor)
             ctx_token = _auth.CURRENT_CALLER.set(caller)
             res = fn(params)
             if asyncio.iscoroutine(res):
@@ -700,6 +714,50 @@ class Daemon:
         finally:
             if ctx_token is not None:
                 _auth.CURRENT_CALLER.reset(ctx_token)
+            if actor_token is not None:
+                _PORTAL_ACTOR.reset(actor_token)
+
+    def _studio_manager_block(self, caller: _auth.Caller, method: str, params: Any) -> str | None:
+        from .studio import permissions as SP
+
+        return SP.manager_block(self.hub, caller.run_id, method, params if isinstance(params, dict) else {})
+
+    def _studio_gate(self, method: str, caller: _auth.Caller, params: Any, info: dict[str, Any]) -> dict[str, Any] | None:
+        """Cổng vai trò Studio (plan-studio-portal §6.3): web qua cổng (luôn — khối `portal` chỉ có ở phiên tạo bằng token handoff),
+        Telegram/Slack khi `login_mode=portal` (vai trò của tài khoản đã ghép nối cá nhân, chưa gắn → viewer), `call_as(internal)` làm
+        thay người (`permissions.DELEGATED`). Trả người đang được phục vụ (đặt vào `PORTAL_ACTOR` cho handler) hoặc None. Từ chối → Blocked
+        + audit `auth.denied`. `login_mode=local` không có nhánh nào chạy."""
+        from .studio import entitlements as _studio_ent, permissions as SP
+
+        p = params if isinstance(params, dict) else {}
+        client = info.get("client_clean") or {}
+        if caller.cred == "web" and client.get("portal") and not caller.is_agent and caller.via == "socket":
+            acc, role, why = SP.web_identity(self.hub, client)
+            principal = str(info.get("principal") or "")
+            if why is None:
+                why = SP.block(self.hub, role, method, p, principal=principal)
+            if why is None:
+                why = _studio_ent.rpc_block(self.hub, method, p, role=role)  # S6b: addon của Studio (chat, khoá API riêng)
+            if why:
+                raise SP.deny(self.hub, method, role, why, channel="web", audit=method in self._mutating or method in SP.DELEGATED)
+            return {"principal": principal, "account": acc, "role": role}
+        if caller.human and caller.via.startswith(("telegram:", "slack:")) and SP.active(self.hub):
+            from .studio import chat_links
+
+            platform = caller.via.split(":", 1)[0]
+            acc, role = chat_links.identity(self.hub, platform, caller.user)
+            principal = SP.principal_for(self.hub, acc) if acc else f"{platform}:{caller.user or 'unknown'}"
+            why = SP.block(self.hub, role, method, p, principal=principal) or _studio_ent.rpc_block(self.hub, method, p, role=role)
+            if why:
+                raise SP.deny(self.hub, method, role, why, channel=caller.via, audit=method in self._mutating or method in SP.DELEGATED)
+            return {"principal": principal, "account": acc, "role": role}
+        if caller.internal and method in SP.DELEGATED:
+            cur = _PORTAL_ACTOR.get()
+            if cur is not None:
+                why = SP.block(self.hub, cur.get("role"), method, p, principal=cur.get("principal"))
+                if why:
+                    raise SP.deny(self.hub, method, cur.get("role"), why, channel="internal")
+        return None
 
     async def _handle_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = transport.peer_pid(writer.get_extra_info("socket"))

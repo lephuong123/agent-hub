@@ -50,6 +50,16 @@ class AdmindPaths:
     def socket(self) -> Path:
         return self.run_dir / "admind.sock"
 
+    def realm_dir(self, realm: str) -> Path:
+        """Socket RIÊNG cho portal của một hệ: thư mục `root:<nhóm user dịch vụ> 0750` — portal hệ khác/SAC không nối được (lớp 1);
+        uid đầu kia do kernel báo vẫn được kiểm ở `Dispatcher` (lớp 2)."""
+        from ..realm.config import check_id
+
+        return self.run_dir.parent / f"cfharness-realm-{check_id(realm)}"
+
+    def realm_socket(self, realm: str) -> Path:
+        return self.realm_dir(realm) / "admind.sock"
+
     def ensure(self) -> None:
         """Tạo thư mục với quyền chặt (root 0700; run_dir 0750 — nhóm của SAC được đi vào để nối socket)."""
         for p, mode in ((self.root, 0o700), (self.vault, 0o700), (self.backups, 0o700), (self.jobs_log, 0o700), (self.run_dir, 0o750)):

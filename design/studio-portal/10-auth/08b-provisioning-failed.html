@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chưa tạo xong Studio · Phòng Kế hoạch · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="../assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--owner">Chủ Studio</span></span>
+  <a class="p-ctx__account" href="11-account.html" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+</header>
+
+<main id="main" class="p-auth">
+  <div class="p-card p-card--raised">
+    <div class="p-row p-row--between"><h1 class="p-h1">Chưa tạo xong Studio</h1><span class="p-tag p-tag--danger">Tạo lỗi</span></div>
+    <p class="p-muted p-mono p-small">phong-ke-hoach.trungtamdhs.com</p>
+
+    <div class="p-alert p-alert--danger" role="alert">
+      <span class="p-alert__ic" aria-hidden="true">!</span>
+      <div class="p-alert__body"><p class="p-alert__title">Chưa mở được địa chỉ Studio trên Internet</p>
+        <p>Hệ đã tự thử lại 3 lần trong 2 phút nhưng chưa được. Phần đã làm được giữ nguyên — "Thử lại" sẽ làm tiếp từ bước này, không làm lại từ đầu.</p></div>
+    </div>
+
+    <progress class="p-progress" max="6" value="3" aria-label="Dừng ở bước 4 trên 6"></progress>
+    <p class="p-progress-meta"><span>Dừng ở bước 4 / 6</span><span>lúc <time datetime="2026-12-06T14:12">14:12</time></span></p>
+
+    <ol class="p-steps">
+      <li class="p-step p-step--done"><span class="p-step__title">Giữ địa chỉ Studio</span></li>
+      <li class="p-step p-step--done"><span class="p-step__title">Chuẩn bị không gian riêng</span></li>
+      <li class="p-step p-step--done"><span class="p-step__title">Cài Studio</span></li>
+      <li class="p-step p-step--failed" aria-current="step"><span class="p-step__title">Mở địa chỉ trên Internet</span><span class="p-step__note">Dịch vụ tên miền chưa phản hồi. Thường tự hết sau vài phút.</span></li>
+      <li class="p-step"><span class="p-step__title">Kết nối AI dùng chung</span></li>
+      <li class="p-step"><span class="p-step__title">Kiểm tra lần cuối</span></li>
+    </ol>
+
+    <dl class="p-kv p-small">
+      <dt>Mã Studio</dt><dd class="p-mono">st_7k2m9x4qa1</dd>
+      <dt>Mã lỗi</dt><dd class="p-mono">ST-DNS-TIMEOUT</dd>
+    </dl>
+
+    <div class="p-actions">
+      <a class="p-btn p-btn--ghost" href="#cancel">Huỷ tạo Studio</a>
+      <a class="p-btn p-btn--secondary" href="#">Báo quản trị hệ</a>
+      <a class="p-btn p-btn--primary" href="08-provisioning.html">Thử lại</a>
+    </div>
+    <p class="p-hint">"Báo quản trị hệ" gửi kèm mã Studio và mã lỗi — bạn không cần chép tay. Quản trị cũng đã nhận cảnh báo tự động.</p>
+  </div>
+
+  <section class="p-variant" id="cancel" aria-labelledby="vc">
+    <h2 class="p-variant__label" id="vc">Trạng thái B · xác nhận huỷ (một bước — Studio chưa có dữ liệu)</h2>
+    <div class="p-dialog-stage">
+      <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="dc-t">
+        <h2 class="p-dialog__title" id="dc-t">Huỷ tạo "Phòng Kế hoạch"?</h2>
+        <div class="p-dialog__body">
+          <ul class="p-confirm__list">
+            <li>Phần đã cài sẽ được dọn sạch. Studio chưa có dữ liệu nào của bạn.</li>
+            <li>Địa chỉ phong-ke-hoach.trungtamdhs.com được trả lại, người khác có thể lấy.</li>
+            <li>Bạn tạo lại Studio được ngay sau đó.</li>
+          </ul>
+        </div>
+        <div class="p-actions">
+          <button class="p-btn p-btn--danger" type="button">Huỷ tạo Studio</button>
+          <button class="p-btn p-btn--secondary" type="button" autofocus>Giữ lại và thử tiếp</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vd">
+    <h2 class="p-variant__label" id="vd">Trạng thái C · lỗi lặp lại, cần quản trị (Thử lại không còn tác dụng)</h2>
+    <div class="p-alert p-alert--danger" role="alert">
+      <span class="p-alert__ic" aria-hidden="true">!</span>
+      <div class="p-alert__body"><p class="p-alert__title">Cần quản trị hệ xử lý</p>
+        <p>Đã thử 3 lượt mà vẫn dừng ở bước "Cài Studio". Quản trị hệ đã được báo, mã ST-INSTALL-DISK. Chúng tôi sẽ gửi thư khi Studio sẵn sàng; bạn không cần làm gì thêm.</p></div>
+    </div>
+    <div class="p-locked">
+      <button class="p-btn p-btn--secondary p-btn--block" type="button" aria-disabled="true" aria-describedby="why-retry">Thử lại</button>
+      <span class="p-locked__reason" id="why-retry">Đã thử 3 lượt. Lượt tiếp theo do quản trị hệ chạy sau khi sửa lỗi.</span>
+    </div>
+  </section>
+</main>
+<footer class="p-foot">Trung tâm DHS · hub.trungtamdhs.com</footer>
+</body>
+</html>

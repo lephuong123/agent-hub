@@ -467,6 +467,9 @@ class ManagerService:
         Nhắn thẳng vào hội thoại đã lưu trữ (`manager.chat{conversation_id}`) tự khôi phục nó. Chỉ người (HUMAN_ONLY + cổng service)."""
         _auth.require_human("lưu trữ hội thoại điều phối viên")
         c = self._conv_row(str(cid))
+        from ..studio.permissions import conv_block
+
+        conv_block(self.hub, c, "lưu trữ")
         if on:
             if c.get("archived_at"):
                 return self._conv_out(c)
@@ -495,8 +498,11 @@ class ManagerService:
     def _new_conv(self, channel: str, agent_id: str, title: str | None, *, workstream_id: str | None = None) -> dict[str, Any]:
         cid = "mc_" + secrets.token_hex(5)
         now = now_iso()
-        self.conn.execute("INSERT INTO manager_conversations (id, channel, agent_id, title, created_at, updated_at, workstream_id) VALUES (?,?,?,?,?,?,?)",
-                          (cid, channel, agent_id, (title or "")[:80] or None, now, now, workstream_id))
+        from ..studio.permissions import creator_principal
+
+        self.conn.execute("INSERT INTO manager_conversations (id, channel, agent_id, title, created_at, updated_at, workstream_id, created_by) "
+                          "VALUES (?,?,?,?,?,?,?,?)",
+                          (cid, channel, agent_id, (title or "")[:80] or None, now, now, workstream_id, creator_principal(self.hub)))
         self.ws.touch(workstream_id)
         return self._conv_row(cid)
 
@@ -504,6 +510,10 @@ class ManagerService:
                             read: bool = False, by: str = "user") -> dict[str, Any]:
         """Người sửa hội thoại: đổi tên, gắn/bỏ luồng (`workstream` = id/mã, "" = về sảnh), lưu trữ/mở lại, đánh dấu đã đọc."""
         c = self._conv_row(cid)
+        if title is not None or workstream is not None or archived is not None:
+            from ..studio.permissions import conv_block
+
+            conv_block(self.hub, c, "sửa")
         if title is not None:
             t = " ".join(str(title).split())[:80]
             if not t:
@@ -669,6 +679,11 @@ class ManagerService:
             except Exception:  # pragma: no cover - ngữ cảnh luồng không được chặn lượt điều phối viên
                 log.exception("không dựng được ngữ cảnh luồng cho hội thoại %s", conv["id"])
         opts = {"hub_self": "manager", "manager_conversation": conv["id"], "manager_kind": kind, **(extra_opts or {})}
+        from ..studio.permissions import actor_for_submit
+
+        pa = actor_for_submit(self.hub, conv, kind, extra_opts)  # Studio (portal): người mà lượt này làm THAY — quyền = giao vai trò
+        if pa is not None:
+            opts["portal_actor"] = pa
         if conv.get("workstream_id"):
             opts["manager_workstream"] = conv["workstream_id"]
         if rotated:
@@ -702,8 +717,11 @@ class ManagerService:
         conv = None
         switched_from = None
         ws_id = self.ws.row(workstream)["id"] if workstream else None  # hội thoại MỚI tạo trong luồng này (web: "＋" trong luồng)
+        from ..studio.permissions import conv_block, creator_principal
+
         if conversation_id:
             conv = self._conv_row(conversation_id)
+            conv_block(self.hub, conv, "nhắn tiếp", chat=True)  # Studio: hội thoại của người khác → chỉ người tạo / quản trị
             if conv["channel"] != channel:
                 raise Conflict(f"hội thoại {conversation_id} thuộc kênh '{conv['channel']}', không phải '{channel}'")
             if conv["agent_id"] != aid:
@@ -718,6 +736,10 @@ class ManagerService:
             if ws_id:
                 sql += " AND workstream_id=?"
                 args.append(ws_id)
+            me = creator_principal(self.hub)
+            if me:  # Studio: mỗi người "dùng lại gần nhất" hội thoại của CHÍNH mình (kênh web dùng chung)
+                sql += " AND created_by=?"
+                args.append(me)
             r = self.conn.execute(sql + " ORDER BY updated_at DESC LIMIT 1", args).fetchone()
             conv = self._conv_row(r[0]) if r else None
         created = conv is None
@@ -837,6 +859,9 @@ class ManagerService:
             from ..steer import steer
 
             r = busy[0]
+            from ..studio.permissions import note_steer
+
+            note_steer(self.hub, r["id"])  # Studio: người nhắn thêm vào run đang chạy → thêm vào tập người mà run làm thay
             try:
                 res = await steer(self.hub, r["id"], self.render_prompt(r["id"], prompts.chat_prompt(channel, conv["id"], prompt_text, result_only=ro, workstream=wsl)), by="user", channel=channel)
             except Conflict:

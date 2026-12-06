@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mời thành viên · Phòng Kế hoạch · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#invite">Bỏ qua tới hộp mời</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="01-my-studios.html"><img class="p-ctx__logo" src="../assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--owner">Chủ Studio</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+</header>
+
+<!-- Có JS: <dialog class="p-dialog"> + showModal() mở từ nút "Mời thành viên". Không JS: trang riêng /studios/phongkehoach/members/invite như dưới. -->
+<div class="p-dialog-stage p-dialog-stage--page">
+  <div class="p-dialog" role="dialog" aria-modal="true" aria-labelledby="inv-t" id="invite">
+    <h1 class="p-dialog__title" id="inv-t">Mời vào Phòng Kế hoạch</h1>
+    <form class="p-dialog__body" method="post" action="#" id="inv-form">
+      <p class="p-small p-muted">Còn 2/5 chỗ thành viên. Lời mời dùng được 7 ngày, chỉ bằng tài khoản có đúng email hoặc tên đăng nhập này.</p>
+      <div class="p-field">
+        <label class="p-label" for="who">Email hoặc tên đăng nhập</label>
+        <input class="p-input" id="who" name="who" type="text" inputmode="email" autocomplete="off" spellcheck="false" aria-describedby="who-h" value="vu.thu@trungtamdhs.vn">
+        <p class="p-hint" id="who-h">Email Google, hoặc tên đăng nhập do quản trị hệ cấp (vd lehoa).</p>
+      </div>
+
+      <fieldset class="p-rolepick">
+        <legend>Vai trò trong Studio</legend>
+        <label class="p-rolepick__opt">
+          <input type="radio" name="role" value="admin">
+          <span class="p-rolepick__head"><span class="p-chip p-chip--admin">Quản trị</span><b>Người cùng quản lý Studio</b></span>
+          <span class="p-rolepick__desc">Dành cho người bạn tin giao chìa khoá: họ làm gần như mọi việc như bạn.</span>
+          <span class="p-rolepick__lists">
+            <span class="p-rolepick__can" role="list"><span role="listitem">Mọi việc của Thành viên</span><span role="listitem">Duyệt thao tác nguy hiểm (xoá, ghi đè)</span><span role="listitem">Tạo, sửa agent và luật an toàn</span><span role="listitem">Xem, sửa khoá bí mật và AI đang dùng</span><span role="listitem">Mời, đổi vai trò, gỡ thành viên</span><span role="listitem">Xem nhật ký, tắt Dừng khẩn cấp</span></span>
+            <span class="p-rolepick__cant" role="list"><span role="listitem">Đổi hoặc gỡ Chủ Studio</span><span role="listitem">Xoá Studio, chuyển quyền sở hữu</span></span>
+          </span>
+        </label>
+        <label class="p-rolepick__opt">
+          <input type="radio" name="role" value="member" checked>
+          <span class="p-rolepick__head"><span class="p-chip p-chip--member">Thành viên</span><b>Người làm việc cùng agent</b></span>
+          <span class="p-rolepick__desc">Phù hợp cho hầu hết đồng nghiệp. Mặc định.</span>
+          <span class="p-rolepick__lists">
+            <span class="p-rolepick__can" role="list"><span role="listitem">Xem mọi thứ trong Studio</span><span role="listitem">Trò chuyện với điều phối viên, giao việc</span><span role="listitem">Trả lời câu hỏi của agent</span><span role="listitem">Duyệt thao tác thường (ghi tệp, chạy lệnh)</span><span role="listitem">Bật Dừng khẩn cấp</span></span>
+            <span class="p-rolepick__cant" role="list"><span role="listitem">Duyệt thao tác nguy hiểm</span><span role="listitem">Sửa agent, luật, khoá bí mật</span><span role="listitem">Mời hoặc gỡ người</span><span role="listitem">Tắt Dừng khẩn cấp</span></span>
+          </span>
+        </label>
+        <label class="p-rolepick__opt">
+          <input type="radio" name="role" value="viewer">
+          <span class="p-rolepick__head"><span class="p-chip p-chip--viewer">Người xem</span><b>Người chỉ theo dõi</b></span>
+          <span class="p-rolepick__desc">Cho lãnh đạo hoặc đối tác cần xem kết quả mà không thao tác.</span>
+          <span class="p-rolepick__lists">
+            <span class="p-rolepick__can" role="list"><span role="listitem">Xem agent, lượt chạy, hội thoại, kết quả</span></span>
+            <span class="p-rolepick__cant" role="list"><span role="listitem">Trò chuyện, giao việc, trả lời, duyệt</span><span role="listitem">Bất kỳ thay đổi nào</span></span>
+          </span>
+        </label>
+      </fieldset>
+      <p class="p-small p-muted">Không mời thẳng làm Chủ Studio được — dùng “Chuyển quyền sở hữu” sau khi người đó vào. <a href="07-role-matrix.html">Bảng quyền đầy đủ</a></p>
+
+      <div class="p-field">
+        <label class="p-label" for="msg">Lời nhắn <span class="p-label__opt">(không bắt buộc)</span></label>
+        <textarea class="p-input" id="msg" name="msg" maxlength="280" aria-describedby="msg-h">Chị Thu vào xem giúp em báo cáo quý 4 nhé.</textarea>
+        <p class="p-hint" id="msg-h">Hiện trong thư mời dưới dạng chữ thường. Tối đa 280 ký tự.</p>
+      </div>
+      <label class="p-check"><input type="checkbox" name="link_only"><span>Không gửi thư, chỉ tạo link để tôi tự gửi<span class="p-check__sub">Link hiện một lần. Ai có link cũng chỉ nhận được bằng đúng tài khoản ở trên.</span></span></label>
+    </form>
+    <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--primary" type="submit" form="inv-form">Gửi lời mời</button></div>
+  </div>
+</div>
+
+<main class="p-container" id="main">
+  <p class="p-annot">Lỗi · ô người được mời (kiểm khi gửi; mỗi lỗi một câu, nói việc tiếp theo)</p>
+  <div class="p-card">
+    <div class="p-field"><label class="p-label" for="e1">Email hoặc tên đăng nhập</label><input class="p-input" id="e1" aria-invalid="true" aria-describedby="e1-err" value="thu@trungtamdhs"><p class="p-error" id="e1-err">Email chưa đúng dạng. Ví dụ: ten@trungtamdhs.vn</p></div>
+    <div class="p-field"><label class="p-label" for="e2">Email hoặc tên đăng nhập</label><input class="p-input" id="e2" aria-invalid="true" aria-describedby="e2-err" value="duc.pm@trungtamdhs.vn"><p class="p-error" id="e2-err">Phạm Minh Đức đã ở trong Studio (Thành viên). Muốn đổi quyền, dùng “Đổi vai trò”.</p></div>
+    <div class="p-field"><label class="p-label" for="e3">Email hoặc tên đăng nhập</label><input class="p-input" id="e3" aria-invalid="true" aria-describedby="e3-err" value="vu.thu@trungtamdhs.vn"><p class="p-error" id="e3-err">Đã có lời mời đang chờ cho địa chỉ này (hết hạn 11/12/2026). Dùng “Gửi lại” trong danh sách.</p></div>
+    <div class="p-field"><label class="p-label" for="e4">Email hoặc tên đăng nhập</label><input class="p-input" id="e4" aria-invalid="true" aria-describedby="e4-err" value="tranvanb"><p class="p-error" id="e4-err">Chưa thấy tên đăng nhập này ở Trung tâm DHS. Kiểm lại chính tả, hoặc mời bằng email.</p></div>
+  </div>
+  <p class="p-small p-muted">Ghi chú: lỗi “chưa thấy tên đăng nhập” chỉ hiện với tài khoản do quản trị cấp (người mời là thành viên đã đăng nhập). Với email, luôn nhận lời mời — không tiết lộ email đó đã có tài khoản hay chưa.</p>
+
+  <p class="p-annot">Kết quả · đã gửi thư (toast) — hộp đóng, danh sách “Lời mời đang chờ” có thêm hàng</p>
+  <div class="p-toasts p-toasts--static" aria-live="polite">
+    <div class="p-toast p-toast--ok"><span class="p-toast__text">Đã gửi lời mời tới vu.thu@trungtamdhs.vn làm Thành viên. Hết hạn 13/12/2026.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+  </div>
+
+  <p class="p-annot">Kết quả · chỉ tạo link (bí mật hiện MỘT lần)</p>
+  <div class="p-reveal" role="region" aria-labelledby="rv-t">
+    <p class="p-reveal__title" id="rv-t">Link mời cho vu.thu@trungtamdhs.vn</p>
+    <p class="p-reveal__note">Chỉ hiện <b>một lần</b>. Gửi riêng cho chị Thu qua kênh bạn tin. Người khác có link cũng không nhận được — phải đăng nhập bằng đúng email này. Hết hạn 13/12/2026.</p>
+    <div class="p-reveal__value"><label class="p-sr" for="rv-v">Link mời</label><input class="p-input" id="rv-v" readonly value="https://hub.trungtamdhs.com/invite/7QK2-M9XD-4TPA"><button class="p-btn p-btn--secondary" type="button">Chép</button></div>
+  </div>
+  <p class="p-reveal__gone">Link mời đã ẩn và không xem lại được. Cần link mới? Dùng “Gửi lại” — link cũ sẽ hết hiệu lực.</p>
+
+  <p class="p-annot">Khi đã đủ chỗ — hộp không mở; nút ở trang Thành viên bị khoá có lý do (xem 02)</p>
+</main>
+</body>
+</html>
