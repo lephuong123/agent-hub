@@ -372,10 +372,28 @@ def test_admin_requires_totp_and_cookie_scope(P):
     assert c.get("/admin").status_code == 303
 
 
+def test_admin_totp_wrong_code_locks_even_with_right_password(P):
+    """Review S6b: mật khẩu đúng không được xoá bộ đếm sai TOTP — dò mã 6 số bị khoá sau LOCK_AFTER lần."""
+    from cfharness.portal import service as PS
+
+    c, acct, secret = admin_setup(P)
+    good = totp.totp(secret, P.clock())
+    bad = "000000" if good != "000000" else "111111"
+    results = [P.svc.admin_login("boss", "quan-tri-he-rat-dai-1", bad, "203.0.113.9").status for _ in range(PS.LOCK_AFTER + 2)]
+    assert results[-1] == "locked" and "locked" in results[:PS.LOCK_AFTER], results
+    # đã khoá: cả mã đúng cũng không vào được (từ IP khác cũng không — khoá theo tài khoản)
+    P.clock.t += 31
+    assert P.svc.admin_login("boss", "quan-tri-he-rat-dai-1", totp.totp(secret, P.clock()), "198.51.100.7").status == "locked"
+    # hết thời gian khoá → mã đúng vào được và bộ đếm được xoá
+    P.clock.t += PS.LOCK_S + 1
+    assert P.svc.admin_login("boss", "quan-tri-he-rat-dai-1", totp.totp(secret, P.clock()), "203.0.113.9").status == "ok"
+    assert P.svc.rl_count(f"totp:acct:{acct['id']}", PS.LOCK_WINDOW_S) == 0
+
+
 def test_admin_home_machine_stats(P):
     c, _, _ = admin_setup(P)
     r = c.get("/admin")
-    assert "Tải máy" in r.text and "1.5" in r.text and "64.0" in r.text
+    assert "CPU (tải 1 phút)" in r.text and "tải 1.5" in r.text and "64.0" in r.text
     P.admind.fail["realm.machine_stats"] = AdmindError("unavailable", "x")
     assert "Chưa lấy được số liệu máy" in c.get("/admin").text
 

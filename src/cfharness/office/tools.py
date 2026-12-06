@@ -114,6 +114,10 @@ class OfficeTools:
             raise HubError(f"op không hỗ trợ: {p.get('op')}", code=-32602)
         if self.hub.config.get("tools.office.enabled") is False:
             raise Blocked("chuyển đổi Office đang tắt trên hub này (tools.office.enabled=false)")
+        from ..studio.entitlements import office_allowed
+
+        if not office_allowed(self.hub):  # plan-studio-portal S6b: Studio chưa có addon tools.office
+            raise Blocked("Studio chưa được bật chuyển đổi Office (addon tools.office)", data={"reason": "no_office"})
         run = self._run(p)
         args = dict(p.get("args") or {})
         limit = min(MAX_IN_BYTES, int(float(self.hub.config.get("tools.office.max_mb") or 64) * 1024 * 1024))

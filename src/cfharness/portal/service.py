@@ -48,7 +48,7 @@ RESET_RESEND_S = 60
 HANDOFF_TTL_S = 45
 MAX_CREATE_ATTEMPTS = 3
 SETTINGS_SAFE = ("google.client_id", "smtp.host", "smtp.port", "smtp.user", "smtp.from", "smtp.tls", "turnstile.site_key",
-                 "terms.url", "privacy.url", "landing.tagline")
+                 "terms.url", "privacy.url", "landing.tagline", "ai.queue_url")
 SECRET_NAMES = ("google.client_secret", "smtp.password", "turnstile.secret")
 HUB_STATE = {"creating": "provisioning", "create_failed": "failed", "active": "ready", "sleeping": "sleeping", "suspended": "locked",
              "deleting": "deleting", "revoked": "deleting", "deleted": "deleted"}
@@ -87,9 +87,12 @@ class PortalService:
         self.mailer = mailer if mailer is not None else M.SmtpMailer(store.get_setting, lambda: self.secret("smtp.password"),
                                                                    display_name=cfg.display_name)
         self._key: bytes | None = None
+        from .admin import AdminOps
+        from .http import urllib_http_any
         from .members import Members
 
         self.members = Members(self)
+        self.admin = AdminOps(self, http=urllib_http_any)
 
     # ================================================================== cấu hình / secret
     @property
@@ -190,9 +193,10 @@ class PortalService:
         return self.store.one("SELECT 1 FROM blocklist WHERE (kind='email' AND value=?) OR (kind='domain' AND value=?)",
                               (email, S.email_domain(email))) is not None
 
-    def password_login(self, ident: Any, pw: Any, ip: str) -> LoginResult:
+    def password_login(self, ident: Any, pw: Any, ip: str, *, clear_pair: bool = True) -> LoginResult:
         """Đăng nhập tài khoản do quản trị cấp. CÙNG một kết quả `bad` cho "không có tài khoản" và "sai mật khẩu" (02-A); trạng thái khoá
-        tài khoản chỉ lộ SAU khi mật khẩu đúng (02-F)."""
+        tài khoản chỉ lộ SAU khi mật khẩu đúng (02-F). `clear_pair=False` (đăng nhập /admin): KHÔNG xoá bộ đếm cặp tài khoản+IP khi mật
+        khẩu đúng — chỉ xoá sau khi CẢ HAI yếu tố đúng (`admin_login`)."""
         ip = (ip or "?")[:64]
         acct = self.find_login(ident)
         ipkey = f"pw:ip:{ip}"
@@ -227,7 +231,8 @@ class PortalService:
                 return LoginResult("locked", until=until)
             return LoginResult("bad", remaining=remaining)
         assert acct is not None
-        self.rl_clear(f"pw:pair:{acct['id']}:{ip}")
+        if clear_pair:
+            self.rl_clear(f"pw:pair:{acct['id']}:{ip}")
         if acct["state"] == "pending":
             self.audit("login.password", outcome="denied", actor=acct["id"], ip=ip, error_code="pending")
             return LoginResult("pending", account=acct)
@@ -551,6 +556,8 @@ class PortalService:
                 owner = self.account(st["owner_account_id"])
                 self._send(owner and owner.get("email"), M.studio_ready_mail(self.cfg.display_name, self.origin, st["slug"]))
                 self.push_roster(st["id"])
+            elif upd.get("state") == "ready" and st["state"] != "ready":
+                self.push_roster_if_stale(st["id"])  # vừa thức dậy: thay đổi thành viên lúc ngủ phải tới hub NGAY
         return {"state": upd.get("state", st["state"]), "steps": self.prov_steps(job, upd.get("state", st["state"])), "job": job}
 
     @staticmethod
@@ -618,13 +625,29 @@ class PortalService:
         members = [{"account_id": m["account_id"], "role": m["role"], "name": m["name"] or "", "email": m["email"] or ""}
                    for m in self.store.all("SELECT m.account_id, m.role, a.name, a.email FROM memberships m JOIN accounts a "
                                            "ON a.id=m.account_id WHERE m.studio_id=?", (studio_id,))]
+        seq = max(1, int(st["roster_seq"]))
         try:
-            self.admind.call("realm.members_push", {"hub_ref": st["hub_ref"], "roster_seq": max(1, int(st["roster_seq"])),
-                                                    "members": members})
-            return True
+            self.admind.call("realm.members_push", {"hub_ref": st["hub_ref"], "roster_seq": seq, "members": members})
         except (AdmindError, AdmindUnavailable) as e:
             log.info("đẩy sổ thành viên %s chưa được: %s", studio_id, getattr(e, "code", e.__class__.__name__))
             return False
+        self.store.exec("UPDATE studios SET roster_pushed_seq=MAX(roster_pushed_seq, ?) WHERE id=?", (seq, studio_id))
+        return True
+
+    def push_roster_if_stale(self, studio_id: str) -> bool:
+        """Đẩy lại sổ khi bản trong hub cũ hơn bản ở cổng (lần đẩy trước lỗi / Studio đang ngủ lúc đổi thành viên) — nếu không, người bị gỡ
+        hoặc hạ vai trò vẫn giữ vai trò cũ trong hub qua Telegram/Slack (review S6b)."""
+        st = self.studio(studio_id)
+        if not st or max(1, int(st.get("roster_seq") or 0)) <= int(st.get("roster_pushed_seq") or 0):
+            return False
+        return self.push_roster(studio_id)
+
+    def push_stale_rosters(self) -> int:
+        n = 0
+        for r in self.store.all("SELECT id FROM studios WHERE state='ready' AND hub_ref IS NOT NULL "
+                                "AND MAX(1, roster_seq) > roster_pushed_seq"):
+            n += 1 if self.push_roster(r["id"]) else 0
+        return n
 
     # ================================================================== vào Studio (§4) + ngủ/đánh thức (Q8, §5.4)
     def enter(self, acct: dict[str, Any], slug: str, *, ip: str = "") -> tuple[str, dict[str, Any]]:
@@ -709,7 +732,9 @@ class PortalService:
         """Vòng nền: đối chiếu Studio đang tạo/đánh thức, cho ngủ Studio rảnh, dọn bảng."""
         for st in self.store.all("SELECT * FROM studios WHERE state='provisioning' OR (state='sleeping' AND job_id IS NOT NULL)"):
             self.refresh(st)
+        self.push_stale_rosters()  # lần đẩy trước lỗi / thay đổi lúc Studio ngủ (review S6b)
         self.sleep_idle()
+        self.admin.tick()
         self.cleanup()
 
     def waitlist(self, aid: str, *, ip: str = "") -> None:
@@ -760,25 +785,54 @@ class PortalService:
         return self.account(acct["id"]) or {}
 
     def admin_login(self, ident: Any, pw: Any, code: Any, ip: str) -> LoginResult:
-        """Vào /admin: mật khẩu + TOTP (Q11/Q13). Chỉ tài khoản quản trị hệ có TOTP. Cùng bộ đếm khoá với đăng nhập cổng."""
+        """Vào /admin: mật khẩu + TOTP (Q11/Q13). Chỉ tài khoản quản trị hệ có TOTP. Cùng bộ đếm khoá với đăng nhập cổng.
+
+        Sai TOTP đếm ở khoá RIÊNG theo tài khoản (`totp:acct:<id>`, mật khẩu đúng không xoá được) + cộng vào cặp tài khoản+IP, tài khoản
+        và IP như sai mật khẩu; đủ `LOCK_AFTER` → khoá. Bộ đếm cặp/TOTP chỉ được xoá khi CẢ HAI yếu tố đúng (review S6b: chống dò mã 6 số
+        khi đã lộ mật khẩu)."""
         from ..web import totp
 
-        r = self.password_login(ident, pw, ip)
+        ip = (ip or "?")[:64]
+        r = self.password_login(ident, pw, ip, clear_pair=False)
         if r.status != "ok":
             return r
         acct = r.account or {}
-        secret = self.secret(f"totp.{acct['id']}")
+        aid = acct.get("id")
+        tkey, pkey = f"totp:acct:{aid}", f"pw:pair:{aid}:{ip}"
+        until = self.rl_locked(tkey)
+        if until:
+            self.audit("admin.login", outcome="denied", actor=aid, ip=ip, error_code="locked")
+            return LoginResult("locked", until=until)
+        secret = self.secret(f"totp.{aid}")
         if not acct.get("is_realm_admin") or not acct.get("totp_on") or not secret:
-            self.audit("admin.login", outcome="denied", actor=acct.get("id"), ip=ip, error_code="not_admin")
+            self.rl_clear(pkey)  # mật khẩu đúng của tài khoản thường: như đăng nhập cổng
+            self.audit("admin.login", outcome="denied", actor=aid, ip=ip, error_code="not_admin")
             return LoginResult("bad", remaining=LOCK_AFTER)
         step = totp.match_step(secret, code, now=self.now(), after_step=int(acct.get("totp_step") or -1))
         if step is None:
+            locked_until = None
             with self.store.tx() as c:
-                n = self.rl_hit(f"pw:pair:{acct['id']}:{ip}", LOCK_WINDOW_S, conn=c)
-                self.audit("admin.login", outcome="denied", actor=acct["id"], ip=ip, error_code="totp", conn=c)
-            return LoginResult("bad", remaining=max(0, LOCK_AFTER - n))
-        self.store.exec("UPDATE accounts SET totp_step=? WHERE id=?", (step, acct["id"]))
-        self.audit("admin.login", actor=acct["id"], ip=ip)
+                nt = self.rl_hit(tkey, LOCK_WINDOW_S, conn=c)
+                n = self.rl_hit(pkey, LOCK_WINDOW_S, conn=c)
+                na = self.rl_hit(f"pw:acct:{aid}", LOCK_WINDOW_S, conn=c)
+                self.rl_hit(f"pw:ip:{ip}", LOCK_WINDOW_S, conn=c)
+                if nt >= LOCK_AFTER:
+                    locked_until = self.now() + LOCK_S
+                    self.rl_lock(tkey, locked_until, conn=c)
+                if n >= LOCK_AFTER:
+                    locked_until = self.now() + LOCK_S
+                    self.rl_lock(pkey, locked_until, conn=c)
+                if na >= ACCOUNT_LOCK_AFTER:
+                    locked_until = self.now() + LOCK_S
+                    self.rl_lock(f"pw:acct:{aid}", locked_until, conn=c)
+                self.audit("admin.login", outcome="denied", actor=aid, ip=ip, conn=c, error_code="totp_locked" if locked_until else "totp")
+            if locked_until:
+                return LoginResult("locked", until=locked_until)
+            return LoginResult("bad", remaining=max(0, LOCK_AFTER - max(nt, n)))
+        self.rl_clear(pkey)
+        self.rl_clear(tkey)
+        self.store.exec("UPDATE accounts SET totp_step=? WHERE id=?", (step, aid))
+        self.audit("admin.login", actor=aid, ip=ip)
         return LoginResult("ok", account=acct)
 
     def issue_account(self, admin: dict[str, Any], *, username: Any, name: Any, email: Any = None, mode: str,

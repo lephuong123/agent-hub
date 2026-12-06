@@ -176,6 +176,9 @@ class PortalWeb:
         self.tick_s = tick_s
         self.env = Environment(loader=FileSystemLoader(str(HERE / "templates")), autoescape=select_autoescape(["html"]))
         self.env.filters.update(hhmm=hhmm, date=ddmmyyyy, initials=initials, role_vi=lambda r: ROLE_VI.get(r, r))
+        from .admin_web import AdminWeb
+
+        self.admin_web = AdminWeb(self)
         logo = HERE / "static" / f"realm-{self.realm}.svg"
         self.logo = f"/static/realm-{self.realm}.svg" if logo.exists() else None
 
@@ -204,10 +207,10 @@ class PortalWeb:
             R("/healthz", lambda req: PlainTextResponse("ok")),
             *self.member_routes(),
             R("/admin/activate", self.admin_activate, methods=["GET", "POST"]), R("/admin/login", self.admin_login, methods=["GET", "POST"]),
-            R("/admin/logout", self.admin_logout, methods=["POST"]), R("/admin", self.admin_home), R("/admin/accounts", self.admin_accounts),
+            R("/admin/logout", self.admin_logout, methods=["POST"]), *self.admin_web.routes(), R("/admin/accounts", self.admin_accounts),
             R("/admin/accounts/new", self.admin_issue, methods=["GET", "POST"]),
             R("/admin/accounts/{aid}/state", self.admin_state, methods=["POST"]),
-            R("/admin/accounts/{aid}/reset", self.admin_reset, methods=["POST"]), R("/admin/studios", self.admin_studios),
+            R("/admin/accounts/{aid}/reset", self.admin_reset, methods=["POST"]),
             R("/admin/blocklist", self.admin_blocklist, methods=["GET", "POST"]),
             Mount("/static", StaticFiles(directory=str(HERE / "static")), name="static"),
         ]
@@ -412,10 +415,11 @@ class PortalWeb:
         if isinstance(cur, Response):
             return cur
         acct, sess = cur
-        if acct["kind"] != "password" and not acct.get("pw_hash"):
+        if (acct["kind"] != "password" and not acct.get("pw_hash")) or not acct.get("must_change_pw"):
+            # Trang này KHÔNG hỏi mật khẩu hiện tại → chỉ cho lần đổi bắt buộc; đổi thường ở /account (/account/password đòi mật khẩu cũ)
             return RedirectResponse("/account", status_code=303)
         if request.method == "GET":
-            return self.render(request, "password_new.html", acct=acct, first=bool(acct.get("must_change_pw")))
+            return self.render(request, "password_new.html", acct=acct, first=True)
         f = await self.form(request)
         if f is None:
             return self.forbidden(request)
@@ -1144,20 +1148,12 @@ class PortalWeb:
         resp.delete_cookie(self.admin_cookie, path="/admin", secure=True, httponly=True, samesite="strict")
         return resp
 
-    async def admin_home(self, request: Request) -> Response:
-        cur = self.admin_need(request)
-        if isinstance(cur, Response):
-            return cur
-        stats = await asyncio.to_thread(self.svc.machine_stats)
-        return self.admin_render(request, "admin/home.html", admin=cur[0], nav="home", stats=stats, counts=self.svc.store.counts(),
-                                 studios=self.svc.admin_studios()[:10])
-
     async def admin_accounts(self, request: Request) -> Response:
         cur = self.admin_need(request)
         if isinstance(cur, Response):
             return cur
         q = (request.query_params.get("q") or "")[:80]
-        return self.admin_render(request, "admin/accounts.html", admin=cur[0], nav="accounts", q=q, accounts=self.svc.admin_accounts(q),
+        return self.admin_render(request, "admin/accounts.html", admin=cur[0], nav="accounts", q=q, accounts=self.svc.admin.accounts(q),
                                  reveal=None)
 
     async def admin_issue(self, request: Request) -> Response:
@@ -1212,12 +1208,6 @@ class PortalWeb:
         return self.admin_render(request, "admin/issued.html", admin=cur[0], nav="accounts",
                                  res={"account": self.svc.account(aid), "temp_password": res["temp_password"], "mailed": res["mailed"],
                                       "studio": None, "reset": True})
-
-    async def admin_studios(self, request: Request) -> Response:
-        cur = self.admin_need(request)
-        if isinstance(cur, Response):
-            return cur
-        return self.admin_render(request, "admin/studios.html", admin=cur[0], nav="studios", studios=self.svc.admin_studios())
 
     async def admin_blocklist(self, request: Request) -> Response:
         cur = self.admin_need(request)

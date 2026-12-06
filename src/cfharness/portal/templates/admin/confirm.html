@@ -1,0 +1,16 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Xác nhận{% endblock %}
+{% block admin %}
+<div class="p-card{% if danger %} p-card--danger{% endif %}">
+  <p class="p-confirm__step">Bước 2 / 2</p>
+  <h1 class="p-h2">{{ title }}</h1>
+  <p class="p-muted">{{ text }}</p>
+  {% if items %}<ul class="p-confirm__list">{% for it in items %}<li>{{ it }}</li>{% endfor %}</ul>{% endif %}
+  <form action="{{ action }}" method="post" autocomplete="off"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm" value="1">
+    {% for k, v in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    {% if typed %}<div class="p-field"><label class="p-label" for="typed">{{ typed.label }}</label><input class="p-input p-input--mono" id="typed" name="{{ typed.name }}" autocapitalize="none" spellcheck="false" required></div>{% endif %}
+    {% if secret_input %}<div class="p-field"><label class="p-label" for="secret">{{ secret_input.label }}</label><input class="p-input p-input--mono" id="secret" name="{{ secret_input.name }}" type="password" autocomplete="off" spellcheck="false" required><p class="p-hint">Chỉ ghi — sau khi lưu không xem lại được.</p></div>{% endif %}
+    <div class="p-actions"><a class="p-btn p-btn--ghost" href="{{ back[0] }}">{{ back[1] }}</a><button class="p-btn {% if danger %}p-btn--danger-solid{% else %}p-btn--primary{% endif %}" type="submit">{{ submit }}</button></div>
+  </form>
+</div>
+{% endblock %}

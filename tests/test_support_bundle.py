@@ -426,3 +426,35 @@ def test_plan_text_lists_files():
     t = plan_text({"since": "x", "files": [{"path": "logs/hub.log", "size": 10, "truncated": True}], "skipped": [{"path": "logs/a.jsonl", "size": 5}],
                    "redaction_report": {"total": 2, "files": {"logs/hub.log": 2}}, "total": 10, "max_bytes": 100, "never_included": ["hub.db"]})
     assert "logs/hub.log" in t and "che 2 chỗ" in t and "BỎ logs/a.jsonl" in t and "hub.db" in t
+
+
+async def test_web_download_viewer_portal_session_refused(hub_home):
+    """Review S6b: route tải gói phải đi qua RPC có kiểm vai trò (`support.list` = view_audit) — viewer cổng không đoán tên gói được."""
+    import json
+
+    from test_web import ISOLATED, _start, _stop
+
+    env = await _start(hub_home, FakeRuntime(ISOLATED))
+    try:
+        await env.login()
+        _plant_logs(hub_home)
+        name = SB.create(hub_home, since="24h")["name"]
+        h = env.hub
+        h.config.set("web.portal", {"realm": "tt"})
+        h.config.set("web.login_mode", "portal")
+        h.studio.write_entitlements(json.dumps({"v": 1, "seq": 1, "entitlements": {"studio": {}, "people": {}}}))
+        h.store.state_set("studio.roster", {"seq": 1, "members": [{"account_id": "acc_owner001", "role": "owner"},
+                                                                  {"account_id": "acc_viewer01", "role": "viewer"}]})
+        env.auth.portal_ok = lambda acc, created: True
+        sess = next(iter(env.auth.sessions.values()))
+        sess.portal = {"realm": "tt", "account_id": "acc_viewer01", "role": "viewer", "roster_seq": 1}
+        r = await env.post("/support/download", {"name": name})
+        assert r.status_code == 303 and not r.headers["location"].startswith("/support/download/"), r.headers.get("location")
+        # owner → được cấp link; tên đúng dạng nhưng không có gói → không cấp
+        sess.portal = {"realm": "tt", "account_id": "acc_owner001", "role": "owner", "roster_seq": 1}
+        r = await env.post("/support/download", {"name": name})
+        assert r.status_code == 303 and r.headers["location"].startswith("/support/download/"), r.headers.get("location")
+        r = await env.post("/support/download", {"name": "support-20200101T000000.tar.gz"})
+        assert r.status_code == 303 and not r.headers["location"].startswith("/support/download/")
+    finally:
+        await _stop(env)

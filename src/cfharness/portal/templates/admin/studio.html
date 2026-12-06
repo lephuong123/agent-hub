@@ -1,0 +1,44 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% set s = d.studio %}
+{% block title %}{{ s.name }}{% endblock %}
+{% block admin %}
+<nav class="p-crumbs" aria-label="Đường dẫn"><a href="/admin/studios">Studio</a> › <span>{{ s.name }}</span></nav>
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">{{ s.name }}</h1>
+  <p class="p-muted"><span class="p-mono">{{ s.slug }}.{{ realm.zone }}</span> · Studio ID <span class="p-mono">{{ s.id }}</span> · {{ {"ready": "Sẵn sàng", "sleeping": "Đang ngủ", "provisioning": "Đang tạo", "failed": "Tạo lỗi", "locked": "Tạm khoá", "deleting": "Đang xoá"}.get(s.state, s.state) }}{% if s.imported %} · nhập từ hub cũ{% endif %}</p></div>
+  <div class="p-phead__actions">
+    {% for act, states in (("wake", ("sleeping",)), ("sleep", ("ready",)), ("lock", ("ready", "sleeping")), ("unlock", ("locked",))) if s.state in states %}
+    <form action="/admin/studios/{{ s.id }}/action" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="{{ act }}"><button class="p-btn p-btn--secondary" type="submit">{{ action_vi[act] }}</button></form>
+    {% endfor %}
+  </div></div>
+{% if done %}{{ alert("ok" if done != "push_failed" else "warn", {"push": "Đã đẩy addon vào Studio.", "push_failed": "Chưa đẩy được addon (Studio đang ngủ hoặc chưa sẵn sàng) — hệ tự đẩy lại khi Studio thức.", "import": "Đã nhập hub cũ thành Studio.", "transfer": "Đã chuyển quyền sở hữu.", "portal_on": "Đã bật đăng nhập qua cổng.", "portal_off": "Đã tắt đăng nhập qua cổng."}.get(done, "Đã làm xong.")) }}{% endif %}
+<div class="p-vis"><span class="p-vis__ic" aria-hidden="true">i</span><p class="p-vis__body">Bạn chỉ thấy thông tin quản trị của Studio. Hội thoại, run, tệp, memory và cấu hình agent không hiển thị ở đây.</p></div>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Thành viên ({{ d.members | length }})</h2><span class="p-section__meta">tối đa {{ d.entitlements.studio["studio.members_max"] }}</span></div>
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th></tr></thead><tbody>
+{% for m in d.members %}<tr><td class="p-table__person"><a href="/admin/accounts/{{ m.account_id }}/view"><b>{{ m.name }}</b></a><div class="p-table__sub">{{ m.email or m.username or "" }}</div></td><td><span class="p-chip p-chip--{{ m.role }}">{{ m.role | role_vi }}</span></td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Addon đang áp (theo chủ Studio)</h2>
+  <form action="/admin/studios/{{ s.id }}/push" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">Đẩy lại vào Studio</button></form></div>
+{% if d.pending_push %}{{ alert("info", "Có thay đổi addon chưa vào Studio — hệ tự đẩy khi Studio thức.") }}{% endif %}
+<dl class="p-kv">{% for k, v in d.entitlements.studio.items() %}<dt class="p-mono">{{ k }}</dt><dd class="p-mono">{{ v if v is not none else "—" }}</dd>{% endfor %}</dl>
+</section>
+{% if s.state not in ("provisioning", "failed", "deleting") and d.candidates %}
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Chuyển quyền sở hữu</h2></div>
+<form class="p-card" action="/admin/studios/{{ s.id }}/transfer" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="p-grid p-grid--2">
+    <div class="p-field"><label class="p-label" for="to">Chủ mới</label><select class="p-select" id="to" name="to">{% for m in d.candidates %}<option value="{{ m.account_id }}">{{ m.name }} ({{ m.role | role_vi }})</option>{% endfor %}</select></div>
+    <div class="p-field"><label class="p-label" for="keep">Chủ cũ ({{ d.owner.name }}) giữ vai trò</label><select class="p-select" id="keep" name="keep">{% for r in ("admin", "member", "viewer") %}<option value="{{ r }}">{{ r | role_vi }}</option>{% endfor %}<option value="leave">Rời Studio</option></select></div>
+  </div>
+  <div class="p-actions"><button class="p-btn p-btn--secondary" type="submit">Chuyển quyền sở hữu…</button></div>
+</form></section>
+{% endif %}
+{% if s.hub_ref %}<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Đăng nhập qua cổng</h2></div>
+<div class="p-actions">
+  <form action="/admin/studios/{{ s.id }}/portal" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="1"><button class="p-btn p-btn--secondary" type="submit">Bật (đặt khoá + login_mode=portal)</button></form>
+  <form action="/admin/studios/{{ s.id }}/portal" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="0"><button class="p-btn p-btn--ghost" type="submit">Tắt (quay lại đăng nhập riêng)…</button></form>
+</div></section>{% endif %}
+{% if s.state not in ("deleting",) %}
+<section class="p-section"><div class="p-dz"><div class="p-dz__row"><div class="p-dz__text"><h2 class="p-h3">Xoá Studio</h2><p class="p-muted">Sao lưu rồi xoá vùng dữ liệu của Studio khỏi máy. Cần gõ lại địa chỉ Studio.</p></div>
+<form action="/admin/studios/{{ s.id }}/delete" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--danger" type="submit">Xoá Studio…</button></form></div></div></section>
+{% endif %}
+{% endblock %}

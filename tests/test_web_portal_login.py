@@ -368,7 +368,7 @@ async def test_sync_rpcs_only_machine_admin(env):
     env.portal_mode()
     web = AsyncHubClient(env.paths.socket, channel="web", cred="web")
     for m, p in (("studio.members_sync", {"seq": 9, "members": [{"account_id": "acc_owner01", "role": "owner"}]}),
-                 ("studio.entitlements_sync", {"seq": 9, "entitlements": {"ai.claude": True}}),
+                 ("studio.entitlements_sync", {"seq": 9, "entitlements": {"studio": {"ai.claude": "x"}}}),
                  ("studio.sessions_revoke", {"account_id": ACC})):
         with pytest.raises(RpcError) as ei:
             await web.call(m, p)
@@ -378,17 +378,19 @@ async def test_sync_rpcs_only_machine_admin(env):
 
 
 async def test_entitlements_sync_under_integrity(env):
-    r = await env.human("studio.entitlements_sync", {"seq": 1, "entitlements": {"ai.claude": False, "studio.members_max": 5}})
-    assert r == {"seq": 1, "keys": 2}
+    r = await env.human("studio.entitlements_sync", {"seq": 1, "entitlements": {"studio": {"ai.claude": None, "studio.members_max": 5}}})
+    assert r == {"seq": 1, "keys": 2, "byok_removed": False}
     p = env.paths.home / "policy" / "entitlements.json"
     d = json.loads(p.read_text())
-    assert d["seq"] == 1 and d["entitlements"]["studio.members_max"] == 5
+    assert d["seq"] == 1 and d["entitlements"]["studio"]["studio.members_max"] == 5
+    with pytest.raises(RpcError):  # S6b: khoá ngoài danh mục addon / sai phạm vi → không ghi gì
+        await env.human("studio.entitlements_sync", {"seq": 2, "entitlements": {"studio": {"ai.priority": 1}}})
     with pytest.raises(RpcError):
         await env.human("studio.entitlements_sync", {"seq": 1, "entitlements": {}})
     # sửa tay (agent / chủ Studio) → integrity khôi phục bản chuẩn
-    p.write_text(json.dumps({"v": 1, "seq": 1, "entitlements": {"ai.claude": True}}))
+    p.write_text(json.dumps({"v": 1, "seq": 1, "entitlements": {"studio": {"ai.claude": "x"}}}))
     env.hub.integrity.check()
-    assert json.loads(p.read_text())["entitlements"]["ai.claude"] is False
+    assert json.loads(p.read_text())["entitlements"]["studio"]["ai.claude"] is None
     st = await env.human("studio.status")
     assert st["entitlements_seq"] == 1 and st["login_mode"] == "local"
 
@@ -431,7 +433,7 @@ def test_cli_studio_admind_path(hub_home, capsys, tmp_path):
         assert main(["studio", "members-sync", "--file", str(f)]) == 0
         assert main(["studio", "members-sync", "--file", str(f)]) == 1  # seq cũ → Conflict (mã thoát 1)
         e = tmp_path / "ent.json"
-        e.write_text(json.dumps({"seq": 1, "entitlements": {"tools.web": True}}))
+        e.write_text(json.dumps({"seq": 1, "entitlements": {"studio": {"tools.web": True}}}))
         assert main(["studio", "entitlements-sync", "--file", str(e)]) == 0
         assert main(["studio", "sessions-revoke", ACC]) == 0
         capsys.readouterr()

@@ -2,13 +2,13 @@
 {% block title %}Tài khoản{% endblock %}
 {% block admin %}
 <div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Tài khoản</h1></div><div class="p-phead__actions"><a class="p-btn p-btn--primary" href="/admin/accounts/new">Cấp tài khoản</a></div></div>
-<form class="p-filterbar" action="/admin/accounts" method="get"><div class="p-filterbar__fields"><label class="p-sr" for="q">Tìm</label><input class="p-input" id="q" name="q" value="{{ q }}" placeholder="Tên, email, tên đăng nhập"></div><div class="p-filterbar__actions"><button class="p-btn p-btn--secondary" type="submit">Tìm</button></div></form>
+<form class="p-filterbar" action="/admin/accounts" method="get"><div class="p-filterbar__fields"><label class="p-sr" for="q">Tìm</label><input class="p-input" id="q" name="q" value="{{ q }}" placeholder="Tên, email, tên đăng nhập, Studio"></div><div class="p-filterbar__actions"><button class="p-btn p-btn--secondary" type="submit">Tìm</button></div></form>
 <div class="p-tablewrap"><table class="p-table">
   <thead><tr><th scope="col">Người dùng</th><th scope="col">Đăng nhập bằng</th><th scope="col">Trạng thái</th><th scope="col" class="p-table__num">Studio</th><th scope="col">Lần cuối</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
   <tbody>
   {% for a in accounts %}
     <tr>
-      <td class="p-table__person"><b>{{ a.name }}</b>{% if a.is_realm_admin %} <span class="p-chip p-chip--realm-admin">Quản trị hệ</span>{% endif %}<div class="p-table__sub">{{ a.email or "" }}{% if a.username %} · <span class="p-mono">{{ a.username }}</span>{% endif %}</div></td>
+      <td class="p-table__person"><a href="/admin/accounts/{{ a.id }}/view"><b>{{ a.name }}</b></a>{% if a.is_realm_admin %} <span class="p-chip p-chip--realm-admin">Quản trị hệ</span>{% endif %}<div class="p-table__sub">{{ a.email or "" }}{% if a.username %} · <span class="p-mono">{{ a.username }}</span>{% endif %}</div></td>
       <td>{{ "Google" if a.kind == "google" else "Mật khẩu" }}</td>
       <td><span class="p-tag{% if a.state == 'active' %} p-tag--ok{% elif a.state == 'locked' %} p-tag--warn{% elif a.state == 'disabled' %} p-tag--danger{% endif %}">{{ {"active": "Đang dùng", "locked": "Tạm khoá", "pending": "Chờ kích hoạt", "disabled": "Đã tắt"}.get(a.state, a.state) }}</span></td>
       <td class="p-table__num">{{ a.studios }}</td>

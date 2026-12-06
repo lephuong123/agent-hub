@@ -158,9 +158,84 @@ class FakeAdmind:
         h["state"] = "active"
         h["job"] = {**h["job"], "state": "succeeded"}
 
+    swap = (0.0, 0.0)
+    disk_free = 120.0
+
     def _machine_stats(self, p: dict[str, Any]) -> dict[str, Any]:
-        return {"ram_total_gb": 64.0, "swap": {"total_mb": 0.0, "used_mb": 0.0}, "load": [1.5, 1.2, 1.0], "cpus": 10,
+        return {"ram_total_gb": 64.0, "swap": {"total_mb": self.swap[0], "used_mb": self.swap[1]}, "load": [1.5, 1.2, 1.0], "cpus": 10,
+                "disk": {"total_gb": 460.0, "free_gb": self.disk_free},
                 "studios": {"by_state": {"active": 1}, "realm_max": 3}, "machine": {"studios": 1, "max_studios": 40}}
+
+    # ---------------------------------------------------------------- S6b/S7: trang Admin (cùng chữ ký op realm.* thật)
+    estop_flags: dict[str, str] = {}
+
+    def _estop_on(self, p: dict[str, Any]) -> dict[str, Any]:
+        self.estop_flags = {**self.estop_flags, p["scope"]: "mine"}
+        return {"on": True, "scope": p["scope"], "studios": 1}
+
+    def _estop_off(self, p: dict[str, Any]) -> dict[str, Any]:
+        if self.estop_flags.get(p["scope"]) == "other":
+            raise AdmindError("forbidden", "ESTOP do nơi khác bật")
+        self.estop_flags = {k: v for k, v in self.estop_flags.items() if k != p["scope"]}
+        return {"on": False, "scope": p["scope"], "studios": 0}
+
+    def _estop_status(self, p: dict[str, Any]) -> dict[str, Any]:
+        m = self.estop_flags.get("machine")
+        return {"machine": {"on": m is not None, "mine": m == "mine", "reason_code": "other" if m else None, "since": None},
+                "realm": {"own": int("realm" in self.estop_flags), "other": 0, "studios": len(self.hubs)}}
+
+    claude: list[dict[str, Any]] = []
+
+    def _claude_list(self, p: dict[str, Any]) -> list[dict[str, Any]]:
+        return [dict(c) for c in self.claude]
+
+    def _claude_add(self, p: dict[str, Any]) -> dict[str, Any]:
+        aid = f"ca_{len(self.claude) + 1:016x}"
+        self.claude = [*self.claude, {"id": aid, "name": p["name"], "state": "unknown", "age_days": 0.0, "hub_refs": []}]
+        return {"id": aid}
+
+    def _claude_assign(self, p: dict[str, Any]) -> dict[str, Any]:
+        if not any(c["id"] == p["account_id"] for c in self.claude):
+            raise AdmindError("not_found", "không có")
+        return {"hub_ref": p["hub_ref"], "account_id": p["account_id"]}
+
+    def _infra(self, p: dict[str, Any]) -> dict[str, Any]:
+        return {"zone": "example.com", "portal_host": "hub.example.com", "tunnel_id": "t", "tunnel_label": "com.cfharness.tunnel.tt",
+                "ingress_path": "/x/ingress.yml", "ingress_ok": True, "portal_on_tunnel": True, "versions": {"0.2.45": 1}, "to_move": 1,
+                "hosts": [{"hub_ref": "h1", "fqdn": "cu.example.com", "on_realm_tunnel": False, "in_shared_tunnel": True, "version": "0.2.45",
+                           "commands": ["cloudflared tunnel route dns --overwrite-dns t cu.example.com"]}]}
+
+    scan: list[dict[str, Any]] = []
+
+    def _import_scan(self, p: dict[str, Any]) -> list[dict[str, Any]]:
+        return [dict(s) for s in self.scan]
+
+    def _import_existing(self, p: dict[str, Any]) -> dict[str, Any]:
+        c = next((s for s in self.scan if s["os_user"] == p["os_user"]), None)
+        if c is None:
+            raise AdmindError("forbidden", "không thuộc hệ")
+        self.scan = [s for s in self.scan if s["os_user"] != p["os_user"]]
+        self.hubs[c["hub_ref"]] = {"state": "active", "hub_id": "fedcba9876543210", "slug": c["slug"], "job": None}
+        return {"hub_ref": c["hub_ref"], "slug": c["slug"], "email": c["email"], "full_name": c["full_name"], "state": c["state"],
+                "hub_id": "fedcba9876543210"}
+
+    def _portal_enable(self, p: dict[str, Any]) -> dict[str, Any]:
+        return {"hub_ref": p["hub_ref"], "kid": "k", "hub_id": self.hubs.get(p["hub_ref"], {}).get("hub_id") or HUB_ID}
+
+    def _studio_suspend(self, p: dict[str, Any]) -> dict[str, Any]:
+        self.hubs[p["hub_ref"]]["state"] = "suspended"
+        return {"job_id": "jx"}
+
+    def _studio_resume(self, p: dict[str, Any]) -> dict[str, Any]:
+        self.hubs[p["hub_ref"]]["state"] = "active"
+        return {"job_id": "jr"}
+
+    def _studio_delete(self, p: dict[str, Any]) -> dict[str, Any]:
+        h = self.hubs[p["hub_ref"]]
+        if h["slug"] != p["confirm_slug"]:
+            raise AdmindError("invalid", "tên miền xác nhận không khớp")
+        h["state"] = "deleting"
+        return {"job_id": "jd"}
 
 
 class FakeTurnstile:

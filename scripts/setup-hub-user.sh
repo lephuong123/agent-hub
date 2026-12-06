@@ -20,10 +20,17 @@
 #   CLI `codex` (runtime ChatGPT) cài cùng bước 2; bỏ qua: CODEX=0. Hub ĐÃ có, chỉ cài/nâng codex (không đụng gì khác):
 #     sudo ONLY_CODEX=1 bash scripts/setup-hub-user.sh vanha
 #     sudo bash -c 'for u in bbvilla cchcadmin hubadmin lamlinh tat tienhoang vanha; do ONLY_CODEX=1 bash scripts/setup-hub-user.sh $u; done'
+#   HỆ cổng đăng nhập + Studio (plan-studio-portal, docs/dev-notes/studio-runbook.md) — MỘT lần mỗi hệ, KHÔNG tạo user hub:
+#     sudo bash scripts/setup-hub-user.sh --realm tt                     # kiểm /etc/cfharness/realms/tt.yml, IN kế hoạch cài
+#     sudo WRITE=1 ADMIN_EMAIL=ban@gmail.com ADMIN_NAME="Họ Tên" bash scripts/setup-hub-user.sh --realm tt   # cài + quản trị đầu tiên
+#   Studio mới do người dùng tự tạo ở https://hub.<zone>; hub cũ chuyển vào hệ ở https://hub.<zone>/admin › Nhập hub cũ.
 # MỘT lệnh làm hết: user, cài đặt, token, cấu hình, LaunchDaemon, tunnel + DNS, thư mục chung (nếu có KGS), TOTP.
 # Đừng `| tee` ra file: màn hình có token Claude (bước 3) và link đăng ký TOTP (bước 8).
 # Chạy lại được (bỏ qua bước đã xong).
 set -euo pipefail
+
+REALM="${REALM:-}"   # --realm <id>: cài HỆ cổng đăng nhập (realm init + quản trị đầu tiên), không tạo user hub
+if [ "${1:-}" = "--realm" ]; then REALM="${2:-}"; shift 2 || true; [ -n "$REALM" ] || { echo "--realm cần mã hệ (vd tt)"; exit 2; }; fi
 
 U="${1:-lamlinh}"
 FULL="${2:-Lam Linh}"
@@ -168,6 +175,44 @@ ollama_step() {
 [ "$(id -u)" = 0 ] || { echo "Chạy bằng sudo: sudo bash $0"; exit 1; }
 [ -n "$ADMIN" ] && [ "$ADMIN" != root ] || { echo "Chạy bằng 'sudo' từ user admin (không chạy trực tiếp bằng root)"; exit 1; }
 cd /
+
+# HỆ cổng đăng nhập (--realm): cfharness chung /opt/cfharness → realm init (in kế hoạch; WRITE=1 mới cài) → quản trị hệ đầu tiên → in các
+# việc tay còn lại (Google OAuth, SMTP, Turnstile, DNS/tunnel, nhập hub cũ). Không đụng user hub nào; chạy lại được.
+realm_step() {
+  local id="$1" cfg="/etc/cfharness/realms/$1.yml" bin="${CFH_BIN:-/opt/cfharness/bin/cfharness}"
+  [[ "$id" =~ ^[a-z][a-z0-9]{1,7}$ ]] || { echo "mã hệ không hợp lệ: $id"; exit 2; }
+  step "Hệ $id: cấu hình $cfg"
+  [ -f "$cfg" ] || { warn "chưa có $cfg — tạo theo mẫu ở docs/dev-notes/studio-runbook.md (mục 2) rồi chạy lại"; exit 1; }
+  [ -x "$bin" ] || bin="$(command -v cfharness || true)"
+  [ -n "$bin" ] && [ -x "$bin" ] || { warn "chưa có cfharness chung (/opt/cfharness) — xem studio-runbook.md mục 1"; exit 1; }
+  ok "cfharness: $bin ($("$bin" --version 2>/dev/null | awk '{print $NF}'))"
+  "$bin" realm show "$id" || { warn "cấu hình hệ $id lỗi — sửa $cfg"; exit 1; }
+  if [ "${WRITE:-}" != 1 ]; then
+    step "Kế hoạch cài hệ $id (chưa làm gì — thêm WRITE=1 để cài)"
+    "$bin" realm init "$id"
+    return 0
+  fi
+  step "Cài hệ $id (user dịch vụ, LaunchDaemon cổng + tunnel, portal.db, khoá ký)"
+  "$bin" realm init "$id" --write --bootstrap-portal
+  if [ -n "${ADMIN_EMAIL:-}" ] || [ -n "${ADMIN_USERNAME:-}" ]; then
+    step "Quản trị hệ đầu tiên (link kích hoạt MỘT lần, 24 giờ — mở rồi quét mã TOTP)"
+    "$bin" realm admin-create "$id" ${ADMIN_EMAIL:+--email "$ADMIN_EMAIL"} ${ADMIN_USERNAME:+--username "$ADMIN_USERNAME"} \
+      --name "${ADMIN_NAME:-Quản trị hệ}" || warn "chưa tạo được quản trị hệ (portal đang chạy? dừng portal rồi chạy lại)"
+  else
+    warn "chưa tạo quản trị hệ — thêm ADMIN_EMAIL=… ADMIN_NAME=\"…\" rồi chạy lại (an toàn: bước cài bỏ qua phần đã có)"
+  fi
+  step "Việc tay còn lại (studio-runbook.md)"
+  echo "  1. Google OAuth (Gmail): sudo $bin portal settings set --realm $id google.client_id <ID>; echo -n '<secret>' | sudo $bin portal secret set --realm $id google.client_secret"
+  echo "     (hoặc ở https://hub.<zone>/admin › Cài đặt hệ khi cổng đã chạy)"
+  echo "  2. SMTP Gmail (mật khẩu ứng dụng 16 ký tự): smtp.host=smtp.gmail.com smtp.port=587 smtp.tls=starttls smtp.user/smtp.from + secret smtp.password"
+  echo "  3. DNS: tên gốc + hub.<zone> → tunnel của hệ (cloudflared tunnel route dns <tunnel> <tên>) — xem 'Hạ tầng' trong /admin"
+  echo "  4. Hub cũ: /admin › Nhập hub cũ (chủ theo email) → bật 'đăng nhập qua cổng' từng Studio; quay lại: Tắt ở trang Studio"
+}
+if [ -n "$REALM" ]; then
+  realm_step "$REALM"
+  printf '\n\033[1;32mXONG bước hệ %s.\033[0m\n' "$REALM"
+  exit 0
+fi
 
 # CLI codex (runtime ChatGPT): trình cài chính thức của OpenAI → $H/.local/bin/codex (gói ở $H/.codex/packages/standalone).
 # Daemon thấy ngay (PATH của LaunchDaemon có $H/.local/bin) — không cần khởi động lại; đăng nhập ChatGPT làm ở web: Cài đặt › Tài khoản AI.

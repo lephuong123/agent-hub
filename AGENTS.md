@@ -1032,3 +1032,26 @@ máy mới → `MACHINE_CONFIG_ROOTS`. Vai trò hiệu lực = THẤP hơn giữ
 IMMEDIATE, đọc lại vai trò trong transaction) + `roster_seq + 1` cùng transaction → `push_roster`; bị gỡ/hạ → `realm.sessions_revoke` + `notices`;
 người mất `manage_members` → lời mời của họ thu hồi; thao tác lên chính mình / gỡ Quản trị / rời / chuyển quyền = gõ địa chỉ Studio (so ở server);
 tên người gỡ ở `/notice` tra DB, không lấy từ URL. Token lời mời chỉ sha256 trong DB, không vào audit.
+
+## Studio — S6b trang Admin của hệ + addon áp trong hub, S7 nhập hub cũ + sổ tay
+Chi tiết, lệch kế hoạch, việc dở: `docs/dev-notes/studio-s6b7.md`. Sổ tay vận hành (tiếng Việt): `docs/dev-notes/studio-runbook.md`.
+Migration portal.db **v4** (`studios.ent_*|imported`, `alerts`), admind db **v6** (`realm_estops`, `claude_accounts.realm`). Không RPC hub mới, không event mới.
+
+| Module | Vai trò |
+|---|---|
+| `portal/admin.py` | `AdminOps` (`svc.admin`): tổng quan + cảnh báo (`ALERT_DEF`), ESTOP, tài khoản, Studio (xoá 2 bước gõ lại địa chỉ), addon (`grant_preview`/`grant`/`revoke`/`set_default`), đẩy entitlements (`push`, hash + `ent_seq`), cài đặt hệ (`SETTING_RULES`), AI, nhật ký, hạ tầng, nhập hub cũ; `tick()` |
+| `portal/admin_web.py` | Route `/admin/*` — POST qua `form(admin=True)`; thao tác nặng qua `admin/confirm.html` (bước 2) |
+| `admind/ops_realm_admin.py` | Op `realm.estop_*`, `realm.claude_*`, `realm.infra` (chỉ đọc + in lệnh), `realm.import_scan`, `realm.portal_enable|disable` |
+| `studio/entitlements.py` | Áp addon trong hub khi `web.login_mode=portal`: `submit_gate`, `tool_policy`, `mcp_allowed`, `office_allowed`, `rpc_block`, `byok_on` |
+| `scripts/setup-hub-user.sh --realm <id>` | Dựng hệ (in kế hoạch; `WRITE=1` cài + quản trị đầu tiên) — vẫn là MỘT script cài đặt |
+
+Bất biến: addon chỉ cấp cho tài khoản thuộc Studio; giá trị hiệu lực = mặc định hệ ⊕ grant còn hạn; hub chỉ nhận qua `studio.entitlements_sync`
+(`policy/entitlements.json` trong bản chuẩn toàn vẹn — sửa tay bị khôi phục), chế độ portal thiếu/hỏng file → mặc định mã (không AI cloud); hub
+không ở chế độ portal → `entitlements` không áp gì. Thêm addon → `ADDON_CATALOG` + `entitlements.validate` + ca trong `tests/test_addons.py`.
+Admin chỉ tắt ESTOP do chính hệ mình bật. Token Claude của hệ chỉ đi qua stdin tới admind (không argv/audit/log). Hạ tầng KHÔNG tự sửa DNS/ingress —
+chỉ in lệnh. Cảnh báo/trang Admin chỉ metadata (không nội dung Studio). Thao tác admin mới → `AdminOps` + audit chuỗi + ca trong `tests/test_admin_console.py`.
+Sau review S6b (portal.db **v5** `studios.roster_pushed_seq`): sổ thành viên đẩy hub lỗi/lúc ngủ → `PortalService.tick` + lúc Studio về `ready` đẩy lại
+(`push_roster_if_stale`); sai TOTP ở /admin đếm khoá riêng `totp:acct:<id>` (mật khẩu đúng không xoá), bộ đếm chỉ xoá khi CẢ HAI yếu tố đúng;
+`/password/new` chỉ cho lần đổi bắt buộc (`must_change_pw`); route web đọc file thẳng (tải gói chẩn đoán…) phải gọi một RPC có kiểm vai trò
+trước (`_studio_gate` chỉ áp khi có RPC); việc nền một lượt (`provider_routing.route`) coi Studio không có `ai.claude`/`ai.byok` như local_only
+(local hoặc bỏ lượt, `cloud_ok` fail-closed).

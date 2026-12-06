@@ -161,6 +161,23 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX notices_account ON notices(account_id, created_at);
     """,
+    # v4 (S6b/S7 — trang Admin): theo dõi bản addon đã đẩy vào hub (seq + băm), Studio nhập từ hub cũ, cảnh báo của hệ
+    """
+    ALTER TABLE studios ADD COLUMN ent_seq INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE studios ADD COLUMN ent_hash TEXT;
+    ALTER TABLE studios ADD COLUMN ent_pushed_at REAL;
+    ALTER TABLE studios ADD COLUMN imported INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE alerts (
+        code TEXT PRIMARY KEY, level TEXT NOT NULL CHECK (level IN ('warn','danger')),
+        state TEXT NOT NULL CHECK (state IN ('open','acked','resolved')), value REAL, opened_at REAL NOT NULL, updated_at REAL NOT NULL,
+        acked_by TEXT, acked_at REAL, muted_until REAL, resolved_at REAL
+    );
+    CREATE INDEX account_addons_addon ON account_addons(addon_id);
+    """,
+    # v5 (review S6b): seq sổ thành viên đã đẩy THÀNH CÔNG vào hub — `tick` đẩy lại khi roster_seq > roster_pushed_seq (hub ngủ/lỗi lúc đổi)
+    """
+    ALTER TABLE studios ADD COLUMN roster_pushed_seq INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 # Danh mục addon (§6b.2) — đồng bộ từ mã vào bảng `addons`; quản trị hệ sửa `default_value` theo hệ (sync không ghi đè).
