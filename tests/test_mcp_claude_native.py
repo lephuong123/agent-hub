@@ -179,7 +179,8 @@ async def test_mcp_list_rpc_accounts(d, tmp_path):
     accts = res["accounts"]
     assert [x["id"] for x in accts] == [None, a, b]
     for x in accts:
-        assert set(x) == {"id", "label", "config_path", "servers", "error"}
+        assert set(x) == {"id", "label", "config_path", "servers", "error", "inherits_default"}
+        assert x["inherits_default"] is False
     dflt, aa, bb = accts
     assert dflt["config_path"] == str(tmp_path / "claude-home" / ".claude.json") and dflt["error"] is None
     assert dflt["servers"] == [{"name": "def1", "transport": "http", "target": "def.example"}]
@@ -192,6 +193,21 @@ async def test_mcp_list_rpc_accounts(d, tmp_path):
     for gone in ("mcp.add", "mcp.show", "mcp.assign", "mcp.claude_status", "mcp.agent_config"):
         with pytest.raises(HubError):
             await rpc(d, gone, {"name": "x"})
+
+
+async def test_mcp_list_account_without_dir_shows_default_servers(d, tmp_path):
+    """K3 (plan-runtime-codex-grok-connectors-audit): tài khoản token CHƯA có thư mục cấu hình riêng → run nạp cấu hình MẶC ĐỊNH
+    (`_account_mcp_dir` = None), nên `mcp.list` phải hiện server của cấu hình mặc định (trước đây: 0 server — lệch thực tế)."""
+    _write_cj(tmp_path / "claude-home", {"mcpServers": {"def1": {"type": "http", "url": "https://def.example/mcp"}}})
+    c = d.hub.accounts.add_token("C", TOK_A)["id"]
+    own = d.hub.accounts.config_dir(c)
+    assert own is not None and not Path(own).exists()
+    res = await rpc(d, "mcp.list", {})
+    cc = [x for x in res["accounts"] if x["id"] == c][0]
+    assert cc["inherits_default"] is True
+    assert cc["servers"] == [{"name": "def1", "transport": "http", "target": "def.example"}]
+    assert cc["config_path"] == str(tmp_path / "claude-home" / ".claude.json")
+    assert cc["own_config_path"] == str(Path(own) / ".claude.json")
 
 
 async def test_run_loads_account_mcp_without_strict(d, tmp_path):

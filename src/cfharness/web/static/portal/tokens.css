@@ -1,0 +1,145 @@
+/* Studio Portal — token chuẩn chung (portal, trang Thành viên trong hub, quản trị hệ).
+ * Đặc tả: 00-design-system.md. Tiền tố --p-* cho mọi token; --realm-* là đầu vào DUY NHẤT của nhận diện theo hệ.
+ * Trung tính lấy NGUYÊN giá trị của hub web (src/cfharness/web/static/app.css) để portal ↔ hub là một sản phẩm.
+ *
+ * Cách dùng:
+ *   <html lang="vi" data-realm="tt|cc" [data-theme="light|dark"]>   — không có data-theme = theo hệ điều hành.
+ *   Hai thuộc tính đặt trên CÙNG phần tử (thường là <html>). Bản xem trước theo vùng (bảng thành phần) đặt cả hai trên phần tử bao.
+ * Không font CDN: chỉ font hệ thống có đủ dấu tiếng Việt. Không style inline (CSP style-src 'self'). */
+
+/* ================================================================ hệ (realm): chỉ khai báo nguyên liệu màu */
+:root {
+  /* mặc định = nhấn "cam đất" của hub (dùng khi trang không thuộc hệ nào, vd hub cài đơn lẻ) */
+  --realm-accent: #b85a3a;      --realm-accent-dark: #d97757;
+  --realm-accent-ink: #a24c2b;  --realm-accent-ink-dark: #e9a084;   /* chữ/link/viền focus mang màu nhấn */
+  --realm-accent-soft: #f7ebe4; --realm-accent-soft-dark: #3d2c24;  /* nền nhạt: mục đang chọn, ô nhấn */
+  --realm-on-accent: #ffffff;   --realm-on-accent-dark: #1f1e1d;    /* chữ trên nền nhấn đặc */
+  --realm-accent-hover: #a44f33; --realm-accent-hover-dark: #e2876a;
+}
+/* "Trung tâm DHS" — hub.trungtamdhs.com: xanh dương sâu (tin cậy, hành chính – kỹ thuật) */
+[data-realm="tt"] {
+  --realm-accent: #2a5ea8;      --realm-accent-dark: #86b0ec;
+  --realm-accent-ink: #234f8e;  --realm-accent-ink-dark: #a9c7f3;
+  --realm-accent-soft: #e8eff9; --realm-accent-soft-dark: #1f2a3a;
+  --realm-on-accent: #ffffff;   --realm-on-accent-dark: #141a24;
+  --realm-accent-hover: #234f8e; --realm-accent-hover-dark: #9ec0f1;
+}
+/* "CCHC Hà Nội" — hub.cchchn.com: xanh ngọc lục sẫm (cải cách, dịch vụ công; không đụng đỏ = nguy hiểm) */
+[data-realm="cc"] {
+  --realm-accent: #0c6e64;      --realm-accent-dark: #56bfb1;
+  --realm-accent-ink: #0a5f56;  --realm-accent-ink-dark: #84d3c7;
+  --realm-accent-soft: #e3f2ef; --realm-accent-soft-dark: #1a302d;
+  --realm-on-accent: #ffffff;   --realm-on-accent-dark: #0f1f1d;
+  --realm-accent-hover: #0a5f56; --realm-accent-hover-dark: #72cbbf;
+}
+
+/* ================================================================ sáng (mặc định) */
+:root, [data-theme="light"] {
+  /* nền + bề mặt — trùng hub */
+  --p-bg: #faf9f5; --p-surface: #ffffff; --p-surface-2: #f5f4ed; --p-surface-3: #efede4;
+  /* chữ */
+  --p-text: #1f1e1d; --p-text-2: #3d3929; --p-muted: #6b6a64; --p-disabled: #8a887d;
+  /* đường kẻ: line = trang trí; field-line = viền ô nhập (≥ 3:1, WCAG 1.4.11) */
+  --p-line: #e8e6dc; --p-line-2: #dad7cb; --p-field-line: #8c897e;
+  /* nhấn — luôn qua realm */
+  --p-accent: var(--realm-accent); --p-accent-hover: var(--realm-accent-hover);
+  --p-accent-ink: var(--realm-accent-ink); --p-accent-soft: var(--realm-accent-soft); --p-on-accent: var(--realm-on-accent);
+  --p-focus: var(--realm-accent-ink);
+  /* ngữ nghĩa */
+  --p-ok: #3f6b37; --p-ok-soft: #edf3e8; --p-ok-line: #cadcbf; --p-on-ok: #ffffff;
+  --p-warn: #8a520e; --p-warn-soft: #fbf1e1; --p-warn-line: #ecd3a8;
+  --p-danger: #b03d2b; --p-danger-soft: #fbece8; --p-danger-line: #efc6bd; --p-on-danger: #ffffff;
+  --p-info: #3a6684; --p-info-soft: #ebf2f6; --p-info-line: #c6d9e6;
+  /* vai trò Studio (chip) */
+  --p-role-viewer: #3d3929; --p-role-viewer-bg: #efede4;
+  --p-role-member: #3a6684; --p-role-member-bg: #ebf2f6;
+  --p-role-admin: #6d4f9a;  --p-role-admin-bg: #f2eef8;
+  --p-role-owner: #ffffff;  --p-role-owner-bg: #1f1e1d;
+  /* Google (theo hướng dẫn thương hiệu của Google — KHÔNG đổi theo hệ) */
+  --p-g-bg: #ffffff; --p-g-line: #747775; --p-g-text: #1f1f1f; --p-g-hover: #f8f8f8;
+  /* lớp phủ + bóng — trùng hub */
+  --p-scrim: rgba(31, 30, 29, .45);
+  --p-shadow-sm: 0 1px 2px rgba(60, 50, 30, .04);
+  --p-shadow: 0 1px 3px rgba(60, 50, 30, .06), 0 1px 2px rgba(60, 50, 30, .04);
+  --p-shadow-lg: 0 14px 36px rgba(60, 50, 30, .13), 0 2px 6px rgba(60, 50, 30, .05);
+  --p-code-bg: #f0eee6;
+  color-scheme: light;
+}
+
+/* ================================================================ tối (theo hệ điều hành, hoặc ép bằng data-theme="dark") */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --p-bg: #262624; --p-surface: #30302e; --p-surface-2: #2b2a28; --p-surface-3: #3a3936;
+    --p-text: #f5f4ee; --p-text-2: #e3e1d8; --p-muted: #a6a398; --p-disabled: #7d7b72;
+    --p-line: #3d3c38; --p-line-2: #4b4a45; --p-field-line: #7d7b72;
+    --p-accent: var(--realm-accent-dark); --p-accent-hover: var(--realm-accent-hover-dark);
+    --p-accent-ink: var(--realm-accent-ink-dark); --p-accent-soft: var(--realm-accent-soft-dark); --p-on-accent: var(--realm-on-accent-dark);
+    --p-focus: var(--realm-accent-ink-dark);
+    --p-ok: #8fbf7f; --p-ok-soft: #273024; --p-ok-line: #3c4c35; --p-on-ok: #1a2216;
+    --p-warn: #e0a85a; --p-warn-soft: #352b1d; --p-warn-line: #5a4628;
+    --p-danger: #e98b78; --p-danger-soft: #3a2420; --p-danger-line: #633630; --p-on-danger: #1f1e1d;
+    --p-info: #8db8d6; --p-info-soft: #222d35; --p-info-line: #344a5a;
+    --p-role-viewer: #e3e1d8; --p-role-viewer-bg: #3a3936;
+    --p-role-member: #8db8d6; --p-role-member-bg: #222d35;
+    --p-role-admin: #bba3df;  --p-role-admin-bg: #2e2838;
+    --p-role-owner: #1f1e1d;  --p-role-owner-bg: #f5f4ee;
+    --p-g-bg: #131314; --p-g-line: #8e918f; --p-g-text: #e3e3e3; --p-g-hover: #1f1f20;
+    --p-scrim: rgba(0, 0, 0, .55);
+    --p-shadow-sm: 0 1px 2px rgba(0, 0, 0, .25); --p-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+    --p-shadow-lg: 0 16px 40px rgba(0, 0, 0, .5);
+    --p-code-bg: #1f1e1d;
+    color-scheme: dark;
+  }
+}
+[data-theme="dark"] {
+  --p-bg: #262624; --p-surface: #30302e; --p-surface-2: #2b2a28; --p-surface-3: #3a3936;
+  --p-text: #f5f4ee; --p-text-2: #e3e1d8; --p-muted: #a6a398; --p-disabled: #7d7b72;
+  --p-line: #3d3c38; --p-line-2: #4b4a45; --p-field-line: #7d7b72;
+  --p-accent: var(--realm-accent-dark); --p-accent-hover: var(--realm-accent-hover-dark);
+  --p-accent-ink: var(--realm-accent-ink-dark); --p-accent-soft: var(--realm-accent-soft-dark); --p-on-accent: var(--realm-on-accent-dark);
+  --p-focus: var(--realm-accent-ink-dark);
+  --p-ok: #8fbf7f; --p-ok-soft: #273024; --p-ok-line: #3c4c35; --p-on-ok: #1a2216;
+  --p-warn: #e0a85a; --p-warn-soft: #352b1d; --p-warn-line: #5a4628;
+  --p-danger: #e98b78; --p-danger-soft: #3a2420; --p-danger-line: #633630; --p-on-danger: #1f1e1d;
+  --p-info: #8db8d6; --p-info-soft: #222d35; --p-info-line: #344a5a;
+  --p-role-viewer: #e3e1d8; --p-role-viewer-bg: #3a3936;
+  --p-role-member: #8db8d6; --p-role-member-bg: #222d35;
+  --p-role-admin: #bba3df;  --p-role-admin-bg: #2e2838;
+  --p-role-owner: #1f1e1d;  --p-role-owner-bg: #f5f4ee;
+  --p-g-bg: #131314; --p-g-line: #8e918f; --p-g-text: #e3e3e3; --p-g-hover: #1f1f20;
+  --p-scrim: rgba(0, 0, 0, .55);
+  --p-shadow-sm: 0 1px 2px rgba(0, 0, 0, .25); --p-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  --p-shadow-lg: 0 16px 40px rgba(0, 0, 0, .5);
+  --p-code-bg: #1f1e1d;
+  color-scheme: dark;
+}
+
+/* ================================================================ không phụ thuộc sáng/tối */
+:root {
+  /* chữ — font hệ thống có đủ dấu tiếng Việt (SF, Segoe UI, Roboto, Noto). KHÔNG font CDN. */
+  --p-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --p-serif: ui-serif, "New York", "Noto Serif", Georgia, Cambria, "Times New Roman", serif;   /* chỉ tiêu đề lớn, như hub */
+  --p-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --p-fs-xs: 12px; --p-fs-sm: 13.5px; --p-fs: 15px; --p-fs-md: 16px; --p-fs-lg: 18px; --p-fs-xl: 22px; --p-fs-2xl: 28px;
+  --p-lh: 1.55; --p-lh-tight: 1.3;   /* không thấp hơn 1.3: dấu chồng (ễ, ẫ, Ữ) cần chỗ */
+  --p-fw: 400; --p-fw-med: 550; --p-fw-bold: 650;
+  /* khoảng cách — lưới 4 px */
+  --p-s1: 4px; --p-s2: 8px; --p-s3: 12px; --p-s4: 16px; --p-s5: 24px; --p-s6: 32px; --p-s7: 48px;
+  /* bo góc — trùng hub; nút = viên thuốc */
+  --p-r-sm: 8px; --p-r: 12px; --p-r-lg: 16px; --p-r-xl: 22px; --p-r-pill: 999px;
+  /* kích thước */
+  --p-tap: 44px;          /* vùng chạm tối thiểu */
+  --p-ctl-h: 44px;        /* chiều cao nút/ô nhập trên mobile */
+  --p-ctl-h-desk: 40px;   /* ≥ 761 px, con trỏ chuột */
+  --p-auth-w: 440px; --p-content-w: 960px; --p-read-w: 68ch;
+  /* focus */
+  --p-ring-w: 2px; --p-ring-off: 2px;
+  /* chuyển động */
+  --p-dur-fast: 120ms; --p-dur: 200ms; --p-dur-slow: 320ms;
+  --p-ease: cubic-bezier(.2, .8, .2, 1);
+  /* lớp xếp chồng */
+  --p-z-bar: 20; --p-z-toast: 60; --p-z-dialog: 80;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --p-dur-fast: 0ms; --p-dur: 0ms; --p-dur-slow: 0ms; }
+}

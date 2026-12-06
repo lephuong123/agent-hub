@@ -289,12 +289,34 @@ class TaskDispatcher:
                 return str(row[0]) if row[0] else DEFAULT_ACCOUNT
         return self.active_account()
 
+    def active_account_for(self, key: str | None) -> str:
+        """Tài khoản ĐANG dùng cùng loại với khoá `key`: khoá codex/grok (`codex:<id>`) → `codex:<tài khoản Đang dùng của codex>`;
+        khoá Claude → tài khoản Claude đang dùng. So "run thuộc tài khoản khác" phải cùng runtime (run codex không bao giờ là
+        "người đã đổi tài khoản Claude")."""
+        from ..runtime.accounts import key_kind, run_account_key
+
+        kind = key_kind(key)
+        return run_account_key(self.hub.paths.home, kind) if kind else self.active_account()
+
+    def _runtime_gate(self, agent_id: str | None, prov: str, claude_gate: datetime | None) -> datetime | None:
+        """Cổng hạn mức áp cho việc sắp giao agent `agent_id` chạy trên `prov`: model local → không cổng; agent codex/grok → cổng
+        của tài khoản Đang dùng của runtime đó (`codex:<id>`); agent Claude → cổng của tài khoản Claude đang dùng."""
+        if prov != "cloud":
+            return None
+        kind = (self.store.get_agent(agent_id) or {}).get("runtime") if agent_id else None
+        if kind in ("codex", "grok"):
+            from ..runtime.accounts import run_account_key
+
+            return self.gate_until(run_account_key(self.hub.paths.home, kind))
+        return claude_gate
+
     def resume_reset(self, run: dict[str, Any]) -> tuple[datetime | None, str]:
         """Thời điểm nên chạy lại việc của một run kết thúc `rate_limited`. Lượt chạy lại dùng tài khoản ĐANG dùng: run thuộc
         tài khoản khác (người đã đổi sau khi spawn) → chỉ chờ cổng của tài khoản đang dùng (None nếu cổng mở), không chờ
         hạn mức reset của tài khoản cũ."""
-        if self.account_of_run(run["id"]) != self.active_account():
-            g = self.gate_until()
+        key = self.account_of_run(run["id"])
+        if key != self.active_account_for(key):
+            g = self.gate_until(self.active_account_for(key))
             return (g, "hub") if g is not None else (None, "")
         return self._run_reset(run)
 
@@ -479,7 +501,7 @@ class TaskDispatcher:
         reset, src = self._run_reset(run)
         if reset is not None:
             self._close_gate(reset, source=src, run_id=run["id"], account=run_acct)  # ghi hạn mức cho đúng tài khoản của run
-        if run_acct != self.active_account():  # người đã đổi tài khoản sau khi run spawn → chạy lại theo tài khoản đang dùng
+        if run_acct != self.active_account_for(run_acct):  # người đã đổi tài khoản sau khi run spawn → chạy lại theo tài khoản đang dùng
             reset, src = self.resume_reset(run)
         if reset is not None:
             jitter = float(self.cfg("rate_limit_reset_jitter_s") or 0)
@@ -805,7 +827,7 @@ class TaskDispatcher:
             if wait:
                 self._set_wait(t, wait)
                 continue
-            if gate is not None and prov == "cloud":  # cổng rate limit của tài khoản Claude không chặn lead chạy model local (PR2)
+            if self._runtime_gate(lead, prov, gate) is not None:  # cổng của tài khoản theo runtime; model local không bị chặn (PR2)
                 self._set_wait(t, "rate_limit_reset")
                 continue
             reason = self._estop_block(t) or self._agent_block(lead) or (self.budget_block(lead, t.get("team_id")) if prov == "cloud" else None)
@@ -843,7 +865,7 @@ class TaskDispatcher:
             if wait:
                 self._set_wait(t, wait)
                 continue
-            if gate is not None and prov == "cloud":  # PR2: reviewer chạy model local không bị cổng rate limit cloud chặn
+            if self._runtime_gate(reviewer, prov, gate) is not None:  # PR2: reviewer chạy model local không bị cổng cloud chặn
                 self._set_wait(t, "rate_limit_reset")
                 continue
             reason = self._estop_block(t) or self._agent_block(reviewer) or (self.budget_block(reviewer, t.get("team_id")) if prov == "cloud" else None)
@@ -894,7 +916,7 @@ class TaskDispatcher:
                 continue
             # PR2: cổng rate limit của tài khoản Claude chỉ chặn task chạy trên cloud — sắp lại: chọn agent → giải provider → cổng của provider
             inverted = False
-            if gate is not None and prov == "cloud":
+            if self._runtime_gate(agent_id, prov, gate) is not None:
                 # PR4 (§4.1): cloud bị khoá hạn mức → task (P1) của agent người đã qualify (`quota_invert_agents`) chạy local, session MỚI
                 routing_svc = getattr(self.hub, "routing", None)
                 if not resume and fbk is None and routing_svc is not None and routing_svc.invert_task(agent_id) \
@@ -957,6 +979,11 @@ class TaskDispatcher:
     ) -> dict[str, Any] | None:
         """Claim nguyên tử rồi submit run. Trả run hoặc None (đã bị tick khác claim / submit bị chặn). `provider` = ép provider của
         session MỚI (PR4: đảo chiều sang local khi cloud bị khoá hạn mức)."""
+        if json_schema and (self.store.get_agent(agent_id) or {}).get("runtime") == "grok":
+            # Grok (ACP) không có output schema → run chắc chắn hỏng; chặn với lý do rõ thay vì đốt 2 lượt rồi circuit open
+            self.tasks.set_status(t["id"], "blocked", reason=f"agent '{agent_id}' chạy Grok không trả được kết quả theo schema ({kind}) — "
+                                  "giao cho agent Claude hoặc ChatGPT (Codex)")
+            return None
         now = now_iso()
         with self.store.tx():
             cur = self.conn.execute(

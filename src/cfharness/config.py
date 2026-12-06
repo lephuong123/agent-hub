@@ -328,6 +328,12 @@ DEFAULTS: dict[str, Any] = {
         # tối đa N thiết bị (1..20); token xoay mỗi lần dùng, token cũ còn hợp lệ rotate_grace_s (0..300). `allow_port`: bật cả khi
         # public_origin có cổng ≠ 443 (Funnel nhiều hub cùng host — cookie không tách cổng nên mặc định tắt). Đổi → khởi động lại web.
         "trusted_devices": {"enabled": True, "ttl_days": 30, "max_devices": 5, "rotate_grace_s": 60, "allow_port": False},
+        # plan-studio-portal S2 (docs/dev-notes/studio-s2.md): `portal` = host public chỉ vào bằng token handoff của cổng đăng nhập
+        # (`POST /login/portal`); TOTP/`/enroll`/thiết bị tin cậy tắt; `cfharness.localhost` + link một lần CLI giữ nguyên. Admind đặt
+        # lúc tạo Studio; đổi chế độ → khởi động lại web. `pubkey` = khoá CÔNG KHAI Ed25519 (32 byte base64url) của hệ, `origin` =
+        # https://hub.<zone>, `realm` = mã hệ (iss của token).
+        "login_mode": "local",
+        "portal": {"pubkey": None, "origin": None, "realm": None},
     },
     # M1 luồng A — MCP server của hub (FR-MS-*)
     "mcp_server": {
@@ -877,6 +883,9 @@ DEFAULTS: dict[str, Any] = {
             "effort": "medium",
             "approval_policy": "untrusted",  # mọi lệnh/patch/tool MCP hỏi hub → guard quyết (KHÔNG đặt "never")
             "sandbox": "workspace-write",  # agent permission_mode=plan → read-only
+            # macOS/Linux: sandbox của hub (guard.sandbox) → profile quyền Codex chặn đọc secret/token như run Claude (đo 0.173: workspace-write
+            # đọc được mọi file). false = quay lại `sandbox` thuần (KHÔNG khuyên)
+            "permission_profile": True,
             "windows_sandbox": "mxc",  # Windows 11 24H2+; "unelevated" (javis-os) treo + ghi được ra ngoài cwd (spike X-02)
             "mcp_approval_mode": "prompt",
             "config": {},  # ghi đè thêm cho thread/start.config (vd {"features": {"apps": false}} đã mặc định)

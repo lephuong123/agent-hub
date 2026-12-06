@@ -86,6 +86,10 @@ def cmd_totp(ctx: Any, words: list[str]) -> int:
         print("lỗi: dùng `cfharness web totp enroll|status|disable`", file=sys.stderr)
         return 1
     cfg = _web_cfg(ctx)
+    if cfg.get("login_mode") == "portal":  # plan-studio-portal S2: đăng nhập ở cổng — hub không có TOTP (trang /enroll tắt)
+        print("lỗi: hub này đăng nhập qua cổng (web.login_mode=portal) — không dùng TOTP của hub. Trên máy này: `cfharness web --open`.",
+              file=sys.stderr)
+        return 1
     origin = _public_origin(cfg)
     ttl = int(a.ttl or ENROLL_TTL_S)
     secret, token = store.enroll(ttl_s=ttl, activate=bool(a.activate))
@@ -239,14 +243,20 @@ def cmd_web(ctx: Any) -> int:
     cfg = _web_cfg(ctx)
     origin = _public_origin(cfg)
     auth = WebAuth(idle_s=int(cfg.get("session_idle_s") or 3600), max_s=int(cfg.get("session_max_age_s") or 12 * 3600))
-    app = create_app(ctx.paths, auth=auth, host=host, port=a.port, name=name, public_origin=origin,
-                     ip_header=str(cfg.get("client_ip_header") or "x-forwarded-for"), limiter=LoginLimiter.from_config(cfg.get("login")),
-                     trusted_devices=cfg.get("trusted_devices") if isinstance(cfg.get("trusted_devices"), dict) else None)
+    try:
+        app = create_app(ctx.paths, auth=auth, host=host, port=a.port, name=name, public_origin=origin,
+                         ip_header=str(cfg.get("client_ip_header") or "x-forwarded-for"), limiter=LoginLimiter.from_config(cfg.get("login")),
+                         trusted_devices=cfg.get("trusted_devices") if isinstance(cfg.get("trusted_devices"), dict) else None, web_cfg=cfg)
+    except ValueError as e:  # chế độ portal thiếu cấu hình → không chạy nửa vời (host public không có đường đăng nhập / quay về TOTP)
+        print(f"lỗi: {e}", file=sys.stderr)
+        return 1
     from .desktop import take_nonce_env
 
     write_state(ctx.paths, host=host, port=a.port, key=auth.key, name=name, public_origin=origin, nonce=take_nonce_env())
     print(f"cfharness web: http://{name}:{a.port}/  (nghe trên {host}:{a.port}, chỉ máy này; Ctrl+C để dừng)")
-    if origin:
+    if origin and cfg.get("login_mode") == "portal":
+        print(f"Web public (qua tunnel TLS): {origin}/  — đăng nhập qua cổng {((cfg.get('portal') or {}).get('origin')) or '?'}")
+    elif origin:
         print(f"Web public (qua tunnel TLS): {origin}/  — đăng nhập bằng mã TOTP (`cfharness web totp enroll`)")
     if not a.no_link:
         url = login_url(name, a.port, auth.mint())
