@@ -121,6 +121,15 @@ MIGRATIONS: list[str] = [
     );
     CREATE TABLE user_claude (user_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, assigned_at REAL NOT NULL);
     """,
+    # v5 — hệ (realm) của hub/user (plan-studio-portal §2.1, §7): NULL = hub ngoài mọi hệ (SAC quản như cũ). Op `realm.*` chỉ chạm hàng
+    # có `realm` = hệ của người gọi. `studio_id` = Studio ID (st_…) của Studio tạo qua portal (hub nhập từ trước: NULL).
+    """
+    ALTER TABLE hubs ADD COLUMN realm TEXT;
+    ALTER TABLE hub_users ADD COLUMN realm TEXT;
+    ALTER TABLE hub_users ADD COLUMN studio_id TEXT;
+    CREATE INDEX hub_users_realm ON hub_users(realm) WHERE realm IS NOT NULL;
+    CREATE UNIQUE INDEX hub_users_studio ON hub_users(studio_id) WHERE studio_id IS NOT NULL AND state != 'deleted';
+    """,
 ]
 
 
