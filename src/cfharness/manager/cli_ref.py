@@ -26,7 +26,7 @@ The owner can run these `cfharness` commands in a terminal. You cannot run them 
 """
 
 _SKIP_FLAGS = {"-h", "--help", "--json", "--home"}
-_SKIP_CMDS = {"hook"}  # lệnh nội bộ (claude CLI gọi), người không gõ
+_SKIP_CMDS = {"hook", "realm"}  # hook: lệnh nội bộ (claude CLI gọi); realm: chỉ root/user dịch vụ của hệ, chủ hub không gõ
 
 
 def _subparsers(p: argparse.ArgumentParser) -> argparse._SubParsersAction | None:  # type: ignore[name-defined]
