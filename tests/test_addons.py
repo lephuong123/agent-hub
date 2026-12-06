@@ -69,6 +69,38 @@ async def test_missing_or_corrupt_entitlements_fail_closed(env):
     assert not E.cloud_allowed(env.hub)  # thiếu file trong chế độ portal → mặc định mã (không AI cloud)
 
 
+async def test_background_oneshot_never_cloud_without_ai_addon(env):
+    """Review S6b: việc nền một lượt (graph_extract, eval_judge, curator…) đi `ProviderRouting.oneshot` → `runtime.oneshot` — không qua
+    `submit_gate`; Studio không có ai.claude/ai.byok thì phải local hoặc bỏ lượt, KHÔNG BAO GIỜ cloud."""
+    from cfharness import provider_routing as PR
+
+    calls: list = []
+
+    class _RT:
+        async def oneshot(self, req):
+            calls.append(req)
+            return object()
+
+    await portal(env, {"ai.claude": None})
+    routing = env.hub.routing
+    for kind in ("graph_extract", "eval_judge", "curator", "review"):
+        r = routing.route(kind)
+        assert r.provider != "cloud", (kind, r)
+    res, r = await routing.oneshot("graph_extract", _RT(), object())
+    assert res is None and r.skip and not calls
+    # không có bộ định tuyến (hub tối giản) cũng không cloud
+    class _H:
+        routing = None
+        config, paths, store, studio = env.hub.config, env.hub.paths, env.hub.store, env.hub.studio
+
+    res, r = await PR.routed_oneshot(_H(), "graph_extract", _RT(), object())
+    assert res is None and r.skip and not calls
+    # có addon → cloud như trước
+    ent(env, {"ai.claude": "ca_1"}, seq=2)
+    res, r = await routing.oneshot("graph_extract", _RT(), object())
+    assert r.provider == "cloud" and len(calls) == 1
+
+
 async def test_owner_hand_edit_restored_by_integrity(env):
     await portal(env, {"ai.claude": None, "tools.web": False})
     p = env.paths.home / "policy" / "entitlements.json"

@@ -236,6 +236,9 @@ class ProviderRouting:
         """Provider cho một việc nền. Nguồn local_only → local hoặc bỏ lượt, KHÔNG BAO GIỜ cloud."""
         # `labelled` (PR5): người gọi đã biết nội dung mang nhãn (mục memory/skill có nhãn) — như nguồn local_only
         lo = labelled or self.source_local_only(agent=agent, agent_ids=agent_ids, source_run=source_run, session_id=session_id)
+        # Studio (portal) không có addon AI cloud (ai.claude / ai.byok) → việc nền cũng như local_only: local hoặc bỏ lượt, không cloud
+        # (review S6b: `submit_gate` chỉ chặn run; việc một lượt đi thẳng `runtime.oneshot`)
+        lo = lo or not cloud_ok(self.hub)
         if kind not in JOB_KINDS:
             return Route("skip", "not_routable", local_only=True) if lo else Route("cloud", "not_routable")
         on = self.enabled()
@@ -559,6 +562,18 @@ class ProviderRouting:
         rm.queue_wait.pop(rid, None)
 
 
+def cloud_ok(hub: Any) -> bool:
+    """Hub được gọi model cloud không (addon Studio `ai.claude`/`ai.byok` — `studio.entitlements.cloud_allowed`; ngoài chế độ portal luôn
+    True). Lỗi đọc → False (fail-closed: không cloud)."""
+    try:
+        from .studio.entitlements import cloud_allowed
+
+        return bool(cloud_allowed(hub))
+    except Exception:  # fail-closed: không đọc được addon → không gọi cloud
+        log.debug("không đọc được addon AI cloud", exc_info=True)
+        return False
+
+
 async def routed_oneshot(hub: Any, kind: str, runtime: Any, req: Any, **kw: Any) -> tuple[Any, Route]:
     """Điểm gọi DUY NHẤT của việc nền một lượt (graph_extract, graph_mirror, eval_judge, curator): định tuyến qua `hub.routing`
     (không có — hub tối giản trong test — thì gọi thẳng như trước PR4)."""
@@ -566,6 +581,8 @@ async def routed_oneshot(hub: Any, kind: str, runtime: Any, req: Any, **kw: Any)
     if routing is None:
         if kw.get("labelled"):  # PR5: nội dung có nhãn không bao giờ cloud — không có bộ định tuyến thì bỏ lượt
             return None, Route("skip", "local_only_no_routing", local_only=True)
+        if not cloud_ok(hub):
+            return None, Route("skip", "no_cloud_ai", local_only=True)
         return await runtime.oneshot(req), Route("cloud", "no_routing")
     return await routing.oneshot(kind, runtime, req, **kw)
 
