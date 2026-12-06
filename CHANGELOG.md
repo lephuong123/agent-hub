@@ -10,6 +10,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **An toàn cho agent ChatGPT (Codex) trên macOS/Linux**: lệnh của agent Codex không còn đọc được secret, token điều khiển hub và các vùng nhạy cảm khác — Codex chạy dưới cùng danh sách chặn đọc/ghi với agent Claude (trước đây một script trong workspace có thể đọc secret mà guard không thấy). Hub cũng cảnh báo nếu Codex chạy lệnh mà không hỏi hub.
 - Trang **Điều phối**: các thẻ trong "Hành động gần đây" tạo cùng một lúc giờ hiện đúng thứ tự, mới nhất ở trên.
 - Danh sách tài khoản Claude luôn theo thứ tự thêm vào, kể cả khi thêm hai tài khoản gần như cùng lúc.
 - Hub có nhiều lịch sử điều phối viên kiểm "lượt đang chạy" nhanh hơn: không còn đọc lại mọi lượt cũ.
