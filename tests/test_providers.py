@@ -352,3 +352,10 @@ async def test_keyed_oneshot(hub, tmp_path):
     hub.secrets.set("OLLAMA_API_KEY", "test-oneshot-key")
     result = await rt.oneshot(req)
     assert result.ok and result.output == {"authenticated": True}
+
+
+def test_gateway_requests_queue_wait():
+    """Qua gateway ai-local (cần khoá) → `claude` gửi `Prefer: wait` để xếp hàng thay vì nhận 429; Ollama trần không thêm header."""
+    gw = ProviderSpec("ollama", "http://127.0.0.1:17840", "m1", require_api_key=True).env()
+    assert gw["ANTHROPIC_CUSTOM_HEADERS"] == "Prefer: wait"  # provider_child_env đặt env provider SAU khi gỡ ANTHROPIC_* kế thừa
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in ProviderSpec("ollama", "http://127.0.0.1:11434", "m1").env()
