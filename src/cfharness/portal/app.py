@@ -34,6 +34,7 @@ from starlette.staticfiles import StaticFiles
 
 from .. import __version__
 from . import security as S
+from .members import mask_email
 from .oidc import GoogleOidc, OidcError
 from .service import ROLE_VI, PortalError, PortalService
 from .turnstile import SCRIPT_ORIGIN, SCRIPT_URL, Turnstile
@@ -55,6 +56,10 @@ HEADERS = {
 }
 # trang vẫn mở khi tài khoản còn phải đổi mật khẩu tạm (must_change_pw)
 MUST_CHANGE_OK = ("/password/new", "/logout", "/logged-out", "/static/", "/terms", "/privacy")
+MEMBER_TOAST = {"revoked": "Đã thu hồi lời mời.", "role": "Đã đổi vai trò.", "removed": "Đã gỡ khỏi Studio.",
+                "gone": "Người này không còn trong Studio.", "owner": "Bạn đã là Chủ Studio.",
+                "transfer_cancelled": "Đã huỷ đề nghị chuyển quyền sở hữu."}
+NOTICE_FALLBACK = ("removed", "demoted", "deleted", "locked")
 ERR_TEXT = {
     "google_cancel": "Chưa đăng nhập bằng Google xong. Bạn có thể thử lại — chưa có gì thay đổi.",
     "blocked": "{realm} không nhận đăng ký mới bằng {email}.",
@@ -197,6 +202,7 @@ class PortalWeb:
             R("/account/sessions/revoke", self.session_revoke, methods=["POST"]), R("/account/logout-all", self.logout_all, methods=["POST"]),
             R("/account/password", self.account_password, methods=["POST"]), R("/terms", self.terms), R("/privacy", self.terms),
             R("/healthz", lambda req: PlainTextResponse("ok")),
+            *self.member_routes(),
             R("/admin/activate", self.admin_activate, methods=["GET", "POST"]), R("/admin/login", self.admin_login, methods=["GET", "POST"]),
             R("/admin/logout", self.admin_logout, methods=["POST"]), R("/admin", self.admin_home), R("/admin/accounts", self.admin_accounts),
             R("/admin/accounts/new", self.admin_issue, methods=["GET", "POST"]),
@@ -478,8 +484,9 @@ class PortalWeb:
             return RedirectResponse(nxt, status_code=303)
         studios = self.svc.memberships(acct["id"])
         invites = self.svc.pending_invites(acct)
+        transfers = self.svc.members.transfers_to(acct)
         owned = [s for s in studios if s["owner_account_id"] == acct["id"]]
-        if not invites and request.query_params.get("choose") != "1":
+        if not invites and not transfers and request.query_params.get("choose") != "1":
             if owned:
                 o = owned[0]
                 if o["state"] in ("provisioning", "failed"):
@@ -492,7 +499,8 @@ class PortalWeb:
                 return RedirectResponse("/studios/new", status_code=303)
         return self.render(request, "start.html", acct=acct, studios=studios, invites=invites,
                            can_create=self.svc.can_own_more(acct["id"]), linked=request.query_params.get("linked") == "1",
-                           need_terms=acct.get("terms_at") is None, gone=request.query_params.get("gone") == "1")
+                           need_terms=acct.get("terms_at") is None, gone=request.query_params.get("gone") == "1", transfers=transfers,
+                           left=request.query_params.get("left") == "1", declined=request.query_params.get("declined") == "1")
 
     async def invite_accept(self, request: Request) -> Response:
         cur = self.need(request)
@@ -670,6 +678,8 @@ class PortalWeb:
             return RedirectResponse(f"/studios/{st['id']}/progress", status_code=303)
         if decision in ("waking", "queue"):
             return self.render(request, "waking.html", status=202, acct=acct, studio=st, queue=decision == "queue")
+        if data.get("reason") == "not_member" and await asyncio.to_thread(self.svc.members.removed_from, acct, slug):
+            return RedirectResponse("/notice?" + urlencode({"code": "removed", "studio": slug}), status_code=303)
         return self.render(request, "unavailable.html", status=403 if data.get("reason") in ("not_member", "locked") else 503, acct=acct,
                            reason=data.get("reason"), studio=st if data.get("reason") != "not_member" else None)
 
@@ -684,6 +694,324 @@ class PortalWeb:
             info = await asyncio.to_thread(self.svc.refresh, st, ip=client_ip(request))
             return JSONResponse({"state": info["state"]})
         return JSONResponse({"state": st["state"]})
+
+    # ================================================================== thành viên Studio (S5, 20-members)
+    def member_routes(self) -> list[Any]:
+        R = Route
+        b = "/studios/{slug}"
+        return [
+            R(b + "/members", self.members_page), R(b + "/members/invite", self.member_invite, methods=["GET", "POST"]),
+            R(b + "/invites/{iid}/revoke", self.invite_revoke, methods=["POST"]),
+            R(b + "/invites/{iid}/resend", self.invite_resend, methods=["POST"]),
+            R(b + "/members/{aid}/role", self.member_role, methods=["GET", "POST"]),
+            R(b + "/members/{aid}/remove", self.member_remove, methods=["GET", "POST"]),
+            R(b + "/leave", self.member_leave, methods=["GET", "POST"]), R(b + "/transfer", self.transfer, methods=["GET", "POST"]),
+            R(b + "/transfer/cancel", self.transfer_cancel, methods=["POST"]),
+            R("/transfers/{tid}", self.transfer_offer), R("/transfers/{tid}/{act}", self.transfer_decide, methods=["POST"]),
+            R("/invite/{token}", self.invite_open), R("/invite/{token}/{act}", self.invite_decide, methods=["POST"]),
+            R("/notice", self.notice),
+        ]
+
+    def _members_view(self, request: Request, acct: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            return self.svc.members.view(acct, request.path_params["slug"])
+        except PortalError:
+            return None
+
+    async def _view_or_403(self, request: Request, acct: dict[str, Any]) -> dict[str, Any] | Response:
+        v = await asyncio.to_thread(self._members_view, request, acct)
+        if v is None:
+            return self.render(request, "unavailable.html", status=403, acct=acct, reason="not_member", studio=None)
+        return v
+
+    async def members_page(self, request: Request, *, status: int = 200, **kw: Any) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        acct = cur[0]
+        v = await self._view_or_403(request, acct)
+        if isinstance(v, Response):
+            return v
+        toast = MEMBER_TOAST.get(request.query_params.get("t") or "")
+        return self.render(request, "members.html", status=status, acct=acct, v=v, toast=toast, **kw)
+
+    async def _post(self, request: Request) -> tuple[dict[str, Any], dict[str, Any]] | Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        f = await self.form(request)
+        if f is None:
+            return self.forbidden(request)
+        return cur[0], f
+
+    async def member_invite(self, request: Request) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        acct = cur[0]
+        v = await self._view_or_403(request, acct)
+        if isinstance(v, Response):
+            return v
+        if request.method == "GET":
+            return self.render(request, "invite.html", acct=acct, v=v, role="member", target="", send=True)
+        f = await self.form(request)
+        if f is None:
+            return self.forbidden(request)
+        try:
+            r = await asyncio.to_thread(self.svc.members.invite, acct, request.path_params["slug"], target=f.get("target"),
+                                        role=f.get("role"), send=f.get("send") == "1", ip=client_ip(request))
+        except PortalError as e:
+            v = await self._view_or_403(request, acct)
+            if isinstance(v, Response):
+                return v
+            return self.render(request, "invite.html", status=403 if e.code in ("forbidden", "stale") else 400, acct=acct, v=v, err=e.message,
+                               err_code=e.code, role=f.get("role") or "member", target=(f.get("target") or "")[:254], send=f.get("send") == "1")
+        v = await self._view_or_403(request, acct)
+        if isinstance(v, Response):
+            return v
+        return self.render(request, "invite_sent.html", acct=acct, v=v, r=r)
+
+    async def invite_revoke(self, request: Request) -> Response:
+        p = await self._post(request)
+        if isinstance(p, Response):
+            return p
+        slug = request.path_params["slug"]
+        try:
+            await asyncio.to_thread(self.svc.members.revoke_invite, p[0], slug, request.path_params["iid"], ip=client_ip(request))
+        except PortalError as e:
+            return await self.members_page(request, status=400, err=e.message)
+        return RedirectResponse(f"/studios/{slug}/members?t=revoked", status_code=303)
+
+    async def invite_resend(self, request: Request) -> Response:
+        p = await self._post(request)
+        if isinstance(p, Response):
+            return p
+        try:
+            r = await asyncio.to_thread(self.svc.members.resend_invite, p[0], request.path_params["slug"], request.path_params["iid"],
+                                        ip=client_ip(request))
+        except PortalError as e:
+            return await self.members_page(request, status=400, err=e.message)
+        v = await self._view_or_403(request, p[0])
+        if isinstance(v, Response):
+            return v
+        return self.render(request, "invite_sent.html", acct=p[0], v=v, r=r, resent=True)
+
+    @staticmethod
+    def _member_row(v: dict[str, Any], aid: str) -> dict[str, Any] | None:
+        return next((m for m in v["members"] if m["account_id"] == aid), None)
+
+    async def member_role(self, request: Request) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        acct = cur[0]
+        v = await self._view_or_403(request, acct)
+        if isinstance(v, Response):
+            return v
+        aid, slug = request.path_params["aid"], request.path_params["slug"]
+        m = self._member_row(v, aid)
+        if m is None:
+            return RedirectResponse(f"/studios/{slug}/members?t=gone", status_code=303)
+        err = None
+        if request.method == "POST":
+            f = await self.form(request)
+            if f is None:
+                return self.forbidden(request)
+            try:
+                r = await asyncio.to_thread(self.svc.members.change_role, acct, slug, aid, f.get("role"), expect=f.get("expect"),
+                                            confirm=f.get("confirm"), ip=client_ip(request))
+            except PortalError as e:
+                err = e.message
+            else:
+                if aid == acct["id"] and r.get("down"):
+                    return RedirectResponse(f"/studios/{slug}/members?t=role", status_code=303)
+                return RedirectResponse(f"/studios/{slug}/members?t=role", status_code=303)
+        manage = v["role"] in ("owner", "admin")
+        lock = None
+        if m["role"] == "owner":
+            lock = "Chỉ Chủ Studio đổi hoặc gỡ được Chủ Studio — muốn trao quyền sở hữu, Chủ Studio dùng “Chuyển quyền sở hữu”."
+        elif not manage:
+            lock = "Chỉ Quản trị hoặc Chủ Studio đổi vai trò được."
+        return self.render(request, "member_role.html", status=400 if err else 200, acct=acct, v=v, m=m, err=err,
+                           self_=aid == acct["id"], lock=lock)
+
+    async def member_remove(self, request: Request) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        acct = cur[0]
+        v = await self._view_or_403(request, acct)
+        if isinstance(v, Response):
+            return v
+        aid, slug = request.path_params["aid"], request.path_params["slug"]
+        m = self._member_row(v, aid)
+        if m is None:
+            return RedirectResponse(f"/studios/{slug}/members?t=gone", status_code=303)
+        if aid == acct["id"]:
+            return RedirectResponse(f"/studios/{slug}/leave", status_code=303)
+        err = None
+        if request.method == "POST":
+            f = await self.form(request)
+            if f is None:
+                return self.forbidden(request)
+            try:
+                await asyncio.to_thread(self.svc.members.remove, acct, slug, aid, expect=f.get("expect"), confirm=f.get("confirm"),
+                                        ip=client_ip(request))
+            except PortalError as e:
+                err = e.message
+            else:
+                return RedirectResponse(f"/studios/{slug}/members?t=removed", status_code=303)
+        lock = None
+        if m["role"] == "owner":
+            lock = "Chỉ Chủ Studio đổi hoặc gỡ được Chủ Studio."
+        elif v["role"] not in ("owner", "admin"):
+            lock = "Chỉ Quản trị hoặc Chủ Studio gỡ được thành viên."
+        n_inv = sum(1 for i in v["invites"] if i["invited_by"] == aid)
+        return self.render(request, "member_remove.html", status=400 if err else 200, acct=acct, v=v, m=m, err=err, n_inv=n_inv,
+                           two_step=m["role"] == "admin", lock=lock)
+
+    async def member_leave(self, request: Request) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        acct = cur[0]
+        v = await self._view_or_403(request, acct)
+        if isinstance(v, Response):
+            return v
+        err = None
+        if request.method == "POST":
+            f = await self.form(request)
+            if f is None:
+                return self.forbidden(request)
+            try:
+                await asyncio.to_thread(self.svc.members.leave, acct, request.path_params["slug"], confirm=f.get("confirm"),
+                                        ip=client_ip(request))
+            except PortalError as e:
+                err = e.message
+            else:
+                return RedirectResponse("/start?choose=1&left=1", status_code=303)
+        n_inv = sum(1 for i in v["invites"] if i["invited_by"] == acct["id"])
+        return self.render(request, "leave.html", status=400 if err else 200, acct=acct, v=v, err=err, n_inv=n_inv)
+
+    async def transfer(self, request: Request) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        acct = cur[0]
+        v = await self._view_or_403(request, acct)
+        if isinstance(v, Response):
+            return v
+        slug = request.path_params["slug"]
+        if v["role"] != "owner":
+            return self.render(request, "message.html", status=403, acct=acct, heading="Chỉ Chủ Studio chuyển được quyền sở hữu",
+                               text="Bạn có thể nhờ Chủ Studio làm việc này.", link=(f"/studios/{slug}/members", "Về trang Thành viên"))
+        f: dict[str, Any] = {}
+        err = None
+        step = 1
+        if request.method == "POST":
+            got = await self.form(request)
+            if got is None:
+                return self.forbidden(request)
+            f = got
+            if f.get("step") == "2":
+                try:
+                    await asyncio.to_thread(self.svc.members.transfer_start, acct, slug, f.get("to"), keep=f.get("keep") or "admin",
+                                            confirm=f.get("confirm"), ip=client_ip(request))
+                except PortalError as e:
+                    err, step = e.message, (2 if e.code == "confirm" else 1)
+                else:
+                    return RedirectResponse(f"/studios/{slug}/transfer?t=sent", status_code=303)
+            else:
+                step = 2
+        cands = await asyncio.to_thread(self.svc.members.transfer_candidates, v["studio"])
+        pick = next((c for c in cands if c["account_id"] == f.get("to")), None)
+        if step == 2 and (pick is None or pick["lock"] or f.get("keep") not in ("admin", "member", "viewer", "leave")):
+            step, err = 1, err or "Chọn người nhận (chưa sở hữu Studio nào) và vai trò của bạn sau khi chuyển."
+        v = await self._view_or_403(request, acct)
+        if isinstance(v, Response):
+            return v
+        return self.render(request, "transfer.html", status=400 if err else 200, acct=acct, v=v, cands=cands, pick=pick, f=f, err=err,
+                           step=step, sent=request.query_params.get("t") == "sent")
+
+    async def transfer_cancel(self, request: Request) -> Response:
+        p = await self._post(request)
+        if isinstance(p, Response):
+            return p
+        slug = request.path_params["slug"]
+        with contextlib.suppress(PortalError):
+            await asyncio.to_thread(self.svc.members.transfer_cancel, p[0], slug, ip=client_ip(request))
+        return RedirectResponse(f"/studios/{slug}/members?t=transfer_cancelled", status_code=303)
+
+    async def transfer_offer(self, request: Request) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        t = await asyncio.to_thread(self.svc.members.transfer_for, cur[0], request.path_params["tid"])
+        if t is None:
+            return self.render(request, "message.html", status=410, acct=cur[0], heading="Đề nghị không còn hiệu lực",
+                               text="Đề nghị chuyển quyền sở hữu này đã hết hạn, đã được huỷ hoặc không dành cho bạn.",
+                               link=("/start?choose=1", "Về Studio của tôi"))
+        return self.render(request, "transfer_offer.html", acct=cur[0], t=t, can_own=self.svc.can_own_more(cur[0]["id"]))
+
+    async def transfer_decide(self, request: Request) -> Response:
+        p = await self._post(request)
+        if isinstance(p, Response):
+            return p
+        act, tid = request.path_params["act"], request.path_params["tid"]
+        try:
+            if act == "accept":
+                st = await asyncio.to_thread(self.svc.members.transfer_accept, p[0], tid, ip=client_ip(request))
+                return RedirectResponse(f"/studios/{st['slug']}/members?t=owner", status_code=303)
+            if act == "decline":
+                await asyncio.to_thread(self.svc.members.transfer_decline, p[0], tid, ip=client_ip(request))
+                return RedirectResponse("/start?choose=1", status_code=303)
+        except PortalError as e:
+            return self.render(request, "message.html", status=409, acct=p[0], heading="Chưa nhận được quyền sở hữu", text=e.message,
+                               link=("/start?choose=1", "Về Studio của tôi"))
+        return PlainTextResponse("not found", status_code=404)
+
+    async def invite_open(self, request: Request) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        acct = cur[0]
+        inv = await asyncio.to_thread(self.svc.members.by_token, request.path_params["token"])
+        state = await asyncio.to_thread(self.svc.members.check, acct, inv, ip=client_ip(request))
+        masked = mask_email(inv.get("email")) if inv and inv.get("email") else None
+        code = 200 if state in ("ok", "member") else 403 if state in ("wrong", "locked") else 410
+        return self.render(request, "invite_open.html", status=code, acct=acct, inv=inv if state in ("ok", "member", "expired") else None,
+                           state=state, masked=masked, need_terms=acct.get("terms_at") is None, token=request.path_params["token"])
+
+    async def invite_decide(self, request: Request) -> Response:
+        p = await self._post(request)
+        if isinstance(p, Response):
+            return p
+        acct, f = p
+        act, ip, token = request.path_params["act"], client_ip(request), request.path_params["token"]
+        inv = await asyncio.to_thread(self.svc.members.by_token, token)
+        if inv is None or act not in ("accept", "decline"):
+            return RedirectResponse(f"/invite/{token}", status_code=303)
+        try:
+            if act == "decline":
+                await asyncio.to_thread(self.svc.members.decline, acct, inv, ip=ip)
+                return RedirectResponse("/start?choose=1&declined=1", status_code=303)
+            if acct.get("terms_at") is None:
+                if f.get("terms") != "1":
+                    return RedirectResponse(f"/invite/{token}", status_code=303)
+                self.svc.accept_terms(acct["id"], ip=ip)
+            st = await asyncio.to_thread(self.svc.members.accept, acct, inv, ip=ip)
+        except PortalError:
+            return RedirectResponse(f"/invite/{token}", status_code=303)
+        return RedirectResponse(f"/s/{st['slug']}", status_code=303)
+
+    async def notice(self, request: Request) -> Response:
+        cur = self.need(request)
+        if isinstance(cur, Response):
+            return cur
+        code = request.query_params.get("code")
+        n = await asyncio.to_thread(self.svc.members.notice, cur[0], request.query_params.get("studio"), code)
+        shown = (n or {}).get("code") or (code if code in NOTICE_FALLBACK else None)
+        return self.render(request, "notice.html", acct=cur[0], n=n, code=shown)
 
     # ================================================================== Tài khoản (11)
     async def account_page(self, request: Request, *, status: int = 200, **kw: Any) -> Response:

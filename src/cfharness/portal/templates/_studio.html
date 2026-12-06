@@ -1,0 +1,35 @@
+{# Mảnh dùng chung của các trang Studio (20-members). #}
+{% macro ctx(st, role) -%}
+<span class="p-ctx__sep" aria-hidden="true">/</span><span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">{{ st.name | initials }}</span><span class="p-ctx__studio-name">{{ st.name }}</span><span class="p-chip p-chip--{{ role }}">{{ role | role_vi }}</span></span>
+{%- endmacro %}
+{% macro tabs(st, active) -%}
+<nav class="p-tabs" aria-label="Studio {{ st.name }}">
+  <a href="/s/{{ st.slug }}">Mở Studio</a><a href="/studios/{{ st.slug }}/members"{% if active == "members" %} aria-current="page"{% endif %}>Thành viên</a><a href="/start?choose=1">Studio của tôi</a>
+</nav>
+{%- endmacro %}
+{% macro person(name, sub, you=False) -%}
+<div class="p-table__person"><span class="p-avatar" aria-hidden="true">{{ name | initials }}</span><div><b>{{ name }}{% if you %} (bạn){% endif %}</b>{% if sub %}<span>{{ sub }}</span>{% endif %}</div></div>
+{%- endmacro %}
+{% macro locked_btn(label, reason, id, cls="p-btn") -%}
+<div class="p-locked"><button class="{{ cls }}" type="button" aria-disabled="true" aria-describedby="{{ id }}">{{ label }}</button><span class="p-locked__reason" id="{{ id }}">{{ reason }}</span></div>
+{%- endmacro %}
+{% macro confirm_field(st, label="Gõ địa chỉ Studio để xác nhận") -%}
+<div class="p-field">
+  <label class="p-label" for="confirm">{{ label }}: <span class="p-confirm__target">{{ st.slug }}</span></label>
+  <input class="p-input p-input--mono" id="confirm" name="confirm" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+</div>
+{%- endmacro %}
+{% set ROLE_DESC = {"viewer": "Theo dõi, không thao tác.", "member": "Làm việc cùng agent hằng ngày.", "admin": "Cùng quản lý Studio.", "owner": "Người chịu trách nhiệm cuối."} %}
+{% set ROLE_CAN = {
+  "admin": (["Mọi việc của Thành viên", "Duyệt thao tác nguy hiểm", "Quản lý agent, bí mật, AI, tích hợp", "Mời, gỡ, đổi vai trò thành viên"], ["Xoá Studio", "Chuyển quyền sở hữu"]),
+  "member": (["Trò chuyện với điều phối viên, giao việc", "Trả lời câu hỏi, duyệt thao tác thường", "Bật dừng khẩn cấp"], ["Duyệt thao tác nguy hiểm", "Đổi cấu hình, bí mật", "Mời người"]),
+  "viewer": (["Xem agent, lượt chạy, hội thoại"], ["Trò chuyện, giao việc", "Duyệt, trả lời câu hỏi"]),
+} %}
+{% macro rolepick(current, chosen, disabled_reason=None, legend="Vai trò") -%}
+<fieldset class="p-rolepick">
+  <legend>{{ legend }}</legend>
+  {% for r in ("admin", "member", "viewer") %}
+  <label class="p-rolepick__opt"><input type="radio" name="role" value="{{ r }}"{% if r == chosen %} checked{% endif %}{% if disabled_reason %} disabled{% endif %}><span class="p-rolepick__head"><span class="p-chip p-chip--{{ r }}">{{ r | role_vi }}</span>{% if r == current %}<span class="p-small p-muted">hiện tại</span>{% endif %}</span><span class="p-rolepick__desc">{{ ROLE_DESC[r] }}</span><span class="p-rolepick__lists"><span class="p-rolepick__can" role="list">{% for x in ROLE_CAN[r][0] %}<span role="listitem">{{ x }}</span>{% endfor %}</span><span class="p-rolepick__cant" role="list">{% for x in ROLE_CAN[r][1] %}<span role="listitem">{{ x }}</span>{% endfor %}</span></span></label>
+  {% endfor %}
+</fieldset>
+{%- endmacro %}

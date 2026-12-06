@@ -1011,3 +1011,24 @@ viên/agent bị chặn. `seq` sổ/entitlements chỉ tăng. Gỡ/hạ vai trò
 `StudioService.write_entitlements` (bọc trong `guard/integrity.attach`). Khoá RIÊNG ký handoff không bao giờ ở hub (chỉ `web.portal.pubkey` công khai).
 Thêm trường token → `handoff.verify` + ca đỏ trong `test_verify_pure_red_cases`; thêm kênh được gọi sync → sửa `require_machine_admin` + ca trong
 `test_sync_rpcs_only_machine_admin`.
+
+## Studio nhiều người dùng — S5 thành viên (cổng) + S6 quyền theo vai trò (hub)
+Chi tiết, quyết định, lệch, việc dở: `docs/dev-notes/studio-s56.md`. Migration portal.db **v3** (`realm/store.py`), hub.db **v40** (Python
+`store.migrate_v40_conv_creator`: `manager_conversations.created_by`). Test: `tests/test_portal_members.py`, `tests/test_studio_roles.py`,
+`tests/test_local_unaffected.py`.
+
+| Module | Vai trò |
+|---|---|
+| `portal/members.py` | `PortalService.members`: trang Thành viên, mời (email/tên đăng nhập, 7 ngày, đúng tài khoản, khoá 1 giờ sau 5 tài khoản khác, gửi lại ≤ 3/ngày), chỗ = thành viên + lời mời chờ ≤ `studio.members_max` của CHỦ, đổi vai trò/gỡ/rời/chuyển quyền sở hữu, `notices` cho `/notice` |
+| `studio/roles.py` | `Cap`, `ROLE_CAPS`, `can`, `can_assign_role` (MỘT chủ: không ai trao/gỡ owner), `lock_reason` (chữ khoá dùng chung), `approval_capability`, `estop_capability` |
+| `studio/caps.py` | `METHOD_CAPS` — MỌI method RPC (lạ → `manage_policy`), `config_cap(key)` (nhánh máy → `MACHINE`), `cap_for` |
+| `studio/permissions.py` | Cổng vai trò `block` (người giao, duyệt thường/nguy hiểm, câu hỏi người giao trước, run của người khác, ESTOP), `DELEGATED` (`call_as` làm thay người), `manager_block`/`op_block` (điều phối viên = GIAO vai trò người được phục vụ), `conv_block`, `ui_caps` |
+| `studio/chat_links.py` | Ghép Telegram/Slack CÁ NHÂN (`studio.chat_pair_me`), `identity` → tài khoản cổng; gỡ khi rời sổ |
+
+Bất biến: chỉ VAI TRÒ cấp khả năng. Method RPC mới → thêm vào `caps.METHOD_CAPS` (test quét `daemon.methods`, thiếu/thừa đều đỏ); khoá config nhánh
+máy mới → `MACHINE_CONFIG_ROOTS`. Vai trò hiệu lực = THẤP hơn giữa phiên và sổ; không trong sổ → từ chối. Web/template đọc CÙNG bảng (`studio.me` →
+`can`/`act_lock`) — không viết luật quyền riêng ở UI. Điều phối viên không bao giờ có quyền hơn người nó đang phục vụ; lịch/nhịp tự chạy = Người xem.
+`login_mode=local` = không nhánh nào chạy (`test_local_unaffected` thay cổng bằng hàm ném lỗi). Cổng: mọi thay đổi sổ trong `store.tx()` (BEGIN
+IMMEDIATE, đọc lại vai trò trong transaction) + `roster_seq + 1` cùng transaction → `push_roster`; bị gỡ/hạ → `realm.sessions_revoke` + `notices`;
+người mất `manage_members` → lời mời của họ thu hồi; thao tác lên chính mình / gỡ Quản trị / rời / chuyển quyền = gõ địa chỉ Studio (so ở server);
+tên người gỡ ở `/notice` tra DB, không lấy từ URL. Token lời mời chỉ sha256 trong DB, không vào audit.

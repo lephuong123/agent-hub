@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert %}
+{% import "_studio.html" as S %}
+{% set st = v.studio %}
+{% set to = r.invite.email or r.invite.username %}
+{% block title %}Đã mời · {{ st.name }}{% endblock %}
+{% block ctx_studio %}{{ S.ctx(st, v.role) }}{% endblock %}
+{% block mainclass %}p-container{% endblock %}
+{% block main %}
+{{ S.tabs(st, "members") }}
+<h1 class="p-h1">{% if resent %}Đã gửi lại lời mời{% else %}Đã tạo lời mời{% endif %}</h1>
+{% if r.mailed %}
+{{ alert("ok", ("Đã gửi lại lời mời tới " if resent else "Đã gửi lời mời tới ") ~ to ~ " làm " ~ (r.invite.role | role_vi) ~ ". Hết hạn " ~ (r.invite.exp | date) ~ ".") }}
+{% else %}
+{{ alert("info", "Lời mời " ~ to ~ " làm " ~ (r.invite.role | role_vi) ~ " hết hạn " ~ (r.invite.exp | date) ~ ". Chép link dưới đây và tự gửi cho người được mời." ~ (" Chưa gửi được thư — thử lại sau." if mail_on else "")) }}
+{% endif %}
+<div class="p-reveal" role="region" aria-labelledby="rv-t">
+  <p class="p-reveal__title" id="rv-t">Link mời — chỉ hiện một lần</p>
+  <p class="p-reveal__value p-mono">{{ r.link }}</p>
+  <p class="p-reveal__note">Link chỉ nhận được bằng tài khoản có đúng {% if r.invite.email %}email {{ r.invite.email }}{% else %}tên đăng nhập {{ r.invite.username }}{% endif %}. Rời trang này là không xem lại được; cần link mới thì dùng “Gửi lại”.</p>
+</div>
+<div class="p-actions"><a class="p-btn p-btn--primary" href="/studios/{{ st.slug }}/members">Về trang Thành viên</a></div>
+{% endblock %}

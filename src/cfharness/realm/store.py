@@ -135,6 +135,32 @@ MIGRATIONS: list[str] = [
     CREATE INDEX invitations_email ON invitations(email);
     CREATE INDEX email_tokens_account ON email_tokens(account_id, purpose);
     """,
+    # v3 (S5 — thành viên): từ chối/gửi lại lời mời, lần mở link bằng tài khoản khác (khoá chống dò), chuyển quyền sở hữu (7 ngày,
+    # người nhận đồng ý), thông báo bị gỡ/đổi vai trò cho trang /notice
+    """
+    ALTER TABLE invitations ADD COLUMN declined_at REAL;
+    ALTER TABLE invitations ADD COLUMN send_count INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE invitations ADD COLUMN last_sent_at REAL;
+    CREATE INDEX invitations_studio ON invitations(studio_id);
+    CREATE TABLE invite_attempts (
+        invitation_id TEXT NOT NULL REFERENCES invitations(id), account_id TEXT NOT NULL REFERENCES accounts(id), at REAL NOT NULL,
+        PRIMARY KEY (invitation_id, account_id)
+    );
+    CREATE TABLE ownership_transfers (
+        id TEXT PRIMARY KEY, studio_id TEXT NOT NULL REFERENCES studios(id), from_account TEXT NOT NULL REFERENCES accounts(id),
+        to_account TEXT NOT NULL REFERENCES accounts(id),
+        keep_role TEXT NOT NULL CHECK (keep_role IN ('admin','member','viewer','leave')), exp REAL NOT NULL, created_at REAL NOT NULL,
+        accepted_at REAL, declined_at REAL, cancelled_at REAL, end_code TEXT
+    );
+    CREATE UNIQUE INDEX ownership_transfers_open ON ownership_transfers(studio_id)
+        WHERE accepted_at IS NULL AND declined_at IS NULL AND cancelled_at IS NULL;
+    CREATE TABLE notices (
+        id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), studio_id TEXT NOT NULL REFERENCES studios(id),
+        code TEXT NOT NULL CHECK (code IN ('removed','demoted','promoted','transfer_offer','transfer_done')),
+        by_account TEXT, role TEXT, created_at REAL NOT NULL, seen_at REAL
+    );
+    CREATE INDEX notices_account ON notices(account_id, created_at);
+    """,
 ]
 
 # Danh mục addon (§6b.2) — đồng bộ từ mã vào bảng `addons`; quản trị hệ sửa `default_value` theo hệ (sync không ghi đè).
