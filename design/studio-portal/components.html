@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio Portal — bảng thành phần</title>
+<link rel="stylesheet" href="../studio-portal/tokens.css">
+<link rel="stylesheet" href="../studio-portal/components.css">
+<link rel="stylesheet" href="sheet.css">
+</head>
+<body class="p-page sheet" id="top">
+<a class="p-skip" href="#catalogue">Bỏ qua tới danh mục thành phần</a>
+<header class="sheet-head">
+  <h1 class="p-h1">Studio Portal — bảng thành phần chuẩn chung</h1>
+  <p class="p-lead">Mọi thành phần, mọi trạng thái, hai hệ (Trung tâm DHS · CCHC Hà Nội), sáng và tối. Đặc tả: <code>00-design-system.md</code>. Trang tĩnh: không script, không style inline, không tài nguyên ngoài.</p>
+  <ul class="sheet-nav"><li><a href="#matrix">Ma trận hệ × giao diện</a></li><li><a href="#catalogue">Danh mục (Trung tâm DHS, sáng | tối)</a></li><li><a href="#catalogue-cc">Danh mục (CCHC Hà Nội, sáng | tối)</a></li><li><a href="#phone">Khung điện thoại 360px</a></li></ul>
+</header>
+
+<h2 class="sheet-sec-title" id="matrix">Ma trận hệ × giao diện — màn đăng nhập rút gọn</h2>
+<div class="sheet-matrix sheet-matrix--4">
+<section class="sheet-panel" data-realm="tt" data-theme="light" aria-label="Trung tâm DHS — sáng">
+  <div class="sheet-panel__cap">data-realm="tt" · data-theme="light"</div>
+  <div class="sheet-panel__body">
+    <div class="p-card p-card--raised">
+      <img class="sheet-auth-logo" src="assets/realm-tt.svg" alt="">
+      <h2 class="p-h2 sheet-center">Đăng nhập Trung tâm DHS</h2>
+      <p class="p-muted p-small sheet-center">hub.trungtamdhs.com</p>
+      <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+      <div class="p-or">hoặc</div>
+      <div class="p-field"><label class="p-label" for="ua">Tên đăng nhập</label><input class="p-input" id="ua" autocomplete="username" value="nguyenvan.a"></div>
+      <div class="p-field"><label class="p-label" for="pwa">Mật khẩu</label>
+        <div class="p-password"><input class="p-input" id="pwa" type="password" autocomplete="current-password" value="matkhau123"><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="pwa">Hiện</button></div></div>
+      <button class="p-btn p-btn--primary p-btn--block" type="button">Đăng nhập</button>
+      <p class="p-small p-muted sheet-center">Chưa có tài khoản? Dùng Google, hoặc nhờ quản trị cấp.</p>
+      <div class="p-row"><span class="p-chip p-chip--viewer">Người xem</span><span class="p-chip p-chip--member">Thành viên</span><span class="p-chip p-chip--admin">Quản trị</span><span class="p-chip p-chip--owner">Chủ Studio</span></div>
+    </div>
+  </div>
+</section>
+<section class="sheet-panel" data-realm="tt" data-theme="dark" aria-label="Trung tâm DHS — tối">
+  <div class="sheet-panel__cap">data-realm="tt" · data-theme="dark"</div>
+  <div class="sheet-panel__body">
+    <div class="p-card p-card--raised">
+      <img class="sheet-auth-logo" src="assets/realm-tt.svg" alt="">
+      <h2 class="p-h2 sheet-center">Đăng nhập Trung tâm DHS</h2>
+      <p class="p-muted p-small sheet-center">hub.trungtamdhs.com</p>
+      <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+      <div class="p-or">hoặc</div>
+      <div class="p-field"><label class="p-label" for="ub">Tên đăng nhập</label><input class="p-input" id="ub" autocomplete="username" value="nguyenvan.a"></div>
+      <div class="p-field"><label class="p-label" for="pwb">Mật khẩu</label>
+        <div class="p-password"><input class="p-input" id="pwb" type="password" autocomplete="current-password" value="matkhau123"><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="pwb">Hiện</button></div></div>
+      <button class="p-btn p-btn--primary p-btn--block" type="button">Đăng nhập</button>
+      <p class="p-small p-muted sheet-center">Chưa có tài khoản? Dùng Google, hoặc nhờ quản trị cấp.</p>
+      <div class="p-row"><span class="p-chip p-chip--viewer">Người xem</span><span class="p-chip p-chip--member">Thành viên</span><span class="p-chip p-chip--admin">Quản trị</span><span class="p-chip p-chip--owner">Chủ Studio</span></div>
+    </div>
+  </div>
+</section>
+<section class="sheet-panel" data-realm="cc" data-theme="light" aria-label="CCHC Hà Nội — sáng">
+  <div class="sheet-panel__cap">data-realm="cc" · data-theme="light"</div>
+  <div class="sheet-panel__body">
+    <div class="p-card p-card--raised">
+      <img class="sheet-auth-logo" src="assets/realm-cc.svg" alt="">
+      <h2 class="p-h2 sheet-center">Đăng nhập CCHC Hà Nội</h2>
+      <p class="p-muted p-small sheet-center">hub.cchchn.com</p>
+      <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+      <div class="p-or">hoặc</div>
+      <div class="p-field"><label class="p-label" for="uc">Tên đăng nhập</label><input class="p-input" id="uc" autocomplete="username" value="nguyenvan.a"></div>
+      <div class="p-field"><label class="p-label" for="pwc">Mật khẩu</label>
+        <div class="p-password"><input class="p-input" id="pwc" type="password" autocomplete="current-password" value="matkhau123"><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="pwc">Hiện</button></div></div>
+      <button class="p-btn p-btn--primary p-btn--block" type="button">Đăng nhập</button>
+      <p class="p-small p-muted sheet-center">Chưa có tài khoản? Dùng Google, hoặc nhờ quản trị cấp.</p>
+      <div class="p-row"><span class="p-chip p-chip--viewer">Người xem</span><span class="p-chip p-chip--member">Thành viên</span><span class="p-chip p-chip--admin">Quản trị</span><span class="p-chip p-chip--owner">Chủ Studio</span></div>
+    </div>
+  </div>
+</section>
+<section class="sheet-panel" data-realm="cc" data-theme="dark" aria-label="CCHC Hà Nội — tối">
+  <div class="sheet-panel__cap">data-realm="cc" · data-theme="dark"</div>
+  <div class="sheet-panel__body">
+    <div class="p-card p-card--raised">
+      <img class="sheet-auth-logo" src="assets/realm-cc.svg" alt="">
+      <h2 class="p-h2 sheet-center">Đăng nhập CCHC Hà Nội</h2>
+      <p class="p-muted p-small sheet-center">hub.cchchn.com</p>
+      <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+      <div class="p-or">hoặc</div>
+      <div class="p-field"><label class="p-label" for="ud">Tên đăng nhập</label><input class="p-input" id="ud" autocomplete="username" value="nguyenvan.a"></div>
+      <div class="p-field"><label class="p-label" for="pwd">Mật khẩu</label>
+        <div class="p-password"><input class="p-input" id="pwd" type="password" autocomplete="current-password" value="matkhau123"><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="pwd">Hiện</button></div></div>
+      <button class="p-btn p-btn--primary p-btn--block" type="button">Đăng nhập</button>
+      <p class="p-small p-muted sheet-center">Chưa có tài khoản? Dùng Google, hoặc nhờ quản trị cấp.</p>
+      <div class="p-row"><span class="p-chip p-chip--viewer">Người xem</span><span class="p-chip p-chip--member">Thành viên</span><span class="p-chip p-chip--admin">Quản trị</span><span class="p-chip p-chip--owner">Chủ Studio</span></div>
+    </div>
+  </div>
+</section>
+</div>
+
+<h2 class="sheet-sec-title" id="catalogue">Danh mục — hệ “Trung tâm DHS” (data-realm="tt")</h2>
+<div class="sheet-matrix">
+<section class="sheet-panel" data-realm="tt" data-theme="light" aria-label="Sáng"><div class="sheet-panel__cap">tt · light</div><div class="sheet-panel__body">
+<div class="sheet-block"><h3>token màu</h3>
+  <div class="sheet-swatches">
+    <div class="sheet-sw"><i class="sw-bg"></i><span>--p-bg</span></div>
+    <div class="sheet-sw"><i class="sw-surface"></i><span>--p-surface</span></div>
+    <div class="sheet-sw"><i class="sw-surface-2"></i><span>--p-surface-2</span></div>
+    <div class="sheet-sw"><i class="sw-surface-3"></i><span>--p-surface-3</span></div>
+    <div class="sheet-sw"><i class="sw-text"></i><span>--p-text</span></div>
+    <div class="sheet-sw"><i class="sw-muted"></i><span>--p-muted</span></div>
+    <div class="sheet-sw"><i class="sw-line"></i><span>--p-line</span></div>
+    <div class="sheet-sw"><i class="sw-field-line"></i><span>--p-field-line</span></div>
+    <div class="sheet-sw"><i class="sw-accent"></i><span>--p-accent</span></div>
+    <div class="sheet-sw"><i class="sw-accent-ink"></i><span>--p-accent-ink</span></div>
+    <div class="sheet-sw"><i class="sw-accent-soft"></i><span>--p-accent-soft</span></div>
+    <div class="sheet-sw"><i class="sw-ok"></i><span>--p-ok</span></div>
+    <div class="sheet-sw"><i class="sw-warn"></i><span>--p-warn</span></div>
+    <div class="sheet-sw"><i class="sw-danger"></i><span>--p-danger</span></div>
+    <div class="sheet-sw"><i class="sw-info"></i><span>--p-info</span></div>
+  </div>
+</div>
+
+<div class="sheet-block sheet-type"><h3>chữ (font hệ thống, đủ dấu)</h3>
+  <p class="p-h1">Tiêu đề trang — Quản lý thành viên Studio</p>
+  <p class="sheet-fs-xl">22 · Tiêu đề hộp thoại: Xoá Studio “Phòng Kế hoạch”?</p>
+  <p class="sheet-fs-lg">18 · Tiêu đề thẻ: Ừ, Ữ, Ặ, Ễ, Ỗ, Ợ chồng dấu vẫn đủ chỗ</p>
+  <p class="sheet-fs-md">16 · Ô nhập: Nguyễn Thị Hồng Nhung</p>
+  <p class="sheet-fs">15 · Nội dung: Lời mời có hiệu lực trong 7 ngày, đến 13/12/2026.</p>
+  <p class="sheet-fs-sm p-muted">13.5 · Gợi ý / phụ: Chỉ quản trị Studio mới đổi được vai trò.</p>
+  <p class="sheet-fs-xs p-muted">12 · Chú thích nhỏ nhất — không dùng cho nội dung cần đọc kỹ</p>
+  <p class="p-mono">mono · stt_phongkehoach · 06/12/2026 14:05</p>
+</div>
+
+<div class="sheet-block"><h3>.p-ctx — thanh ngữ cảnh (hệ · Studio · vai trò · tài khoản)</h3>
+  <header class="p-ctx">
+    <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+    <span class="p-ctx__sep" aria-hidden="true">/</span>
+    <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--admin">Quản trị</span></span>
+    <a class="p-ctx__account" href="#" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+  </header>
+</div>
+
+<div class="sheet-block"><h3>.p-banner — dải trạng thái cả trang</h3>
+  <div class="p-banner" role="status"><span class="p-banner__text"><b>Studio đang ngủ</b> vì 7 ngày không dùng. Bấm vào là Studio tự bật lại, mất khoảng 30 giây.</span><a class="p-btn p-btn--sm" href="#">Bật lại</a></div>
+  <br>
+  <div class="p-banner p-banner--danger" role="alert"><span class="p-banner__text"><b>Studio đã bị khoá</b> bởi quản trị hệ ngày 05/12/2026. Liên hệ quản trị để mở lại.</span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-btn — biến thể</h3>
+  <div class="p-row">
+    <button class="p-btn p-btn--primary" type="button">Tạo Studio</button>
+    <button class="p-btn p-btn--secondary" type="button">Mời thành viên</button>
+    <button class="p-btn" type="button">Huỷ</button>
+    <button class="p-btn p-btn--ghost" type="button">Để sau</button>
+    <button class="p-btn p-btn--danger" type="button">Gỡ khỏi Studio</button>
+    <button class="p-btn p-btn--danger-solid" type="button">Xoá vĩnh viễn</button>
+  </div>
+  <span class="sheet-state">trạng thái: :disabled · aria-busy · --sm · --icon</span>
+  <div class="p-row">
+    <button class="p-btn p-btn--primary" type="button" disabled>Tạo Studio</button>
+    <button class="p-btn p-btn--primary" type="button" aria-busy="true">Đang tạo…</button>
+    <button class="p-btn p-btn--sm" type="button">Đổi vai trò</button>
+    <button class="p-btn p-btn--icon p-btn--ghost" type="button" aria-label="Thêm tuỳ chọn">⋯</button>
+  </div>
+  <span class="sheet-state">vô hiệu CÓ LÝ DO — aria-disabled + aria-describedby (vẫn focus được)</span>
+  <div class="p-locked">
+    <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="whyttL">Mời thành viên</button>
+    <span class="p-locked__reason" id="whyttL">Bạn đang là Thành viên. Chỉ Quản trị hoặc Chủ Studio mới mời được người mới.</span>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-gbtn — đăng nhập Google (màu cố định theo Google, không theo hệ)</h3>
+  <div class="p-stack p-stack--sm">
+    <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+    <a class="p-gbtn p-gbtn--neutral" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Tiếp tục với Google</span></a>
+    <button class="p-gbtn" type="button" aria-busy="true" disabled><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đang chuyển sang Google…</span></button>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-field / .p-input / .p-password / .p-select / .p-check</h3>
+  <div class="p-errsum" role="alert" tabindex="-1"><p class="p-errsum__title">Cần sửa 2 chỗ trước khi lưu</p><ul><li><a href="#emttL">Email chưa đúng dạng</a></li><li><a href="#npttL">Mật khẩu mới còn thiếu chữ số</a></li></ul></div>
+  <div class="p-field"><label class="p-label" for="nmttL">Họ và tên</label><input class="p-input" id="nmttL" value="Trần Thị Bích Ngọc" autocomplete="name"></div>
+  <div class="p-field"><label class="p-label" for="slttL">Địa chỉ Studio</label><input class="p-input p-input--mono" id="slttL" value="phongkehoach" aria-describedby="slhttL"><p class="p-hint" id="slhttL">Studio sẽ ở phongkehoach.trungtamdhs.com. Chỉ chữ thường không dấu, số và dấu gạch ngang.</p></div>
+  <div class="p-field"><label class="p-label" for="emttL">Email người được mời</label><input class="p-input" id="emttL" type="email" value="ngoc.tran@" aria-invalid="true" aria-describedby="emettL"><p class="p-error" id="emettL">Email chưa đúng dạng. Ví dụ: ten@gmail.com</p></div>
+  <div class="p-field"><label class="p-label" for="npttL">Mật khẩu mới</label>
+    <div class="p-password"><input class="p-input" id="npttL" type="text" value="Hanoi-mua-thu" autocomplete="new-password" aria-describedby="nprttL" aria-invalid="true"><button class="p-password__toggle" type="button" aria-pressed="true" aria-controls="npttL">Ẩn</button></div>
+    <ul class="p-pwrules" id="nprttL"><li data-ok="true">Ít nhất 10 ký tự</li><li data-ok="false">Có ít nhất một chữ số</li><li data-ok="true">Khác mật khẩu tạm</li></ul></div>
+  <div class="p-field"><label class="p-label" for="rlttL">Vai trò</label>
+    <select class="p-select" id="rlttL" aria-describedby="rlhttL"><option>Người xem — chỉ xem</option><option selected>Thành viên — trò chuyện, giao việc</option><option>Quản trị — quản lý agent, thành viên</option></select>
+    <p class="p-hint" id="rlhttL">Muốn chuyển quyền Chủ Studio? Dùng “Chuyển quyền sở hữu” ở cuối trang.</p></div>
+  <div class="p-field"><label class="p-label" for="disttL">Tên đăng nhập <span class="p-label__opt">(không đổi được)</span></label><input class="p-input" id="disttL" value="tranbichngoc" disabled></div>
+  <label class="p-check"><input type="checkbox" checked><span>Gửi lời mời qua email<span class="p-check__sub">Nếu bỏ chọn, bạn sẽ nhận một link để tự gửi.</span></span></label>
+  <label class="p-check"><input type="checkbox" disabled><span>Bắt buộc mã xác thực 2 lớp (sắp có)</span></label>
+</div>
+
+<div class="sheet-block"><h3>.p-card — thẻ, thẻ link (Studio), vùng nguy hiểm</h3>
+  <div class="p-stack">
+    <a class="p-card p-card--link" href="#" aria-current="true"><span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span><span class="p-card__main"><b>Phòng Kế hoạch</b> <span class="p-chip p-chip--owner">Chủ Studio</span><p class="p-card__meta">phongkehoach · 4 thành viên · dùng lần cuối 06/12/2026</p></span><span class="p-tag p-tag--ok">Sẵn sàng</span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="#"><span class="p-avatar p-avatar--studio" aria-hidden="true">VP</span><span class="p-card__main"><b>Văn phòng Sở</b> <span class="p-chip p-chip--member">Thành viên</span><p class="p-card__meta">vanphongso · được Lê Hoà mời</p></span><span class="p-tag">Đang ngủ</span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <section class="p-card"><div class="p-card__head"><h2 class="p-card__title">Hồ sơ</h2><button class="p-btn p-btn--ghost p-btn--sm" type="button">Sửa</button></div>
+      <dl class="p-kv"><dt>Họ và tên</dt><dd>Nguyễn Văn An</dd><dt>Email</dt><dd>an.nguyen@gmail.com <span class="p-tag p-tag--ok">Đã xác minh</span></dd><dt>Đăng nhập bằng</dt><dd>Google</dd><dt>Tạo lúc</dt><dd>02/12/2026</dd></dl>
+      <div class="p-card__foot"><button class="p-btn" type="button">Đăng xuất mọi nơi</button></div></section>
+    <section class="p-card p-card--danger" aria-labelledby="dzttL"><h2 class="p-card__title" id="dzttL">Vùng nguy hiểm</h2><p class="p-muted">Xoá Studio sẽ dừng mọi agent và xoá dữ liệu sau 7 ngày.</p><button class="p-btn p-btn--danger" type="button">Xoá Studio…</button></section>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-alert — thông báo trong trang</h3>
+  <div class="p-alert p-alert--info" role="status"><span class="p-alert__ic" aria-hidden="true">i</span><div class="p-alert__body"><p class="p-alert__title">Lời mời đã gửi</p><p>Lời mời có hiệu lực đến 13/12/2026.</p></div></div>
+  <div class="p-alert p-alert--ok" role="status"><span class="p-alert__ic" aria-hidden="true">✓</span><div class="p-alert__body"><p class="p-alert__title">Đã đổi mật khẩu</p><p>Lần sau hãy đăng nhập bằng mật khẩu mới.</p></div></div>
+  <div class="p-alert p-alert--warn" role="status"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Studio chưa kết nối AI</p><p>Agent chưa chạy được. Nhờ quản trị hệ gán tài khoản AI cho Studio này.</p></div></div>
+  <div class="p-alert p-alert--danger" role="alert"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Chưa đăng nhập được</p><p>Tên đăng nhập hoặc mật khẩu chưa đúng. Còn 3 lần thử, sau đó tài khoản tạm khoá 15 phút.</p></div></div>
+</div>
+
+<div class="sheet-block"><h3>.p-toast — thông báo nổi (vùng aria-live)</h3>
+  <div class="p-toasts p-toasts--static" aria-live="polite">
+    <div class="p-toast p-toast--ok"><span class="p-toast__text">Đã đổi vai trò của Trần Bích Ngọc thành Quản trị.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--warn"><span class="p-toast__text">Mất kết nối. Đang thử lại…</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--danger"><span class="p-toast__text">Chưa gửi được thư mời. Thử lại, hoặc chép link để tự gửi.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-chip (vai trò) · .p-tag (trạng thái) · .p-badge (số)</h3>
+  <div class="p-row"><span class="p-chip p-chip--viewer">Người xem</span><span class="p-chip p-chip--member">Thành viên</span><span class="p-chip p-chip--admin">Quản trị</span><span class="p-chip p-chip--owner">Chủ Studio</span><span class="p-chip p-chip--realm-admin">Quản trị hệ</span></div>
+  <span class="sheet-state">trạng thái Studio</span>
+  <div class="p-row"><span class="p-tag p-tag--ok">Sẵn sàng</span><span class="p-tag p-tag--info p-tag--busy">Đang tạo</span><span class="p-tag">Đang ngủ</span><span class="p-tag p-tag--warn">Chờ kết nối AI</span><span class="p-tag p-tag--danger">Đã khoá</span><span class="p-tag p-tag--danger">Tạo lỗi</span></div>
+  <span class="sheet-state">huy hiệu</span>
+  <div class="p-row"><span>Lời mời <span class="p-badge">2</span></span><span>Cần bạn duyệt <span class="p-badge p-badge--danger">5</span></span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-avatar</h3>
+  <div class="p-row"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-avatar" aria-hidden="true">TN</span><span class="p-avatar p-avatar--lg" aria-hidden="true">LH</span><span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span><span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">VP</span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-table — danh sách thành viên (&lt; 600px tự thành thẻ; xem khung điện thoại bên dưới)</h3>
+  <table class="p-table">
+    <caption>Thành viên (4)</caption>
+    <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+    <tbody>
+      <tr data-self="true"><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">NA</span><div><b>Nguyễn Văn An (bạn)</b><span>an.nguyen@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td><td data-label="Tham gia">02/12/2026</td><td class="p-table__act"><span class="p-muted p-small">—</span></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">TN</span><div><b>Trần Bích Ngọc</b><span>ngoc.tran@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td><td data-label="Tham gia">03/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">LH</span><div><b>Lê Hoà</b><span>tài khoản cấp: lehoa</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--viewer">Người xem</span></td><td data-label="Tham gia">04/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">?</span><div><b>pham.minh@cchchn.vn</b><span>Đang chờ nhận lời mời · hết hạn 13/12/2026</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td><td data-label="Tham gia"><span class="p-tag p-tag--warn">Chờ nhận</span></td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Gửi lại</button> <button class="p-btn p-btn--sm p-btn--ghost" type="button">Thu hồi</button></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="sheet-block"><h3>.p-empty</h3>
+  <div class="p-empty"><div class="p-empty__art" aria-hidden="true">＋</div><p class="p-empty__title">Bạn chưa có Studio nào</p><p class="p-empty__text">Studio là nơi đội agent AI làm việc cho bạn. Tạo một Studio để bắt đầu, hoặc chờ lời mời từ đồng nghiệp.</p><a class="p-btn p-btn--primary" href="#">Tạo Studio của tôi</a></div>
+</div>
+
+<div class="sheet-block"><h3>.p-steps + .p-progress — việc dài (tạo Studio)</h3>
+  <ol class="p-steps" aria-label="Tiến độ tạo Studio">
+    <li class="p-step p-step--done"><span class="p-step__title">Kiểm tra tên Studio<span class="p-step__note">Xong lúc 14:02</span></span></li>
+    <li class="p-step p-step--done"><span class="p-step__title">Chuẩn bị máy chủ</span></li>
+    <li class="p-step" aria-current="step"><span class="p-step__title">Cài đặt Studio<span class="p-step__note">Thường mất 1–2 phút. Bạn có thể đóng trang, Studio vẫn được tạo tiếp.</span></span></li>
+    <li class="p-step"><span class="p-step__title">Mở địa chỉ riêng</span></li>
+    <li class="p-step"><span class="p-step__title">Vào Studio</span></li>
+  </ol>
+  <label class="p-label" for="pgttL">Bước 3 trên 5</label>
+  <progress class="p-progress" id="pgttL" max="5" value="2.5">50%</progress>
+  <div class="p-progress-meta"><span>Đang cài đặt…</span><span>khoảng 1 phút nữa</span></div>
+  <span class="sheet-state">không biết trước thời lượng (indeterminate)</span>
+  <progress class="p-progress" aria-label="Đang kiểm tra"></progress>
+  <span class="sheet-state">bước lỗi</span>
+  <ol class="p-steps"><li class="p-step p-step--failed"><span class="p-step__title">Mở địa chỉ riêng<span class="p-step__note">Chưa mở được địa chỉ phongkehoach. Hệ đã tự thử lại 3 lần. Bấm “Thử lại” hoặc báo quản trị, mã lỗi J-4821.</span></span></li></ol>
+</div>
+
+<div class="sheet-block"><h3>.p-dialog — xác nhận 2 bước cho thao tác phá huỷ (bản không JS: .p-dialog-stage)</h3>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="d1ttL" aria-describedby="d1bttL">
+      <p class="p-confirm__step">Bước 1/2</p>
+      <h2 class="p-dialog__title" id="d1ttL">Xoá Studio “Phòng Kế hoạch”?</h2>
+      <div class="p-dialog__body" id="d1bttL"><p>Khi xoá:</p><ul class="p-confirm__list"><li>Mọi agent dừng ngay, 4 thành viên mất quyền vào.</li><li>Dữ liệu được giữ 7 ngày rồi xoá hẳn.</li><li>Địa chỉ phongkehoach được trả lại cho người khác dùng.</li></ul></div>
+      <div class="p-actions"><button class="p-btn" type="button">Giữ lại Studio</button><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+    </div>
+  </div>
+  <br>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="d2ttL">
+      <p class="p-confirm__step">Bước 2/2</p>
+      <h2 class="p-dialog__title" id="d2ttL">Gõ tên Studio để xác nhận</h2>
+      <div class="p-field"><label class="p-label" for="ctttL">Gõ <span class="p-confirm__target">phongkehoach</span></label><input class="p-input p-input--mono" id="ctttL" autocomplete="off" spellcheck="false" value="phongkehoach"></div>
+      <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--danger-solid" type="button">Xoá Studio</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-reveal — bí mật hiện MỘT lần</h3>
+  <div class="p-reveal" role="region" aria-labelledby="rvttL">
+    <p class="p-reveal__title" id="rvttL">Mật khẩu tạm của tranbichngoc</p>
+    <p class="p-reveal__note">Chỉ hiện <b>một lần</b>. Chép và gửi riêng cho người dùng. Lần đầu đăng nhập họ sẽ phải đổi mật khẩu.</p>
+    <div class="p-reveal__value"><label class="p-sr" for="rvvttL">Mật khẩu tạm</label><input class="p-input" id="rvvttL" readonly value="tuyet-mua-7Kq2-hoa"><button class="p-btn p-btn--secondary" type="button">Chép</button></div>
+  </div>
+  <span class="sheet-state">sau khi rời trang / tải lại</span>
+  <p class="p-reveal__gone">Mật khẩu tạm đã ẩn và không xem lại được. Cần mật khẩu mới? Dùng “Đặt lại mật khẩu”.</p>
+</div>
+
+<div class="sheet-block"><h3>.p-tabs</h3>
+  <nav class="p-tabs" aria-label="Quản trị hệ"><a href="#" aria-current="page">Tài khoản</a><a href="#">Studio</a><a href="#">Chặn email</a><a href="#">Nhật ký</a></nav>
+</div>
+</div></section>
+<section class="sheet-panel" data-realm="tt" data-theme="dark" aria-label="Tối"><div class="sheet-panel__cap">tt · dark</div><div class="sheet-panel__body">
+<div class="sheet-block"><h3>token màu</h3>
+  <div class="sheet-swatches">
+    <div class="sheet-sw"><i class="sw-bg"></i><span>--p-bg</span></div>
+    <div class="sheet-sw"><i class="sw-surface"></i><span>--p-surface</span></div>
+    <div class="sheet-sw"><i class="sw-surface-2"></i><span>--p-surface-2</span></div>
+    <div class="sheet-sw"><i class="sw-surface-3"></i><span>--p-surface-3</span></div>
+    <div class="sheet-sw"><i class="sw-text"></i><span>--p-text</span></div>
+    <div class="sheet-sw"><i class="sw-muted"></i><span>--p-muted</span></div>
+    <div class="sheet-sw"><i class="sw-line"></i><span>--p-line</span></div>
+    <div class="sheet-sw"><i class="sw-field-line"></i><span>--p-field-line</span></div>
+    <div class="sheet-sw"><i class="sw-accent"></i><span>--p-accent</span></div>
+    <div class="sheet-sw"><i class="sw-accent-ink"></i><span>--p-accent-ink</span></div>
+    <div class="sheet-sw"><i class="sw-accent-soft"></i><span>--p-accent-soft</span></div>
+    <div class="sheet-sw"><i class="sw-ok"></i><span>--p-ok</span></div>
+    <div class="sheet-sw"><i class="sw-warn"></i><span>--p-warn</span></div>
+    <div class="sheet-sw"><i class="sw-danger"></i><span>--p-danger</span></div>
+    <div class="sheet-sw"><i class="sw-info"></i><span>--p-info</span></div>
+  </div>
+</div>
+
+<div class="sheet-block sheet-type"><h3>chữ (font hệ thống, đủ dấu)</h3>
+  <p class="p-h1">Tiêu đề trang — Quản lý thành viên Studio</p>
+  <p class="sheet-fs-xl">22 · Tiêu đề hộp thoại: Xoá Studio “Phòng Kế hoạch”?</p>
+  <p class="sheet-fs-lg">18 · Tiêu đề thẻ: Ừ, Ữ, Ặ, Ễ, Ỗ, Ợ chồng dấu vẫn đủ chỗ</p>
+  <p class="sheet-fs-md">16 · Ô nhập: Nguyễn Thị Hồng Nhung</p>
+  <p class="sheet-fs">15 · Nội dung: Lời mời có hiệu lực trong 7 ngày, đến 13/12/2026.</p>
+  <p class="sheet-fs-sm p-muted">13.5 · Gợi ý / phụ: Chỉ quản trị Studio mới đổi được vai trò.</p>
+  <p class="sheet-fs-xs p-muted">12 · Chú thích nhỏ nhất — không dùng cho nội dung cần đọc kỹ</p>
+  <p class="p-mono">mono · stt_phongkehoach · 06/12/2026 14:05</p>
+</div>
+
+<div class="sheet-block"><h3>.p-ctx — thanh ngữ cảnh (hệ · Studio · vai trò · tài khoản)</h3>
+  <header class="p-ctx">
+    <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+    <span class="p-ctx__sep" aria-hidden="true">/</span>
+    <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--admin">Quản trị</span></span>
+    <a class="p-ctx__account" href="#" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+  </header>
+</div>
+
+<div class="sheet-block"><h3>.p-banner — dải trạng thái cả trang</h3>
+  <div class="p-banner" role="status"><span class="p-banner__text"><b>Studio đang ngủ</b> vì 7 ngày không dùng. Bấm vào là Studio tự bật lại, mất khoảng 30 giây.</span><a class="p-btn p-btn--sm" href="#">Bật lại</a></div>
+  <br>
+  <div class="p-banner p-banner--danger" role="alert"><span class="p-banner__text"><b>Studio đã bị khoá</b> bởi quản trị hệ ngày 05/12/2026. Liên hệ quản trị để mở lại.</span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-btn — biến thể</h3>
+  <div class="p-row">
+    <button class="p-btn p-btn--primary" type="button">Tạo Studio</button>
+    <button class="p-btn p-btn--secondary" type="button">Mời thành viên</button>
+    <button class="p-btn" type="button">Huỷ</button>
+    <button class="p-btn p-btn--ghost" type="button">Để sau</button>
+    <button class="p-btn p-btn--danger" type="button">Gỡ khỏi Studio</button>
+    <button class="p-btn p-btn--danger-solid" type="button">Xoá vĩnh viễn</button>
+  </div>
+  <span class="sheet-state">trạng thái: :disabled · aria-busy · --sm · --icon</span>
+  <div class="p-row">
+    <button class="p-btn p-btn--primary" type="button" disabled>Tạo Studio</button>
+    <button class="p-btn p-btn--primary" type="button" aria-busy="true">Đang tạo…</button>
+    <button class="p-btn p-btn--sm" type="button">Đổi vai trò</button>
+    <button class="p-btn p-btn--icon p-btn--ghost" type="button" aria-label="Thêm tuỳ chọn">⋯</button>
+  </div>
+  <span class="sheet-state">vô hiệu CÓ LÝ DO — aria-disabled + aria-describedby (vẫn focus được)</span>
+  <div class="p-locked">
+    <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="whyttD">Mời thành viên</button>
+    <span class="p-locked__reason" id="whyttD">Bạn đang là Thành viên. Chỉ Quản trị hoặc Chủ Studio mới mời được người mới.</span>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-gbtn — đăng nhập Google (màu cố định theo Google, không theo hệ)</h3>
+  <div class="p-stack p-stack--sm">
+    <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+    <a class="p-gbtn p-gbtn--neutral" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Tiếp tục với Google</span></a>
+    <button class="p-gbtn" type="button" aria-busy="true" disabled><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đang chuyển sang Google…</span></button>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-field / .p-input / .p-password / .p-select / .p-check</h3>
+  <div class="p-errsum" role="alert" tabindex="-1"><p class="p-errsum__title">Cần sửa 2 chỗ trước khi lưu</p><ul><li><a href="#emttD">Email chưa đúng dạng</a></li><li><a href="#npttD">Mật khẩu mới còn thiếu chữ số</a></li></ul></div>
+  <div class="p-field"><label class="p-label" for="nmttD">Họ và tên</label><input class="p-input" id="nmttD" value="Trần Thị Bích Ngọc" autocomplete="name"></div>
+  <div class="p-field"><label class="p-label" for="slttD">Địa chỉ Studio</label><input class="p-input p-input--mono" id="slttD" value="phongkehoach" aria-describedby="slhttD"><p class="p-hint" id="slhttD">Studio sẽ ở phongkehoach.trungtamdhs.com. Chỉ chữ thường không dấu, số và dấu gạch ngang.</p></div>
+  <div class="p-field"><label class="p-label" for="emttD">Email người được mời</label><input class="p-input" id="emttD" type="email" value="ngoc.tran@" aria-invalid="true" aria-describedby="emettD"><p class="p-error" id="emettD">Email chưa đúng dạng. Ví dụ: ten@gmail.com</p></div>
+  <div class="p-field"><label class="p-label" for="npttD">Mật khẩu mới</label>
+    <div class="p-password"><input class="p-input" id="npttD" type="text" value="Hanoi-mua-thu" autocomplete="new-password" aria-describedby="nprttD" aria-invalid="true"><button class="p-password__toggle" type="button" aria-pressed="true" aria-controls="npttD">Ẩn</button></div>
+    <ul class="p-pwrules" id="nprttD"><li data-ok="true">Ít nhất 10 ký tự</li><li data-ok="false">Có ít nhất một chữ số</li><li data-ok="true">Khác mật khẩu tạm</li></ul></div>
+  <div class="p-field"><label class="p-label" for="rlttD">Vai trò</label>
+    <select class="p-select" id="rlttD" aria-describedby="rlhttD"><option>Người xem — chỉ xem</option><option selected>Thành viên — trò chuyện, giao việc</option><option>Quản trị — quản lý agent, thành viên</option></select>
+    <p class="p-hint" id="rlhttD">Muốn chuyển quyền Chủ Studio? Dùng “Chuyển quyền sở hữu” ở cuối trang.</p></div>
+  <div class="p-field"><label class="p-label" for="disttD">Tên đăng nhập <span class="p-label__opt">(không đổi được)</span></label><input class="p-input" id="disttD" value="tranbichngoc" disabled></div>
+  <label class="p-check"><input type="checkbox" checked><span>Gửi lời mời qua email<span class="p-check__sub">Nếu bỏ chọn, bạn sẽ nhận một link để tự gửi.</span></span></label>
+  <label class="p-check"><input type="checkbox" disabled><span>Bắt buộc mã xác thực 2 lớp (sắp có)</span></label>
+</div>
+
+<div class="sheet-block"><h3>.p-card — thẻ, thẻ link (Studio), vùng nguy hiểm</h3>
+  <div class="p-stack">
+    <a class="p-card p-card--link" href="#" aria-current="true"><span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span><span class="p-card__main"><b>Phòng Kế hoạch</b> <span class="p-chip p-chip--owner">Chủ Studio</span><p class="p-card__meta">phongkehoach · 4 thành viên · dùng lần cuối 06/12/2026</p></span><span class="p-tag p-tag--ok">Sẵn sàng</span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="#"><span class="p-avatar p-avatar--studio" aria-hidden="true">VP</span><span class="p-card__main"><b>Văn phòng Sở</b> <span class="p-chip p-chip--member">Thành viên</span><p class="p-card__meta">vanphongso · được Lê Hoà mời</p></span><span class="p-tag">Đang ngủ</span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <section class="p-card"><div class="p-card__head"><h2 class="p-card__title">Hồ sơ</h2><button class="p-btn p-btn--ghost p-btn--sm" type="button">Sửa</button></div>
+      <dl class="p-kv"><dt>Họ và tên</dt><dd>Nguyễn Văn An</dd><dt>Email</dt><dd>an.nguyen@gmail.com <span class="p-tag p-tag--ok">Đã xác minh</span></dd><dt>Đăng nhập bằng</dt><dd>Google</dd><dt>Tạo lúc</dt><dd>02/12/2026</dd></dl>
+      <div class="p-card__foot"><button class="p-btn" type="button">Đăng xuất mọi nơi</button></div></section>
+    <section class="p-card p-card--danger" aria-labelledby="dzttD"><h2 class="p-card__title" id="dzttD">Vùng nguy hiểm</h2><p class="p-muted">Xoá Studio sẽ dừng mọi agent và xoá dữ liệu sau 7 ngày.</p><button class="p-btn p-btn--danger" type="button">Xoá Studio…</button></section>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-alert — thông báo trong trang</h3>
+  <div class="p-alert p-alert--info" role="status"><span class="p-alert__ic" aria-hidden="true">i</span><div class="p-alert__body"><p class="p-alert__title">Lời mời đã gửi</p><p>Lời mời có hiệu lực đến 13/12/2026.</p></div></div>
+  <div class="p-alert p-alert--ok" role="status"><span class="p-alert__ic" aria-hidden="true">✓</span><div class="p-alert__body"><p class="p-alert__title">Đã đổi mật khẩu</p><p>Lần sau hãy đăng nhập bằng mật khẩu mới.</p></div></div>
+  <div class="p-alert p-alert--warn" role="status"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Studio chưa kết nối AI</p><p>Agent chưa chạy được. Nhờ quản trị hệ gán tài khoản AI cho Studio này.</p></div></div>
+  <div class="p-alert p-alert--danger" role="alert"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Chưa đăng nhập được</p><p>Tên đăng nhập hoặc mật khẩu chưa đúng. Còn 3 lần thử, sau đó tài khoản tạm khoá 15 phút.</p></div></div>
+</div>
+
+<div class="sheet-block"><h3>.p-toast — thông báo nổi (vùng aria-live)</h3>
+  <div class="p-toasts p-toasts--static" aria-live="polite">
+    <div class="p-toast p-toast--ok"><span class="p-toast__text">Đã đổi vai trò của Trần Bích Ngọc thành Quản trị.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--warn"><span class="p-toast__text">Mất kết nối. Đang thử lại…</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--danger"><span class="p-toast__text">Chưa gửi được thư mời. Thử lại, hoặc chép link để tự gửi.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-chip (vai trò) · .p-tag (trạng thái) · .p-badge (số)</h3>
+  <div class="p-row"><span class="p-chip p-chip--viewer">Người xem</span><span class="p-chip p-chip--member">Thành viên</span><span class="p-chip p-chip--admin">Quản trị</span><span class="p-chip p-chip--owner">Chủ Studio</span><span class="p-chip p-chip--realm-admin">Quản trị hệ</span></div>
+  <span class="sheet-state">trạng thái Studio</span>
+  <div class="p-row"><span class="p-tag p-tag--ok">Sẵn sàng</span><span class="p-tag p-tag--info p-tag--busy">Đang tạo</span><span class="p-tag">Đang ngủ</span><span class="p-tag p-tag--warn">Chờ kết nối AI</span><span class="p-tag p-tag--danger">Đã khoá</span><span class="p-tag p-tag--danger">Tạo lỗi</span></div>
+  <span class="sheet-state">huy hiệu</span>
+  <div class="p-row"><span>Lời mời <span class="p-badge">2</span></span><span>Cần bạn duyệt <span class="p-badge p-badge--danger">5</span></span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-avatar</h3>
+  <div class="p-row"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-avatar" aria-hidden="true">TN</span><span class="p-avatar p-avatar--lg" aria-hidden="true">LH</span><span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span><span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">VP</span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-table — danh sách thành viên (&lt; 600px tự thành thẻ; xem khung điện thoại bên dưới)</h3>
+  <table class="p-table">
+    <caption>Thành viên (4)</caption>
+    <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+    <tbody>
+      <tr data-self="true"><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">NA</span><div><b>Nguyễn Văn An (bạn)</b><span>an.nguyen@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td><td data-label="Tham gia">02/12/2026</td><td class="p-table__act"><span class="p-muted p-small">—</span></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">TN</span><div><b>Trần Bích Ngọc</b><span>ngoc.tran@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td><td data-label="Tham gia">03/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">LH</span><div><b>Lê Hoà</b><span>tài khoản cấp: lehoa</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--viewer">Người xem</span></td><td data-label="Tham gia">04/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">?</span><div><b>pham.minh@cchchn.vn</b><span>Đang chờ nhận lời mời · hết hạn 13/12/2026</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td><td data-label="Tham gia"><span class="p-tag p-tag--warn">Chờ nhận</span></td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Gửi lại</button> <button class="p-btn p-btn--sm p-btn--ghost" type="button">Thu hồi</button></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="sheet-block"><h3>.p-empty</h3>
+  <div class="p-empty"><div class="p-empty__art" aria-hidden="true">＋</div><p class="p-empty__title">Bạn chưa có Studio nào</p><p class="p-empty__text">Studio là nơi đội agent AI làm việc cho bạn. Tạo một Studio để bắt đầu, hoặc chờ lời mời từ đồng nghiệp.</p><a class="p-btn p-btn--primary" href="#">Tạo Studio của tôi</a></div>
+</div>
+
+<div class="sheet-block"><h3>.p-steps + .p-progress — việc dài (tạo Studio)</h3>
+  <ol class="p-steps" aria-label="Tiến độ tạo Studio">
+    <li class="p-step p-step--done"><span class="p-step__title">Kiểm tra tên Studio<span class="p-step__note">Xong lúc 14:02</span></span></li>
+    <li class="p-step p-step--done"><span class="p-step__title">Chuẩn bị máy chủ</span></li>
+    <li class="p-step" aria-current="step"><span class="p-step__title">Cài đặt Studio<span class="p-step__note">Thường mất 1–2 phút. Bạn có thể đóng trang, Studio vẫn được tạo tiếp.</span></span></li>
+    <li class="p-step"><span class="p-step__title">Mở địa chỉ riêng</span></li>
+    <li class="p-step"><span class="p-step__title">Vào Studio</span></li>
+  </ol>
+  <label class="p-label" for="pgttD">Bước 3 trên 5</label>
+  <progress class="p-progress" id="pgttD" max="5" value="2.5">50%</progress>
+  <div class="p-progress-meta"><span>Đang cài đặt…</span><span>khoảng 1 phút nữa</span></div>
+  <span class="sheet-state">không biết trước thời lượng (indeterminate)</span>
+  <progress class="p-progress" aria-label="Đang kiểm tra"></progress>
+  <span class="sheet-state">bước lỗi</span>
+  <ol class="p-steps"><li class="p-step p-step--failed"><span class="p-step__title">Mở địa chỉ riêng<span class="p-step__note">Chưa mở được địa chỉ phongkehoach. Hệ đã tự thử lại 3 lần. Bấm “Thử lại” hoặc báo quản trị, mã lỗi J-4821.</span></span></li></ol>
+</div>
+
+<div class="sheet-block"><h3>.p-dialog — xác nhận 2 bước cho thao tác phá huỷ (bản không JS: .p-dialog-stage)</h3>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="d1ttD" aria-describedby="d1bttD">
+      <p class="p-confirm__step">Bước 1/2</p>
+      <h2 class="p-dialog__title" id="d1ttD">Xoá Studio “Phòng Kế hoạch”?</h2>
+      <div class="p-dialog__body" id="d1bttD"><p>Khi xoá:</p><ul class="p-confirm__list"><li>Mọi agent dừng ngay, 4 thành viên mất quyền vào.</li><li>Dữ liệu được giữ 7 ngày rồi xoá hẳn.</li><li>Địa chỉ phongkehoach được trả lại cho người khác dùng.</li></ul></div>
+      <div class="p-actions"><button class="p-btn" type="button">Giữ lại Studio</button><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+    </div>
+  </div>
+  <br>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="d2ttD">
+      <p class="p-confirm__step">Bước 2/2</p>
+      <h2 class="p-dialog__title" id="d2ttD">Gõ tên Studio để xác nhận</h2>
+      <div class="p-field"><label class="p-label" for="ctttD">Gõ <span class="p-confirm__target">phongkehoach</span></label><input class="p-input p-input--mono" id="ctttD" autocomplete="off" spellcheck="false" value="phongkehoach"></div>
+      <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--danger-solid" type="button">Xoá Studio</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-reveal — bí mật hiện MỘT lần</h3>
+  <div class="p-reveal" role="region" aria-labelledby="rvttD">
+    <p class="p-reveal__title" id="rvttD">Mật khẩu tạm của tranbichngoc</p>
+    <p class="p-reveal__note">Chỉ hiện <b>một lần</b>. Chép và gửi riêng cho người dùng. Lần đầu đăng nhập họ sẽ phải đổi mật khẩu.</p>
+    <div class="p-reveal__value"><label class="p-sr" for="rvvttD">Mật khẩu tạm</label><input class="p-input" id="rvvttD" readonly value="tuyet-mua-7Kq2-hoa"><button class="p-btn p-btn--secondary" type="button">Chép</button></div>
+  </div>
+  <span class="sheet-state">sau khi rời trang / tải lại</span>
+  <p class="p-reveal__gone">Mật khẩu tạm đã ẩn và không xem lại được. Cần mật khẩu mới? Dùng “Đặt lại mật khẩu”.</p>
+</div>
+
+<div class="sheet-block"><h3>.p-tabs</h3>
+  <nav class="p-tabs" aria-label="Quản trị hệ"><a href="#" aria-current="page">Tài khoản</a><a href="#">Studio</a><a href="#">Chặn email</a><a href="#">Nhật ký</a></nav>
+</div>
+</div></section>
+</div>
+
+<h2 class="sheet-sec-title" id="catalogue-cc">Danh mục — hệ “CCHC Hà Nội” (data-realm="cc")</h2>
+<div class="sheet-matrix">
+<section class="sheet-panel" data-realm="cc" data-theme="light" aria-label="Sáng"><div class="sheet-panel__cap">cc · light</div><div class="sheet-panel__body">
+<div class="sheet-block"><h3>token màu</h3>
+  <div class="sheet-swatches">
+    <div class="sheet-sw"><i class="sw-bg"></i><span>--p-bg</span></div>
+    <div class="sheet-sw"><i class="sw-surface"></i><span>--p-surface</span></div>
+    <div class="sheet-sw"><i class="sw-surface-2"></i><span>--p-surface-2</span></div>
+    <div class="sheet-sw"><i class="sw-surface-3"></i><span>--p-surface-3</span></div>
+    <div class="sheet-sw"><i class="sw-text"></i><span>--p-text</span></div>
+    <div class="sheet-sw"><i class="sw-muted"></i><span>--p-muted</span></div>
+    <div class="sheet-sw"><i class="sw-line"></i><span>--p-line</span></div>
+    <div class="sheet-sw"><i class="sw-field-line"></i><span>--p-field-line</span></div>
+    <div class="sheet-sw"><i class="sw-accent"></i><span>--p-accent</span></div>
+    <div class="sheet-sw"><i class="sw-accent-ink"></i><span>--p-accent-ink</span></div>
+    <div class="sheet-sw"><i class="sw-accent-soft"></i><span>--p-accent-soft</span></div>
+    <div class="sheet-sw"><i class="sw-ok"></i><span>--p-ok</span></div>
+    <div class="sheet-sw"><i class="sw-warn"></i><span>--p-warn</span></div>
+    <div class="sheet-sw"><i class="sw-danger"></i><span>--p-danger</span></div>
+    <div class="sheet-sw"><i class="sw-info"></i><span>--p-info</span></div>
+  </div>
+</div>
+
+<div class="sheet-block sheet-type"><h3>chữ (font hệ thống, đủ dấu)</h3>
+  <p class="p-h1">Tiêu đề trang — Quản lý thành viên Studio</p>
+  <p class="sheet-fs-xl">22 · Tiêu đề hộp thoại: Xoá Studio “Phòng Kế hoạch”?</p>
+  <p class="sheet-fs-lg">18 · Tiêu đề thẻ: Ừ, Ữ, Ặ, Ễ, Ỗ, Ợ chồng dấu vẫn đủ chỗ</p>
+  <p class="sheet-fs-md">16 · Ô nhập: Nguyễn Thị Hồng Nhung</p>
+  <p class="sheet-fs">15 · Nội dung: Lời mời có hiệu lực trong 7 ngày, đến 13/12/2026.</p>
+  <p class="sheet-fs-sm p-muted">13.5 · Gợi ý / phụ: Chỉ quản trị Studio mới đổi được vai trò.</p>
+  <p class="sheet-fs-xs p-muted">12 · Chú thích nhỏ nhất — không dùng cho nội dung cần đọc kỹ</p>
+  <p class="p-mono">mono · stt_phongkehoach · 06/12/2026 14:05</p>
+</div>
+
+<div class="sheet-block"><h3>.p-ctx — thanh ngữ cảnh (hệ · Studio · vai trò · tài khoản)</h3>
+  <header class="p-ctx">
+    <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+    <span class="p-ctx__sep" aria-hidden="true">/</span>
+    <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--admin">Quản trị</span></span>
+    <a class="p-ctx__account" href="#" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+  </header>
+</div>
+
+<div class="sheet-block"><h3>.p-banner — dải trạng thái cả trang</h3>
+  <div class="p-banner" role="status"><span class="p-banner__text"><b>Studio đang ngủ</b> vì 7 ngày không dùng. Bấm vào là Studio tự bật lại, mất khoảng 30 giây.</span><a class="p-btn p-btn--sm" href="#">Bật lại</a></div>
+  <br>
+  <div class="p-banner p-banner--danger" role="alert"><span class="p-banner__text"><b>Studio đã bị khoá</b> bởi quản trị hệ ngày 05/12/2026. Liên hệ quản trị để mở lại.</span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-btn — biến thể</h3>
+  <div class="p-row">
+    <button class="p-btn p-btn--primary" type="button">Tạo Studio</button>
+    <button class="p-btn p-btn--secondary" type="button">Mời thành viên</button>
+    <button class="p-btn" type="button">Huỷ</button>
+    <button class="p-btn p-btn--ghost" type="button">Để sau</button>
+    <button class="p-btn p-btn--danger" type="button">Gỡ khỏi Studio</button>
+    <button class="p-btn p-btn--danger-solid" type="button">Xoá vĩnh viễn</button>
+  </div>
+  <span class="sheet-state">trạng thái: :disabled · aria-busy · --sm · --icon</span>
+  <div class="p-row">
+    <button class="p-btn p-btn--primary" type="button" disabled>Tạo Studio</button>
+    <button class="p-btn p-btn--primary" type="button" aria-busy="true">Đang tạo…</button>
+    <button class="p-btn p-btn--sm" type="button">Đổi vai trò</button>
+    <button class="p-btn p-btn--icon p-btn--ghost" type="button" aria-label="Thêm tuỳ chọn">⋯</button>
+  </div>
+  <span class="sheet-state">vô hiệu CÓ LÝ DO — aria-disabled + aria-describedby (vẫn focus được)</span>
+  <div class="p-locked">
+    <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="whyccL">Mời thành viên</button>
+    <span class="p-locked__reason" id="whyccL">Bạn đang là Thành viên. Chỉ Quản trị hoặc Chủ Studio mới mời được người mới.</span>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-gbtn — đăng nhập Google (màu cố định theo Google, không theo hệ)</h3>
+  <div class="p-stack p-stack--sm">
+    <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+    <a class="p-gbtn p-gbtn--neutral" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Tiếp tục với Google</span></a>
+    <button class="p-gbtn" type="button" aria-busy="true" disabled><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đang chuyển sang Google…</span></button>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-field / .p-input / .p-password / .p-select / .p-check</h3>
+  <div class="p-errsum" role="alert" tabindex="-1"><p class="p-errsum__title">Cần sửa 2 chỗ trước khi lưu</p><ul><li><a href="#emccL">Email chưa đúng dạng</a></li><li><a href="#npccL">Mật khẩu mới còn thiếu chữ số</a></li></ul></div>
+  <div class="p-field"><label class="p-label" for="nmccL">Họ và tên</label><input class="p-input" id="nmccL" value="Trần Thị Bích Ngọc" autocomplete="name"></div>
+  <div class="p-field"><label class="p-label" for="slccL">Địa chỉ Studio</label><input class="p-input p-input--mono" id="slccL" value="phongkehoach" aria-describedby="slhccL"><p class="p-hint" id="slhccL">Studio sẽ ở phongkehoach.cchchn.com. Chỉ chữ thường không dấu, số và dấu gạch ngang.</p></div>
+  <div class="p-field"><label class="p-label" for="emccL">Email người được mời</label><input class="p-input" id="emccL" type="email" value="ngoc.tran@" aria-invalid="true" aria-describedby="emeccL"><p class="p-error" id="emeccL">Email chưa đúng dạng. Ví dụ: ten@gmail.com</p></div>
+  <div class="p-field"><label class="p-label" for="npccL">Mật khẩu mới</label>
+    <div class="p-password"><input class="p-input" id="npccL" type="text" value="Hanoi-mua-thu" autocomplete="new-password" aria-describedby="nprccL" aria-invalid="true"><button class="p-password__toggle" type="button" aria-pressed="true" aria-controls="npccL">Ẩn</button></div>
+    <ul class="p-pwrules" id="nprccL"><li data-ok="true">Ít nhất 10 ký tự</li><li data-ok="false">Có ít nhất một chữ số</li><li data-ok="true">Khác mật khẩu tạm</li></ul></div>
+  <div class="p-field"><label class="p-label" for="rlccL">Vai trò</label>
+    <select class="p-select" id="rlccL" aria-describedby="rlhccL"><option>Người xem — chỉ xem</option><option selected>Thành viên — trò chuyện, giao việc</option><option>Quản trị — quản lý agent, thành viên</option></select>
+    <p class="p-hint" id="rlhccL">Muốn chuyển quyền Chủ Studio? Dùng “Chuyển quyền sở hữu” ở cuối trang.</p></div>
+  <div class="p-field"><label class="p-label" for="disccL">Tên đăng nhập <span class="p-label__opt">(không đổi được)</span></label><input class="p-input" id="disccL" value="tranbichngoc" disabled></div>
+  <label class="p-check"><input type="checkbox" checked><span>Gửi lời mời qua email<span class="p-check__sub">Nếu bỏ chọn, bạn sẽ nhận một link để tự gửi.</span></span></label>
+  <label class="p-check"><input type="checkbox" disabled><span>Bắt buộc mã xác thực 2 lớp (sắp có)</span></label>
+</div>
+
+<div class="sheet-block"><h3>.p-card — thẻ, thẻ link (Studio), vùng nguy hiểm</h3>
+  <div class="p-stack">
+    <a class="p-card p-card--link" href="#" aria-current="true"><span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span><span class="p-card__main"><b>Phòng Kế hoạch</b> <span class="p-chip p-chip--owner">Chủ Studio</span><p class="p-card__meta">phongkehoach · 4 thành viên · dùng lần cuối 06/12/2026</p></span><span class="p-tag p-tag--ok">Sẵn sàng</span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="#"><span class="p-avatar p-avatar--studio" aria-hidden="true">VP</span><span class="p-card__main"><b>Văn phòng Sở</b> <span class="p-chip p-chip--member">Thành viên</span><p class="p-card__meta">vanphongso · được Lê Hoà mời</p></span><span class="p-tag">Đang ngủ</span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <section class="p-card"><div class="p-card__head"><h2 class="p-card__title">Hồ sơ</h2><button class="p-btn p-btn--ghost p-btn--sm" type="button">Sửa</button></div>
+      <dl class="p-kv"><dt>Họ và tên</dt><dd>Nguyễn Văn An</dd><dt>Email</dt><dd>an.nguyen@gmail.com <span class="p-tag p-tag--ok">Đã xác minh</span></dd><dt>Đăng nhập bằng</dt><dd>Google</dd><dt>Tạo lúc</dt><dd>02/12/2026</dd></dl>
+      <div class="p-card__foot"><button class="p-btn" type="button">Đăng xuất mọi nơi</button></div></section>
+    <section class="p-card p-card--danger" aria-labelledby="dzccL"><h2 class="p-card__title" id="dzccL">Vùng nguy hiểm</h2><p class="p-muted">Xoá Studio sẽ dừng mọi agent và xoá dữ liệu sau 7 ngày.</p><button class="p-btn p-btn--danger" type="button">Xoá Studio…</button></section>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-alert — thông báo trong trang</h3>
+  <div class="p-alert p-alert--info" role="status"><span class="p-alert__ic" aria-hidden="true">i</span><div class="p-alert__body"><p class="p-alert__title">Lời mời đã gửi</p><p>Lời mời có hiệu lực đến 13/12/2026.</p></div></div>
+  <div class="p-alert p-alert--ok" role="status"><span class="p-alert__ic" aria-hidden="true">✓</span><div class="p-alert__body"><p class="p-alert__title">Đã đổi mật khẩu</p><p>Lần sau hãy đăng nhập bằng mật khẩu mới.</p></div></div>
+  <div class="p-alert p-alert--warn" role="status"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Studio chưa kết nối AI</p><p>Agent chưa chạy được. Nhờ quản trị hệ gán tài khoản AI cho Studio này.</p></div></div>
+  <div class="p-alert p-alert--danger" role="alert"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Chưa đăng nhập được</p><p>Tên đăng nhập hoặc mật khẩu chưa đúng. Còn 3 lần thử, sau đó tài khoản tạm khoá 15 phút.</p></div></div>
+</div>
+
+<div class="sheet-block"><h3>.p-toast — thông báo nổi (vùng aria-live)</h3>
+  <div class="p-toasts p-toasts--static" aria-live="polite">
+    <div class="p-toast p-toast--ok"><span class="p-toast__text">Đã đổi vai trò của Trần Bích Ngọc thành Quản trị.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--warn"><span class="p-toast__text">Mất kết nối. Đang thử lại…</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--danger"><span class="p-toast__text">Chưa gửi được thư mời. Thử lại, hoặc chép link để tự gửi.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-chip (vai trò) · .p-tag (trạng thái) · .p-badge (số)</h3>
+  <div class="p-row"><span class="p-chip p-chip--viewer">Người xem</span><span class="p-chip p-chip--member">Thành viên</span><span class="p-chip p-chip--admin">Quản trị</span><span class="p-chip p-chip--owner">Chủ Studio</span><span class="p-chip p-chip--realm-admin">Quản trị hệ</span></div>
+  <span class="sheet-state">trạng thái Studio</span>
+  <div class="p-row"><span class="p-tag p-tag--ok">Sẵn sàng</span><span class="p-tag p-tag--info p-tag--busy">Đang tạo</span><span class="p-tag">Đang ngủ</span><span class="p-tag p-tag--warn">Chờ kết nối AI</span><span class="p-tag p-tag--danger">Đã khoá</span><span class="p-tag p-tag--danger">Tạo lỗi</span></div>
+  <span class="sheet-state">huy hiệu</span>
+  <div class="p-row"><span>Lời mời <span class="p-badge">2</span></span><span>Cần bạn duyệt <span class="p-badge p-badge--danger">5</span></span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-avatar</h3>
+  <div class="p-row"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-avatar" aria-hidden="true">TN</span><span class="p-avatar p-avatar--lg" aria-hidden="true">LH</span><span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span><span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">VP</span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-table — danh sách thành viên (&lt; 600px tự thành thẻ; xem khung điện thoại bên dưới)</h3>
+  <table class="p-table">
+    <caption>Thành viên (4)</caption>
+    <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+    <tbody>
+      <tr data-self="true"><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">NA</span><div><b>Nguyễn Văn An (bạn)</b><span>an.nguyen@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td><td data-label="Tham gia">02/12/2026</td><td class="p-table__act"><span class="p-muted p-small">—</span></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">TN</span><div><b>Trần Bích Ngọc</b><span>ngoc.tran@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td><td data-label="Tham gia">03/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">LH</span><div><b>Lê Hoà</b><span>tài khoản cấp: lehoa</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--viewer">Người xem</span></td><td data-label="Tham gia">04/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">?</span><div><b>pham.minh@cchchn.vn</b><span>Đang chờ nhận lời mời · hết hạn 13/12/2026</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td><td data-label="Tham gia"><span class="p-tag p-tag--warn">Chờ nhận</span></td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Gửi lại</button> <button class="p-btn p-btn--sm p-btn--ghost" type="button">Thu hồi</button></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="sheet-block"><h3>.p-empty</h3>
+  <div class="p-empty"><div class="p-empty__art" aria-hidden="true">＋</div><p class="p-empty__title">Bạn chưa có Studio nào</p><p class="p-empty__text">Studio là nơi đội agent AI làm việc cho bạn. Tạo một Studio để bắt đầu, hoặc chờ lời mời từ đồng nghiệp.</p><a class="p-btn p-btn--primary" href="#">Tạo Studio của tôi</a></div>
+</div>
+
+<div class="sheet-block"><h3>.p-steps + .p-progress — việc dài (tạo Studio)</h3>
+  <ol class="p-steps" aria-label="Tiến độ tạo Studio">
+    <li class="p-step p-step--done"><span class="p-step__title">Kiểm tra tên Studio<span class="p-step__note">Xong lúc 14:02</span></span></li>
+    <li class="p-step p-step--done"><span class="p-step__title">Chuẩn bị máy chủ</span></li>
+    <li class="p-step" aria-current="step"><span class="p-step__title">Cài đặt Studio<span class="p-step__note">Thường mất 1–2 phút. Bạn có thể đóng trang, Studio vẫn được tạo tiếp.</span></span></li>
+    <li class="p-step"><span class="p-step__title">Mở địa chỉ riêng</span></li>
+    <li class="p-step"><span class="p-step__title">Vào Studio</span></li>
+  </ol>
+  <label class="p-label" for="pgccL">Bước 3 trên 5</label>
+  <progress class="p-progress" id="pgccL" max="5" value="2.5">50%</progress>
+  <div class="p-progress-meta"><span>Đang cài đặt…</span><span>khoảng 1 phút nữa</span></div>
+  <span class="sheet-state">không biết trước thời lượng (indeterminate)</span>
+  <progress class="p-progress" aria-label="Đang kiểm tra"></progress>
+  <span class="sheet-state">bước lỗi</span>
+  <ol class="p-steps"><li class="p-step p-step--failed"><span class="p-step__title">Mở địa chỉ riêng<span class="p-step__note">Chưa mở được địa chỉ phongkehoach. Hệ đã tự thử lại 3 lần. Bấm “Thử lại” hoặc báo quản trị, mã lỗi J-4821.</span></span></li></ol>
+</div>
+
+<div class="sheet-block"><h3>.p-dialog — xác nhận 2 bước cho thao tác phá huỷ (bản không JS: .p-dialog-stage)</h3>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="d1ccL" aria-describedby="d1bccL">
+      <p class="p-confirm__step">Bước 1/2</p>
+      <h2 class="p-dialog__title" id="d1ccL">Xoá Studio “Phòng Kế hoạch”?</h2>
+      <div class="p-dialog__body" id="d1bccL"><p>Khi xoá:</p><ul class="p-confirm__list"><li>Mọi agent dừng ngay, 4 thành viên mất quyền vào.</li><li>Dữ liệu được giữ 7 ngày rồi xoá hẳn.</li><li>Địa chỉ phongkehoach được trả lại cho người khác dùng.</li></ul></div>
+      <div class="p-actions"><button class="p-btn" type="button">Giữ lại Studio</button><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+    </div>
+  </div>
+  <br>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="d2ccL">
+      <p class="p-confirm__step">Bước 2/2</p>
+      <h2 class="p-dialog__title" id="d2ccL">Gõ tên Studio để xác nhận</h2>
+      <div class="p-field"><label class="p-label" for="ctccL">Gõ <span class="p-confirm__target">phongkehoach</span></label><input class="p-input p-input--mono" id="ctccL" autocomplete="off" spellcheck="false" value="phongkehoach"></div>
+      <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--danger-solid" type="button">Xoá Studio</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-reveal — bí mật hiện MỘT lần</h3>
+  <div class="p-reveal" role="region" aria-labelledby="rvccL">
+    <p class="p-reveal__title" id="rvccL">Mật khẩu tạm của tranbichngoc</p>
+    <p class="p-reveal__note">Chỉ hiện <b>một lần</b>. Chép và gửi riêng cho người dùng. Lần đầu đăng nhập họ sẽ phải đổi mật khẩu.</p>
+    <div class="p-reveal__value"><label class="p-sr" for="rvvccL">Mật khẩu tạm</label><input class="p-input" id="rvvccL" readonly value="tuyet-mua-7Kq2-hoa"><button class="p-btn p-btn--secondary" type="button">Chép</button></div>
+  </div>
+  <span class="sheet-state">sau khi rời trang / tải lại</span>
+  <p class="p-reveal__gone">Mật khẩu tạm đã ẩn và không xem lại được. Cần mật khẩu mới? Dùng “Đặt lại mật khẩu”.</p>
+</div>
+
+<div class="sheet-block"><h3>.p-tabs</h3>
+  <nav class="p-tabs" aria-label="Quản trị hệ"><a href="#" aria-current="page">Tài khoản</a><a href="#">Studio</a><a href="#">Chặn email</a><a href="#">Nhật ký</a></nav>
+</div>
+</div></section>
+<section class="sheet-panel" data-realm="cc" data-theme="dark" aria-label="Tối"><div class="sheet-panel__cap">cc · dark</div><div class="sheet-panel__body">
+<div class="sheet-block"><h3>token màu</h3>
+  <div class="sheet-swatches">
+    <div class="sheet-sw"><i class="sw-bg"></i><span>--p-bg</span></div>
+    <div class="sheet-sw"><i class="sw-surface"></i><span>--p-surface</span></div>
+    <div class="sheet-sw"><i class="sw-surface-2"></i><span>--p-surface-2</span></div>
+    <div class="sheet-sw"><i class="sw-surface-3"></i><span>--p-surface-3</span></div>
+    <div class="sheet-sw"><i class="sw-text"></i><span>--p-text</span></div>
+    <div class="sheet-sw"><i class="sw-muted"></i><span>--p-muted</span></div>
+    <div class="sheet-sw"><i class="sw-line"></i><span>--p-line</span></div>
+    <div class="sheet-sw"><i class="sw-field-line"></i><span>--p-field-line</span></div>
+    <div class="sheet-sw"><i class="sw-accent"></i><span>--p-accent</span></div>
+    <div class="sheet-sw"><i class="sw-accent-ink"></i><span>--p-accent-ink</span></div>
+    <div class="sheet-sw"><i class="sw-accent-soft"></i><span>--p-accent-soft</span></div>
+    <div class="sheet-sw"><i class="sw-ok"></i><span>--p-ok</span></div>
+    <div class="sheet-sw"><i class="sw-warn"></i><span>--p-warn</span></div>
+    <div class="sheet-sw"><i class="sw-danger"></i><span>--p-danger</span></div>
+    <div class="sheet-sw"><i class="sw-info"></i><span>--p-info</span></div>
+  </div>
+</div>
+
+<div class="sheet-block sheet-type"><h3>chữ (font hệ thống, đủ dấu)</h3>
+  <p class="p-h1">Tiêu đề trang — Quản lý thành viên Studio</p>
+  <p class="sheet-fs-xl">22 · Tiêu đề hộp thoại: Xoá Studio “Phòng Kế hoạch”?</p>
+  <p class="sheet-fs-lg">18 · Tiêu đề thẻ: Ừ, Ữ, Ặ, Ễ, Ỗ, Ợ chồng dấu vẫn đủ chỗ</p>
+  <p class="sheet-fs-md">16 · Ô nhập: Nguyễn Thị Hồng Nhung</p>
+  <p class="sheet-fs">15 · Nội dung: Lời mời có hiệu lực trong 7 ngày, đến 13/12/2026.</p>
+  <p class="sheet-fs-sm p-muted">13.5 · Gợi ý / phụ: Chỉ quản trị Studio mới đổi được vai trò.</p>
+  <p class="sheet-fs-xs p-muted">12 · Chú thích nhỏ nhất — không dùng cho nội dung cần đọc kỹ</p>
+  <p class="p-mono">mono · stt_phongkehoach · 06/12/2026 14:05</p>
+</div>
+
+<div class="sheet-block"><h3>.p-ctx — thanh ngữ cảnh (hệ · Studio · vai trò · tài khoản)</h3>
+  <header class="p-ctx">
+    <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+    <span class="p-ctx__sep" aria-hidden="true">/</span>
+    <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--admin">Quản trị</span></span>
+    <a class="p-ctx__account" href="#" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+  </header>
+</div>
+
+<div class="sheet-block"><h3>.p-banner — dải trạng thái cả trang</h3>
+  <div class="p-banner" role="status"><span class="p-banner__text"><b>Studio đang ngủ</b> vì 7 ngày không dùng. Bấm vào là Studio tự bật lại, mất khoảng 30 giây.</span><a class="p-btn p-btn--sm" href="#">Bật lại</a></div>
+  <br>
+  <div class="p-banner p-banner--danger" role="alert"><span class="p-banner__text"><b>Studio đã bị khoá</b> bởi quản trị hệ ngày 05/12/2026. Liên hệ quản trị để mở lại.</span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-btn — biến thể</h3>
+  <div class="p-row">
+    <button class="p-btn p-btn--primary" type="button">Tạo Studio</button>
+    <button class="p-btn p-btn--secondary" type="button">Mời thành viên</button>
+    <button class="p-btn" type="button">Huỷ</button>
+    <button class="p-btn p-btn--ghost" type="button">Để sau</button>
+    <button class="p-btn p-btn--danger" type="button">Gỡ khỏi Studio</button>
+    <button class="p-btn p-btn--danger-solid" type="button">Xoá vĩnh viễn</button>
+  </div>
+  <span class="sheet-state">trạng thái: :disabled · aria-busy · --sm · --icon</span>
+  <div class="p-row">
+    <button class="p-btn p-btn--primary" type="button" disabled>Tạo Studio</button>
+    <button class="p-btn p-btn--primary" type="button" aria-busy="true">Đang tạo…</button>
+    <button class="p-btn p-btn--sm" type="button">Đổi vai trò</button>
+    <button class="p-btn p-btn--icon p-btn--ghost" type="button" aria-label="Thêm tuỳ chọn">⋯</button>
+  </div>
+  <span class="sheet-state">vô hiệu CÓ LÝ DO — aria-disabled + aria-describedby (vẫn focus được)</span>
+  <div class="p-locked">
+    <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="whyccD">Mời thành viên</button>
+    <span class="p-locked__reason" id="whyccD">Bạn đang là Thành viên. Chỉ Quản trị hoặc Chủ Studio mới mời được người mới.</span>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-gbtn — đăng nhập Google (màu cố định theo Google, không theo hệ)</h3>
+  <div class="p-stack p-stack--sm">
+    <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+    <a class="p-gbtn p-gbtn--neutral" href="#"><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Tiếp tục với Google</span></a>
+    <button class="p-gbtn" type="button" aria-busy="true" disabled><img class="p-gbtn__logo" src="assets/google-g.svg" alt=""><span>Đang chuyển sang Google…</span></button>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-field / .p-input / .p-password / .p-select / .p-check</h3>
+  <div class="p-errsum" role="alert" tabindex="-1"><p class="p-errsum__title">Cần sửa 2 chỗ trước khi lưu</p><ul><li><a href="#emccD">Email chưa đúng dạng</a></li><li><a href="#npccD">Mật khẩu mới còn thiếu chữ số</a></li></ul></div>
+  <div class="p-field"><label class="p-label" for="nmccD">Họ và tên</label><input class="p-input" id="nmccD" value="Trần Thị Bích Ngọc" autocomplete="name"></div>
+  <div class="p-field"><label class="p-label" for="slccD">Địa chỉ Studio</label><input class="p-input p-input--mono" id="slccD" value="phongkehoach" aria-describedby="slhccD"><p class="p-hint" id="slhccD">Studio sẽ ở phongkehoach.cchchn.com. Chỉ chữ thường không dấu, số và dấu gạch ngang.</p></div>
+  <div class="p-field"><label class="p-label" for="emccD">Email người được mời</label><input class="p-input" id="emccD" type="email" value="ngoc.tran@" aria-invalid="true" aria-describedby="emeccD"><p class="p-error" id="emeccD">Email chưa đúng dạng. Ví dụ: ten@gmail.com</p></div>
+  <div class="p-field"><label class="p-label" for="npccD">Mật khẩu mới</label>
+    <div class="p-password"><input class="p-input" id="npccD" type="text" value="Hanoi-mua-thu" autocomplete="new-password" aria-describedby="nprccD" aria-invalid="true"><button class="p-password__toggle" type="button" aria-pressed="true" aria-controls="npccD">Ẩn</button></div>
+    <ul class="p-pwrules" id="nprccD"><li data-ok="true">Ít nhất 10 ký tự</li><li data-ok="false">Có ít nhất một chữ số</li><li data-ok="true">Khác mật khẩu tạm</li></ul></div>
+  <div class="p-field"><label class="p-label" for="rlccD">Vai trò</label>
+    <select class="p-select" id="rlccD" aria-describedby="rlhccD"><option>Người xem — chỉ xem</option><option selected>Thành viên — trò chuyện, giao việc</option><option>Quản trị — quản lý agent, thành viên</option></select>
+    <p class="p-hint" id="rlhccD">Muốn chuyển quyền Chủ Studio? Dùng “Chuyển quyền sở hữu” ở cuối trang.</p></div>
+  <div class="p-field"><label class="p-label" for="disccD">Tên đăng nhập <span class="p-label__opt">(không đổi được)</span></label><input class="p-input" id="disccD" value="tranbichngoc" disabled></div>
+  <label class="p-check"><input type="checkbox" checked><span>Gửi lời mời qua email<span class="p-check__sub">Nếu bỏ chọn, bạn sẽ nhận một link để tự gửi.</span></span></label>
+  <label class="p-check"><input type="checkbox" disabled><span>Bắt buộc mã xác thực 2 lớp (sắp có)</span></label>
+</div>
+
+<div class="sheet-block"><h3>.p-card — thẻ, thẻ link (Studio), vùng nguy hiểm</h3>
+  <div class="p-stack">
+    <a class="p-card p-card--link" href="#" aria-current="true"><span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span><span class="p-card__main"><b>Phòng Kế hoạch</b> <span class="p-chip p-chip--owner">Chủ Studio</span><p class="p-card__meta">phongkehoach · 4 thành viên · dùng lần cuối 06/12/2026</p></span><span class="p-tag p-tag--ok">Sẵn sàng</span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="#"><span class="p-avatar p-avatar--studio" aria-hidden="true">VP</span><span class="p-card__main"><b>Văn phòng Sở</b> <span class="p-chip p-chip--member">Thành viên</span><p class="p-card__meta">vanphongso · được Lê Hoà mời</p></span><span class="p-tag">Đang ngủ</span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <section class="p-card"><div class="p-card__head"><h2 class="p-card__title">Hồ sơ</h2><button class="p-btn p-btn--ghost p-btn--sm" type="button">Sửa</button></div>
+      <dl class="p-kv"><dt>Họ và tên</dt><dd>Nguyễn Văn An</dd><dt>Email</dt><dd>an.nguyen@gmail.com <span class="p-tag p-tag--ok">Đã xác minh</span></dd><dt>Đăng nhập bằng</dt><dd>Google</dd><dt>Tạo lúc</dt><dd>02/12/2026</dd></dl>
+      <div class="p-card__foot"><button class="p-btn" type="button">Đăng xuất mọi nơi</button></div></section>
+    <section class="p-card p-card--danger" aria-labelledby="dzccD"><h2 class="p-card__title" id="dzccD">Vùng nguy hiểm</h2><p class="p-muted">Xoá Studio sẽ dừng mọi agent và xoá dữ liệu sau 7 ngày.</p><button class="p-btn p-btn--danger" type="button">Xoá Studio…</button></section>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-alert — thông báo trong trang</h3>
+  <div class="p-alert p-alert--info" role="status"><span class="p-alert__ic" aria-hidden="true">i</span><div class="p-alert__body"><p class="p-alert__title">Lời mời đã gửi</p><p>Lời mời có hiệu lực đến 13/12/2026.</p></div></div>
+  <div class="p-alert p-alert--ok" role="status"><span class="p-alert__ic" aria-hidden="true">✓</span><div class="p-alert__body"><p class="p-alert__title">Đã đổi mật khẩu</p><p>Lần sau hãy đăng nhập bằng mật khẩu mới.</p></div></div>
+  <div class="p-alert p-alert--warn" role="status"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Studio chưa kết nối AI</p><p>Agent chưa chạy được. Nhờ quản trị hệ gán tài khoản AI cho Studio này.</p></div></div>
+  <div class="p-alert p-alert--danger" role="alert"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Chưa đăng nhập được</p><p>Tên đăng nhập hoặc mật khẩu chưa đúng. Còn 3 lần thử, sau đó tài khoản tạm khoá 15 phút.</p></div></div>
+</div>
+
+<div class="sheet-block"><h3>.p-toast — thông báo nổi (vùng aria-live)</h3>
+  <div class="p-toasts p-toasts--static" aria-live="polite">
+    <div class="p-toast p-toast--ok"><span class="p-toast__text">Đã đổi vai trò của Trần Bích Ngọc thành Quản trị.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--warn"><span class="p-toast__text">Mất kết nối. Đang thử lại…</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--danger"><span class="p-toast__text">Chưa gửi được thư mời. Thử lại, hoặc chép link để tự gửi.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-chip (vai trò) · .p-tag (trạng thái) · .p-badge (số)</h3>
+  <div class="p-row"><span class="p-chip p-chip--viewer">Người xem</span><span class="p-chip p-chip--member">Thành viên</span><span class="p-chip p-chip--admin">Quản trị</span><span class="p-chip p-chip--owner">Chủ Studio</span><span class="p-chip p-chip--realm-admin">Quản trị hệ</span></div>
+  <span class="sheet-state">trạng thái Studio</span>
+  <div class="p-row"><span class="p-tag p-tag--ok">Sẵn sàng</span><span class="p-tag p-tag--info p-tag--busy">Đang tạo</span><span class="p-tag">Đang ngủ</span><span class="p-tag p-tag--warn">Chờ kết nối AI</span><span class="p-tag p-tag--danger">Đã khoá</span><span class="p-tag p-tag--danger">Tạo lỗi</span></div>
+  <span class="sheet-state">huy hiệu</span>
+  <div class="p-row"><span>Lời mời <span class="p-badge">2</span></span><span>Cần bạn duyệt <span class="p-badge p-badge--danger">5</span></span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-avatar</h3>
+  <div class="p-row"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-avatar" aria-hidden="true">TN</span><span class="p-avatar p-avatar--lg" aria-hidden="true">LH</span><span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span><span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">VP</span></div>
+</div>
+
+<div class="sheet-block"><h3>.p-table — danh sách thành viên (&lt; 600px tự thành thẻ; xem khung điện thoại bên dưới)</h3>
+  <table class="p-table">
+    <caption>Thành viên (4)</caption>
+    <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+    <tbody>
+      <tr data-self="true"><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">NA</span><div><b>Nguyễn Văn An (bạn)</b><span>an.nguyen@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td><td data-label="Tham gia">02/12/2026</td><td class="p-table__act"><span class="p-muted p-small">—</span></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">TN</span><div><b>Trần Bích Ngọc</b><span>ngoc.tran@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td><td data-label="Tham gia">03/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">LH</span><div><b>Lê Hoà</b><span>tài khoản cấp: lehoa</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--viewer">Người xem</span></td><td data-label="Tham gia">04/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">?</span><div><b>pham.minh@cchchn.vn</b><span>Đang chờ nhận lời mời · hết hạn 13/12/2026</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td><td data-label="Tham gia"><span class="p-tag p-tag--warn">Chờ nhận</span></td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Gửi lại</button> <button class="p-btn p-btn--sm p-btn--ghost" type="button">Thu hồi</button></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="sheet-block"><h3>.p-empty</h3>
+  <div class="p-empty"><div class="p-empty__art" aria-hidden="true">＋</div><p class="p-empty__title">Bạn chưa có Studio nào</p><p class="p-empty__text">Studio là nơi đội agent AI làm việc cho bạn. Tạo một Studio để bắt đầu, hoặc chờ lời mời từ đồng nghiệp.</p><a class="p-btn p-btn--primary" href="#">Tạo Studio của tôi</a></div>
+</div>
+
+<div class="sheet-block"><h3>.p-steps + .p-progress — việc dài (tạo Studio)</h3>
+  <ol class="p-steps" aria-label="Tiến độ tạo Studio">
+    <li class="p-step p-step--done"><span class="p-step__title">Kiểm tra tên Studio<span class="p-step__note">Xong lúc 14:02</span></span></li>
+    <li class="p-step p-step--done"><span class="p-step__title">Chuẩn bị máy chủ</span></li>
+    <li class="p-step" aria-current="step"><span class="p-step__title">Cài đặt Studio<span class="p-step__note">Thường mất 1–2 phút. Bạn có thể đóng trang, Studio vẫn được tạo tiếp.</span></span></li>
+    <li class="p-step"><span class="p-step__title">Mở địa chỉ riêng</span></li>
+    <li class="p-step"><span class="p-step__title">Vào Studio</span></li>
+  </ol>
+  <label class="p-label" for="pgccD">Bước 3 trên 5</label>
+  <progress class="p-progress" id="pgccD" max="5" value="2.5">50%</progress>
+  <div class="p-progress-meta"><span>Đang cài đặt…</span><span>khoảng 1 phút nữa</span></div>
+  <span class="sheet-state">không biết trước thời lượng (indeterminate)</span>
+  <progress class="p-progress" aria-label="Đang kiểm tra"></progress>
+  <span class="sheet-state">bước lỗi</span>
+  <ol class="p-steps"><li class="p-step p-step--failed"><span class="p-step__title">Mở địa chỉ riêng<span class="p-step__note">Chưa mở được địa chỉ phongkehoach. Hệ đã tự thử lại 3 lần. Bấm “Thử lại” hoặc báo quản trị, mã lỗi J-4821.</span></span></li></ol>
+</div>
+
+<div class="sheet-block"><h3>.p-dialog — xác nhận 2 bước cho thao tác phá huỷ (bản không JS: .p-dialog-stage)</h3>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="d1ccD" aria-describedby="d1bccD">
+      <p class="p-confirm__step">Bước 1/2</p>
+      <h2 class="p-dialog__title" id="d1ccD">Xoá Studio “Phòng Kế hoạch”?</h2>
+      <div class="p-dialog__body" id="d1bccD"><p>Khi xoá:</p><ul class="p-confirm__list"><li>Mọi agent dừng ngay, 4 thành viên mất quyền vào.</li><li>Dữ liệu được giữ 7 ngày rồi xoá hẳn.</li><li>Địa chỉ phongkehoach được trả lại cho người khác dùng.</li></ul></div>
+      <div class="p-actions"><button class="p-btn" type="button">Giữ lại Studio</button><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+    </div>
+  </div>
+  <br>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="d2ccD">
+      <p class="p-confirm__step">Bước 2/2</p>
+      <h2 class="p-dialog__title" id="d2ccD">Gõ tên Studio để xác nhận</h2>
+      <div class="p-field"><label class="p-label" for="ctccD">Gõ <span class="p-confirm__target">phongkehoach</span></label><input class="p-input p-input--mono" id="ctccD" autocomplete="off" spellcheck="false" value="phongkehoach"></div>
+      <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--danger-solid" type="button">Xoá Studio</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-block"><h3>.p-reveal — bí mật hiện MỘT lần</h3>
+  <div class="p-reveal" role="region" aria-labelledby="rvccD">
+    <p class="p-reveal__title" id="rvccD">Mật khẩu tạm của tranbichngoc</p>
+    <p class="p-reveal__note">Chỉ hiện <b>một lần</b>. Chép và gửi riêng cho người dùng. Lần đầu đăng nhập họ sẽ phải đổi mật khẩu.</p>
+    <div class="p-reveal__value"><label class="p-sr" for="rvvccD">Mật khẩu tạm</label><input class="p-input" id="rvvccD" readonly value="tuyet-mua-7Kq2-hoa"><button class="p-btn p-btn--secondary" type="button">Chép</button></div>
+  </div>
+  <span class="sheet-state">sau khi rời trang / tải lại</span>
+  <p class="p-reveal__gone">Mật khẩu tạm đã ẩn và không xem lại được. Cần mật khẩu mới? Dùng “Đặt lại mật khẩu”.</p>
+</div>
+
+<div class="sheet-block"><h3>.p-tabs</h3>
+  <nav class="p-tabs" aria-label="Quản trị hệ"><a href="#" aria-current="page">Tài khoản</a><a href="#">Studio</a><a href="#">Chặn email</a><a href="#">Nhật ký</a></nav>
+</div>
+</div></section>
+</div>
+
+<h2 class="sheet-sec-title" id="phone">Khung điện thoại 360 px — bảng thành thẻ, thanh ngữ cảnh 2 dòng</h2>
+<div class="sheet-phone-wrap">
+  <iframe class="sheet-phone" src="mobile-preview.html" title="Xem trước trên điện thoại: trang Thành viên, hệ CCHC Hà Nội"></iframe>
+  <div class="sheet-phone-note"><p>Khung bên trái là <code>mobile-preview.html</code> ở bề rộng 360 px (media query thật, không giả lập). Kiểm: không cuộn ngang, nút ≥ 44 px, nút chính ở trên cùng của nhóm nút, Studio + vai trò luôn hiện ở dòng 2 của thanh ngữ cảnh.</p></div>
+</div>
+</body>
+</html>

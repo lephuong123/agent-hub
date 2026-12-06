@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chuyển quyền sở hữu · Tổ Một cửa · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="01-my-studios.html"><img class="p-ctx__logo" src="../assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">MC</span><span class="p-ctx__studio-name">Tổ Một cửa</span><span class="p-chip p-chip--owner">Chủ Studio</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Đỗ Thị Hạnh, hanh.dt@cchchn.vn"><span class="p-avatar p-avatar--sm" aria-hidden="true">ĐH</span><span class="p-ctx__who"><span class="p-ctx__name">Đỗ Thị Hạnh</span><span class="p-ctx__email">hanh.dt@cchchn.vn</span></span></a>
+</header>
+
+<main class="p-container" id="main">
+  <p class="p-small"><a href="03-members-as-admin.html">‹ Thành viên</a></p>
+  <h1 class="p-h1">Chuyển quyền sở hữu Tổ Một cửa</h1>
+  <p class="p-lead">Người nhận trở thành Chủ Studio sau khi họ đồng ý. Đến lúc đó bạn vẫn là Chủ Studio và có thể huỷ.</p>
+
+  <form class="p-card" aria-labelledby="h-pick">
+    <h2 class="p-card__title" id="h-pick">1. Chọn người nhận</h2>
+    <p class="p-small p-muted">Chỉ người đang ở trong Studio và chưa sở hữu Studio nào khác (mỗi tài khoản sở hữu tối đa một Studio).</p>
+    <fieldset class="p-rolepick">
+      <legend class="p-sr">Người nhận quyền sở hữu</legend>
+      <label class="p-rolepick__opt"><input type="radio" name="to" value="huy" checked><span class="p-rolepick__head"><b>Ngô Quang Huy</b><span class="p-chip p-chip--admin">Quản trị</span></span><span class="p-rolepick__desc">huy.nq@cchchn.vn</span></label>
+      <label class="p-rolepick__opt"><input type="radio" name="to" value="trang" disabled aria-describedby="why-trang"><span class="p-rolepick__head"><b>Bùi Thu Trang</b><span class="p-chip p-chip--admin">Quản trị</span></span><span class="p-locked__reason" id="why-trang">Trang đang sở hữu Studio “Tổ Tiếp dân”. Trang cần chuyển hoặc xoá Studio đó trước.</span></label>
+      <label class="p-rolepick__opt"><input type="radio" name="to" value="nam"><span class="p-rolepick__head"><b>Vũ Đức Nam</b><span class="p-chip p-chip--member">Thành viên</span></span><span class="p-rolepick__desc">nam.vd@gmail.com · sẽ lên thẳng Chủ Studio</span></label>
+      <label class="p-rolepick__opt"><input type="radio" name="to" value="chau"><span class="p-rolepick__head"><b>Lý Minh Châu</b><span class="p-chip p-chip--viewer">Người xem</span></span><span class="p-rolepick__desc">tài khoản cấp: lmchau · sẽ lên thẳng Chủ Studio</span></label>
+    </fieldset>
+
+    <h2 class="p-card__title">2. Sau khi chuyển, bạn sẽ là</h2>
+    <div class="p-field">
+      <label class="p-label" for="after">Vai trò của bạn</label>
+      <select class="p-select" id="after" name="after" aria-describedby="after-h"><option selected>Quản trị</option><option>Thành viên</option><option>Người xem</option><option>Rời Studio</option></select>
+      <p class="p-hint" id="after-h">Người nhận có thể đổi vai trò của bạn sau đó.</p>
+    </div>
+    <div class="p-card__foot"><a class="p-btn" href="03-members-as-admin.html">Huỷ</a><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+  </form>
+
+  <p class="p-annot">Bước 1/2 · hậu quả cụ thể (tính theo gói của người nhận)</p>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="s1-t" aria-describedby="s1-b">
+      <p class="p-confirm__step">Bước 1/2</p>
+      <h2 class="p-dialog__title" id="s1-t">Chuyển Tổ Một cửa cho Ngô Quang Huy?</h2>
+      <div class="p-dialog__body" id="s1-b">
+        <p>Khi Huy đồng ý:</p>
+        <ul class="p-confirm__list">
+          <li>Huy là Chủ Studio, bạn thành Quản trị. Bạn không tự lấy lại được — chỉ Huy chuyển lại được.</li>
+          <li>Gói của Studio đi theo Huy: <b>AI Claude</b> (gói của bạn) tắt, Studio quay về AI chạy trên máy.</li>
+          <li>Giới hạn thành viên của Huy là 5. Studio đang có 6 — không ai bị gỡ, nhưng chưa mời thêm được.</li>
+          <li>Huy không sở hữu thêm được Studio nào khác. Bạn được tạo Studio mới.</li>
+        </ul>
+        <p>Lượt chạy đang chạy không bị dừng.</p>
+      </div>
+      <div class="p-actions"><button class="p-btn" type="button">Giữ quyền sở hữu</button><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+    </div>
+  </div>
+
+  <p class="p-annot">Bước 2/2 · gõ lại địa chỉ Studio (so khớp ở máy chủ)</p>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="s2-t">
+      <p class="p-confirm__step">Bước 2/2</p>
+      <h2 class="p-dialog__title" id="s2-t">Gõ địa chỉ Studio để gửi yêu cầu chuyển</h2>
+      <div class="p-field"><label class="p-label" for="s2-in">Gõ <span class="p-confirm__target">motcua</span></label><input class="p-input p-input--mono" id="s2-in" autocomplete="off" spellcheck="false" value="motcua"></div>
+      <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--danger-solid" type="button">Gửi yêu cầu chuyển cho Huy</button></div>
+    </div>
+  </div>
+
+  <p class="p-annot">Đang chờ người nhận (bạn vẫn là Chủ Studio) — banner trên trang Thành viên</p>
+  <div class="p-banner p-banner--info" role="status"><span class="p-banner__text"><b>Đang chờ Ngô Quang Huy nhận quyền sở hữu.</b> Yêu cầu hết hạn ngày 13/12/2026. Bạn vẫn là Chủ Studio cho tới khi Huy đồng ý.</span><button class="p-btn p-btn--sm" type="button">Huỷ yêu cầu</button></div>
+
+  <p class="p-annot">Phía người nhận (Huy) — thẻ ở “Studio của tôi” + thư</p>
+  <article class="p-card" aria-labelledby="rx-t">
+    <h2 class="p-card__title" id="rx-t">Đỗ Thị Hạnh muốn chuyển Tổ Một cửa cho bạn</h2>
+    <ul class="p-confirm__list p-small">
+      <li>Bạn thành <span class="p-chip p-chip--owner">Chủ Studio</span>, chịu trách nhiệm cuối và có quyền xoá Studio.</li>
+      <li>Studio dùng gói của bạn: AI chạy trên máy, tối đa 5 thành viên (đang có 6).</li>
+      <li>Bạn không tạo hay nhận thêm Studio riêng nào khác.</li>
+    </ul>
+    <div class="p-card__foot"><button class="p-btn p-btn--ghost" type="button">Từ chối</button><button class="p-btn p-btn--primary" type="button">Nhận quyền sở hữu</button></div>
+  </article>
+
+  <p class="p-annot">Kết quả</p>
+  <div class="p-toasts p-toasts--static" aria-live="polite">
+    <div class="p-toast p-toast--ok"><span class="p-toast__text">Ngô Quang Huy đã nhận Tổ Một cửa. Bạn giờ là Quản trị.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--warn"><span class="p-toast__text">Ngô Quang Huy đã từ chối nhận Tổ Một cửa. Bạn vẫn là Chủ Studio.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--danger"><span class="p-toast__text">Chưa chuyển được: Huy vừa tạo Studio riêng nên không nhận thêm được. Chọn người khác. Mã: OWN-LIMIT</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+  </div>
+</main>
+<footer class="p-foot">hub.cchchn.com</footer>
+</body>
+</html>

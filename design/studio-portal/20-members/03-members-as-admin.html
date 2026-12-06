@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thành viên · Tổ Một cửa · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="01-my-studios.html"><img class="p-ctx__logo" src="../assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">MC</span><span class="p-ctx__studio-name">Tổ Một cửa</span><span class="p-chip p-chip--admin">Quản trị</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Ngô Quang Huy, huy.nq@cchchn.vn"><span class="p-avatar p-avatar--sm" aria-hidden="true">NH</span><span class="p-ctx__who"><span class="p-ctx__name">Ngô Quang Huy</span><span class="p-ctx__email">huy.nq@cchchn.vn</span></span></a>
+</header>
+
+<main class="p-container" id="main">
+  <nav class="p-tabs" aria-label="Studio Tổ Một cửa">
+    <a href="#">Tổng quan</a><a href="#" aria-current="page">Thành viên</a><a href="#">Cài đặt Studio</a>
+  </nav>
+
+  <div class="p-row p-row--between">
+    <h1 class="p-h1">Thành viên</h1>
+    <a class="p-btn p-btn--primary" href="05-invite.html">Mời thành viên</a>
+  </div>
+  <p class="p-lead">Bạn là Quản trị: bạn mời, đổi vai trò và gỡ được Quản trị, Thành viên, Người xem. Vai trò Chủ Studio chỉ Chủ Studio thay đổi.</p>
+
+  <p class="p-progress-meta"><span>6/10 chỗ đã dùng — 5 người + 1 lời mời</span><span>Giới hạn theo gói của Chủ Studio</span></p>
+  <progress class="p-progress" max="10" value="6">6/10</progress>
+
+  <section aria-labelledby="h-list">
+    <h2 class="p-h2" id="h-list">Đang trong Studio <span class="p-muted p-small">· 5 người</span></h2>
+    <table class="p-table">
+      <caption class="p-sr">Thành viên Studio Tổ Một cửa</caption>
+      <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">ĐH</span><div><b>Đỗ Thị Hạnh</b><span>hanh.dt@cchchn.vn</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td>
+          <td data-label="Tham gia"><time datetime="2026-10-20">20/10/2026</time></td>
+          <td class="p-table__act">
+            <div class="p-locked p-locked--row">
+              <button class="p-btn p-btn--sm" type="button" aria-disabled="true" aria-describedby="why-own">Đổi vai trò</button>
+              <button class="p-btn p-btn--sm" type="button" aria-disabled="true" aria-describedby="why-own">Gỡ</button>
+              <span class="p-locked__reason" id="why-own">Chỉ Chủ Studio đổi hoặc gỡ được Chủ Studio.</span>
+            </div>
+          </td>
+        </tr>
+        <tr data-self="true">
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">NH</span><div><b>Ngô Quang Huy (bạn)</b><span>huy.nq@cchchn.vn</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td>
+          <td data-label="Tham gia"><time datetime="2026-10-21">21/10/2026</time></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Tự hạ vai trò</button> <a class="p-btn p-btn--sm p-btn--ghost" href="09-leave-studio.html">Rời Studio</a></td>
+        </tr>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">BT</span><div><b>Bùi Thu Trang</b><span>trang.bt@cchchn.vn</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td>
+          <td data-label="Tham gia"><time datetime="2026-11-01">01/11/2026</time></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button" aria-label="Đổi vai trò của Bùi Thu Trang">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button" aria-label="Gỡ Bùi Thu Trang khỏi Studio">Gỡ</button></td>
+        </tr>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">VN</span><div><b>Vũ Đức Nam</b><span>nam.vd@gmail.com</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td>
+          <td data-label="Tham gia"><time datetime="2026-11-12">12/11/2026</time></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button" aria-label="Đổi vai trò của Vũ Đức Nam">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button" aria-label="Gỡ Vũ Đức Nam khỏi Studio">Gỡ</button></td>
+        </tr>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">LC</span><div><b>Lý Minh Châu</b><span>tài khoản cấp: lmchau</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--viewer">Người xem</span></td>
+          <td data-label="Tham gia"><time datetime="2026-11-25">25/11/2026</time></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button" aria-label="Đổi vai trò của Lý Minh Châu">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button" aria-label="Gỡ Lý Minh Châu khỏi Studio">Gỡ</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="h-pend">
+    <h2 class="p-h2" id="h-pend">Lời mời đang chờ <span class="p-muted p-small">· 1</span></h2>
+    <table class="p-table">
+      <caption class="p-sr">Lời mời chưa được nhận</caption>
+      <thead><tr><th scope="col">Gửi tới</th><th scope="col">Vai trò</th><th scope="col">Người mời</th><th scope="col">Hết hạn</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">?</span><div><b>quynh.tt@cchchn.vn</b><span>Gửi thư lúc <time datetime="2026-12-02T15:30">02/12/2026 15:30</time></span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td>
+          <td data-label="Người mời">Đỗ Thị Hạnh</td>
+          <td data-label="Hết hạn"><time datetime="2026-12-09T15:30">09/12/2026</time></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Gửi lại</button> <button class="p-btn p-btn--sm p-btn--ghost" type="button">Thu hồi</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ============================================================ trạng thái khác -->
+  <p class="p-annot">Hộp thoại · Đổi vai trò khi bạn là Quản trị — lựa chọn Chủ Studio bị khoá có lý do</p>
+  <div class="p-dialog-stage">
+    <div class="p-dialog" role="dialog" aria-modal="true" aria-labelledby="rc-t">
+      <h2 class="p-dialog__title" id="rc-t">Đổi vai trò của Vũ Đức Nam</h2>
+      <form class="p-dialog__body">
+        <fieldset class="p-rolepick">
+          <legend>Vai trò mới</legend>
+          <label class="p-rolepick__opt"><input type="radio" name="r" value="owner" disabled aria-describedby="why-ro"><span class="p-rolepick__head"><span class="p-chip p-chip--owner">Chủ Studio</span></span><span class="p-locked__reason" id="why-ro">Chỉ Chủ Studio (Đỗ Thị Hạnh) trao được quyền sở hữu.</span></label>
+          <label class="p-rolepick__opt"><input type="radio" name="r" value="admin"><span class="p-rolepick__head"><span class="p-chip p-chip--admin">Quản trị</span></span><span class="p-rolepick__desc">Thêm quyền duyệt thao tác nguy hiểm, quản lý agent, bí mật, AI, thành viên.</span></label>
+          <label class="p-rolepick__opt"><input type="radio" name="r" value="member" checked><span class="p-rolepick__head"><span class="p-chip p-chip--member">Thành viên</span><span class="p-small p-muted">hiện tại</span></span><span class="p-rolepick__desc">Trò chuyện, giao việc, trả lời câu hỏi, duyệt thao tác thường.</span></label>
+          <label class="p-rolepick__opt"><input type="radio" name="r" value="viewer"><span class="p-rolepick__head"><span class="p-chip p-chip--viewer">Người xem</span></span><span class="p-rolepick__desc">Chỉ xem.</span></label>
+        </fieldset>
+      </form>
+      <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--primary" type="button">Đổi vai trò</button></div>
+    </div>
+  </div>
+
+  <p class="p-annot">Hộp thoại · Tự hạ vai trò (thao tác lên chính mình = 2 bước)</p>
+  <div class="p-grid p-grid--2">
+    <div class="p-dialog-stage">
+      <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="sd1-t" aria-describedby="sd1-b">
+        <p class="p-confirm__step">Bước 1/2</p>
+        <h2 class="p-dialog__title" id="sd1-t">Hạ bạn xuống Thành viên?</h2>
+        <div class="p-dialog__body" id="sd1-b"><ul class="p-confirm__list"><li>Bạn mất quyền duyệt thao tác nguy hiểm, quản lý agent, bí mật và thành viên ngay.</li><li>Bạn không tự nâng lại được — cần Quản trị khác hoặc Chủ Studio.</li><li>Phiên hiện tại được làm mới với vai trò mới.</li></ul></div>
+        <div class="p-actions"><button class="p-btn" type="button">Giữ vai trò Quản trị</button><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+      </div>
+    </div>
+    <div class="p-dialog-stage">
+      <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="sd2-t">
+        <p class="p-confirm__step">Bước 2/2</p>
+        <h2 class="p-dialog__title" id="sd2-t">Gõ địa chỉ Studio để xác nhận</h2>
+        <div class="p-field"><label class="p-label" for="sd2-in">Gõ <span class="p-confirm__target">motcua</span></label><input class="p-input p-input--mono" id="sd2-in" autocomplete="off" spellcheck="false"></div>
+        <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--danger-solid" type="button">Hạ vai trò của tôi</button></div>
+      </div>
+    </div>
+  </div>
+
+  <p class="p-annot">Lỗi khi máy chủ từ chối (vai trò của bạn vừa bị đổi ở tab khác)</p>
+  <div class="p-alert p-alert--danger" role="alert">
+    <span class="p-alert__ic" aria-hidden="true">!</span>
+    <div class="p-alert__body"><p class="p-alert__title">Chưa đổi được vai trò của Vũ Đức Nam</p><p>Vai trò của bạn ở Studio này vừa thay đổi nên thao tác không còn được phép. Tải lại trang để thấy quyền mới. Mã: ROLE-STALE</p></div>
+  </div>
+</main>
+<footer class="p-foot">hub.cchchn.com · <a href="07-role-matrix.html">Ai được làm gì trong Studio</a></footer>
+</body>
+</html>

@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thành viên · Phòng Kế hoạch · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="01-my-studios.html"><img class="p-ctx__logo" src="../assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--owner">Chủ Studio</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+</header>
+
+<main class="p-container" id="main">
+  <nav class="p-tabs" aria-label="Studio Phòng Kế hoạch">
+    <a href="#">Tổng quan</a><a href="#" aria-current="page">Thành viên</a><a href="#">Cài đặt Studio</a>
+  </nav>
+
+  <div class="p-row p-row--between">
+    <h1 class="p-h1">Thành viên</h1>
+    <div class="p-locked">
+      <button class="p-btn p-btn--primary" type="button" aria-disabled="true" aria-describedby="why-cap">Mời thành viên</button>
+      <span class="p-locked__reason" id="why-cap">Đã dùng hết 5/5 chỗ. Thu hồi một lời mời, gỡ một người, hoặc xin nâng giới hạn.</span>
+    </div>
+  </div>
+  <p class="p-lead">Người trong danh sách vào được Studio bằng tài khoản của chính họ. Mọi thành viên đều xem được toàn bộ agent, lượt chạy và hội thoại với điều phối viên.</p>
+
+  <section class="p-card" aria-labelledby="h-cap">
+    <div class="p-card__head"><h2 class="p-card__title" id="h-cap">Chỗ thành viên</h2><span class="p-tag p-tag--warn">Đã đủ chỗ</span></div>
+    <progress class="p-progress" max="5" value="5" aria-labelledby="h-cap" aria-describedby="cap-meta">5/5</progress>
+    <p class="p-progress-meta" id="cap-meta"><span>5/5 — 4 thành viên + 1 lời mời đang chờ</span><span>Gói hiện tại: tối đa 5</span></p>
+    <div class="p-alert p-alert--warn" role="status">
+      <span class="p-alert__ic" aria-hidden="true">!</span>
+      <div class="p-alert__body">
+        <p class="p-alert__title">5/5 — cần thêm chỗ để mời người mới</p>
+        <p>Lời mời đang chờ cũng giữ một chỗ. Muốn nhiều hơn 5 người, quản trị hệ cần bật thêm chỗ thành viên cho tài khoản của bạn (chủ Studio).</p>
+      </div>
+    </div>
+    <div class="p-card__foot">
+      <a class="p-btn p-btn--secondary" href="#">Xin thêm chỗ thành viên</a>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-list">
+    <h2 class="p-h2" id="h-list">Đang trong Studio <span class="p-muted p-small">· 4 người</span></h2>
+    <table class="p-table">
+      <caption class="p-sr">Thành viên Studio Phòng Kế hoạch</caption>
+      <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th><th scope="col">Hoạt động gần nhất</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+      <tbody>
+        <tr data-self="true">
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">NA</span><div><b>Nguyễn Văn An (bạn)</b><span>an.nguyen@gmail.com</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td>
+          <td data-label="Tham gia"><time datetime="2026-11-02">02/11/2026</time></td>
+          <td data-label="Hoạt động gần nhất">Đang trực tuyến</td>
+          <td class="p-table__act"><a class="p-btn p-btn--sm p-btn--ghost" href="08-transfer-ownership.html">Chuyển quyền sở hữu</a></td>
+        </tr>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">TN</span><div><b>Trần Bích Ngọc</b><span>ngoc.tran@gmail.com</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td>
+          <td data-label="Tham gia"><time datetime="2026-11-03">03/11/2026</time></td>
+          <td data-label="Hoạt động gần nhất"><time datetime="2026-12-06T07:55" title="06/12/2026 07:55">50 phút trước</time></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button" aria-label="Đổi vai trò của Trần Bích Ngọc">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button" aria-label="Gỡ Trần Bích Ngọc khỏi Studio">Gỡ</button></td>
+        </tr>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">PĐ</span><div><b>Phạm Minh Đức</b><span>duc.pm@trungtamdhs.vn</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td>
+          <td data-label="Tham gia"><time datetime="2026-11-10">10/11/2026</time></td>
+          <td data-label="Hoạt động gần nhất"><time datetime="2026-12-05T16:20" title="05/12/2026 16:20">hôm qua</time></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button" aria-label="Đổi vai trò của Phạm Minh Đức">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button" aria-label="Gỡ Phạm Minh Đức khỏi Studio">Gỡ</button></td>
+        </tr>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">LH</span><div><b>Lê Hoà</b><span>tài khoản cấp: lehoa</span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--viewer">Người xem</span></td>
+          <td data-label="Tham gia"><time datetime="2026-11-18">18/11/2026</time></td>
+          <td data-label="Hoạt động gần nhất"><time datetime="2026-11-30">30/11/2026</time></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button" aria-label="Đổi vai trò của Lê Hoà">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button" aria-label="Gỡ Lê Hoà khỏi Studio">Gỡ</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="h-pend">
+    <h2 class="p-h2" id="h-pend">Lời mời đang chờ <span class="p-muted p-small">· 1</span></h2>
+    <table class="p-table">
+      <caption class="p-sr">Lời mời chưa được nhận</caption>
+      <thead><tr><th scope="col">Gửi tới</th><th scope="col">Vai trò</th><th scope="col">Người mời</th><th scope="col">Hết hạn</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">?</span><div><b>vu.thu@trungtamdhs.vn</b><span>Gửi thư lúc <time datetime="2026-12-04T10:12">04/12/2026 10:12</time></span></div></div></td>
+          <td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td>
+          <td data-label="Người mời">Trần Bích Ngọc</td>
+          <td data-label="Hết hạn"><time datetime="2026-12-11T10:12">11/12/2026</time> <span class="p-tag p-tag--warn">còn 5 ngày</span></td>
+          <td class="p-table__act"><button class="p-btn p-btn--sm" type="button" aria-label="Gửi lại lời mời tới vu.thu@trungtamdhs.vn">Gửi lại</button> <button class="p-btn p-btn--sm p-btn--ghost" type="button" aria-label="Thu hồi lời mời gửi vu.thu@trungtamdhs.vn">Thu hồi</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="p-small p-muted">Lời mời chỉ nhận được bằng tài khoản có đúng email/tên đăng nhập ở trên, trong 7 ngày. “Gửi lại” tạo link mới và huỷ link cũ.</p>
+  </section>
+
+  <section class="p-card p-card--danger" aria-labelledby="h-own">
+    <h2 class="p-card__title" id="h-own">Quyền sở hữu</h2>
+    <p class="p-small">Studio luôn có ít nhất một Chủ Studio. Muốn rời Studio, bạn cần chuyển quyền sở hữu cho một thành viên chưa sở hữu Studio nào.</p>
+    <div class="p-card__foot">
+      <a class="p-btn p-btn--danger" href="08-transfer-ownership.html">Chuyển quyền sở hữu</a>
+    </div>
+  </section>
+
+  <!-- ============================================================ trạng thái khác -->
+  <p class="p-annot">Trạng thái khác · còn chỗ (3/5): nút mời bật</p>
+  <div class="p-row p-row--between">
+    <p class="p-progress-meta"><span>3/5 chỗ đã dùng</span></p>
+    <a class="p-btn p-btn--primary" href="05-invite.html">Mời thành viên</a>
+  </div>
+
+  <p class="p-annot">Hộp thoại · Đổi vai trò (1 bước — người được nâng/hạ không phải Quản trị)</p>
+  <div class="p-dialog-stage">
+    <div class="p-dialog" role="dialog" aria-modal="true" aria-labelledby="rc-t">
+      <h2 class="p-dialog__title" id="rc-t">Đổi vai trò của Phạm Minh Đức</h2>
+      <form class="p-dialog__body">
+        <fieldset class="p-rolepick">
+          <legend>Vai trò mới</legend>
+          <label class="p-rolepick__opt"><input type="radio" name="r" value="admin"><span class="p-rolepick__head"><span class="p-chip p-chip--admin">Quản trị</span></span><span class="p-rolepick__desc">Như Thành viên, thêm: duyệt thao tác nguy hiểm, quản lý agent, bí mật, AI, thành viên.</span></label>
+          <label class="p-rolepick__opt"><input type="radio" name="r" value="member" checked><span class="p-rolepick__head"><span class="p-chip p-chip--member">Thành viên</span><span class="p-small p-muted">hiện tại</span></span><span class="p-rolepick__desc">Trò chuyện, giao việc cho agent, trả lời câu hỏi, duyệt thao tác thường.</span></label>
+          <label class="p-rolepick__opt"><input type="radio" name="r" value="viewer"><span class="p-rolepick__head"><span class="p-chip p-chip--viewer">Người xem</span></span><span class="p-rolepick__desc">Chỉ xem. Không trò chuyện, không giao việc.</span></label>
+        </fieldset>
+        <p class="p-small p-muted">Muốn trao vai trò Chủ Studio? Dùng <a href="08-transfer-ownership.html">Chuyển quyền sở hữu</a>.</p>
+        <p class="p-small">Thay đổi có hiệu lực ngay. Nếu hạ quyền, phiên đang mở của Đức trong Studio sẽ kết thúc và Đức nhận thông báo.</p>
+      </form>
+      <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--primary" type="button">Đổi vai trò</button></div>
+    </div>
+  </div>
+
+  <p class="p-annot">Hộp thoại · Gỡ Thành viên (1 bước)</p>
+  <div class="p-dialog-stage">
+    <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="rm-t" aria-describedby="rm-b">
+      <h2 class="p-dialog__title" id="rm-t">Gỡ Phạm Minh Đức khỏi Phòng Kế hoạch?</h2>
+      <div class="p-dialog__body" id="rm-b">
+        <ul class="p-confirm__list">
+          <li>Đức bị đăng xuất khỏi Studio ngay, không vào lại được.</li>
+          <li>2 lượt chạy Đức đã giao vẫn chạy hết; kết quả vẫn ở lại trong Studio.</li>
+          <li>Lời mời Đức đã gửi (nếu có) bị huỷ.</li>
+          <li>Muốn cho Đức quay lại: mời lại.</li>
+        </ul>
+      </div>
+      <div class="p-actions"><button class="p-btn" type="button">Giữ lại Đức</button><button class="p-btn p-btn--danger-solid" type="button">Gỡ khỏi Studio</button></div>
+    </div>
+  </div>
+
+  <p class="p-annot">Hộp thoại · Gỡ một Quản trị (2 bước, vì Quản trị giữ bí mật và quyền duyệt)</p>
+  <div class="p-grid p-grid--2">
+    <div class="p-dialog-stage">
+      <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="ra1-t" aria-describedby="ra1-b">
+        <p class="p-confirm__step">Bước 1/2</p>
+        <h2 class="p-dialog__title" id="ra1-t">Gỡ Trần Bích Ngọc (Quản trị) khỏi Studio?</h2>
+        <div class="p-dialog__body" id="ra1-b">
+          <ul class="p-confirm__list">
+            <li>Ngọc mất quyền vào Studio ngay, mọi phiên bị kết thúc.</li>
+            <li>1 lời mời Ngọc đã gửi (vu.thu@trungtamdhs.vn) bị huỷ.</li>
+            <li>3 phê duyệt đang chờ Ngọc sẽ chuyển sang Quản trị khác hoặc bạn.</li>
+            <li>Lịch chạy “Báo cáo sáng” do Ngọc tạo vẫn chạy, ghi tên bạn là người chịu trách nhiệm.</li>
+          </ul>
+        </div>
+        <div class="p-actions"><button class="p-btn" type="button">Giữ lại Ngọc</button><button class="p-btn p-btn--danger" type="button">Tiếp tục</button></div>
+      </div>
+    </div>
+    <div class="p-dialog-stage">
+      <div class="p-dialog p-dialog--danger" role="dialog" aria-modal="true" aria-labelledby="ra2-t">
+        <p class="p-confirm__step">Bước 2/2</p>
+        <h2 class="p-dialog__title" id="ra2-t">Gõ email của Ngọc để xác nhận</h2>
+        <div class="p-field"><label class="p-label" for="ra2-in">Gõ <span class="p-confirm__target">ngoc.tran@gmail.com</span></label><input class="p-input p-input--mono" id="ra2-in" autocomplete="off" spellcheck="false"></div>
+        <div class="p-actions"><button class="p-btn" type="button">Huỷ</button><button class="p-btn p-btn--danger-solid" type="button">Gỡ Quản trị khỏi Studio</button></div>
+      </div>
+    </div>
+  </div>
+
+  <p class="p-annot">Hộp thoại · Thu hồi lời mời (1 bước)</p>
+  <div class="p-dialog-stage">
+    <div class="p-dialog" role="dialog" aria-modal="true" aria-labelledby="rv-t">
+      <h2 class="p-dialog__title" id="rv-t">Thu hồi lời mời gửi vu.thu@trungtamdhs.vn?</h2>
+      <div class="p-dialog__body"><p>Link trong thư sẽ không dùng được nữa. Chỗ thành viên được trả lại ngay (còn 4/5).</p></div>
+      <div class="p-actions"><button class="p-btn" type="button">Giữ lời mời</button><button class="p-btn p-btn--danger" type="button">Thu hồi lời mời</button></div>
+    </div>
+  </div>
+
+  <p class="p-annot">Toast kết quả</p>
+  <div class="p-toasts p-toasts--static" aria-live="polite">
+    <div class="p-toast p-toast--ok"><span class="p-toast__text">Đã đổi vai trò của Phạm Minh Đức thành Quản trị.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--ok"><span class="p-toast__text">Đã gửi lại lời mời tới vu.thu@trungtamdhs.vn. Hạn mới: 13/12/2026.</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+    <div class="p-toast p-toast--danger"><span class="p-toast__text">Chưa gửi được thư mời. Thử lại, hoặc chép link để tự gửi. Mã: MAIL-421</span><button class="p-toast__close" type="button" aria-label="Đóng">×</button></div>
+  </div>
+</main>
+<div class="p-toasts" aria-live="polite"></div>
+<footer class="p-foot">hub.trungtamdhs.com · <a href="07-role-matrix.html">Ai được làm gì trong Studio</a></footer>
+</body>
+</html>

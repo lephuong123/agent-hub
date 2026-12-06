@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thành viên · Tổ Một cửa · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="01-my-studios.html"><img class="p-ctx__logo" src="../assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">MC</span><span class="p-ctx__studio-name">Tổ Một cửa</span><span class="p-chip p-chip--member">Thành viên</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Vũ Đức Nam, nam.vd@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">VN</span><span class="p-ctx__who"><span class="p-ctx__name">Vũ Đức Nam</span><span class="p-ctx__email">nam.vd@gmail.com</span></span></a>
+</header>
+
+<main class="p-container" id="main">
+  <nav class="p-tabs" aria-label="Studio Tổ Một cửa">
+    <a href="#">Tổng quan</a><a href="#" aria-current="page">Thành viên</a>
+  </nav>
+
+  <div class="p-row p-row--between">
+    <h1 class="p-h1">Thành viên</h1>
+    <div class="p-locked">
+      <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="why-inv">Mời thành viên</button>
+      <span class="p-locked__reason" id="why-inv">Bạn đang là Thành viên. Chỉ Quản trị hoặc Chủ Studio mới mời được người mới.</span>
+    </div>
+  </div>
+  <p class="p-lead">Danh sách chỉ để xem. Cần thêm người hoặc đổi vai trò, hãy nhờ một Quản trị: Ngô Quang Huy hoặc Bùi Thu Trang.</p>
+
+  <section aria-labelledby="h-list">
+    <h2 class="p-h2" id="h-list">Đang trong Studio <span class="p-muted p-small">· 5 người</span></h2>
+    <table class="p-table">
+      <caption class="p-sr">Thành viên Studio Tổ Một cửa</caption>
+      <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th></tr></thead>
+      <tbody>
+        <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">ĐH</span><div><b>Đỗ Thị Hạnh</b><span>hanh.dt@cchchn.vn</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td><td data-label="Tham gia"><time datetime="2026-10-20">20/10/2026</time></td></tr>
+        <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">NH</span><div><b>Ngô Quang Huy</b><span>huy.nq@cchchn.vn</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td><td data-label="Tham gia"><time datetime="2026-10-21">21/10/2026</time></td></tr>
+        <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">BT</span><div><b>Bùi Thu Trang</b><span>trang.bt@cchchn.vn</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td><td data-label="Tham gia"><time datetime="2026-11-01">01/11/2026</time></td></tr>
+        <tr data-self="true"><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">VN</span><div><b>Vũ Đức Nam (bạn)</b><span>nam.vd@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td><td data-label="Tham gia"><time datetime="2026-11-12">12/11/2026</time></td></tr>
+        <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">LC</span><div><b>Lý Minh Châu</b><span>tài khoản cấp: lmchau</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--viewer">Người xem</span></td><td data-label="Tham gia"><time datetime="2026-11-25">25/11/2026</time></td></tr>
+      </tbody>
+    </table>
+    <p class="p-small p-muted">Có 1 lời mời đang chờ nhận. Chỉ Quản trị thấy địa chỉ người được mời.</p>
+  </section>
+
+  <section class="p-card" aria-labelledby="h-me">
+    <h2 class="p-card__title" id="h-me">Vai trò của bạn: Thành viên</h2>
+    <p class="p-small">Bạn trò chuyện với điều phối viên, giao việc cho agent, trả lời câu hỏi của agent, duyệt thao tác thường và bật Dừng khẩn cấp. Thao tác nguy hiểm (xoá dữ liệu, đẩy mã đè…) cần Quản trị duyệt. <a href="07-role-matrix.html">Xem bảng đầy đủ</a></p>
+    <div class="p-card__foot"><a class="p-btn p-btn--ghost" href="09-leave-studio.html">Rời Studio</a></div>
+  </section>
+
+  <p class="p-annot">Biến thể · Người xem — cùng trang, chỉ khác chip ở thanh ngữ cảnh, lý do khoá và thẻ “Vai trò của bạn”</p>
+  <div class="p-locked">
+    <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="why-inv2">Mời thành viên</button>
+    <span class="p-locked__reason" id="why-inv2">Bạn đang là Người xem. Chỉ Quản trị hoặc Chủ Studio mới mời được người mới.</span>
+  </div>
+  <section class="p-card" aria-labelledby="h-me2">
+    <h2 class="p-card__title" id="h-me2">Vai trò của bạn: <span class="p-chip p-chip--viewer">Người xem</span></h2>
+    <p class="p-small">Bạn xem được agent, lượt chạy và hội thoại của Studio, nhưng không trò chuyện hay giao việc. Muốn làm nhiều hơn, nhờ Quản trị đổi vai trò.</p>
+  </section>
+</main>
+<footer class="p-foot">hub.cchchn.com · <a href="07-role-matrix.html">Ai được làm gì trong Studio</a></footer>
+</body>
+</html>

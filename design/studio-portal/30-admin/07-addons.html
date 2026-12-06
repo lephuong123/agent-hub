@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Addon · Quản trị hệ thống</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body class="p-page p-admin">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+
+<header class="p-ctx">
+  <a class="p-ctx__brand" href="01-overview.html"><span class="p-ctx__brand-mark" aria-hidden="true">⚙</span><span>Quản trị hệ thống</span></a>
+  <nav class="p-realmfilter" aria-label="Lọc theo hệ"><a href="?realm=all" aria-current="true">Tất cả hệ</a><a href="?realm=tt"><img src="../assets/realm-tt.svg" alt="">Trung tâm DHS</a><a href="?realm=cc"><img src="../assets/realm-cc.svg" alt="">CCHC Hà Nội</a></nav>
+  <div class="p-ctx__tools"><a class="p-stepup" href="13-critical-confirm.html#stepup" title="Thao tác mức Cao không hỏi lại mã trong thời gian này">Đã xác thực lại — còn 4 phút</a><a class="p-btn p-btn--danger p-btn--sm" href="01-overview.html#estop">Dừng khẩn cấp</a><span class="p-arole p-arole--super p-admin__rolechip">Super Admin</span></div>
+  <a class="p-ctx__account" href="#account"><span class="p-avatar p-avatar--sm" aria-hidden="true">LP</span><span class="p-ctx__who"><span class="p-ctx__name">Lê Quý Phương <span class="p-arole p-arole--super">Super Admin</span></span><span class="p-ctx__email">lequyphuong@trungtamdhs.vn</span></span></a>
+</header>
+<div class="p-shell">
+<aside class="p-shell__side"><nav class="p-snav" aria-label="Mục quản trị"><div class="p-snav__group" role="group" aria-label="Giám sát"><span class="p-snav__label" aria-hidden="true">Giám sát</span><a href="01-overview.html">Tổng quan</a><a href="11-audit-alerts.html">Nhật ký & cảnh báo <span class="p-badge p-badge--danger p-snav__count">3<span class="p-sr"> mục</span></span></a></div><div class="p-snav__group" role="group" aria-label="Người dùng"><span class="p-snav__label" aria-hidden="true">Người dùng</span><a href="02-accounts.html">Tài khoản</a><a href="04-issue-account.html">Cấp tài khoản</a><a href="05-studios.html">Studio</a><a href="07-addons.html" aria-current="page">Addon</a></div><div class="p-snav__group" role="group" aria-label="Máy"><span class="p-snav__label" aria-hidden="true">Máy</span><a href="09-ai.html">AI</a><a href="10-infra.html">Hạ tầng</a></div><div class="p-snav__group" role="group" aria-label="Cấu hình"><span class="p-snav__label" aria-hidden="true">Cấu hình</span><a href="12-realm-settings.html">Cài đặt hệ</a><a href="13-critical-confirm.html">Yêu cầu chờ duyệt <span class="p-badge p-snav__count">1<span class="p-sr"> mục</span></span></a></div></nav></aside>
+<main class="p-shell__main" id="main" tabindex="-1">
+
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Addon</h1><p class="p-lead">Quyền và hạn mức bật thêm cho từng tài khoản. Quyền hiệu lực = mặc định của hệ ⊕ cấp riêng còn hạn. Gỡ hoặc hết hạn → áp ngay, run đang chạy chạy hết lượt.</p></div>
+<div class="p-phead__actions"><a class="p-btn p-btn--primary" href="08-grant-addon.html">Gán addon</a></div></div>
+<ul class="p-kpis">
+  <li class="p-kpi"><span class="p-kpi__label">Lượt cấp riêng đang hiệu lực</span><span class="p-kpi__value">32</span><span class="p-kpi__sub">DHS 17 · CCHC 15</span></li>
+  <li class="p-kpi p-kpi--warn"><span class="p-kpi__label">Hết hạn trong 7 ngày</span><span class="p-kpi__value">4</span><span class="p-kpi__sub">người dùng được báo trước 3 ngày</span></li>
+  <li class="p-kpi"><span class="p-kpi__label">Đang dùng Claude cloud</span><span class="p-kpi__value">3</span><span class="p-kpi__sub">Studio · kho 4 tài khoản</span></li>
+</ul>
+<br>
+<div class="p-tablewrap"><table class="p-table">
+<caption class="p-sr">Danh mục addon</caption>
+<thead><tr><th scope="col">Addon</th><th scope="col">Kiểu</th><th scope="col">Áp theo</th><th scope="col">Mặc định DHS</th><th scope="col">Mặc định CCHC</th><th scope="col" class="p-table__num">Đang có (DHS · CCHC)</th><th scope="col" class="p-table__num">Hết hạn ≤ 7 ngày</th><th scope="col">Mức khi gán</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+<tbody>
+<tr><td class="p-table__main"><span class="p-mono">ai.claude</span><span class="p-table__sub">Claude cloud cho Studio</span></td><td data-label="Kiểu">Gán tài khoản từ kho</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">tắt</td><td data-label="Mặc định CCHC">tắt</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">3 · 0</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk p-risk--critical">Gỡ cần 2 bước</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> ai.claude</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">ai.byok</span><span class="p-table__sub">Tự dán khoá API (chờ chốt Q10)</span></td><td data-label="Kiểu">Cờ</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">tắt</td><td data-label="Mặc định CCHC">tắt</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">0 · 0</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk p-risk--high">Xác thực lại</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> ai.byok</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">ai.priority</span><span class="p-table__sub">Ưu tiên hàng đợi AI local</span></td><td data-label="Kiểu">Mức 0–3</td><td data-label="Áp theo">Người chạy</td>
+<td data-label="Mặc định DHS">0</td><td data-label="Mặc định CCHC">0</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">4 · 1</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num"><span class="p-tag p-tag--warn">1</span></td><td data-label="Mức khi gán"><span class="p-risk p-risk--high">Xác thực lại</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> ai.priority</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">ai.runs_per_day</span><span class="p-table__sub">Trần lượt AI/ngày</span></td><td data-label="Kiểu">Số</td><td data-label="Áp theo">Người chạy</td>
+<td data-label="Mặc định DHS">50</td><td data-label="Mặc định CCHC">80</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">2 · 6</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num"><span class="p-tag p-tag--warn">2</span></td><td data-label="Mức khi gán"><span class="p-risk p-risk--high">Xác thực lại</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> ai.runs_per_day</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">studio.max_owned</span><span class="p-table__sub">Được sở hữu thêm Studio</span></td><td data-label="Kiểu">Số</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">1</td><td data-label="Mặc định CCHC">1</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">0 · 0</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk p-risk--high">Xác thực lại</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> studio.max_owned</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">studio.members_max</span><span class="p-table__sub">Số thành viên tối đa</span></td><td data-label="Kiểu">Số</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">5</td><td data-label="Mặc định CCHC">5</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">2 · 1</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num"><span class="p-tag p-tag--warn">1</span></td><td data-label="Mức khi gán"><span class="p-risk">Thường</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> studio.members_max</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">studio.disk_gb</span><span class="p-table__sub">Hạn mức đĩa Studio</span></td><td data-label="Kiểu">Số (GB)</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">5</td><td data-label="Mặc định CCHC">5</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">2 · 0</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk">Thường</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> studio.disk_gb</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">studio.no_sleep</span><span class="p-table__sub">Không tự ngủ</span></td><td data-label="Kiểu">Cờ</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">tắt</td><td data-label="Mặc định CCHC">tắt</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">1 · 1</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk">Thường</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> studio.no_sleep</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">integrations.chat</span><span class="p-table__sub">Telegram / Slack</span></td><td data-label="Kiểu">Cờ</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">bật</td><td data-label="Mặc định CCHC">bật</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">— · —</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk">Thường</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> integrations.chat</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">integrations.mcp</span><span class="p-table__sub">MCP bên thứ ba / connector</span></td><td data-label="Kiểu">Cờ</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">tắt</td><td data-label="Mặc định CCHC">tắt</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">1 · 0</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk p-risk--high">Xác thực lại</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> integrations.mcp</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">tools.web</span><span class="p-table__sub">Tìm & đọc web cho agent</span></td><td data-label="Kiểu">Cờ</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">bật</td><td data-label="Mặc định CCHC">tắt</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">— · 4</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk">Thường</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> tools.web</span></a></td></tr>
+<tr><td class="p-table__main"><span class="p-mono">tools.office</span><span class="p-table__sub">Chuyển đổi Office</span></td><td data-label="Kiểu">Cờ</td><td data-label="Áp theo">Chủ Studio</td>
+<td data-label="Mặc định DHS">bật</td><td data-label="Mặc định CCHC">bật</td><td data-label="Đang có (DHS · CCHC)" class="p-table__num">— · —</td><td data-label="Hết hạn ≤ 7 ngày" class="p-table__num">0</td><td data-label="Mức khi gán"><span class="p-risk">Thường</span></td>
+<td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#edit">Mặc định</a> <a class="p-btn p-btn--secondary p-btn--sm" href="08-grant-addon.html">Gán<span class="p-sr"> tools.office</span></a></td></tr>
+</tbody></table></div>
+<p class="p-hint">"Áp theo Chủ Studio" = quyền của Studio lấy theo chủ (mọi thành viên hưởng). "Áp theo Người chạy" = tính theo người gây ra lượt AI, ở mọi Studio. Danh mục đồng bộ từ mã — chỉ sửa được mặc định theo hệ.</p>
+
+<section class="p-section" id="edit" aria-labelledby="s-edit">
+  <h2 class="p-section__title" id="s-edit">Sửa mặc định — <span class="p-mono">ai.runs_per_day</span></h2>
+  <form class="p-card" action="#" method="post">
+    <div class="p-grid p-grid--2">
+      <div class="p-field"><label class="p-label" for="d-tt">Trung tâm DHS</label><input class="p-input" id="d-tt" type="number" inputmode="numeric" min="0" max="2000" value="50"></div>
+      <div class="p-field"><label class="p-label" for="d-cc">CCHC Hà Nội</label><input class="p-input" id="d-cc" type="number" inputmode="numeric" min="0" max="2000" value="80"></div>
+    </div>
+    <p class="p-hint">Ảnh hưởng: 1.212 tài khoản không có cấp riêng. Hạ trần không dừng run đang chạy.</p>
+    <div class="p-actions"><a class="p-btn p-btn--secondary" href="07-addons.html">Huỷ</a><button class="p-btn p-btn--primary" type="submit">Lưu mặc định</button></div>
+  </form>
+</section>
+
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin Console — mockup · Quản trị hệ thống</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body class="p-page p-admin">
+<a class="p-skip" href="#main">Bỏ qua tới danh sách màn</a>
+<main class="p-container" id="main" tabindex="-1">
+  <h1 class="p-h1">Admin Console — bộ mockup tĩnh</h1>
+  <p class="p-lead">Quản trị hệ thống cho cả máy (nâng cấp SAC): hai hệ độc lập Trung tâm DHS và CCHC Hà Nội, 11 Studio mẫu. Kế hoạch: <span class="p-mono">docs/dev-notes/plan-studio-portal.md</span> §6b. Sơ đồ, ma trận quyền, luật cảnh báo, chữ, khả năng tiếp cận, câu hỏi mở: <a href="FLOW.md">FLOW.md</a>. Thành phần mới: <span class="p-mono">admin.css</span>.</p>
+  <div class="p-alert p-alert--info" role="note"><span class="p-alert__ic" aria-hidden="true">i</span><div class="p-alert__body"><p>Trang tĩnh, không script, không style inline, không tài nguyên ngoài — mở thẳng từ ổ đĩa. Thu hẹp cửa sổ còn 360 px để xem thanh bên chuyển thành dải ngang.</p></div></div>
+  <div class="p-grid p-grid--2">
+    <a class="p-card p-card--link" href="01-overview.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">01</span><span class="p-card__main"><b>Tổng quan</b><span class="p-card__meta">RAM/swap/CPU/đĩa (swap &gt; 70 % cảnh báo), hub chậm nhất, hàng đợi AI + khe, Studio, đăng ký, cảnh báo, ESTOP</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="02-accounts.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">02</span><span class="p-card__main"><b>Tài khoản</b><span class="p-card__meta">Tìm, lọc, chọn nhiều + thao tác hàng loạt, danh sách chặn</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="02-accounts--realm-admin.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">02b</span><span class="p-card__main"><b>Tài khoản — góc nhìn Quản trị hệ</b><span class="p-card__meta">Biến thể: chỉ CCHC Hà Nội, bộ lọc hệ khoá, không nhóm "Máy"</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="03-account-detail.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">03</span><span class="p-card__main"><b>Chi tiết tài khoản</b><span class="p-card__meta">Hệ, cách đăng nhập, Studio, addon có hạn, phiên, nhật ký, khoá/đặt lại/huỷ phiên/chặn</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="04-issue-account.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">04</span><span class="p-card__main"><b>Cấp tài khoản</b><span class="p-card__meta">Form + mật khẩu tạm hiện một lần + gửi email (SMTP bật/tắt) + tạo sẵn Studio</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="05-studios.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">05</span><span class="p-card__main"><b>Studio</b><span class="p-card__meta">Trạng thái, chủ, thành viên, AI, hoạt động cuối, RAM/đĩa, hàng loạt</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="06-studio-detail.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">06</span><span class="p-card__main"><b>Chi tiết Studio</b><span class="p-card__meta">Chỉ metadata (VIS), vòng đời, xoá đang chờ người thứ hai</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="07-addons.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">07</span><span class="p-card__main"><b>Addon</b><span class="p-card__meta">Danh mục, mặc định theo hệ, số tài khoản đang có, sắp hết hạn</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="08-grant-addon.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">08</span><span class="p-card__main"><b>Gán addon</b><span class="p-card__meta">Một/nhiều tài khoản, giá trị, hạn, ghi chú, xem trước trước → sau</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="09-ai.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">09</span><span class="p-card__main"><b>AI</b><span class="p-card__meta">Máy model, model đã nạp, khe, hàng đợi theo Studio, ưu tiên, kho Claude</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="10-infra.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">10</span><span class="p-card__main"><b>Hạ tầng</b><span class="p-card__meta">Tên miền/tunnel mỗi hệ, phiên bản, cập nhật theo đợt, sao lưu</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="11-audit-alerts.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">11</span><span class="p-card__main"><b>Nhật ký &amp; cảnh báo</b><span class="p-card__meta">Cảnh báo (nhận/tắt tiếng), nhật ký chuỗi băm, luật cảnh báo</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="12-realm-settings.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">12</span><span class="p-card__main"><b>Cài đặt hệ</b><span class="p-card__meta">Nhận diện, Google, SMTP, Turnstile, giới hạn; khoá bí mật chỉ ghi, 2 bước</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+    <a class="p-card p-card--link" href="13-critical-confirm.html"><span class="p-avatar p-avatar--studio" aria-hidden="true">13</span><span class="p-card__main"><b>Xác thực lại &amp; four-eyes</b><span class="p-card__meta">Hộp TOTP (đúng/sai), Tới hạn 2 bước, chờ người thứ hai (2 góc nhìn), ESTOP bước 2</span></span><span class="p-card__chev" aria-hidden="true">›</span></a>
+  </div>
+</main>
+</body>
+</html>

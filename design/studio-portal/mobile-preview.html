@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xem trước 360 px — Thành viên</title>
+<link rel="stylesheet" href="../studio-portal/tokens.css">
+<link rel="stylesheet" href="../studio-portal/components.css">
+</head>
+<body class="p-page">
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">PK</span><span class="p-ctx__studio-name">Phòng Kế hoạch</span><span class="p-chip p-chip--owner">Chủ Studio</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Nguyễn Văn An, an.nguyen@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">NA</span><span class="p-ctx__who"><span class="p-ctx__name">Nguyễn Văn An</span><span class="p-ctx__email">an.nguyen@gmail.com</span></span></a>
+</header>
+<main class="p-container">
+  <h1 class="p-h1">Thành viên</h1>
+  <p class="p-lead">Mọi thành viên đều xem được toàn bộ Studio.</p>
+  <div class="p-actions"><a class="p-btn p-btn--primary" href="#">Mời thành viên</a></div>
+  <br>
+  <table class="p-table">
+    <caption>Thành viên (3)</caption>
+    <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th><th scope="col">Tham gia</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+    <tbody>
+      <tr data-self="true"><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">NA</span><div><b>Nguyễn Văn An (bạn)</b><span>an.nguyen@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td><td data-label="Tham gia">02/12/2026</td><td class="p-table__act"><span class="p-muted p-small">Bạn là Chủ Studio duy nhất</span></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">TN</span><div><b>Trần Bích Ngọc</b><span>ngoc.tran@gmail.com</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td><td data-label="Tham gia">03/12/2026</td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Đổi vai trò</button> <button class="p-btn p-btn--sm p-btn--danger" type="button">Gỡ</button></td></tr>
+      <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar" aria-hidden="true">?</span><div><b>pham.minh@cchchn.vn</b><span>Chờ nhận · hết hạn 13/12/2026</span></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td><td data-label="Trạng thái"><span class="p-tag p-tag--warn">Chờ nhận</span></td><td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Gửi lại</button> <button class="p-btn p-btn--sm p-btn--ghost" type="button">Thu hồi</button></td></tr>
+    </tbody>
+  </table>
+  <div class="p-locked">
+    <button class="p-btn p-btn--secondary p-btn--block" type="button" aria-disabled="true" aria-describedby="whyx">Chuyển quyền sở hữu</button>
+    <span class="p-locked__reason" id="whyx">Cần ít nhất một Quản trị khác chưa sở hữu Studio nào.</span>
+  </div>
+</main>
+<footer class="p-foot">CCHC Hà Nội · hub.cchchn.com</footer>
+</body>
+</html>
