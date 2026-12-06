@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="p-card p-card--raised">
+  <h1 class="p-h1">{{ heading }}</h1>
+  <p class="p-muted">{{ text }}</p>
+  {% if link %}<div class="p-actions"><a class="p-btn p-btn--primary" href="{{ link[0] }}">{{ link[1] }}</a></div>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/admin.css">{% endblock %}
+{% block header %}
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="/admin">{% if logo %}<img class="p-ctx__logo" src="{{ logo }}" alt="">{% endif %}<span class="p-ctx__realm-name">{{ realm.display_name }} · Quản trị hệ</span></a>
+  {% if admin %}<span class="p-ctx__account"><span class="p-avatar p-avatar--sm" aria-hidden="true">{{ (admin.name or admin.username) | initials }}</span><span class="p-ctx__who"><span class="p-ctx__name">{{ admin.name or admin.username }}</span><span class="p-ctx__email"><span class="p-chip p-chip--realm-admin">Quản trị hệ</span></span></span></span>
+  <form action="/admin/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">Đăng xuất</button></form>{% endif %}
+</header>
+{% endblock %}
+{% block mainclass %}p-admin{% endblock %}
+{% block main %}
+{% if admin %}
+<div class="p-shell">
+<aside class="p-shell__side"><nav class="p-snav" aria-label="Mục quản trị">
+  <div class="p-snav__group" role="group" aria-label="Giám sát"><span class="p-snav__label" aria-hidden="true">Giám sát</span><a href="/admin"{% if nav == "home" %} aria-current="page"{% endif %}>Tổng quan</a></div>
+  <div class="p-snav__group" role="group" aria-label="Người dùng"><span class="p-snav__label" aria-hidden="true">Người dùng</span><a href="/admin/accounts"{% if nav == "accounts" %} aria-current="page"{% endif %}>Tài khoản</a><a href="/admin/accounts/new">Cấp tài khoản</a><a href="/admin/studios"{% if nav == "studios" %} aria-current="page"{% endif %}>Studio</a><a href="/admin/blocklist"{% if nav == "blocklist" %} aria-current="page"{% endif %}>Chặn đăng ký</a></div>
+</nav></aside>
+<section class="p-shell__main">{% block admin %}{% endblock %}</section>
+</div>
+{% else %}{% block bare %}{% endblock %}{% endif %}
+{% endblock %}
+{% block foot %} · Quản trị hệ{% endblock %}

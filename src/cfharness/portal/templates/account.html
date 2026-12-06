@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert, pwfield %}
+{% block title %}Tài khoản{% endblock %}
+{% block mainclass %}p-container{% endblock %}
+{% block main %}
+<nav class="p-tabs" aria-label="Cổng {{ realm.display_name }}"><a href="/start?choose=1">Studio của tôi</a><a href="/account" aria-current="page">Tài khoản</a></nav>
+<h1 class="p-h1">Tài khoản</h1>
+<p class="p-lead">Một tài khoản dùng cho mọi Studio của bạn trong {{ realm.display_name }}.</p>
+{% if toast == "revoked" %}{{ alert("ok", "Đã đăng xuất phiên đó.") }}{% elif toast == "pw" %}{{ alert("ok", "Đã đổi mật khẩu.") }}{% endif %}
+<div class="p-stack">
+  <section class="p-card" aria-labelledby="s-profile">
+    <h2 class="p-card__title" id="s-profile">Hồ sơ</h2>
+    <div class="p-row"><span class="p-avatar p-avatar--lg" aria-hidden="true">{{ (acct.name or acct.username) | initials }}</span><div><b>{{ acct.name or acct.username }}</b><div class="p-muted p-small">Tạo ngày {{ acct.created_at | date }}{% if acct.created_by %} · do quản trị hệ cấp{% endif %}</div></div></div>
+    <dl class="p-kv">
+      {% if acct.username %}<dt>Tên đăng nhập</dt><dd class="p-mono">{{ acct.username }}</dd>{% endif %}
+      {% if acct.email %}<dt>Email</dt><dd>{{ acct.email }}{% if acct.email_verified %} <span class="p-tag p-tag--ok">Đã xác minh</span>{% endif %}</dd>{% endif %}
+      <dt>Studio</dt><dd>{% for s in studios %}{{ s.name }} <span class="p-chip p-chip--{{ s.role }}">{{ s.role | role_vi }}</span>{% if not loop.last %}, {% endif %}{% else %}Chưa có — <a href="/start">bắt đầu</a>{% endfor %}</dd>
+    </dl>
+  </section>
+
+  <section class="p-card" aria-labelledby="s-google">
+    <h2 class="p-card__title" id="s-google">Đăng nhập bằng Google</h2>
+    {% if google %}<div class="p-row"><img class="p-provider-ic" src="/static/google-g.svg" alt="Google"><div><b>{{ acct.email }}</b><div class="p-muted p-small">Đã liên kết</div></div></div>
+    {% else %}<p class="p-muted">Chưa liên kết. Đăng nhập bằng Google với cùng email {{ acct.email or "của tài khoản" }} để liên kết.</p>{% endif %}
+  </section>
+
+  {% if acct.pw_hash %}
+  <section class="p-card" aria-labelledby="s-pw">
+    <h2 class="p-card__title" id="s-pw">Đổi mật khẩu</h2>
+    {% if pw_err %}{{ alert("danger", pw_err, role="alert") }}{% endif %}
+    <form action="/account/password" method="post" novalidate>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input class="p-sr" type="text" autocomplete="username" value="{{ acct.username or acct.email or '' }}" tabindex="-1" aria-hidden="true" readonly>
+      <div class="p-grid p-grid--2">
+        {{ pwfield("current", "Mật khẩu hiện tại", ac="current-password") }}
+        {{ pwfield("password", "Mật khẩu mới", rules={"len": False, "no_username": True, "not_common": True}) }}
+      </div>
+      {{ pwfield("password2", "Gõ lại mật khẩu mới") }}
+      <label class="p-check"><input type="checkbox" name="logout_others" value="1" checked><span>Đăng xuất mọi nơi khác sau khi đổi<span class="p-check__sub">Nên bật nếu bạn đổi vì nghi bị lộ mật khẩu.</span></span></label>
+      <div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Đổi mật khẩu</button></div>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="p-card" aria-labelledby="s-sess">
+    <h2 class="p-card__title" id="s-sess">Nơi đang đăng nhập</h2>
+    <p class="p-muted p-small">Phiên đăng nhập cổng {{ realm.display_name }}.</p>
+    <div class="p-tablewrap"><table class="p-table">
+      <caption class="p-sr">Phiên đăng nhập ({{ sessions | length }})</caption>
+      <thead><tr><th scope="col">Đăng nhập lúc</th><th scope="col">Bằng</th><th scope="col">Hoạt động gần nhất</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+      <tbody>
+      {% for s in sessions %}
+        <tr{% if s.sid_hash == sess.sid_hash %} data-self="true"{% endif %}>
+          <td><b>{{ s.created_at | date }}</b>{% if s.sid_hash == sess.sid_hash %} (thiết bị này){% endif %}</td>
+          <td>{{ "Google" if s.method == "google" else "Mật khẩu" }}</td>
+          <td>{{ s.last_seen | date }}</td>
+          <td class="p-table__act">{% if s.sid_hash != sess.sid_hash %}<form action="/account/sessions/revoke" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sid" value="{{ s.sid_hash }}"><button class="p-btn p-btn--secondary p-btn--sm" type="submit">Đăng xuất</button></form>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <form action="/account/logout-all" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="p-actions"><button class="p-btn p-btn--danger" type="submit">Đăng xuất mọi nơi</button></div>
+      <p class="p-hint">Gồm cổng và mọi Studio bạn đã mở từ đây.</p>
+    </form>
+  </section>
+
+  <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost" type="submit">Đăng xuất</button></form>
+</div>
+{% endblock %}

@@ -4,6 +4,7 @@ user macOS theo Studio ID, nhóm hệ, cổng trong dải hệ, tunnel riêng h�
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -158,8 +159,15 @@ def test_studio_create_full_job(env, realm_root):
     # đăng nhập qua cổng của hệ + khoá công khai của hệ + AI local
     pub = (realm_root / "data" / "tt" / "handoff.pub").read_text().strip()
     assert r.ran("config set web.login_mode portal") and r.ran(f"config set web.portal.pubkey {pub}")
-    assert r.ran(f"config set web.portal.kid {key_id(pub)}") and r.ran("config set web.portal.issuer cfharness-realm:tt")
-    assert r.ran("config set runtime.default_provider ollama")
+    # hợp đồng S2: chỉ web.portal.{realm, origin, pubkey}; iss = mã hệ; login_mode đặt SAU khoá
+    assert r.ran("config set web.portal.realm tt") and r.ran("config set web.portal.origin https://hub.example.com")
+    assert not r.ran("config set web.portal.kid") and not r.ran("config set web.portal.issuer")
+    order = [c for c in calls if " config set web." in c or "config set web." in c]
+    assert [i for i, c in enumerate(order) if "web.login_mode" in c][0] > [i for i, c in enumerate(order) if "web.portal.pubkey" in c][0]
+    # AI local mặc định (plan §5.7): Ollama + provider ollama, việc nền không bao giờ sang cloud, quota_invert tắt
+    assert r.ran("config set runtime.default_provider ollama") and r.ran("config set runtime.ollama.enabled true")
+    assert r.ran("config set runtime.ollama.quota_invert false") and r.ran("config set learning.graph_extract false")
+    assert r.ran("config set curation.enabled false")
     assert r.ran("config set web.public_origin https://lamlinh.example.com")
     # tunnel RIÊNG của hệ: CNAME → tunnel tt, ingress của hệ tt, kickstart nhãn của hệ; tunnel chung không đổi
     assert ("cname", ("zid1", "lamlinh.example.com", f"{TT_TUN}.cfargotunnel.com")) in cf.calls
@@ -405,3 +413,36 @@ def test_server_loads_realm_uids(env, monkeypatch):
     assert uids == {413: "tt"}  # cc: uid thật khác service_uid trong cấu hình → bỏ hệ (không nhận nhầm user khác)
     assert set(env.state.extra["realms"]) == {"tt", "cc"}
     assert SAC_UID not in uids
+
+
+# ============================================================================ S4: thử lại / huỷ Studio tạo lỗi + hub_id cho aud của handoff
+def test_studio_create_failed_retry_then_cancel(env):
+    m, cf, r = env.fakes
+    r.on("config set web.portal.realm", Result(1, "", "boom"))
+    out = env.rok("tt", "realm.studio_create", {"studio_id": SID, "slug": "lamlinh", "name": "Lâm Linh"})
+    ref = out["hub_ref"]
+    got = env.rok("tt", "realm.studio_get", {"hub_ref": ref})
+    assert got["state"] == "create_failed" and got["job"]["state"] == "failed" and got["job"]["created_at"]
+    assert any(s["state"] == "failed" for s in got["job"]["steps"])
+    # thử lại khi vẫn lỗi → lại create_failed
+    env.rok("tt", "realm.studio_retry", {"hub_ref": ref})
+    assert env.rok("tt", "realm.studio_get", {"hub_ref": ref})["state"] == "create_failed"
+    r.on("config set web.portal.realm", Result(0, "", ""))
+    env.rok("tt", "realm.studio_retry", {"hub_ref": ref})
+    got = env.rok("tt", "realm.studio_get", {"hub_ref": ref})
+    assert got["state"] == "active" and re.fullmatch(r"[0-9a-f]{16}", got["hub_id"] or "")
+    # đã xong: không thử lại / huỷ được
+    assert env.rerr("tt", "realm.studio_retry", {"hub_ref": ref}) == "conflict"
+    assert env.rerr("tt", "realm.studio_cancel", {"hub_ref": ref}) == "conflict"
+    # hệ khác không đụng được
+    assert env.rerr("cc", "realm.studio_retry", {"hub_ref": ref}) in ("forbidden", "not_found")
+
+
+def test_studio_cancel_failed_create_frees_user(env):
+    m, cf, r = env.fakes
+    r.on("config set web.portal.realm", Result(1, "", "boom"))
+    out = env.rok("tt", "realm.studio_create", {"studio_id": SID2, "slug": "huy-tao", "name": "Huỷ"})
+    res = env.rok("tt", "realm.studio_cancel", {"hub_ref": out["hub_ref"]})
+    assert res["hub_ref"] == out["hub_ref"]
+    row = env.state.db.one("SELECT state FROM hub_users WHERE id=?", (out["hub_ref"],))
+    assert row["state"] == "deleted"

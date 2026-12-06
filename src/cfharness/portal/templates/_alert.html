@@ -1,0 +1,15 @@
+{% macro alert(kind, text, title=None, role="status") -%}
+<div class="p-alert p-alert--{{ kind }}" role="{{ role }}">
+  <span class="p-alert__ic" aria-hidden="true">{% if kind == "ok" %}✓{% elif kind == "info" %}i{% else %}!{% endif %}</span>
+  <div class="p-alert__body">{% if title %}<p class="p-alert__title">{{ title }}</p>{% endif %}<p>{{ text }}</p></div>
+</div>
+{%- endmacro %}
+{% macro pwfield(id, label, ac="new-password", rules=None, err=None) -%}
+<div class="p-field">
+  <label class="p-label" for="{{ id }}">{{ label }}</label>
+  <div class="p-password"><input class="p-input" id="{{ id }}" name="{{ id }}" type="password" autocomplete="{{ ac }}"{% if err %} aria-invalid="true" aria-describedby="{{ id }}-err"{% endif %}{% if rules %} data-pwrules="{{ id }}-r"{% endif %}><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="{{ id }}">Hiện</button></div>
+  {% if err %}<p class="p-error" id="{{ id }}-err">{{ err }}</p>{% endif %}
+  {% if rules %}<ul class="p-pwrules" id="{{ id }}-r" aria-label="Điều kiện mật khẩu"><li data-rule="len" data-ok="{{ 'true' if rules.len else 'false' }}">Ít nhất 12 ký tự</li><li data-rule="no_username" data-ok="{{ 'true' if rules.no_username else 'false' }}">Không chứa tên đăng nhập</li><li data-rule="not_common" data-ok="{{ 'true' if rules.not_common else 'false' }}">Không phải mật khẩu quá phổ biến</li></ul>{% endif %}
+</div>
+{%- endmacro %}
+{% macro errof(errs, field) -%}{% for f, m in (errs or []) %}{% if f == field %}{{ m }}{% endif %}{% endfor %}{%- endmacro %}

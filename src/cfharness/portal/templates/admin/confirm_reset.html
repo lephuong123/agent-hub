@@ -1,0 +1,11 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Đặt lại mật khẩu{% endblock %}
+{% block admin %}
+<div class="p-card p-card--danger">
+  <h1 class="p-h2">Đặt lại mật khẩu cho {{ target.name if target else "tài khoản" }}?</h1>
+  <p class="p-muted">Mật khẩu cũ hết hiệu lực ngay; mọi phiên của người này (cổng và Studio) bị đăng xuất. Bạn nhận một mật khẩu tạm để đưa cho họ — họ phải đổi ở lần đăng nhập đầu.</p>
+  <form action="/admin/accounts/{{ target.id if target else '' }}/reset" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm" value="1">
+    <div class="p-actions"><a class="p-btn p-btn--ghost" href="/admin/accounts">Thôi</a><button class="p-btn p-btn--danger-solid" type="submit">Đặt lại mật khẩu</button></div>
+  </form>
+</div>
+{% endblock %}

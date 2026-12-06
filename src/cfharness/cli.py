@@ -1099,6 +1099,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_realm_parsers(sub, common)
 
+    # Cổng đăng nhập của hệ: cfharness portal serve|settings|secret (portal/cli.py) — chỉ root / user dịch vụ của hệ thấy
+    from .portal.cli import add_parsers as _add_portal_parsers
+
+    _add_portal_parsers(sub, common)
+
     # tự kiểm bảo mật với claude thật trên hub tạm: cfharness selftest [--live|--dry-run] (selftest.py)
     from .selftest import add_parsers as _add_selftest_parsers
 

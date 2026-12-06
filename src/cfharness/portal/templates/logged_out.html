@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Đã đăng xuất{% endblock %}
+{% block main %}
+<div class="p-card p-card--raised">
+  <h1 class="p-h1">Bạn đã đăng xuất</h1>
+  {% if why == "all" %}{{ alert("ok", "Đã đăng xuất mọi nơi: cổng và các Studio bạn mở từ đây.") }}
+  {% elif why == "expired" %}{{ alert("info", "Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.") }}
+  {% elif why == "password" %}{{ alert("ok", "Mật khẩu đã đổi. Đăng nhập lại bằng mật khẩu mới.") }}{% endif %}
+  <p class="p-muted">Trên máy dùng chung, hãy đóng hết cửa sổ trình duyệt.</p>
+  <div class="p-actions"><a class="p-btn p-btn--primary" href="/login">Đăng nhập lại</a></div>
+</div>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Tổng quan{% endblock %}
+{% block admin %}
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Tổng quan</h1></div></div>
+<div class="p-kpis">
+  <div class="p-kpi"><span class="p-kpi__label">Tài khoản</span><span class="p-kpi__value">{{ counts.accounts }}</span></div>
+  <div class="p-kpi"><span class="p-kpi__label">Studio</span><span class="p-kpi__value">{{ counts.studios }}</span><span class="p-kpi__sub">tối đa {{ realm.limits.max_studios }}</span></div>
+  {% if stats %}
+  <div class="p-kpi"><span class="p-kpi__label">Tải máy (1 phút)</span><span class="p-kpi__value">{{ stats.load[0] if stats.load else "—" }}</span><span class="p-kpi__sub">{{ stats.cpus or "?" }} lõi</span></div>
+  <div class="p-kpi"><span class="p-kpi__label">RAM</span><span class="p-kpi__value">{{ stats.ram_total_gb or "—" }}</span><span class="p-kpi__unit">GB</span>{% if stats.swap %}<span class="p-kpi__sub">swap dùng {{ stats.swap.used_mb | round | int }} MB</span>{% endif %}</div>
+  <div class="p-kpi"><span class="p-kpi__label">Studio cả máy</span><span class="p-kpi__value">{{ stats.machine.studios }}</span><span class="p-kpi__sub">tối đa {{ stats.machine.max_studios }}</span></div>
+  {% endif %}
+</div>
+{% if not stats %}{{ alert("warn", "Chưa lấy được số liệu máy từ admind. Thử tải lại sau ít phút.") }}{% endif %}
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Studio mới nhất</h2><a href="/admin/studios">Xem tất cả</a></div>
+{% include "admin/_studios_table.html" %}
+</section>
+{% endblock %}

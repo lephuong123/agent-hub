@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ "Chính sách quyền riêng tư" if privacy else "Điều khoản sử dụng" }}{% endblock %}
+{% block mainclass %}p-container{% endblock %}
+{% block main %}
+<h1 class="p-h1">{{ "Chính sách quyền riêng tư" if privacy else "Điều khoản sử dụng" }} · {{ realm.display_name }}</h1>
+{% if privacy %}
+<div class="p-card"><ul>
+  <li>Cổng lưu: họ tên, email, tên đăng nhập, mật khẩu đã băm, thời điểm và địa chỉ mạng của lần đăng nhập — để vận hành và bảo vệ tài khoản.</li>
+  <li>Dữ liệu trong mỗi Studio nằm trong vùng riêng của Studio đó trên máy chủ của {{ realm.display_name }}; Studio khác không đọc được.</li>
+  <li>AI mặc định của Studio mới chạy trên máy chủ chung — dữ liệu không ra khỏi máy chủ.</li>
+  <li>Bạn có thể đăng xuất mọi nơi và đề nghị quản trị hệ xoá tài khoản.</li>
+</ul></div>
+{% else %}
+<div class="p-card"><ul>
+  <li>Không dùng Studio cho nội dung trái pháp luật hoặc để tấn công hệ thống khác.</li>
+  <li>Mỗi tài khoản sở hữu một Studio; Studio không ai dùng {{ realm.limits.sleep_after_days }} ngày sẽ ngủ và tự thức khi mở lại — không xoá dữ liệu.</li>
+  <li>Quản trị hệ có thể tạm khoá tài khoản/Studio vi phạm.</li>
+</ul></div>
+{% endif %}
+<p class="p-hint">Bản đầy đủ do quản trị hệ công bố (cấu hình `terms.url` / `privacy.url`).</p>
+{% endblock %}
