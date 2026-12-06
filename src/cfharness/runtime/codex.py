@@ -29,6 +29,31 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
+def rate_limit_info(rl: dict[str, Any]) -> dict[str, Any]:
+    """`account/rateLimits/updated` của Codex (`primary`/`secondary` = {usedPercent, windowDurationMins, resetsAt}, `rateLimitReachedType`)
+    → `rate_limit_info` dạng Claude mà dispatcher hiểu (`status` allowed|allowed_warning|rejected, `utilization` 0..1, `resetsAt`,
+    `rateLimitType`). Bản gốc giữ ở khoá `codex`. Dispatcher ghi nó vào cổng/trạng thái của khoá `codex:<tài khoản>` (runs.account_id),
+    không bao giờ của tài khoản Claude."""
+    wins: list[tuple[str, float, Any]] = []
+    for key in ("primary", "secondary"):
+        w = rl.get(key)
+        if isinstance(w, dict) and isinstance(w.get("usedPercent"), (int, float)):
+            wins.append((key, float(w["usedPercent"]), w.get("resetsAt")))
+    reached = bool(rl.get("rateLimitReachedType")) or any(p >= 100 for _, p, _ in wins)
+    top = max(wins, key=lambda x: (x[1] >= 100, x[1]), default=None)
+    if reached:  # cửa sổ đã chạm trần (ưu tiên cửa sổ reset muộn nhất trong số đã chạm — chờ ngắn hơn là chạy vào tường lần nữa)
+        full = [w for w in wins if w[1] >= 100] or ([top] if top else [])
+        top = max(full, key=lambda x: float(x[2] or 0)) if full else None
+    util = max((p for _, p, _ in wins), default=0.0) / 100.0
+    status = "rejected" if reached else ("allowed_warning" if util >= 0.8 else "allowed")
+    out: dict[str, Any] = {"status": status, "utilization": round(min(util, 1.0), 4), "codex": rl}
+    if top is not None:
+        out["rateLimitType"] = f"codex_{top[0]}"
+        if top[2]:
+            out["resetsAt"] = top[2]
+    return out
+
+
 def codex_mcp_config(spec: RunSpec, approval_mode: str = "prompt") -> dict[str, Any]:
     out: dict[str, Any] = {}
     for name, e in hub_mcp_servers(spec).items():
@@ -237,7 +262,9 @@ class CodexRuntime(RpcRuntime):
         elif method == "thread/tokenUsage/updated":
             h.internal["token_usage"] = params.get("tokenUsage") or {}
         elif method == "account/rateLimits/updated":
-            synth.feed({"type": "rate_limit_event", "rate_limit_info": params.get("rateLimits") or {}})
+            rl = params.get("rateLimits")
+            if isinstance(rl, dict):
+                synth.feed({"type": "rate_limit_event", "rate_limit_info": rate_limit_info(rl)})
         elif method == "error":
             h.internal["last_error"] = params.get("error") or params
         elif method == "thread/started":

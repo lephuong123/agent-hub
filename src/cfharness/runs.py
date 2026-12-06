@@ -40,6 +40,7 @@ from .logs import run_logger, set_run_context
 from .trace import ENV_REQ_ID, REQ_CTX, current_req_id, new_req_id, set_ctx as set_trace_ctx, valid_req_id
 from .prompt import build_system_prompt, prompt_hash
 from .runtime import AgentRuntime, RunHandle, RunSpec, RuntimeError_, make_runtime
+from .runtime.accounts import run_account_key as _run_account_key
 from .providers import run_provider
 from .store import now_iso
 
@@ -1234,7 +1235,7 @@ class RunManager:
                     from .accounts.service import MACHINE
 
                     ar.claude_session = acct[0] if spec.claude_config_dir is not None else MACHINE
-            if ar.open_mcp and mcp_dir is not None and spec.claude_config_dir is None and not local_provider:
+            if ar.open_mcp and mcp_dir is not None and spec.claude_config_dir is None and claude_rt:
                 spec.claude_config_dir = mcp_dir  # MCP của tài khoản theo thư mục cấu hình của nó (cả auth_mode token)
                 ar.claude_session = acct[0]
             await self._checkpoint(ar, run, spec)
@@ -1263,8 +1264,11 @@ class RunManager:
                     "raw_log_path": str(spec.raw_log_path) + ".gz",
                     "stderr_log_path": str(spec.stderr_log_path),
                     # tài khoản Claude đang dùng lúc spawn (accounts/; None = chưa cấu hình) — rate-limit/chi phí theo tài khoản.
-                    # Run model local KHÔNG ghi (không tính rate limit oan cho tài khoản Claude)
-                    "account_id": None if local_provider else hub.store.state_get("claude_account_active"),
+                    # Run model local KHÔNG ghi (không tính rate limit oan cho tài khoản Claude). Run codex/grok: khoá `<kind>:<id>` của
+                    # tài khoản Đang dùng của runtime đó — hạn mức ChatGPT/Grok không bao giờ đè trạng thái của tài khoản Claude
+                    "account_id": None if local_provider else (_run_account_key(hub.paths.home, runtime.name)
+                                                               if runtime.name in ("codex", "grok")
+                                                               else hub.store.state_get("claude_account_active")),
                 },
             )
             hub.store.upsert_session(spec.session_id, agent_id, run_id, forked_from=spec.resume_session_id if spec.fork else None,
@@ -1479,7 +1483,13 @@ class RunManager:
             error = f"tiến trình kết thúc (exit={h.exit_code}) không có event result. stderr: {h.stderr_tail[-800:]}"
         elif res is not None and outcome != "completed":
             error = res.get("summary") or "; ".join(str(x) for x in res.get("errors") or []) or res.get("subtype")
-        if h.spec.provider == "cloud":  # lỗi của endpoint model local không bao giờ khoá "chưa đăng nhập" của tài khoản Claude
+        rt_name = ar.runtime.name if ar.runtime is not None else "claude"
+        if rt_name in ("codex", "grok"):
+            # đăng nhập ChatGPT/Grok là của RIÊNG runtime đó — không bao giờ dựng `auth_block` (chặn mọi run, kể cả Claude);
+            # chỉ run này lỗi, kèm chỉ dẫn đăng nhập lại
+            if outcome != "completed" and error and AUTH_PATTERNS.search(f"{error}\n{h.stderr_tail}"):
+                error = f"{error} — đăng nhập lại {rt_name} ở Cài đặt → Tài khoản AI"
+        elif h.spec.provider == "cloud":  # lỗi của endpoint model local không bao giờ khoá "chưa đăng nhập" của tài khoản Claude
             await self._detect_auth(ar, (res or {}).get("summary") or "", h.stderr_tail, outcome)
         data: dict[str, Any] = {
             "status": outcome,

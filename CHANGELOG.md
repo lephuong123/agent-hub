@@ -10,6 +10,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- Agent chạy **ChatGPT (Codex)** / **Grok** không còn làm rối tài khoản Claude: hết hạn mức ChatGPT chỉ hoãn việc của agent Codex (chờ đúng giờ reset của gói ChatGPT), không đè trạng thái hạn mức của tài khoản Claude; Codex/Grok báo chưa đăng nhập chỉ làm hỏng run đó (kèm chỉ dẫn "Cài đặt → Tài khoản AI"), không chặn mọi run của hub; run Codex/Grok không còn giữ phiên Claude khiến gỡ tài khoản Claude bị từ chối.
 - Trang **Điều phối**: các thẻ trong "Hành động gần đây" tạo cùng một lúc giờ hiện đúng thứ tự, mới nhất ở trên.
 - Danh sách tài khoản Claude luôn theo thứ tự thêm vào, kể cả khi thêm hai tài khoản gần như cùng lúc.
 - Hub có nhiều lịch sử điều phối viên kiểm "lượt đang chạy" nhanh hơn: không còn đọc lại mọi lượt cũ.

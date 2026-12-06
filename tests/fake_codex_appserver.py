@@ -6,6 +6,7 @@ Ghi nhật ký vào `$FAKE_CODEX_LOG` (argv, request nhận được, quyết đ
 - mặc định: lệnh `echo hi` cần duyệt (requestApproval) → accept: completed "hi" / decline: status declined.
 - chứa "file": thêm fileChange (add notes.md) cần duyệt.
 - chứa "mcp": thêm tool MCP `hub-self.task_list` qua `mcpServer/elicitation/request`.
+- chứa "limit": hết hạn mức (rateLimits 100% + turn failed "usage limit"); "nologin": turn failed "Not logged in".
 - chứa "slow": chờ `turn/interrupt` (tối đa 10 s) → turn/completed status interrupted.
 Cuối lượt: agentMessage "Done." + tokenUsage + turn/completed completed.
 """
@@ -104,6 +105,17 @@ THREAD = "thread-1"
 def run_turn(text, turn_id):
     log("prompt", text=text)
     notify("turn/started", {"threadId": THREAD, "turn": {"id": turn_id, "status": "inProgress"}})
+    if "limit" in text or "nologin" in text:
+        if "limit" in text:
+            notify("account/rateLimits/updated", {"rateLimits": {"limitId": "codex", "rateLimitReachedType": "primary",
+                                                                 "primary": {"usedPercent": 100, "windowDurationMins": 300,
+                                                                             "resetsAt": int(time.time()) + 3600},
+                                                                 "secondary": {"usedPercent": 40, "windowDurationMins": 10080,
+                                                                               "resetsAt": int(time.time()) + 86400}}})
+        msg = "You've hit your usage limit. Try again later." if "limit" in text else "Not logged in. Run codex login."
+        notify("error", {"error": {"message": msg}})
+        notify("turn/completed", {"threadId": THREAD, "turn": {"id": turn_id, "status": "failed", "error": {"message": msg}}})
+        return
     if "slow" in text:
         notify("item/started", {"item": {"type": "commandExecution", "id": "exec-slow", "command": "sleep 60",
                                          "commandActions": [{"type": "unknown", "command": "sleep 60"}], "status": "inProgress"}})
