@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Hạ tầng · Quản trị hệ thống</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body class="p-page p-admin">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+
+<header class="p-ctx">
+  <a class="p-ctx__brand" href="01-overview.html"><span class="p-ctx__brand-mark" aria-hidden="true">⚙</span><span>Quản trị hệ thống</span></a>
+  <nav class="p-realmfilter" aria-label="Lọc theo hệ"><a href="?realm=all" aria-current="true">Tất cả hệ</a><a href="?realm=tt"><img src="../assets/realm-tt.svg" alt="">Trung tâm DHS</a><a href="?realm=cc"><img src="../assets/realm-cc.svg" alt="">CCHC Hà Nội</a></nav>
+  <div class="p-ctx__tools"><a class="p-stepup" href="13-critical-confirm.html#stepup" title="Thao tác mức Cao không hỏi lại mã trong thời gian này">Đã xác thực lại — còn 4 phút</a><a class="p-btn p-btn--danger p-btn--sm" href="01-overview.html#estop">Dừng khẩn cấp</a><span class="p-arole p-arole--super p-admin__rolechip">Super Admin</span></div>
+  <a class="p-ctx__account" href="#account"><span class="p-avatar p-avatar--sm" aria-hidden="true">LP</span><span class="p-ctx__who"><span class="p-ctx__name">Lê Quý Phương <span class="p-arole p-arole--super">Super Admin</span></span><span class="p-ctx__email">lequyphuong@trungtamdhs.vn</span></span></a>
+</header>
+<div class="p-shell">
+<aside class="p-shell__side"><nav class="p-snav" aria-label="Mục quản trị"><div class="p-snav__group" role="group" aria-label="Giám sát"><span class="p-snav__label" aria-hidden="true">Giám sát</span><a href="01-overview.html">Tổng quan</a><a href="11-audit-alerts.html">Nhật ký & cảnh báo <span class="p-badge p-badge--danger p-snav__count">3<span class="p-sr"> mục</span></span></a></div><div class="p-snav__group" role="group" aria-label="Người dùng"><span class="p-snav__label" aria-hidden="true">Người dùng</span><a href="02-accounts.html">Tài khoản</a><a href="04-issue-account.html">Cấp tài khoản</a><a href="05-studios.html">Studio</a><a href="07-addons.html">Addon</a></div><div class="p-snav__group" role="group" aria-label="Máy"><span class="p-snav__label" aria-hidden="true">Máy</span><a href="09-ai.html">AI</a><a href="10-infra.html" aria-current="page">Hạ tầng</a></div><div class="p-snav__group" role="group" aria-label="Cấu hình"><span class="p-snav__label" aria-hidden="true">Cấu hình</span><a href="12-realm-settings.html">Cài đặt hệ</a><a href="13-critical-confirm.html">Yêu cầu chờ duyệt <span class="p-badge p-snav__count">1<span class="p-sr"> mục</span></span></a></div></nav></aside>
+<main class="p-shell__main" id="main" tabindex="-1">
+
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Hạ tầng</h1><p class="p-lead">Tên miền và tunnel từng hệ, phiên bản hub, cập nhật theo đợt, sao lưu.</p></div>
+<div class="p-phead__actions"><button class="p-btn p-btn--secondary" type="button">Kiểm tên miền ngay</button></div></div>
+
+<section class="p-section" aria-labelledby="s-dom">
+  <div class="p-section__head"><h2 class="p-section__title" id="s-dom">Tên miền &amp; tunnel</h2><span class="p-section__meta">Kiểm lúc 14:30 · mỗi 10 phút</span></div>
+  <div class="p-grid p-grid--2">
+    <div class="p-card"><div class="p-card__head"><h3 class="p-card__title"><span class="p-realm" data-realm="tt">DHS</span> trungtamdhs.com</h3><span class="p-tag p-tag--ok">Tunnel 2/2 kết nối</span></div>
+      <dl class="p-kv"><dt>Tunnel</dt><dd class="p-mono">cfharness-tt</dd><dt>Cổng</dt><dd>hub.trungtamdhs.com <span class="p-tag p-tag--ok">HTTPS tốt</span></dd><dt>Studio</dt><dd>6 tên miền · tất cả DNS + ingress khớp</dd></dl></div>
+    <div class="p-card"><div class="p-card__head"><h3 class="p-card__title"><span class="p-realm" data-realm="cc">CCHC</span> cchchn.com</h3><span class="p-tag p-tag--warn">Tunnel 1/2 kết nối</span></div>
+      <dl class="p-kv"><dt>Tunnel</dt><dd class="p-mono">cfharness-cc</dd><dt>Cổng</dt><dd>hub.cchchn.com <span class="p-tag p-tag--ok">HTTPS tốt</span></dd><dt>Studio</dt><dd>5 tên miền · 1 lệch</dd></dl></div>
+  </div>
+  <div class="p-alert p-alert--warn" role="status"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Lệch cần xử lý (1)</p>
+  <p><span class="p-mono">oldtest.cchchn.com</span> còn ingress nhưng không thuộc Studio nào. <a href="#">Thu hồi tên miền</a></p></div></div>
+</section>
+
+<section class="p-section" aria-labelledby="s-ver">
+  <div class="p-section__head"><h2 class="p-section__title" id="s-ver">Phiên bản hub</h2></div>
+  <div class="p-card">
+    <ul class="p-hbars">
+      <li class="p-hbars__row"><span class="p-hbars__name">v0.2.46 (đang triển khai)</span><span class="p-hbars__viz"><svg class="p-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="p-bar__track" width="100" height="8"/><rect class="p-bar__fill p-bar__fill--ok" width="9" height="8"/></svg></span><span class="p-hbars__val">1 Studio</span></li>
+      <li class="p-hbars__row"><span class="p-hbars__name">v0.2.45</span><span class="p-hbars__viz"><svg class="p-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="p-bar__track" width="100" height="8"/><rect class="p-bar__fill" width="64" height="8"/></svg></span><span class="p-hbars__val">7 Studio</span></li>
+      <li class="p-hbars__row"><span class="p-hbars__name">v0.2.44</span><span class="p-hbars__viz"><svg class="p-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="p-bar__track" width="100" height="8"/><rect class="p-bar__fill" width="18" height="8"/></svg></span><span class="p-hbars__val">2 Studio</span></li>
+      <li class="p-hbars__row"><span class="p-hbars__name">v0.2.43 · ghim</span><span class="p-hbars__viz"><svg class="p-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="p-bar__track" width="100" height="8"/><rect class="p-bar__fill p-bar__fill--warn" width="9" height="8"/></svg></span><span class="p-hbars__val">1 Studio</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="p-section" aria-labelledby="s-roll">
+  <div class="p-section__head"><h2 class="p-section__title" id="s-roll">Đợt cập nhật v0.2.46</h2><span class="p-section__meta">Bắt đầu 13:40 bởi Lê Quý Phương · bỏ qua Studio đã ghim</span></div>
+  <div class="p-card">
+    <ol class="p-steps">
+      <li class="p-step p-step--done"><span class="p-step__title">Sao lưu trước cập nhật (10 Studio)</span></li>
+      <li class="p-step p-step--done"><span class="p-step__title">Studio thử: Studio Phương</span><span class="p-step__note">Chẩn đoán xanh lúc 13:52</span></li>
+      <li class="p-step" aria-current="step"><span class="p-step__title">Theo dõi 30 phút không lỗi</span><span class="p-step__note">còn khoảng 12 phút · tự dừng đợt nếu có lỗi</span></li>
+      <li class="p-step"><span class="p-step__title">Lô 1: 5 Studio DHS</span></li>
+      <li class="p-step"><span class="p-step__title">Lô 2: 4 Studio CCHC</span></li>
+    </ol>
+    <progress class="p-progress" value="40" max="100">40 %</progress>
+    <div class="p-card__foot"><button class="p-btn p-btn--danger p-btn--sm" type="button">Dừng đợt</button></div>
+  </div>
+</section>
+
+<section class="p-section" aria-labelledby="s-bak">
+  <div class="p-section__head"><h2 class="p-section__title" id="s-bak">Sao lưu</h2><span class="p-section__meta">Mã hoá, kho quản trị</span></div>
+  <div class="p-tablewrap"><table class="p-table">
+    <thead><tr><th scope="col">Đối tượng</th><th scope="col">Hệ</th><th scope="col">Lần gần nhất</th><th scope="col">Kiểm khôi phục</th><th scope="col">Lần tới</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+    <tbody>
+      <tr><td class="p-table__main">Dữ liệu cổng (tài khoản, Studio, addon)</td><td data-label="Hệ"><span class="p-realm" data-realm="tt">DHS</span></td><td data-label="Lần gần nhất">03:30 hôm nay · 4,2 MB</td><td data-label="Kiểm"><span class="p-tag p-tag--ok">Khớp</span></td><td data-label="Lần tới">03:30 mai</td><td class="p-table__act"><button class="p-btn p-btn--ghost p-btn--sm" type="button">Sao lưu ngay</button></td></tr>
+      <tr><td class="p-table__main">Dữ liệu cổng (tài khoản, Studio, addon)</td><td data-label="Hệ"><span class="p-realm" data-realm="cc">CCHC</span></td><td data-label="Lần gần nhất">03:30 hôm nay · 2,9 MB</td><td data-label="Kiểm"><span class="p-tag p-tag--ok">Khớp</span></td><td data-label="Lần tới">03:30 mai</td><td class="p-table__act"><button class="p-btn p-btn--ghost p-btn--sm" type="button">Sao lưu ngay</button></td></tr>
+      <tr><td class="p-table__main">Studio (11)</td><td data-label="Hệ">Cả hai</td><td data-label="Lần gần nhất">10/11 xong · 1 lỗi</td><td data-label="Kiểm"><span class="p-tag p-tag--warn">Một cửa Hoàn Kiếm: đĩa đầy</span></td><td data-label="Lần tới">03:30 mai</td><td class="p-table__act"><a class="p-btn p-btn--ghost p-btn--sm" href="#">Xem lỗi</a></td></tr>
+    </tbody></table></div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

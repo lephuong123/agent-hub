@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đăng nhập · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<main id="main" class="p-auth">
+
+  <div class="p-card p-card--raised">
+    <div class="p-auth__brand">
+      <img class="p-auth__logo" src="../assets/realm-tt.svg" alt="">
+      <h1 class="p-h1">Đăng nhập Trung tâm DHS</h1>
+      <p class="p-auth__host">hub.trungtamdhs.com</p>
+    </div>
+
+    <a class="p-gbtn" href="09-opening-studio.html"><img class="p-gbtn__logo" src="../assets/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+    <p class="p-hint p-center">Ai có Gmail cũng dùng được. Lần đầu sẽ tạo tài khoản mới cho bạn.</p>
+
+    <div class="p-or">hoặc tài khoản do quản trị cấp</div>
+
+    <form action="06-start-choose.html" method="get" novalidate>
+      <div class="p-field">
+        <label class="p-label" for="u">Tên đăng nhập</label>
+        <input class="p-input" id="u" autocomplete="username" autocapitalize="none" spellcheck="false" value="lethu.ha">
+      </div>
+      <div class="p-field">
+        <label class="p-label" for="pw">Mật khẩu</label>
+        <div class="p-password"><input class="p-input" id="pw" type="password" autocomplete="current-password"><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="pw">Hiện</button></div>
+      </div>
+      <div class="p-linkrow p-linkrow--end"><a href="04-forgot-password.html">Quên mật khẩu?</a></div>
+      <button class="p-btn p-btn--primary p-btn--block" type="submit">Đăng nhập</button>
+    </form>
+  </div>
+
+  <p class="p-small p-muted p-center">Khi đăng nhập, bạn đồng ý với <a href="#">Điều khoản sử dụng</a> và <a href="#">Chính sách quyền riêng tư</a> của Trung tâm DHS.</p>
+  <p class="p-small p-muted p-center">Chưa có tài khoản và không dùng Gmail? Nhờ quản trị của đơn vị cấp tài khoản cho bạn.</p>
+
+  <section class="p-variant" aria-labelledby="vb">
+    <h2 class="p-variant__label" id="vb">Trạng thái B · đến từ link lời mời (thư mời) — chỉ phần khác</h2>
+    <div class="p-card p-card--raised">
+      <div class="p-alert p-alert--info" role="status">
+        <span class="p-alert__ic" aria-hidden="true">i</span>
+        <div class="p-alert__body"><p class="p-alert__title">Bạn được mời vào Studio "Phòng Kế hoạch"</p>
+          <p>Nguyễn Văn An mời bạn làm Thành viên. Đăng nhập bằng đúng email nhận thư (<b>ngoc.tran@gmail.com</b>) để nhận lời mời.</p></div>
+      </div>
+      <a class="p-gbtn" href="06-start-choose.html"><img class="p-gbtn__logo" src="../assets/google-g.svg" alt=""><span>Tiếp tục với Google</span></a>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vc">
+    <h2 class="p-variant__label" id="vc">Trạng thái C · đang chuyển sang Google (sau khi bấm)</h2>
+    <button class="p-gbtn" type="button" aria-busy="true" disabled><img class="p-gbtn__logo" src="../assets/google-g.svg" alt=""><span>Đang mở Google…</span></button>
+    <p class="p-hint p-center">Hệ chưa gửi thư (chưa cấu hình email) thì không có link "Quên mật khẩu?" — xem FLOW.md.</p>
+  </section>
+</main>
+<footer class="p-foot">Trung tâm DHS · hub.trungtamdhs.com · Chỉ nhập mật khẩu khi thanh địa chỉ đúng tên miền này.</footer>
+</body>
+</html>

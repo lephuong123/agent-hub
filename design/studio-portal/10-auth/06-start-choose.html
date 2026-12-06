@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bắt đầu · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="../assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <a class="p-ctx__account" href="11-account.html" aria-label="Tài khoản: Trần Bích Ngọc, ngoc.tran@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">TN</span><span class="p-ctx__who"><span class="p-ctx__name">Trần Bích Ngọc</span><span class="p-ctx__email">ngoc.tran@gmail.com</span></span></a>
+</header>
+
+<main id="main" class="p-auth">
+  <h1 class="p-h1">Chào Ngọc, bắt đầu từ đâu?</h1>
+  <p class="p-lead">Bạn có 2 lời mời đang chờ. Vào Studio được mời để làm việc cùng mọi người, hoặc tạo Studio của riêng bạn.</p>
+
+  <h2 class="p-h2" id="inv">Studio được mời</h2>
+  <ul class="p-choices" aria-labelledby="inv">
+    <li>
+      <a class="p-card p-card--link" href="09-opening-studio.html">
+        <span class="p-avatar p-avatar--studio" aria-hidden="true">PK</span>
+        <span class="p-card__main">
+          <span class="p-row"><b>Phòng Kế hoạch</b><span class="p-chip p-chip--member">Thành viên</span></span>
+          <span class="p-card__meta">Nguyễn Văn An mời · hết hạn <time datetime="2026-12-13">13/12/2026</time></span>
+        </span>
+        <span class="p-card__chev" aria-hidden="true">›</span>
+      </a>
+    </li>
+    <li>
+      <a class="p-card p-card--link" href="09-opening-studio.html">
+        <span class="p-avatar p-avatar--studio" aria-hidden="true">TĐ</span>
+        <span class="p-card__main">
+          <span class="p-row"><b>Tổ Đề án 06</b><span class="p-chip p-chip--viewer">Người xem</span></span>
+          <span class="p-card__meta">Phạm Minh mời · hết hạn <time datetime="2026-12-09">09/12/2026</time> · Studio đang ngủ, mở mất khoảng nửa phút</span>
+        </span>
+        <span class="p-card__chev" aria-hidden="true">›</span>
+      </a>
+    </li>
+  </ul>
+  <p class="p-hint">Bấm vào một Studio để nhận lời mời và vào ngay. Lời mời còn lại vẫn giữ trong mục "Studio của tôi" đến khi hết hạn.</p>
+
+  <div class="p-or">hoặc</div>
+
+  <div class="p-card">
+    <h2 class="p-card__title">Tạo Studio của tôi</h2>
+    <p class="p-muted">Một Studio riêng cho bạn và nhóm của bạn: điều phối viên AI, các agent, việc và tệp. Mỗi tài khoản sở hữu một Studio — vẫn tham gia Studio của người khác được.</p>
+    <div class="p-actions"><a class="p-btn p-btn--secondary" href="07-create-studio.html">Tạo Studio của tôi</a></div>
+  </div>
+
+  <section class="p-variant" aria-labelledby="vb">
+    <h2 class="p-variant__label" id="vb">Trạng thái B · lời mời hết hạn / đã bị thu hồi giữa chừng (sau khi bấm)</h2>
+    <div class="p-alert p-alert--warn" role="status">
+      <span class="p-alert__ic" aria-hidden="true">!</span>
+      <div class="p-alert__body"><p class="p-alert__title">Lời mời vào "Tổ Đề án 06" không còn hiệu lực</p>
+        <p>Lời mời đã hết hạn hoặc đã được thu hồi. Nhờ Phạm Minh gửi lời mời mới nếu bạn vẫn cần vào.</p></div>
+    </div>
+  </section>
+
+  <section class="p-variant" aria-labelledby="vc">
+    <h2 class="p-variant__label" id="vc">Trạng thái C · đã sở hữu Studio, vừa nhận thêm lời mời (vào từ /studios)</h2>
+    <ul class="p-choices" aria-label="Studio của tôi">
+      <li>
+        <a class="p-card p-card--link" href="09-opening-studio.html">
+          <span class="p-avatar p-avatar--studio" aria-hidden="true">NB</span>
+          <span class="p-card__main">
+            <span class="p-row"><b>Nhóm Ngọc</b><span class="p-chip p-chip--owner">Chủ Studio</span></span>
+            <span class="p-card__meta">ngoc.cchchn.com · dùng lần cuối <time datetime="2026-12-05">hôm qua</time></span>
+          </span>
+          <span class="p-tag p-tag--ok">Sẵn sàng</span>
+          <span class="p-card__chev" aria-hidden="true">›</span>
+        </a>
+      </li>
+    </ul>
+    <p class="p-hint">Đã có Studio thì không còn thẻ "Tạo Studio của tôi"; lời mời mới hiện ở trên Studio của bạn.</p>
+  </section>
+</main>
+<footer class="p-foot">CCHC Hà Nội · hub.cchchn.com</footer>
+</body>
+</html>

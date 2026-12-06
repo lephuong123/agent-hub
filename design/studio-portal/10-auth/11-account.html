@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tài khoản · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="../assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <a class="p-ctx__account" href="11-account.html" aria-current="page" aria-label="Tài khoản: Trần Thanh Bình, binh.tran@cchchn.vn"><span class="p-avatar p-avatar--sm" aria-hidden="true">TB</span><span class="p-ctx__who"><span class="p-ctx__name">Trần Thanh Bình</span><span class="p-ctx__email">binh.tran@cchchn.vn</span></span></a>
+</header>
+
+<main id="main" class="p-container">
+  <nav class="p-tabs" aria-label="Cổng CCHC Hà Nội"><a href="06-start-choose.html">Studio của tôi</a><a href="11-account.html" aria-current="page">Tài khoản</a></nav>
+  <h1 class="p-h1">Tài khoản</h1>
+  <p class="p-lead">Một tài khoản dùng cho mọi Studio của bạn trong CCHC Hà Nội. Tài khoản ở Trung tâm DHS (nếu có) là tài khoản khác.</p>
+
+  <div class="p-stack">
+    <section class="p-card" aria-labelledby="s-profile">
+      <div class="p-card__head"><h2 class="p-card__title" id="s-profile">Hồ sơ</h2><a class="p-btn p-btn--secondary p-btn--sm" href="#">Sửa họ tên</a></div>
+      <div class="p-row"><span class="p-avatar p-avatar--lg" aria-hidden="true">TB</span><div><b>Trần Thanh Bình</b><div class="p-muted p-small">Tạo ngày 20/11/2026 · do quản trị hệ cấp</div></div></div>
+      <dl class="p-kv">
+        <dt>Tên đăng nhập</dt><dd class="p-mono">tran.binh</dd>
+        <dt>Email</dt><dd>binh.tran@cchchn.vn <span class="p-tag p-tag--ok">Đã xác minh</span></dd>
+        <dt>Studio sở hữu</dt><dd>Tổ Một cửa <span class="p-chip p-chip--owner">Chủ Studio</span></dd>
+        <dt>Tham gia thêm</dt><dd>2 Studio</dd>
+      </dl>
+    </section>
+
+    <section class="p-card" aria-labelledby="s-google">
+      <h2 class="p-card__title" id="s-google">Đăng nhập bằng Google</h2>
+      <div class="p-row p-row--between">
+        <div class="p-row"><img class="p-provider-ic" src="../assets/google-g.svg" alt="Google"><div><b>binh.tran@cchchn.vn</b><div class="p-muted p-small">Đã liên kết ngày 22/11/2026</div></div></div>
+        <button class="p-btn p-btn--secondary" type="button">Gỡ liên kết Google</button>
+      </div>
+      <p class="p-hint">Gỡ rồi thì bạn chỉ đăng nhập được bằng tên đăng nhập và mật khẩu.</p>
+      <div class="p-variant">
+        <p class="p-variant__label">Trạng thái · tài khoản chỉ có Google (không có mật khẩu)</p>
+        <div class="p-locked">
+          <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="why-unlink">Gỡ liên kết Google</button>
+          <span class="p-locked__reason" id="why-unlink">Google là cách đăng nhập duy nhất của bạn. Gỡ đi thì không vào lại được.</span>
+        </div>
+        <p class="p-variant__label">Trạng thái · chưa liên kết (có email đã xác minh)</p>
+        <a class="p-gbtn" href="#"><img class="p-gbtn__logo" src="../assets/google-g.svg" alt=""><span>Tiếp tục với Google</span></a>
+        <p class="p-hint">Chỉ liên kết được tài khoản Google có cùng email binh.tran@cchchn.vn.</p>
+      </div>
+    </section>
+
+    <section class="p-card" aria-labelledby="s-pw">
+      <h2 class="p-card__title" id="s-pw">Đổi mật khẩu</h2>
+      <form action="#" method="get" novalidate>
+        <input class="p-sr" type="text" autocomplete="username" value="tran.binh" tabindex="-1" aria-hidden="true" readonly>
+        <div class="p-grid p-grid--2">
+          <div class="p-field">
+            <label class="p-label" for="cur">Mật khẩu hiện tại</label>
+            <div class="p-password"><input class="p-input" id="cur" type="password" autocomplete="current-password"><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="cur">Hiện</button></div>
+          </div>
+          <div class="p-field">
+            <label class="p-label" for="nw">Mật khẩu mới</label>
+            <div class="p-password"><input class="p-input" id="nw" type="password" autocomplete="new-password" aria-describedby="nw-r"><button class="p-password__toggle" type="button" aria-pressed="false" aria-controls="nw">Hiện</button></div>
+            <ul class="p-pwrules" id="nw-r" aria-label="Điều kiện mật khẩu"><li data-ok="false">Ít nhất 12 ký tự</li><li data-ok="false">Khác mật khẩu hiện tại</li><li data-ok="false">Không chứa tên đăng nhập</li></ul>
+          </div>
+        </div>
+        <label class="p-check"><input type="checkbox" checked><span>Đăng xuất mọi nơi khác sau khi đổi<span class="p-check__sub">Nên bật nếu bạn đổi vì nghi bị lộ mật khẩu.</span></span></label>
+        <div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Đổi mật khẩu</button></div>
+      </form>
+    </section>
+
+    <section class="p-card" aria-labelledby="s-sess">
+      <h2 class="p-card__title" id="s-sess">Nơi đang đăng nhập</h2>
+      <p class="p-muted p-small">Gồm cổng CCHC Hà Nội và các Studio bạn mở từ đây. Nơi đăng nhập là gần đúng, theo địa chỉ mạng.</p>
+      <table class="p-table">
+        <caption class="p-sr">Phiên đăng nhập (3)</caption>
+        <thead><tr><th scope="col">Thiết bị</th><th scope="col">Nơi</th><th scope="col">Đăng nhập bằng</th><th scope="col">Hoạt động gần nhất</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+        <tbody>
+          <tr data-self="true">
+            <td class="p-table__main"><b>Chrome · macOS (thiết bị này)</b></td>
+            <td data-label="Nơi">Hà Nội, Việt Nam</td>
+            <td data-label="Đăng nhập bằng">Google</td>
+            <td data-label="Hoạt động gần nhất"><time datetime="2026-12-06T14:20">Đang dùng</time></td>
+            <td class="p-table__act"><span class="p-muted p-small">Dùng "Đăng xuất" để thoát thiết bị này</span></td>
+          </tr>
+          <tr>
+            <td class="p-table__main"><b>Safari · iPhone</b></td>
+            <td data-label="Nơi">Hà Nội, Việt Nam</td>
+            <td data-label="Đăng nhập bằng">Mật khẩu</td>
+            <td data-label="Hoạt động gần nhất"><time datetime="2026-12-05T21:04" title="05/12/2026 21:04">hôm qua</time></td>
+            <td class="p-table__act"><button class="p-btn p-btn--sm p-btn--danger" type="button" aria-label="Đăng xuất Safari trên iPhone">Đăng xuất</button></td>
+          </tr>
+          <tr>
+            <td class="p-table__main"><b>Edge · Windows</b></td>
+            <td data-label="Nơi">TP. Hồ Chí Minh, Việt Nam</td>
+            <td data-label="Đăng nhập bằng">Mật khẩu</td>
+            <td data-label="Hoạt động gần nhất"><time datetime="2026-11-28T09:12">28/11/2026</time></td>
+            <td class="p-table__act"><button class="p-btn p-btn--sm p-btn--danger" type="button" aria-label="Đăng xuất Edge trên Windows">Đăng xuất</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="p-card p-card--danger" aria-labelledby="s-all">
+      <h2 class="p-card__title" id="s-all">Đăng xuất mọi nơi</h2>
+      <p>Thoát tài khoản trên mọi thiết bị, kể cả các Studio đang mở và thiết bị này. Việc đang chạy trong Studio không bị dừng.</p>
+      <div class="p-actions"><a class="p-btn p-btn--danger" href="#confirm-all">Đăng xuất mọi nơi</a></div>
+    </section>
+  </div>
+
+  <section class="p-variant" id="confirm-all" aria-labelledby="vc">
+    <h2 class="p-variant__label" id="vc">Trạng thái · xác nhận "Đăng xuất mọi nơi" (một bước)</h2>
+    <div class="p-dialog-stage">
+      <div class="p-dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+        <h2 class="p-dialog__title" id="dlg-t">Đăng xuất khỏi 3 thiết bị?</h2>
+        <div class="p-dialog__body">
+          <ul class="p-confirm__list">
+            <li>Thoát cổng CCHC Hà Nội và mọi Studio đang mở: Chrome · macOS, Safari · iPhone, Edge · Windows.</li>
+            <li>Thiết bị này cũng thoát — bạn sẽ về trang đăng nhập.</li>
+            <li>Agent và việc đang chạy trong Studio vẫn tiếp tục.</li>
+          </ul>
+        </div>
+        <div class="p-actions">
+          <button class="p-btn p-btn--danger" type="button">Đăng xuất mọi nơi</button>
+          <button class="p-btn p-btn--secondary" type="button" autofocus>Ở lại</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="p-toasts" aria-live="polite">
+  <div class="p-toast p-toast--ok"><span class="p-toast__text">Đã đăng xuất Safari · iPhone.</span><button class="p-toast__close" type="button" aria-label="Đóng thông báo">×</button></div>
+</div>
+<footer class="p-foot">CCHC Hà Nội · hub.cchchn.com · <a href="12-logged-out.html">Đăng xuất</a></footer>
+</body>
+</html>

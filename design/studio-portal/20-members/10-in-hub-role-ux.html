@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="cc" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cần bạn · Tổ Một cửa · CCHC Hà Nội</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<!-- Trong hub thật: base.html đặt data-realm lên <html>, bắc cầu --accent: var(--p-accent), chèn .p-ctx trên .shell (thay .mtop trên điện thoại).
+     Mọi nút dưới đây ẩn/khoá theo can() trong template — chỉ là UX; daemon kiểm METHOD_CAPS mới là nơi chặn. -->
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="#"><img class="p-ctx__logo" src="../assets/realm-cc.svg" alt=""><span class="p-ctx__realm-name">CCHC Hà Nội</span></a>
+  <span class="p-ctx__sep" aria-hidden="true">/</span>
+  <span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">MC</span><span class="p-ctx__studio-name">Tổ Một cửa</span><span class="p-chip p-chip--member">Thành viên</span></span>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Vũ Đức Nam, nam.vd@gmail.com"><span class="p-avatar p-avatar--sm" aria-hidden="true">VN</span><span class="p-ctx__who"><span class="p-ctx__name">Vũ Đức Nam</span><span class="p-ctx__email">nam.vd@gmail.com</span></span></a>
+</header>
+
+<div class="p-hub">
+  <aside class="p-hub__side" aria-label="Thanh bên">
+    <p class="p-hub__brand">cfharness</p>
+    <a class="p-btn p-btn--secondary p-btn--block" href="#">Cuộc trò chuyện mới</a>
+    <nav class="p-hub__nav" aria-label="Điều hướng chính">
+      <p class="p-hub__group">Luồng việc</p>
+      <a href="#" aria-current="page">Cần bạn <span class="p-badge">3</span></a>
+      <a href="#">Công việc</a>
+      <a href="#">Lượt chạy</a>
+      <a href="#">Đội ngũ</a>
+      <a href="#">Hoạt động</a>
+      <a href="#settings-members">Cài đặt</a>
+    </nav>
+    <div class="p-hub__foot">
+      <button class="p-btn p-btn--danger p-btn--block" type="button">Dừng khẩn cấp</button>
+      <div class="p-hub__user"><span class="p-avatar p-avatar--sm" aria-hidden="true">VN</span><span><b>Vũ Đức Nam</b><span class="p-chip p-chip--member">Thành viên</span></span></div>
+    </div>
+  </aside>
+
+  <div class="p-hub__main">
+    <main class="p-container" id="main">
+      <div class="p-row p-row--between">
+        <h1 class="p-h1">Cần bạn</h1>
+        <div class="p-locked">
+          <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="why-agent">Tạo agent</button>
+          <span class="p-locked__reason" id="why-agent">Cần Quản trị hoặc Chủ Studio.</span>
+        </div>
+      </div>
+      <p class="p-lead">3 việc đang chờ. Bạn duyệt được thao tác thường của việc bạn giao; thao tác nguy hiểm cần Quản trị.</p>
+
+      <!-- phê duyệt 1: thao tác thường, việc của chính mình → làm được -->
+      <article class="p-card" aria-labelledby="ap1">
+        <div class="p-card__head"><h2 class="p-card__title" id="ap1">Agent “Soạn công văn” xin ghi tệp</h2><span class="p-tag p-tag--info">Thao tác thường</span></div>
+        <p class="p-code">Ghi tệp: van-ban/2026/cv-1182-tra-loi-cong-dan.docx (14 KB, tạo mới)</p>
+        <p class="p-attrib"><span class="p-avatar p-avatar--sm" aria-hidden="true">VN</span>Giao bởi <b>Vũ Đức Nam (bạn)</b> · <time datetime="2026-12-06T09:12">09:12</time></p>
+        <div class="p-card__foot">
+          <div class="p-locked">
+            <button class="p-btn p-btn--ghost" type="button" aria-disabled="true" aria-describedby="why-always">Luôn cho phép…</button>
+            <span class="p-locked__reason" id="why-always">Đặt luật lâu dài cần Quản trị.</span>
+          </div>
+          <button class="p-btn" type="button">Từ chối</button>
+          <button class="p-btn p-btn--primary" type="button">Cho phép</button>
+        </div>
+      </article>
+
+      <!-- phê duyệt 2: phá huỷ → Thành viên không duyệt được, vẫn từ chối được -->
+      <article class="p-card p-card--danger" aria-labelledby="ap2">
+        <div class="p-card__head"><h2 class="p-card__title" id="ap2">Agent “Dọn hồ sơ” xin xoá thư mục</h2><span class="p-tag p-tag--danger">Nguy hiểm</span></div>
+        <p class="p-code">rm -rf ./ho-so/da-tra/2025-q3</p>
+        <p class="p-small">Xoá 312 tệp, không khôi phục được từ Studio.</p>
+        <p class="p-attrib"><span class="p-avatar p-avatar--sm" aria-hidden="true">VN</span>Giao bởi <b>Vũ Đức Nam (bạn)</b> · đã báo Quản trị: Ngô Quang Huy, Bùi Thu Trang · <time datetime="2026-12-06T08:47">08:47</time></p>
+        <div class="p-card__foot">
+          <button class="p-btn" type="button">Từ chối</button>
+          <div class="p-locked">
+            <button class="p-btn p-btn--primary" type="button" aria-disabled="true" aria-describedby="why-destr">Cho phép</button>
+            <span class="p-locked__reason" id="why-destr">Thao tác nguy hiểm cần Quản trị hoặc Chủ Studio duyệt. Họ đã được báo.</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- phê duyệt 3: thao tác thường nhưng việc của người khác -->
+      <article class="p-card" aria-labelledby="ap3">
+        <div class="p-card__head"><h2 class="p-card__title" id="ap3">Agent “Tra cứu thủ tục” xin chạy lệnh</h2><span class="p-tag p-tag--info">Thao tác thường</span></div>
+        <p class="p-code">python3 scripts/tong_hop.py --thang 11</p>
+        <p class="p-attrib"><span class="p-avatar p-avatar--sm" aria-hidden="true">BT</span>Giao bởi <b>Bùi Thu Trang</b> <span class="p-chip p-chip--admin">Quản trị</span> · <time datetime="2026-12-06T08:30">08:30</time></p>
+        <div class="p-card__foot">
+          <div class="p-locked p-locked--row">
+            <button class="p-btn" type="button" aria-disabled="true" aria-describedby="why-other">Từ chối</button>
+            <button class="p-btn p-btn--primary" type="button" aria-disabled="true" aria-describedby="why-other">Cho phép</button>
+            <span class="p-locked__reason" id="why-other">Việc này do Bùi Thu Trang giao. Trang hoặc một Quản trị duyệt.</span>
+          </div>
+        </div>
+      </article>
+
+      <h2 class="p-h2">Lượt chạy gần đây</h2>
+      <table class="p-table">
+        <caption class="p-sr">Lượt chạy và ai đã giao</caption>
+        <thead><tr><th scope="col">Lượt chạy</th><th scope="col">Ai giao việc này</th><th scope="col">Trạng thái</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="p-table__main"><b>Soạn công văn trả lời công dân số 1182</b></td>
+            <td data-label="Ai giao việc này"><span class="p-attrib"><b>Vũ Đức Nam (bạn)</b> · web</span></td>
+            <td data-label="Trạng thái"><span class="p-tag p-tag--warn">Chờ duyệt</span></td>
+            <td class="p-table__act"><button class="p-btn p-btn--sm" type="button">Dừng</button></td>
+          </tr>
+          <tr>
+            <td class="p-table__main"><b>Rà soát hồ sơ trễ hạn tháng 11</b></td>
+            <td data-label="Ai giao việc này"><span class="p-attrib">Điều phối viên, theo lời <b>Bùi Thu Trang</b> · Quản trị</span></td>
+            <td data-label="Trạng thái"><span class="p-tag p-tag--info p-tag--busy">Đang chạy</span></td>
+            <td class="p-table__act"><div class="p-locked"><button class="p-btn p-btn--sm" type="button" aria-disabled="true" aria-describedby="why-stop">Dừng</button><span class="p-locked__reason" id="why-stop">Chỉ người giao hoặc Quản trị dừng được. Gấp? Dùng Dừng khẩn cấp.</span></div></td>
+          </tr>
+          <tr>
+            <td class="p-table__main"><b>Tổng hợp hồ sơ một cửa buổi sáng</b></td>
+            <td data-label="Ai giao việc này"><span class="p-attrib">Lịch tự chạy 07:30 · tạo bởi <b>Ngô Quang Huy</b> · quyền Người xem</span></td>
+            <td data-label="Trạng thái"><span class="p-tag p-tag--ok">Xong</span></td>
+            <td class="p-table__act"><span class="p-muted p-small">—</span></td>
+          </tr>
+          <tr>
+            <td class="p-table__main"><b>Trả lời tin nhắn: “lịch tiếp dân tuần sau”</b></td>
+            <td data-label="Ai giao việc này"><span class="p-attrib"><b>Ngô Quang Huy</b> · qua Telegram</span></td>
+            <td data-label="Trạng thái"><span class="p-tag p-tag--ok">Xong</span></td>
+            <td class="p-table__act"><span class="p-muted p-small">—</span></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- ============================================================ trạng thái khác -->
+      <p class="p-annot">Dừng khẩn cấp đang bật — Thành viên không tắt được (chân thanh bên)</p>
+      <div class="p-locked">
+        <button class="p-btn p-btn--secondary" type="button" aria-disabled="true" aria-describedby="why-estop">Tắt Dừng khẩn cấp</button>
+        <span class="p-locked__reason" id="why-estop">Bật bởi Vũ Đức Nam (bạn) lúc 09:20. Chỉ Quản trị hoặc Chủ Studio tắt được.</span>
+      </div>
+
+      <p class="p-annot">Người xem — ô chat của điều phối viên bị khoá, vẫn đọc được hội thoại</p>
+      <div class="p-card">
+        <div class="p-field">
+          <label class="p-label" for="chat">Nhắn điều phối viên</label>
+          <textarea class="p-input" id="chat" disabled aria-describedby="why-chat"></textarea>
+          <p class="p-locked__reason" id="why-chat">Bạn đang là Người xem. Thành viên trở lên mới trò chuyện được với điều phối viên.</p>
+        </div>
+      </div>
+
+      <p class="p-annot" id="settings-members">Cài đặt › Studio › Thành viên (trong hub) — chỉ hiển thị, quản lý ở cổng</p>
+      <section class="p-card" aria-labelledby="sm-t">
+        <div class="p-card__head"><h2 class="p-card__title" id="sm-t">Thành viên</h2><span class="p-small p-muted">5 người</span></div>
+        <p class="p-small">Mời, đổi vai trò và gỡ thành viên làm ở cổng <b>hub.cchchn.com</b>. Thay đổi có hiệu lực ở đây ngay.</p>
+        <table class="p-table">
+          <caption class="p-sr">Thành viên Tổ Một cửa</caption>
+          <thead><tr><th scope="col">Người</th><th scope="col">Vai trò</th></tr></thead>
+          <tbody>
+            <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar p-avatar--sm" aria-hidden="true">ĐH</span><div><b>Đỗ Thị Hạnh</b></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--owner">Chủ Studio</span></td></tr>
+            <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar p-avatar--sm" aria-hidden="true">NH</span><div><b>Ngô Quang Huy</b></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td></tr>
+            <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar p-avatar--sm" aria-hidden="true">BT</span><div><b>Bùi Thu Trang</b></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--admin">Quản trị</span></td></tr>
+            <tr data-self="true"><td class="p-table__main"><div class="p-table__person"><span class="p-avatar p-avatar--sm" aria-hidden="true">VN</span><div><b>Vũ Đức Nam (bạn)</b></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--member">Thành viên</span></td></tr>
+            <tr><td class="p-table__main"><div class="p-table__person"><span class="p-avatar p-avatar--sm" aria-hidden="true">LC</span><div><b>Lý Minh Châu</b></div></div></td><td data-label="Vai trò"><span class="p-chip p-chip--viewer">Người xem</span></td></tr>
+          </tbody>
+        </table>
+        <div class="p-card__foot">
+          <a class="p-btn p-btn--secondary" href="04-members-as-member.html">Xem ở cổng hub.cchchn.com</a>
+        </div>
+      </section>
+      <p class="p-small p-muted">Với Quản trị/Chủ Studio, nút ở chân thẻ đổi thành “Quản lý thành viên ở cổng” (mở <a href="03-members-as-admin.html">03</a>/<a href="02-members.html">02</a>).</p>
+
+      <p class="p-annot">Nhật ký (Quản trị) — lọc theo người, mỗi dòng có vai trò lúc làm</p>
+      <p class="p-attrib"><b>06/12/2026 09:14</b> · <b>Bùi Thu Trang</b> <span class="p-chip p-chip--admin">Quản trị</span> cho phép “rm -rf ./ho-so/da-tra/2025-q3” · việc do Vũ Đức Nam giao</p>
+    </main>
+  </div>
+</div>
+</body>
+</html>

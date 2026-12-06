@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="vi" data-realm="tt" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bạn không còn ở Phòng Kế hoạch · Trung tâm DHS</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="screens.css">
+</head>
+<body class="p-page">
+<a class="p-skip" href="#main">Bỏ qua tới nội dung</a>
+<!-- Phiên hub đã bị admind huỷ → yêu cầu kế tiếp tới Studio chuyển về cổng /notice (chỉ mang mã lý do + mã Studio, không chữ tự do trong URL). -->
+<header class="p-ctx">
+  <a class="p-ctx__realm" href="01-my-studios.html"><img class="p-ctx__logo" src="../assets/realm-tt.svg" alt=""><span class="p-ctx__realm-name">Trung tâm DHS</span></a>
+  <a class="p-ctx__account" href="#" aria-label="Tài khoản: Phạm Minh Đức, duc.pm@trungtamdhs.vn"><span class="p-avatar p-avatar--sm" aria-hidden="true">PĐ</span><span class="p-ctx__who"><span class="p-ctx__name">Phạm Minh Đức</span><span class="p-ctx__email">duc.pm@trungtamdhs.vn</span></span></a>
+</header>
+
+<main class="p-auth" id="main">
+  <article class="p-card p-card--raised" aria-labelledby="t">
+    <span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">PK</span>
+    <h1 class="p-h1" id="t">Bạn không còn ở trong Phòng Kế hoạch</h1>
+    <p>Nguyễn Văn An (Chủ Studio) đã gỡ bạn khỏi Studio lúc <time datetime="2026-12-06T14:05">14:05 ngày 06/12/2026</time>. Phiên làm việc của bạn trong Studio đã kết thúc.</p>
+    <ul class="p-confirm__list p-small">
+      <li>Lượt chạy bạn đã giao vẫn chạy hết; kết quả ở lại Studio.</li>
+      <li>Tài khoản của bạn và các Studio khác không bị ảnh hưởng.</li>
+      <li>Nghĩ là nhầm? Liên hệ Nguyễn Văn An để được mời lại.</li>
+    </ul>
+    <div class="p-actions"><a class="p-btn p-btn--primary" href="01-my-studios.html">Về Studio của tôi</a></div>
+  </article>
+
+  <!-- ============================================================ trạng thái khác -->
+  <p class="p-annot">Bị hạ vai trò — phiên cũ kết thúc để áp quyền mới, vào lại ngay được</p>
+  <article class="p-card p-card--raised" aria-labelledby="t2">
+    <h2 class="p-h2" id="t2">Vai trò của bạn ở Phòng Kế hoạch vừa thay đổi</h2>
+    <p class="p-row"><span class="p-chip p-chip--admin">Quản trị</span><span aria-hidden="true">→</span><span class="p-sr">thành</span><span class="p-chip p-chip--member">Thành viên</span></p>
+    <p class="p-small">Trần Bích Ngọc đổi lúc 14:05. Để áp quyền mới, phiên cũ đã kết thúc. Tin nhắn bạn đang gõ dở chưa được gửi.</p>
+    <p class="p-small">Từ giờ bạn vẫn trò chuyện và giao việc được, nhưng không còn duyệt thao tác nguy hiểm hay quản lý agent, khoá bí mật, thành viên. <a href="07-role-matrix.html">Xem đủ quyền</a></p>
+    <div class="p-actions"><a class="p-btn" href="01-my-studios.html">Về Studio của tôi</a><a class="p-btn p-btn--primary" href="#">Vào lại Phòng Kế hoạch</a></div>
+  </article>
+
+  <p class="p-annot">Được nâng vai trò — không cắt phiên, chỉ báo trong hub (banner dưới .p-ctx)</p>
+  <div class="p-banner p-banner--info" role="status"><span class="p-banner__text"><b>Bạn vừa được nâng lên Quản trị.</b> Tải lại trang để thấy các nút mới.</span><a class="p-btn p-btn--sm" href="#">Tải lại</a></div>
+
+  <p class="p-annot">Trong hub, ngay lúc bị gỡ (nếu trang còn mở và kịp nhận tin) — rồi chuyển về trang trên</p>
+  <div class="p-banner p-banner--danger" role="alert"><span class="p-banner__text"><b>Bạn vừa bị gỡ khỏi Phòng Kế hoạch.</b> Mọi thao tác ở đây không còn được thực hiện.</span><a class="p-btn p-btn--sm" href="#">Về cổng</a></div>
+
+  <p class="p-annot">Studio bị xoá / bị quản trị hệ khoá — cùng bố cục, đổi câu</p>
+  <div class="p-alert p-alert--danger" role="alert"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Phòng Kế hoạch đã bị xoá</p><p>Chủ Studio đã xoá Studio lúc 14:05 ngày 06/12/2026. Bạn không cần làm gì thêm.</p></div></div>
+  <div class="p-alert p-alert--warn" role="status"><span class="p-alert__ic" aria-hidden="true">!</span><div class="p-alert__body"><p class="p-alert__title">Phòng Kế hoạch đang bị khoá</p><p>Quản trị hệ Trung tâm DHS đã tạm khoá Studio. Mọi thành viên tạm không vào được. Chủ Studio sẽ được liên hệ.</p></div></div>
+</main>
+<footer class="p-foot">hub.trungtamdhs.com</footer>
+</body>
+</html>
