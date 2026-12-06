@@ -112,3 +112,16 @@ def password_changed_mail(realm_name: str, origin: str) -> tuple[str, str]:
 def studio_ready_mail(realm_name: str, origin: str, slug: str) -> tuple[str, str]:
     return (f"Studio của bạn trên {realm_name} đã sẵn sàng",
             f"Studio của bạn đã được tạo xong. Mở Studio: {origin}/s/{slug}\n")
+
+
+def invite_mail(realm_name: str, studio_name: str, inviter: str, role_vi: str, url: str, exp_ddmmyyyy: str) -> tuple[str, str]:
+    return (f"Lời mời vào Studio “{studio_name}” trên {realm_name}",
+            f"{inviter} mời bạn vào Studio “{studio_name}” với vai trò {role_vi}.\n\n"
+            f"Mở link sau và đăng nhập bằng đúng tài khoản có địa chỉ email này để nhận lời mời (hết hạn {exp_ddmmyyyy}):\n{url}\n\n"
+            "Nếu bạn không quen người mời, hãy bỏ qua thư này.\n")
+
+
+def transfer_mail(realm_name: str, studio_name: str, from_name: str, url: str, exp_ddmmyyyy: str) -> tuple[str, str]:
+    return (f"Đề nghị nhận quyền sở hữu Studio “{studio_name}”",
+            f"{from_name} đề nghị chuyển quyền sở hữu Studio “{studio_name}” trên {realm_name} cho bạn.\n\n"
+            f"Xem chi tiết và quyết định trước {exp_ddmmyyyy}: {url}\n")

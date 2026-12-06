@@ -87,6 +87,9 @@ class PortalService:
         self.mailer = mailer if mailer is not None else M.SmtpMailer(store.get_setting, lambda: self.secret("smtp.password"),
                                                                    display_name=cfg.display_name)
         self._key: bytes | None = None
+        from .members import Members
+
+        self.members = Members(self)
 
     # ================================================================== cấu hình / secret
     @property
@@ -430,7 +433,7 @@ class PortalService:
         return self.store.all(
             "SELECT i.*, s.name AS studio_name, s.slug, s.state AS studio_state, a.name AS inviter_name FROM invitations i "
             "JOIN studios s ON s.id=i.studio_id LEFT JOIN accounts a ON a.id=i.invited_by "
-            "WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.exp > ? AND s.state NOT IN ('deleted','deleting','failed') "
+            "WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.declined_at IS NULL AND i.exp > ? AND s.state NOT IN ('deleted','deleting','failed') "
             "AND ((i.email IS NOT NULL AND i.email=?) OR (i.username IS NOT NULL AND i.username=?)) "
             "AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.studio_id=i.studio_id AND m.account_id=?) ORDER BY i.created_at",
             (self.now(), acct.get("email") or "", acct.get("username") or "", acct["id"]))
@@ -601,21 +604,11 @@ class PortalService:
 
     # ================================================================== lời mời (S5 làm đủ; S4 chỉ nhận ở /start)
     def accept_invite(self, acct: dict[str, Any], inv_id: Any, *, ip: str = "") -> dict[str, Any]:
+        """Nhận lời mời từ /start (lời mời khớp đúng email/tên đăng nhập của tài khoản) — cùng luật với link `/invite/<token>`."""
         inv = next((i for i in self.pending_invites(acct) if i["id"] == inv_id), None)
         if inv is None:
             raise PortalError("invite_gone", "")
-        inviter_role = self.role_in(inv["invited_by"], inv["studio_id"])
-        if inviter_role not in ("owner", "admin"):  # người mời bị gỡ/hạ quyền → lời mời hết hiệu lực (§6.2)
-            raise PortalError("invite_gone", "")
-        now = self.now()
-        with self.store.tx() as c:
-            c.execute("INSERT INTO memberships(studio_id, account_id, role, added_by, created_at) VALUES (?,?,?,?,?)",
-                      (inv["studio_id"], acct["id"], inv["role"], inv["invited_by"], now))
-            c.execute("UPDATE invitations SET accepted_at=?, accepted_by=? WHERE id=?", (now, acct["id"], inv["id"]))
-            c.execute("UPDATE studios SET roster_seq=roster_seq+1, updated_at=? WHERE id=?", (now, inv["studio_id"]))
-            self.audit("invite.accept", actor=acct["id"], ip=ip, target=inv["studio_id"], conn=c, invite=inv["id"], role=inv["role"])
-        self.push_roster(inv["studio_id"])
-        return self.studio(inv["studio_id"]) or {}
+        return self.members.accept(acct, inv, ip=ip)
 
     def push_roster(self, studio_id: str) -> bool:
         """Đẩy sổ thành viên vào hub (admind `realm.members_push`) — best-effort: hub ngủ/chưa có bản hỗ trợ → lần sau đẩy lại."""

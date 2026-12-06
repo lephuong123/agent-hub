@@ -181,6 +181,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         # Studio qua cổng đăng nhập (studio/rpc.py, plan-studio-portal S2): đăng nhập bằng token handoff (chỉ tiến trình web), sổ thành
         # viên / entitlements / thu hồi phiên (chỉ CLI của người trên máy — admind) — không MANAGER_ALLOWED
         "studio.status", "studio.portal_login", "studio.members_sync", "studio.entitlements_sync", "studio.sessions_revoke",
+        # S6: vai trò của người đang gọi (template web) + ghép nối Telegram/Slack CÁ NHÂN (studio/chat_links.py)
+        "studio.me", "studio.chat_pair_me", "studio.chat_unpair",
     }
 )
 DOWNGRADE = frozenset({"learn.propose"})
@@ -712,6 +714,9 @@ def clean_client_meta(caller: "Caller", raw: Any) -> dict[str, str]:
             out["portal"] = ref
             if raw.get("portal_role") in ("owner", "admin", "member", "viewer"):
                 out["portal_role"] = str(raw["portal_role"])
+            seq = raw.get("portal_seq")
+            if isinstance(seq, str) and seq.isdigit() and len(seq) <= 16:
+                out["portal_seq"] = seq
     elif caller.cred == "mcp":
         if raw.get("transport") in ("stdio", "http"):
             out["transport"] = str(raw["transport"])

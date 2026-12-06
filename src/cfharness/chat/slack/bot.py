@@ -774,6 +774,9 @@ class SlackBot(ChatBot):
             thread_scope(cid, ev.get("thread_ts") or ev.get("ts"))
         text = str(ev.get("text") or "").strip()
         if not self.team_ok(team) or not self.is_allowed(cid, uid):
+            if self.team_ok(team) and self.portal_pair(cid, uid, pair_code_of(text), private=cid.startswith("D")):
+                await self._send(api, cid, self.PORTAL_PAIR_OK)
+                return
             if self.team_ok(team) and self._try_pair(cid, uid, text, ev.get("channel_type")):
                 await self._send(api, cid, PAIR_ACK)
                 return
@@ -1102,6 +1105,9 @@ class SlackBot(ChatBot):
         if cid is None:
             return
         if not self.is_allowed(cid, uid):
+            if self.portal_pair(cid, uid, pair_code_of(text), private=True):
+                await self._send(api, cid, self.PORTAL_PAIR_OK)
+                return
             if self._try_pair(cid, uid, text, "im"):
                 await self._send(api, cid, PAIR_ACK)
                 return

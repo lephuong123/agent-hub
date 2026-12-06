@@ -305,11 +305,12 @@ def test_sessions_revoke(env):
     ref = _studio(env)["hub_ref"]
     u = os_user_for(SID)
     acc = "acc_" + "b" * 16
-    r.on("web sessions revoke", Result(2, "", "invalid choice"))  # hub cũ chưa có lệnh → huỷ MỌI phiên (chặt hơn)
+    r.on("studio sessions-revoke", Result(2, "", "invalid choice"))  # hub cũ chưa có lệnh → huỷ MỌI phiên (chặt hơn)
     assert env.rok("tt", "realm.sessions_revoke", {"hub_ref": ref, "account_id": acc}) == {"scope": "all"}
     assert r.ran(f"launchctl kickstart -k system/com.cfharness.web.{u}")
     r.rules.pop(0)
     assert env.rok("tt", "realm.sessions_revoke", {"hub_ref": ref, "account_id": acc}) == {"scope": "account"}
+    assert r.ran(f"studio sessions-revoke {acc}")
     assert env.rerr("tt", "realm.sessions_revoke", {"hub_ref": ref, "account_id": "../x"}) == "invalid"
 
 

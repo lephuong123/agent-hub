@@ -6,6 +6,16 @@
 <h1 class="p-h1">Chào {{ (acct.name or acct.username or "").split()[-1] if (acct.name or acct.username) else "bạn" }}, bắt đầu từ đâu?</h1>
 {% if linked %}{{ alert("ok", "Đã liên kết Google với tài khoản sẵn có của bạn. Lần sau đăng nhập bằng Google là vào thẳng.") }}{% endif %}
 {% if gone %}{{ alert("warn", "Lời mời không còn hiệu lực — đã hết hạn hoặc đã được thu hồi. Nhờ người mời gửi lời mời mới nếu bạn vẫn cần vào.", title="Lời mời không còn hiệu lực") }}{% endif %}
+{% if left %}{{ alert("ok", "Bạn đã rời Studio.") }}{% endif %}
+{% if declined %}{{ alert("ok", "Đã từ chối lời mời.") }}{% endif %}
+{% if transfers %}
+<h2 class="p-h2" id="tr">Đề nghị nhận quyền sở hữu</h2>
+<ul class="p-choices" aria-labelledby="tr">
+  {% for t in transfers %}
+  <li><a class="p-card p-card--link" href="/transfers/{{ t.id }}"><span class="p-avatar p-avatar--studio" aria-hidden="true">{{ t.studio_name | initials }}</span><span class="p-card__main"><b>{{ t.studio_name }}</b><span class="p-card__meta">{{ t.from_name }} đề nghị chuyển cho bạn · hết hạn <time>{{ t.exp | date }}</time></span></span><span class="p-card__chev" aria-hidden="true">›</span></a></li>
+  {% endfor %}
+</ul>
+{% endif %}
 {% if not studios and not invites %}
 <p class="p-lead">Mọi tài khoản làm việc trong một Studio. Tạo Studio của bạn, hoặc nhờ người quen mời bạn vào Studio của họ.</p>
 {% elif invites %}
@@ -50,6 +60,7 @@
       {% elif s.state == "locked" %}<span class="p-tag p-tag--warn">Tạm khoá</span>{% endif %}
       <span class="p-card__chev" aria-hidden="true">›</span>
     </a>
+    {% if s.state not in ("provisioning", "failed") %}<nav class="p-linkrow p-linkrow--end"><a href="/studios/{{ s.slug }}/members" aria-label="Thành viên của {{ s.name }}">Thành viên</a></nav>{% endif %}
   </li>
   {% endfor %}
 </ul>

@@ -318,7 +318,7 @@ async def test_members_sync_seq_roles_and_revocation(env):
     assert (await c.get("/agents")).status_code == 200
     r = await env.human("studio.members_sync", {"seq": 2, "members": [{"account_id": "acc_owner01", "role": "owner"},
                                                                        {"account_id": ACC, "role": "member"}]})
-    assert r == {"seq": 2, "members": 2, "revoked": []}
+    assert r == {"seq": 2, "members": 2, "revoked": [], "removed": [], "schedules_moved": 0}
     for bad_seq in (2, 1):
         with pytest.raises(RpcError):
             await env.human("studio.members_sync", {"seq": bad_seq, "members": [{"account_id": "acc_owner01", "role": "owner"}]})
@@ -332,8 +332,9 @@ async def test_members_sync_seq_roles_and_revocation(env):
     assert (await _enter(env, c2, env.token(sub="acc_stranger", roster_seq=1))).status_code == 401
     assert (await _enter(env, c2, env.token(sub="acc_newbie01", roster_seq=3))).status_code == 303
     # gỡ khỏi sổ → phiên hub của người đó chết ngay
-    r = await env.human("studio.members_sync", {"seq": 4, "members": [{"account_id": "acc_owner01", "role": "owner"}]})
-    assert r["revoked"] == [ACC]
+    r = await env.human("studio.members_sync", {"seq": 4, "members": [{"account_id": "acc_owner01", "role": "owner"},
+                                                                       {"account_id": "acc_newbie01", "role": "admin"}]})
+    assert r["revoked"] == [ACC] and r["removed"] == [ACC]
     assert (await c.get("/agents")).status_code == 303
     assert (await c2.get("/agents")).status_code == 200  # người khác không bị ảnh hưởng
 

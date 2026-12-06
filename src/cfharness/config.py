@@ -311,6 +311,9 @@ DEFAULTS: dict[str, Any] = {
     },
     # Web public qua tunnel TLS (docs/dev-notes/web-public.md). Nhánh `web` ∈ integrity.SECURITY_KEYS; `config.set` chỉ người;
     # KHÔNG có trong danh mục Cài đặt của web (settings_schema). Bind vẫn loopback — tunnel (cloudflared/tailscale) proxy về 127.0.0.1.
+    # Studio nhiều người qua cổng (plan-studio-portal S6, studio/permissions.py) — chỉ có tác dụng khi `web.login_mode=portal`.
+    # assigner_first_s: câu hỏi của agent — người giao việc được trả lời trước trong khoảng này, sau đó ai có `answer_questions`.
+    "studio": {"assigner_first_s": 900},
     "web": {
         "public_origin": None,  # vd "https://an.example.com" — chỉ https, không path; null = chỉ dùng trên máy này
         # cổng cố định của web hub này (`cfharness web --json --ensure`, app desktop); null = 8765 cho home mặc định, hub khác

@@ -951,33 +951,18 @@ Bất biến: LibreOffice macOS KHÔNG chạy được trong sandbox run (Window
 `soffice` luôn chạy bằng binary thật với `start_new_session` (wrapper Homebrew không `exec` → mồ côi). Thêm định dạng → `IN_EXT`/`OUT_FILTERS` +
 ca test; không nhận tệp macro-enabled. Cấu hình `tools.office.*` (nhánh `tools` ∈ SECURITY_KEYS), `guard.block_soffice`.
 
-## Studio qua cổng đăng nhập — phía hub (plan-studio-portal S2)
-Kế hoạch: `docs/dev-notes/plan-studio-portal.md`; đã làm, hợp đồng token cho portal/admind, lệch, việc dở: `docs/dev-notes/studio-s2.md`.
-Không migration (`hub_state studio.portal_jti|roster|revoked` + `policy/entitlements.json` + `auth/portal-revoked.json`). Test: `tests/test_web_portal_login.py`.
-
-| Module | Vai trò |
-|---|---|
-| `studio/handoff.py` | THUẦN: token handoff JWS Ed25519 tự viết (`alg`/`typ` ghim cứng), `verify` → `HandoffClaims` / `HandoffInvalid(reason ∈ REASONS)`, `JtiCache`, `mint` (portal + test) |
-| `studio/service.py` | `hub.studio`: `portal_login` (chữ ký, iss=`web.portal.realm`, aud=hub_id, exp−iat ≤ 60 s, lệch ≤ 30 s, jti RAM+hub_state, Host, sổ thành viên, thu hồi), `members_sync`/`entitlements_sync`/`sessions_revoke` (`require_machine_admin`), `validate_setting` của `web.login_mode`/`web.portal.*` |
-| `studio/rpc.py` | RPC `studio.*` (∈ HUMAN_ONLY, ghi = `MUTATING_STUDIO` tự bọc audit) + CLI `cfharness studio …` (∈ `HUB_HUMAN_ONLY_CLI`) |
-| `web/portal.py` | `web.login_mode=portal`: `POST /login/portal`, chuyển hướng về `<cổng>/s/<slug>?next=…`, `PortalRevocations` (file thu hồi theo mtime, fail-closed), `client_meta` (principal `portal:<realm>:<account_id>`) |
-
-Bất biến: `login_mode=local` (mặc định) = hành vi cũ từng byte (`WebState.portal is None`, route `/login/portal` không đăng ký — `test_local_unaffected`).
-Chế độ portal trên host public: KHÔNG có đường đăng nhập nào khác (TOTP/`/enroll`/thiết bị tin cậy/link một lần tắt); `cfharness.localhost` + link CLI giữ
-nguyên. Token handoff chỉ trong THÂN POST (query/GET → từ chối), không bao giờ vào audit/log; Origin phải là `web.portal.origin`. Kiểm token ở DAEMON
-(`studio.portal_login` chỉ nhận token web). Sổ thành viên/entitlements/thu hồi chỉ từ CLI người trên máy (admind) hoặc nội bộ — web/MCP/chat/điều phối
-viên/agent bị chặn. `seq` sổ/entitlements chỉ tăng. Gỡ/hạ vai trò → thu hồi phiên ngay. `policy/entitlements.json` chỉ ghi qua
-`StudioService.write_entitlements` (bọc trong `guard/integrity.attach`). Khoá RIÊNG ký handoff không bao giờ ở hub (chỉ `web.portal.pubkey` công khai).
-Thêm trường token → `handoff.verify` + ca đỏ trong `test_verify_pure_red_cases`; thêm kênh được gọi sync → sửa `require_machine_admin` + ca trong
-`test_sync_rpcs_only_machine_admin`.
 ## Hệ cổng đăng nhập + Studio — S1 hạ tầng (`realm/`, op `realm.*` của admind)
 Kế hoạch: `docs/dev-notes/plan-studio-portal.md` (Q1–Q13 đã chốt); đã làm, lệch, việc dở: `docs/dev-notes/studio-s1.md`. Migration sac.db **v5**
 (`hubs.realm`, `hub_users.realm|studio_id`); `portal.db` có `MIGRATIONS` riêng (`realm/store.py`, chỉ THÊM). Test: `tests/test_realm_config.py`, `tests/test_realm_admind.py`.
+
+| Module | Vai trò |
+|---|---|
 | `realm/paths.py`, `realm/config.py` | `/etc/cfharness/realms/<id>.yml` (root, không g/o ghi, `O_NOFOLLOW`, ≤ 64 KB) → `RealmConfig` (`extra=forbid`); `check_disjoint` (hai hệ không chung zone/host/tunnel/ingress/cổng/uid). Dữ liệu `/var/db/cfharness-portal/<id>/` 0700. Test: `CFHARNESS_TEST_REALM_ROOT` (conftest) |
 | `realm/store.py` | `portal.db` (bảng §7 + `addons`/`account_addons`), audit chuỗi băm append-only, trigger "còn ít nhất một chủ", writer DUY NHẤT (`flock` → `PortalBusy`), `create_realm_admin` (token kích hoạt chỉ lưu sha256) |
 | `realm/keys.py`, `realm/ids.py` | Khoá Ed25519 handoff (riêng trong `vault/`, công khai `handoff.pub`, `kid`); Studio ID `st_…` → user macOS `<prefix><10 ký tự>` |
 | `realm/install.py`, `realm/cli.py` | User dịch vụ `_cfh_p<id>`, nhóm `cfh-realm-<id>`, LaunchDaemon portal + tunnel riêng; `cfharness realm init|show|admin-create` (in mặc định, `--write` cần root) |
 | `admind/ops_realm.py`, `admind/studio_jobs.py` | Op `realm.*` + job `studio.create|sleep|wake|delete` (bản cài chung `/opt/cfharness`, không TOTP, cổng trong dải hệ, CNAME/ingress trên tunnel của hệ, `web.login_mode=portal`) |
+
 Bất biến: op `realm.*` CHỈ nhận từ uid user dịch vụ của hệ (do kernel báo qua socket riêng `cfharness-realm-<id>/admind.sock`, không bao giờ theo
 tham số); uid đó CHỈ gọi được op `realm.*` (kể cả root/SAC không gọi được op realm — MATRIX `"realm": {}`); mọi op có `hub_ref` đi qua
 `ops_realm.realm_hub` — hub của hệ khác, hub SAC, id lạ đều trả CÙNG lỗi `forbidden`. Thêm op realm → `group="realm", realm=True`, qua `realm_hub`
@@ -1006,3 +991,44 @@ tài khoản chỉ lộ sau mật khẩu đúng; bộ đếm khoá ở portal.db
 POST mới → qua `PortalWeb.form()` (quản trị: `form(admin=True)`); trang mới không script/style inline — JS trong `static/portal.js`, chữ qua
 `textContent`; nới CSP chỉ theo trang (như Turnstile, `form-action` handoff) + ca trong test. Thêm cấu hình cổng → `service.SETTINGS_SAFE`
 (không bí mật) hoặc `SECRET_NAMES` (vault).
+
+## Studio qua cổng đăng nhập — phía hub (plan-studio-portal S2)
+Kế hoạch: `docs/dev-notes/plan-studio-portal.md`; đã làm, hợp đồng token cho portal/admind, lệch, việc dở: `docs/dev-notes/studio-s2.md`.
+Không migration (`hub_state studio.portal_jti|roster|revoked` + `policy/entitlements.json` + `auth/portal-revoked.json`). Test: `tests/test_web_portal_login.py`.
+
+| Module | Vai trò |
+|---|---|
+| `studio/handoff.py` | THUẦN: token handoff JWS Ed25519 tự viết (`alg`/`typ` ghim cứng), `verify` → `HandoffClaims` / `HandoffInvalid(reason ∈ REASONS)`, `JtiCache`, `mint` (portal + test) |
+| `studio/service.py` | `hub.studio`: `portal_login` (chữ ký, iss=`web.portal.realm`, aud=hub_id, exp−iat ≤ 60 s, lệch ≤ 30 s, jti RAM+hub_state, Host, sổ thành viên, thu hồi), `members_sync`/`entitlements_sync`/`sessions_revoke` (`require_machine_admin`), `validate_setting` của `web.login_mode`/`web.portal.*` |
+| `studio/rpc.py` | RPC `studio.*` (∈ HUMAN_ONLY, ghi = `MUTATING_STUDIO` tự bọc audit) + CLI `cfharness studio …` (∈ `HUB_HUMAN_ONLY_CLI`) |
+| `web/portal.py` | `web.login_mode=portal`: `POST /login/portal`, chuyển hướng về `<cổng>/s/<slug>?next=…`, `PortalRevocations` (file thu hồi theo mtime, fail-closed), `client_meta` (principal `portal:<realm>:<account_id>`) |
+
+Bất biến: `login_mode=local` (mặc định) = hành vi cũ từng byte (`WebState.portal is None`, route `/login/portal` không đăng ký — `test_local_unaffected`).
+Chế độ portal trên host public: KHÔNG có đường đăng nhập nào khác (TOTP/`/enroll`/thiết bị tin cậy/link một lần tắt); `cfharness.localhost` + link CLI giữ
+nguyên. Token handoff chỉ trong THÂN POST (query/GET → từ chối), không bao giờ vào audit/log; Origin phải là `web.portal.origin`. Kiểm token ở DAEMON
+(`studio.portal_login` chỉ nhận token web). Sổ thành viên/entitlements/thu hồi chỉ từ CLI người trên máy (admind) hoặc nội bộ — web/MCP/chat/điều phối
+viên/agent bị chặn. `seq` sổ/entitlements chỉ tăng. Gỡ/hạ vai trò → thu hồi phiên ngay. `policy/entitlements.json` chỉ ghi qua
+`StudioService.write_entitlements` (bọc trong `guard/integrity.attach`). Khoá RIÊNG ký handoff không bao giờ ở hub (chỉ `web.portal.pubkey` công khai).
+Thêm trường token → `handoff.verify` + ca đỏ trong `test_verify_pure_red_cases`; thêm kênh được gọi sync → sửa `require_machine_admin` + ca trong
+`test_sync_rpcs_only_machine_admin`.
+
+## Studio nhiều người dùng — S5 thành viên (cổng) + S6 quyền theo vai trò (hub)
+Chi tiết, quyết định, lệch, việc dở: `docs/dev-notes/studio-s56.md`. Migration portal.db **v3** (`realm/store.py`), hub.db **v41** (Python
+`store.migrate_v41_conv_creator`: `manager_conversations.created_by`). Test: `tests/test_portal_members.py`, `tests/test_studio_roles.py`,
+`tests/test_local_unaffected.py`.
+
+| Module | Vai trò |
+|---|---|
+| `portal/members.py` | `PortalService.members`: trang Thành viên, mời (email/tên đăng nhập, 7 ngày, đúng tài khoản, khoá 1 giờ sau 5 tài khoản khác, gửi lại ≤ 3/ngày), chỗ = thành viên + lời mời chờ ≤ `studio.members_max` của CHỦ, đổi vai trò/gỡ/rời/chuyển quyền sở hữu, `notices` cho `/notice` |
+| `studio/roles.py` | `Cap`, `ROLE_CAPS`, `can`, `can_assign_role` (MỘT chủ: không ai trao/gỡ owner), `lock_reason` (chữ khoá dùng chung), `approval_capability`, `estop_capability` |
+| `studio/caps.py` | `METHOD_CAPS` — MỌI method RPC (lạ → `manage_policy`), `config_cap(key)` (nhánh máy → `MACHINE`), `cap_for` |
+| `studio/permissions.py` | Cổng vai trò `block` (người giao, duyệt thường/nguy hiểm, câu hỏi người giao trước, run của người khác, ESTOP), `DELEGATED` (`call_as` làm thay người), `manager_block`/`op_block` (điều phối viên = GIAO vai trò người được phục vụ), `conv_block`, `ui_caps` |
+| `studio/chat_links.py` | Ghép Telegram/Slack CÁ NHÂN (`studio.chat_pair_me`), `identity` → tài khoản cổng; gỡ khi rời sổ |
+
+Bất biến: chỉ VAI TRÒ cấp khả năng. Method RPC mới → thêm vào `caps.METHOD_CAPS` (test quét `daemon.methods`, thiếu/thừa đều đỏ); khoá config nhánh
+máy mới → `MACHINE_CONFIG_ROOTS`. Vai trò hiệu lực = THẤP hơn giữa phiên và sổ; không trong sổ → từ chối. Web/template đọc CÙNG bảng (`studio.me` →
+`can`/`act_lock`) — không viết luật quyền riêng ở UI. Điều phối viên không bao giờ có quyền hơn người nó đang phục vụ; lịch/nhịp tự chạy = Người xem.
+`login_mode=local` = không nhánh nào chạy (`test_local_unaffected` thay cổng bằng hàm ném lỗi). Cổng: mọi thay đổi sổ trong `store.tx()` (BEGIN
+IMMEDIATE, đọc lại vai trò trong transaction) + `roster_seq + 1` cùng transaction → `push_roster`; bị gỡ/hạ → `realm.sessions_revoke` + `notices`;
+người mất `manage_members` → lời mời của họ thu hồi; thao tác lên chính mình / gỡ Quản trị / rời / chuyển quyền = gõ địa chỉ Studio (so ở server);
+tên người gỡ ở `/notice` tra DB, không lấy từ URL. Token lời mời chỉ sha256 trong DB, không vào audit.

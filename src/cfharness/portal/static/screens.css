@@ -63,3 +63,58 @@
 
 /* biểu tượng nhà cung cấp đăng nhập đứng một mình (trang Tài khoản: dòng "Google · email đã liên kết") — logo G gốc, không đổi màu */
 .p-provider-ic { width: 24px; height: 24px; flex: none; }
+
+/* ---------------------------------------------------------------- 20-members (S5): chọn vai trò, ô có/không, khối chữ thuần, "Ai giao"
+ * — chép từ design/studio-portal/20-members/screens.css (bỏ khung hub mô phỏng + nhãn mockup). */
+/* ================================================================ chọn vai trò (radio dạng thẻ) */
+.p-rolepick { border: 0; margin: 0 0 var(--p-s4); padding: 0; min-width: 0; display: grid; gap: var(--p-s2); }
+.p-rolepick > legend { font-size: var(--p-fs-sm); font-weight: var(--p-fw-med); padding: 0; margin: 0 0 var(--p-s2); }
+.p-rolepick__opt { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--p-s1) var(--p-s3); align-items: start; min-height: var(--p-tap);
+  padding: var(--p-s3) var(--p-s4); border: 1px solid var(--p-line-2); border-radius: var(--p-r); background: var(--p-surface); cursor: pointer;
+  transition: border-color var(--p-dur-fast), box-shadow var(--p-dur-fast); }
+.p-rolepick__opt:hover { border-color: var(--p-field-line); }
+.p-rolepick__opt input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--p-accent); grid-row: 1 / span 3; }
+.p-rolepick__opt input:focus-visible { outline: var(--p-ring-w) solid var(--p-focus); outline-offset: var(--p-ring-off); }
+.p-rolepick__opt:has(input:checked) { border-color: var(--p-accent); box-shadow: 0 0 0 3px var(--p-accent-soft); }
+.p-rolepick__opt:has(input:disabled) { cursor: not-allowed; background: var(--p-surface-2); border-style: dashed; }
+.p-rolepick__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--p-s2); }
+.p-rolepick__desc { margin: 0; color: var(--p-text-2); font-size: var(--p-fs-sm); }
+.p-rolepick__lists { display: grid; gap: var(--p-s1) var(--p-s4); grid-template-columns: minmax(0, 1fr); margin: var(--p-s1) 0 0; font-size: var(--p-fs-sm); }
+@media (min-width: 600px) { .p-rolepick__lists { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.p-rolepick__can, .p-rolepick__cant { display: grid; gap: 2px; align-content: start; }   /* span role=list: <ul> không được nằm trong <label> */
+.p-rolepick__can > span::before { content: "✓ "; color: var(--p-ok); font-weight: 700; }
+.p-rolepick__cant > span { color: var(--p-muted); }
+.p-rolepick__cant > span::before { content: "— "; }
+.p-rolepick__opt .p-locked__reason { grid-column: 2; }
+
+/* ================================================================ ô có / không trong ma trận quyền */
+.p-mark { display: inline-flex; align-items: center; gap: 6px; font-size: var(--p-fs-sm); font-weight: var(--p-fw-med); white-space: nowrap; }
+.p-mark::before { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 1; flex: none; }
+.p-mark--yes { color: var(--p-ok); }
+.p-mark--yes::before { content: "✓"; background: var(--p-ok-soft); }
+.p-mark--no { color: var(--p-muted); font-weight: var(--p-fw); }
+.p-mark--no::before { content: "–"; background: var(--p-surface-3); }
+.p-mark--part { color: var(--p-warn); }   /* được, có điều kiện — điều kiện ghi ở chú thích ngay dưới */
+.p-mark--part::before { content: "◐"; background: var(--p-warn-soft); }
+.p-table th[scope="row"] { font-size: var(--p-fs); font-weight: var(--p-fw-med); color: var(--p-text); white-space: normal; border-bottom: 1px solid var(--p-line); padding: var(--p-s3); }
+.p-table tr.p-table__group th { background: var(--p-surface-2); color: var(--p-text-2); font-size: var(--p-fs-sm); font-weight: var(--p-fw-bold); padding: var(--p-s2) var(--p-s3); }
+@media (max-width: 599px) {
+  .p-table th[scope="row"] { display: block; padding: var(--p-s2) 0; border: 0; }
+  .p-table tr.p-table__group { background: transparent; border: 0; padding: var(--p-s3) 0 0; margin: 0; }
+  .p-table tr.p-table__group th { background: transparent; padding: 0; display: block; }
+}
+
+/* ================================================================ khối thao tác agent xin làm (chữ thuần, không HTML) */
+.p-code { margin: 0 0 var(--p-s3); padding: var(--p-s3); border-radius: var(--p-r-sm); background: var(--p-surface-2); border: 1px solid var(--p-line);
+  font: var(--p-fs-sm)/1.5 var(--p-mono); color: var(--p-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ================================================================ "Ai giao việc này" */
+.p-attrib { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--p-fs-sm); color: var(--p-muted); margin: 0; }
+.p-attrib b { color: var(--p-text-2); font-weight: var(--p-fw-med); }
+
+/* lý do khoá trong ô thao tác của bảng: .p-table__act đặt nowrap → cho lý do xuống dòng, canh theo ô */
+.p-table__act .p-locked { align-items: flex-end; text-align: right; }
+.p-table__act .p-locked__reason { white-space: normal; max-width: 32ch; }
+@media (max-width: 599px) { .p-table__act .p-locked { align-items: flex-start; text-align: left; } .p-table__act .p-locked__reason { max-width: none; } }
+
+.p-inline { display: inline; }

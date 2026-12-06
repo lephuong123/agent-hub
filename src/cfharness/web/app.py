@@ -512,14 +512,71 @@ def invalidate_nav_badge(state: "WebState") -> None:
     state.badge_gen += 1
 
 
+STUDIO_ME_KEY = "studio_me"
+STUDIO_ME_TTL_S = 2.0
+
+
+async def studio_me(request: Request, sess: Session | None) -> dict[str, Any] | None:
+    """Vai trò Studio của phiên (plan-studio-portal S6) — CHỈ phiên tạo qua cổng; None = phiên thường (local: không đổi gì).
+    Daemon tính vai trò hiệu lực (thấp hơn giữa phiên và sổ thành viên). Cache 2 s theo phiên + `badge_gen` như số trên menu."""
+    if sess is None or not getattr(sess, "portal", None):
+        return None
+    st = ws(request)
+    now = time.monotonic()
+    hit = sess.extra.get(STUDIO_ME_KEY)
+    if hit and hit[1] == st.badge_gen and now - hit[0] < STUDIO_ME_TTL_S:
+        return dict(hit[2])
+    try:
+        me = await rpc(request, "studio.me")
+    except (RpcError, DaemonUnavailable, OSError):
+        me = {"portal": True, "role": "viewer", "caps": {"read": True}}  # fail-closed: không hỏi được daemon → chỉ hiện quyền xem
+    if not isinstance(me, dict) or not me.get("caps"):
+        me = {"portal": True, "role": "viewer", "caps": {"read": True}, **({} if not isinstance(me, dict) else {"members_url": me.get("members_url")})}
+    sess.extra[STUDIO_ME_KEY] = (now, st.badge_gen, dict(me))
+    return me
+
+
+def _role_helpers(me: dict[str, Any] | None) -> dict[str, Any]:
+    """`can(cap)` / `lock_reason(cap)` cho template — CÙNG bảng khả năng với daemon (studio/roles.py). Chỉ là UX: daemon mới chặn.
+    Phiên thường (local) → mọi `can` True, không lý do khoá."""
+    from ..studio.roles import lock_reason as _lr
+
+    if not me:
+        return {"studio_role": None, "can": lambda cap: True, "lock_reason": lambda cap: None, "act_lock": lambda name, fields=None: None}
+    caps = me.get("caps") or {}
+    role = me.get("role")
+
+    def lock(cap: Any) -> str | None:
+        return None if caps.get(str(cap)) else _lr(str(cap), role)
+
+    def act_lock(name: str, fields: Any = None) -> str | None:
+        """Lý do khoá nút `/do/<name>` — khả năng lấy từ CÙNG bảng `METHOD_CAPS` qua RPC của thao tác."""
+        from ..studio.caps import cap_for
+
+        a = ACTIONS.get(str(name))
+        if a is None:
+            return None
+        f = fields if isinstance(fields, dict) else {}
+        if a.method in ("estop.set", "team.estop"):
+            cap: Any = "estop_off" if str(f.get("on")) in ("0", "false", "False") else "estop_on"
+        elif name in ("approve_always", "approve_rule"):
+            cap = "approve_destructive"
+        else:
+            cap = cap_for(a.method).value
+        return lock(cap)
+
+    return {"studio_role": me, "can": lambda cap: bool(caps.get(str(cap))), "lock_reason": lock, "act_lock": act_lock}
+
+
 async def render(request: Request, name: str, ctx: dict[str, Any] | None = None, status: int = 200) -> Response:
     st = ws(request)
     sess = session_of(request)
     badge: dict[str, Any] = await nav_badge(request, sess) if sess is not None else {}
+    me = await studio_me(request, sess)
     # chấm "có bản cập nhật" ở menu người dùng: chỉ đọc giá trị đã cache (manager.update_flag — nạp lười cùng thanh bên hội thoại)
     upd = getattr(st, "_upd_flag", None)
     base = {"csrf": sess.csrf if sess else "", "flashes": sess.pop_flashes() if sess else [], "badge": badge, "nav": "", "htmx": HTMX,
-            "path": request.url.path, "update_available": bool(upd and upd[1])}
+            "path": request.url.path, "update_available": bool(upd and upd[1]), **_role_helpers(me)}
     return st.templates.TemplateResponse(request, name, {**base, **(ctx or {})}, status_code=status)
 
 

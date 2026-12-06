@@ -265,7 +265,7 @@ def sessions_revoke(ctx, p: SessionsRevokeP) -> dict[str, Any]:
     u = realm_hub(ctx, p.hub_ref)
     r = ctx.state.runner
     if p.account_id:
-        res = r.cfh(u["os_user"], "web", "sessions", "revoke", "--account", p.account_id, timeout=60)
+        res = r.cfh(u["os_user"], "studio", "sessions-revoke", p.account_id, timeout=60)  # hub: RPC studio.sessions_revoke (S2)
         if res.ok:
             return {"scope": "account"}
     r.run(["launchctl", "kickstart", "-k", f"system/com.cfharness.web.{u['os_user']}"], timeout=30)

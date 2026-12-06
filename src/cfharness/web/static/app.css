@@ -1655,3 +1655,10 @@ html { overflow-x: clip; }
 .peer .peer-who { min-width: 0; overflow-wrap: anywhere; }
 .chat-cta .chat-cta-btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 html:not(.js) .js-only { display: none; }
+
+/* Studio (plan-studio-portal S6): vai trò của người + nút bị khoá theo vai trò (chỉ UX — daemon mới chặn) */
+.role-chip { display: inline-block; margin-left: .35em; padding: 0 .45em; border-radius: 999px; font-size: .72em; font-weight: 600;
+  line-height: 1.6; background: var(--surface-2, #eef0f3); color: var(--muted, #5b6472); vertical-align: middle; }
+.role-chip.role-owner, .role-chip.role-admin { background: var(--accent-soft, #e7efff); color: var(--accent, #2f5bd3); }
+.btn.role-locked, button.role-locked { opacity: .55; cursor: not-allowed; }
+.role-lock-note { display: flex; gap: .4em; align-items: center; margin: .4em 0; }

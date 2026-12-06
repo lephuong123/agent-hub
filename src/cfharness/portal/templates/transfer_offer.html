@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Nhận quyền sở hữu · {{ t.studio_name }}{% endblock %}
+{% block main %}
+<div class="p-card p-card--raised">
+  <h1 class="p-h1">{{ t.from_name }} đề nghị chuyển “{{ t.studio_name }}” cho bạn</h1>
+  <ul class="p-confirm__list">
+    <li>Bạn trở thành Chủ Studio: người chịu trách nhiệm cuối, quản lý thành viên, bí mật, AI, và chỉ bạn xoá được Studio.</li>
+    <li>Gói của Studio theo tài khoản của bạn: tối đa {{ t.members_max_new }} thành viên (hiện có {{ t.members_now }}).</li>
+    <li>{{ t.from_name }} sẽ {% if t.keep_role == "leave" %}rời Studio{% else %}là {{ t.keep_role | role_vi }}{% endif %}.</li>
+    <li>Đề nghị hết hạn {{ t.exp | date }}.</li>
+  </ul>
+  {% if not can_own %}{{ alert("warn", "Bạn đang sở hữu một Studio khác. Mỗi tài khoản chỉ sở hữu một Studio — chuyển hoặc xoá Studio đó trước.", title="Chưa nhận được") }}{% endif %}
+  <div class="p-actions">
+    <form class="p-inline" action="/transfers/{{ t.id }}/decline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn" type="submit">Từ chối</button></form>
+    {% if can_own %}<form class="p-inline" action="/transfers/{{ t.id }}/accept" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--primary" type="submit">Nhận quyền sở hữu</button></form>{% endif %}
+  </div>
+</div>
+{% endblock %}

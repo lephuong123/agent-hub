@@ -1046,7 +1046,16 @@ MIGRATIONS: list[str] = [
     """
     CREATE INDEX IF NOT EXISTS runs_started_pid ON runs(started_at) WHERE pid IS NOT NULL;
     """,
+    # v41 — Studio nhiều người (plan-studio-portal S6, studio/permissions.py): `manager_conversations.created_by` = principal người tạo
+    # hội thoại (`portal:<realm>:<account>`; NULL = hội thoại cũ/nhịp/lịch/local). Python để chạy lại an toàn.
+    "store.migrate_v41_conv_creator",
 ]
+
+
+def migrate_v41_conv_creator(conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(manager_conversations)")}
+    if "created_by" not in cols:
+        conn.execute("ALTER TABLE manager_conversations ADD COLUMN created_by TEXT")
 
 
 def migrate_v37_agents_runtime(conn: sqlite3.Connection) -> None:

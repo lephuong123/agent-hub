@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Lời mời vào Studio{% endblock %}
+{% block main %}
+<div class="p-card p-card--raised">
+{% if state == "ok" %}
+  <span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">{{ inv.studio_name | initials }}</span>
+  <h1 class="p-h1">{{ inv.inviter_name or "Một quản trị" }} mời bạn vào “{{ inv.studio_name }}”</h1>
+  <p class="p-lead">Vai trò: <span class="p-chip p-chip--{{ inv.role }}">{{ inv.role | role_vi }}</span> · hết hạn <time>{{ inv.exp | date }}</time>{% if inv.studio_state == "sleeping" %} · Studio đang ngủ, mở mất khoảng nửa phút{% endif %}</p>
+  <form action="/invite/{{ token }}/accept" method="post">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if need_terms %}<label class="p-check"><input type="checkbox" name="terms" value="1" required><span>Tôi đồng ý với <a href="{{ terms_url }}">Điều khoản sử dụng</a> và <a href="{{ privacy_url }}">Chính sách quyền riêng tư</a></span></label>{% endif %}
+    <div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Nhận lời mời và vào Studio</button></div>
+  </form>
+  <form action="/invite/{{ token }}/decline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><div class="p-actions"><button class="p-btn p-btn--ghost" type="submit">Từ chối lời mời</button></div></form>
+{% elif state == "member" %}
+  <h1 class="p-h1">Bạn đã ở trong Studio này</h1>
+  <div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ inv.slug }}">Mở Studio</a></div>
+{% elif state == "wrong" %}
+  <h1 class="p-h1">Lời mời này dành cho tài khoản khác</h1>
+  <p class="p-muted">Bạn chưa vào Studio — chưa có gì thay đổi. Bạn đang đăng nhập là <b>{{ acct.email or acct.username }}</b>{% if masked %}; lời mời gửi tới {{ masked }}{% endif %}. Đăng xuất rồi đăng nhập bằng đúng tài khoản đó.</p>
+  <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Đăng xuất để đổi tài khoản</button></div></form>
+{% elif state == "locked" %}
+  <h1 class="p-h1">Link mời tạm khoá</h1>
+  <p class="p-muted">Link này vừa được mở bằng nhiều tài khoản khác nhau nên tạm khoá 1 giờ. Nhờ người mời gửi lại lời mời nếu cần.</p>
+{% elif state == "expired" %}
+  <h1 class="p-h1">Lời mời này đã hết hạn</h1>
+  <p class="p-muted">Nhờ {{ (inv and inv.inviter_name) or "người mời" }} hoặc một Quản trị của Studio gửi lại.</p>
+{% else %}
+  <h1 class="p-h1">Lời mời không còn dùng được</h1>
+  <p class="p-muted">Lời mời đã được thu hồi, đã được dùng, hoặc không còn hiệu lực. Nhờ người mời gửi lời mời mới nếu bạn vẫn cần vào.</p>
+{% endif %}
+  <nav class="p-linkrow"><a href="/start?choose=1">Studio của tôi</a></nav>
+</div>
+{% endblock %}
