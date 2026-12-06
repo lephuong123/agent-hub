@@ -877,6 +877,9 @@ DEFAULTS: dict[str, Any] = {
             "effort": "medium",
             "approval_policy": "untrusted",  # mọi lệnh/patch/tool MCP hỏi hub → guard quyết (KHÔNG đặt "never")
             "sandbox": "workspace-write",  # agent permission_mode=plan → read-only
+            # macOS/Linux: sandbox của hub (guard.sandbox) → profile quyền Codex chặn đọc secret/token như run Claude (đo 0.173: workspace-write
+            # đọc được mọi file). false = quay lại `sandbox` thuần (KHÔNG khuyên)
+            "permission_profile": True,
             "windows_sandbox": "mxc",  # Windows 11 24H2+; "unelevated" (javis-os) treo + ghi được ra ngoài cwd (spike X-02)
             "mcp_approval_mode": "prompt",
             "config": {},  # ghi đè thêm cho thread/start.config (vd {"features": {"apps": false}} đã mặc định)
