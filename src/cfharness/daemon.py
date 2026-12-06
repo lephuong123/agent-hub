@@ -236,6 +236,11 @@ class Daemon:
         from .privacy_rpc import register_rpc as _register_privacy
 
         _register_privacy(self)
+        # Studio qua cổng đăng nhập (plan-studio-portal S2): studio.status (đọc) + portal_login|members_sync|entitlements_sync|sessions_revoke
+        # (HUMAN_ONLY, tự bọc audit; sync/revoke chỉ CLI của người trên máy) — studio/rpc.py
+        from .studio.rpc import register_rpc as _register_studio
+
+        _register_studio(self)
         # M1 luồng A: thêm mcp.*/secret.*/audit.*/feedback.* và bọc audit các method thay đổi trạng thái.
         # GIỮ Ở CUỐI __init__ — method thêm sau dòng này sẽ không được audit tự động.
         from .mcp_server.rpc import register_rpc

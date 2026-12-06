@@ -44,6 +44,7 @@ from ..tui.client import AsyncHubClient, subscribe
 from ..tui.model import STATUS_ORDER
 from . import desktop as _desktop
 from . import perf_pages as _perf_pages
+from . import portal as _portal
 from . import present as P
 from . import settings_schema as _settings
 from .public import LoginLimiter, client_ip, public_hosts
@@ -154,6 +155,8 @@ class WebState:
     dir_window: Any = field(default_factory=lambda: _desktop.SuccessWindow())
     perf: _perf_pages.WebPerf = field(default_factory=_perf_pages.WebPerf)  # đo hiệu năng (perf.py, web/perf_pages.py) — chỉ RAM
     badge_gen: int = 0  # thế hệ cache số trên menu (`nav_badge`): POST của người tăng → mọi phiên hỏi lại daemon
+    # plan-studio-portal S2: `web.login_mode=portal` (web/portal.py) — None = chế độ local (hành vi cũ, không đổi gì)
+    portal: _portal.PortalWeb | None = None
 
     @property
     def public_hosts(self) -> set[str]:
@@ -168,6 +171,8 @@ class WebState:
         """Thiết bị tin cậy CHỈ trên host public https (không bao giờ trên cfharness.localhost — cookie không tách cổng, WT-1);
         public_origin có cổng ≠ 443 (nhiều hub cùng host) → tắt trừ khi người bật `web.trusted_devices.allow_port`."""
         d = self.devices
+        if self.portal is not None:  # chế độ portal: không còn thiết bị tin cậy (đăng nhập ở cổng)
+            return False
         if d is None or not d.cfg["enabled"] or not self.is_public(host) or (need_totp and not (self.totp and self.totp.enrolled())):
             return False
         port = urlsplit(self.public_origin or "").port
@@ -283,10 +288,14 @@ class GuardMiddleware:
         # GET JSON của cảnh 3D không gia hạn; POST /office/do (thao tác của người) thì có
         sess = self.state.auth.get(sid, touch=not poll or (path.startswith(self.API) and scope.get("method") != "GET"))
         scope.setdefault("state", {})["session"] = sess
-        public = path in self.PUBLIC or path.startswith("/static/")
+        public = path in self.PUBLIC or path.startswith("/static/") or (self.state.portal is not None and path == _portal.LOGIN_PATH)
         if sess is None and not public:
             if scope.get("method") == "GET" and not poll and "hx-request" not in headers:
-                resp: Response = RedirectResponse("/login", status_code=303)
+                if self.state.portal is not None and self.state.is_public(host):  # chế độ portal: host public chỉ vào qua cổng
+                    qs = (scope.get("query_string") or b"").decode("latin-1")
+                    resp: Response = RedirectResponse(_portal.portal_url(self.state, path + (f"?{qs}" if qs else "")), status_code=303)
+                else:
+                    resp = RedirectResponse("/login", status_code=303)
             elif path.startswith("/app/"):
                 resp = JSONResponse({"error": "unauthenticated"}, status_code=401)
             else:
@@ -321,6 +330,8 @@ def web_client_meta(state: "WebState", scope: dict, headers: dict[str, str], hos
         out["session_ref"] = "dev_" + hashlib.sha256(str(dev).encode()).hexdigest()[:8]
     elif sid:
         out["session_ref"] = "sess_" + hashlib.sha256(str(sid).encode()).hexdigest()[:8]
+    if sess is not None and getattr(sess, "portal", None):
+        out.update(_portal.client_meta(sess))  # audit principal portal:<realm>:<account_id> (daemon chỉ nhận với token web)
     if state.is_public(host):
         ip = client_ip(scope, headers, public=True, header=state.ip_header)
         if ip and ip != "?":
@@ -528,13 +539,13 @@ def _token_from(v: str) -> str:
     return v
 
 
-def _login_ok(request: Request, sess: Session, *, device: tuple[str, float] | None = None) -> Response:
+def _login_ok(request: Request, sess: Session, *, device: tuple[str, float] | None = None, target: str = "/manager") -> Response:
     """`device` = (token thiết bị, hạn tuyệt đối) → đặt cookie `__Host-…_dev`; fragment thêm `d=1` để app.js nhớ "trình duyệt này
     có thiết bị tin cậy" (tự đăng nhập lần sau — cookie HttpOnly nên JS không tự biết)."""
     import time as _t
 
     # khoá phiên đi trong FRAGMENT (không gửi lên server, không vào log/Referer); app.js lưu vào localStorage rồi xoá khỏi URL
-    resp = RedirectResponse(f"/manager#{KEY_FIELD}={sess.key}" + ("&d=1" if device or sess.device_id else ""), status_code=303)
+    resp = RedirectResponse(f"{target}#{KEY_FIELD}={sess.key}" + ("&d=1" if device or sess.device_id else ""), status_code=303)
     # web public (tunnel TLS): cookie `Secure` — chỉ gửi qua https; host cục bộ http://cfharness.localhost giữ như cũ
     secure = ws(request).is_public(request.headers.get("host", ""))
     resp.set_cookie(ws(request).cookie, sess.sid, httponly=True, samesite="strict", path="/", secure=secure, max_age=ws(request).auth.max_s)
@@ -642,7 +653,7 @@ def _login_page(request: Request, err: str | None, status: int, *, device_failed
     host = request.headers.get("host", "")
     dev = st.devices_on(host)
     ctx = {"error": err, "htmx": HTMX, "badge": {}, "csrf": "", "flashes": [], "nav": "",
-           "totp": bool(st.totp and st.totp.enrolled()), "public": st.is_public(host), "devices": dev,
+           "totp": bool(st.totp and st.totp.enrolled()) and st.portal is None, "public": st.is_public(host), "devices": dev,
            "device_days": st.devices.cfg["ttl_days"] if st.devices else 0,
            # app.js tự POST "tiếp tục bằng thiết bị" MỘT lần — chỉ trên trang GET (phản hồi POST không có → không lặp)
            "device_auto": dev and request.method == "GET" and not err, "device_failed": device_failed}
@@ -702,6 +713,10 @@ async def _device_login(request: Request) -> Response:
 
 async def login(request: Request) -> Response:
     st = ws(request)
+    if st.portal is not None:  # plan-studio-portal S2
+        early = await _portal_login_gate(request)
+        if early is not None:
+            return early
     err = None
     status = 200
     tok = ""
@@ -734,6 +749,25 @@ async def login(request: Request) -> Response:
     return _login_page(request, err, 401 if err or request.method == "POST" else status)
 
 
+async def _portal_login_gate(request: Request) -> Response | None:
+    """`web.login_mode=portal`: host public KHÔNG có đường đăng nhập nào ngoài `/login/portal` (GET → về cổng, POST → từ chối);
+    host cục bộ (`cfharness.localhost`) chỉ còn link một lần CLI (không mã TOTP). None = đi tiếp luồng cũ."""
+    st = ws(request)
+    host = request.headers.get("host", "")
+    if st.is_public(host):
+        if request.method == "GET" and session_of(request) is not None:
+            return RedirectResponse("/manager", status_code=303)
+        if request.method == "POST":
+            return _portal._error(request, 403, "Studio này đăng nhập qua cổng — hãy vào lại từ cổng đăng nhập.")
+        return _portal.login_redirect(request)
+    if request.method == "POST":
+        _pre_session_origin_ok(request)
+        form = await request.form()
+        if str(form.get("code") or "").strip():
+            return _login_page(request, "Hub này đăng nhập qua cổng — trên máy chạy hub hãy dùng link một lần (`cfharness web --open`).", 403)
+    return None
+
+
 async def enroll(request: Request) -> Response:
     """Đăng ký app xác thực bằng link một lần do admin cấp (`cfharness web totp enroll`).
 
@@ -742,7 +776,7 @@ async def enroll(request: Request) -> Response:
     st = ws(request)
     tpl = "enroll.html"
     base = {"htmx": HTMX, "badge": {}, "csrf": "", "flashes": [], "nav": ""}
-    if st.totp is None:
+    if st.totp is None or st.portal is not None:  # chế độ portal: không có TOTP của hub
         raise HTTPException(404, "Không hỗ trợ")
     if request.method == "GET":
         tok = request.query_params.get("t") or ""
@@ -791,8 +825,11 @@ async def logout(request: Request) -> Response:
     _, form = await post_guard(request, need_key=False)
     st = ws(request)
     ck = st.cookie
+    was_portal = _portal.portal_session(session_of(request)) is not None
     st.auth.logout(request.cookies.get(ck))
     resp = RedirectResponse("/login", status_code=303)
+    if st.portal is not None and (was_portal or st.is_public(request.headers.get("host", ""))):
+        resp = RedirectResponse(st.portal.origin + "/", status_code=303)  # xoá phiên hub rồi về cổng (cổng có "Đăng xuất mọi nơi")
     resp.delete_cookie(ck, path="/")
     forget = form.get("forget") == "1"
     ip = _ip(request)
@@ -1648,7 +1685,7 @@ def _devices_view(request: Request) -> dict[str, Any]:
 
     rows = [{**r, "current": r["did"] == cur, "created": _t(r.get("created_at")), "expires": _t(r.get("expires_at")),
              "used": _t(r.get("last_used_at"))} for r in st.devices.list()]
-    return {"enabled": bool(st.devices.cfg["enabled"]) and bool(st.public_origin), "rows": rows, "ttl_days": st.devices.cfg["ttl_days"],
+    return {"enabled": bool(st.devices.cfg["enabled"]) and bool(st.public_origin) and st.portal is None, "rows": rows, "ttl_days": st.devices.cfg["ttl_days"],
             "max": st.devices.cfg["max_devices"], "here": st.devices_on(request.headers.get("host", ""))}
 
 
@@ -2496,7 +2533,7 @@ def make_templates() -> Jinja2Templates:
 
 def create_app(paths: HubPaths, *, auth: WebAuth | None = None, host: str = "127.0.0.1", port: int = 8765, name: str = WEB_HOST,
                public_origin: str | None = None, ip_header: str = "x-forwarded-for", limiter: LoginLimiter | None = None,
-               trusted_devices: dict[str, Any] | None = None) -> Starlette:
+               trusted_devices: dict[str, Any] | None = None, web_cfg: dict[str, Any] | None = None) -> Starlette:
     """`public_origin` (đã kiểm bằng `public.parse_public_origin`) = `web.public_origin` do CLI đọc qua RPC `config.get` lúc khởi động;
     `trusted_devices` = nhánh `web.trusted_devices` (web/devices.py)."""
     from .public import parse_public_origin
@@ -2506,12 +2543,19 @@ def create_app(paths: HubPaths, *, auth: WebAuth | None = None, host: str = "127
                      templates=make_templates(), name=name, public_origin=parse_public_origin(public_origin), ip_header=ip_header,
                      limiter=limiter or LoginLimiter(), totp=TotpStore(paths), devices=DeviceStore(paths, trusted_devices))
     state.auth.device_ok = state.devices.valid if state.devices is not None else None
+    # plan-studio-portal S2: `web_cfg` = nhánh `web` của config; login_mode=portal → đăng nhập qua cổng (web/portal.py). Local → None.
+    state.portal = _portal.PortalWeb.from_cfg(web_cfg, paths)
+    if state.portal is not None:
+        if not state.public_origin:
+            raise ValueError("web.login_mode=portal cần web.public_origin (địa chỉ https của Studio)")
+        state.auth.portal_ok = state.portal.revocations.ok if state.portal.revocations is not None else None
     routes = [
         Route("/", home),
         Route("/activity", overview),
         Route("/login", login, methods=["GET", "POST"]),
         Route("/enroll", enroll, methods=["GET", "POST"]),
         Route("/logout", logout, methods=["POST"]),
+        *([Route(_portal.LOGIN_PATH, _portal.login_portal, methods=["GET", "POST"])] if state.portal is not None else []),
         Route("/favicon.ico", favicon),
         Route("/partials/overview", partial_overview),
         Route("/agents", agents_page),
