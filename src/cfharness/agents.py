@@ -102,7 +102,8 @@ class ToolPolicy(BaseModel):
     browser: Literal["none", "playwright", "chrome", "auto"] | None = None
     # allowlist domain WebFetch/Chrome theo agent (guard/service.agent_web_check): None = không giới hạn (hành vi cũ) | [] = chặn mọi WebFetch
     web_allow_domains: list[str] | None = None
-    # connector claude.ai cho run của agent này (docs/dev-notes/manager-connectors.md): None/[] = tắt. Bật = run dùng phiên claude.ai
+    # connector claude.ai cho run của agent này (docs/dev-notes/manager-connectors.md): None = theo `connectors.auto` của hub, [] = tắt
+    # hẳn (run đặt ENABLE_CLAUDEAI_MCP_SERVERS=false). Danh sách = run dùng phiên claude.ai
     # (/login) để connector được nạp + `--setting-sources user`. Cần guard bật. (MCP/connector KHÔNG bị lọc theo agent — mọi run làm
     # việc nạp mọi MCP của tài khoản, plan-mcp-claude-native PR7.)
     connectors: list[str] | None = None
@@ -135,8 +136,7 @@ class ToolPolicy(BaseModel):
         bad = [x for x in v if not valid_connector(x)]
         if bad:
             raise ValueError(f"tên connector không hợp lệ: {bad}")
-        slugs = list(dict.fromkeys(connector_slug(x) for x in v))
-        return slugs or None
+        return list(dict.fromkeys(connector_slug(x) for x in v))  # [] = tắt hẳn (khác None = theo connectors.auto)
 
 
 class Limits(BaseModel):

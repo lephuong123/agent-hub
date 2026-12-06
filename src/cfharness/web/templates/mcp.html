@@ -18,7 +18,7 @@
 {% if error %}<div class="flash error" role="alert">Không đọc được danh sách MCP: {{ error }}</div>{% endif %}
 {% for a in accounts %}
 <section class="card" id="mcp-acct-{{ a.id or 'default' }}">
-  <h2 class="pad">{{ m.icon('user') }} {{ a.label }}{% if a.id is none %} <span class="pill muted">mặc định của máy</span>{% endif %}
+  <h2 class="pad">{{ m.icon('user') }} {{ a.label }}{% if a.id is none %} <span class="pill muted">mặc định của máy</span>{% elif a.inherits_default %} <span class="pill muted">chưa có cấu hình riêng — dùng cấu hình mặc định</span>{% endif %}
     <span class="muted small"><code>{{ a.config_path or '—' }}</code></span></h2>
   {% if a.error %}<div class="flash error" role="alert">{{ a.error }}</div>{% endif %}
   {% if a.servers %}

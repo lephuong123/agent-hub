@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .hub import Hub
 
 ROLES = ("lead", "worker", "reviewer", "verifier")
+SCHEMA_ROLES = ("lead", "reviewer", "verifier")  # vai trò có run trả JSON theo schema (PLAN_SCHEMA / REVIEW_SCHEMA)
 OPEN_TASK_STATUSES = ("triage", "todo", "ready", "running", "review")
 
 
@@ -220,6 +221,10 @@ class TeamService:
         if role not in ROLES:
             raise HubError(f"vai trò phải là một trong {ROLES}")
         cur = self.member(team_id, agent_id)
+        if role in SCHEMA_ROLES and (self.hub.agents.get_row(agent_id) or {}).get("runtime") == "grok":
+            raise HubError(f"agent '{agent_id}' chạy Grok — Grok không trả được kết quả theo schema nên không làm {role} được "
+                           "(lead/reviewer/verifier cần kế hoạch/kết luận dạng JSON). Dùng agent Claude hoặc ChatGPT (Codex), "
+                           "hoặc thêm agent này làm worker")
         if role == "lead":
             lead = self.lead(team_id)
             if lead and lead != agent_id:

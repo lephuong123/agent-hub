@@ -1040,6 +1040,12 @@ MIGRATIONS: list[str] = [
     # approval_requests/skills/ledger_entries/mem_facts|mem_entities|mem_episodes, bảng `knowledge_labels` (nhãn theo MỤC memory) + trigger
     # dán nhãn (mọi writer). Không writer nào đặt lại NULL ngoài `privacy.declassify` (người). Python để chạy lại an toàn.
     "store.migrate_v39_privacy",
+    # v40 — hiệu năng (docs/dev-notes/perf-audit-2026-12-06.md): `auth._recent_runs` chạy trong `_caller_for` của MỌI RPC qua socket
+    # (`WHERE pid IS NOT NULL AND started_at >= ?`) — trước là SCAN runs (~1,3 s khi trang DB nguội trên hub 7k run). Index một phần chỉ
+    # chứa run có pid.
+    """
+    CREATE INDEX IF NOT EXISTS runs_started_pid ON runs(started_at) WHERE pid IS NOT NULL;
+    """,
 ]
 
 
