@@ -10,6 +10,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- Agent **ChatGPT (Codex)** làm được **lead / reviewer / verifier** và nhận task có "Kết quả theo schema": hub gửi schema cho Codex ở dạng OpenAI chấp nhận và đọc lại kết quả JSON (trước đây mọi lượt như vậy đều hỏng rồi khoá task). Agent **Grok** chưa hỗ trợ kết quả theo schema: không thêm được vào team ở các vai trò này, task có schema giao cho Grok dừng ngay với lý do rõ ràng.
 - Trang **Điều phối**: các thẻ trong "Hành động gần đây" tạo cùng một lúc giờ hiện đúng thứ tự, mới nhất ở trên.
 - Danh sách tài khoản Claude luôn theo thứ tự thêm vào, kể cả khi thêm hai tài khoản gần như cùng lúc.
 - Hub có nhiều lịch sử điều phối viên kiểm "lượt đang chạy" nhanh hơn: không còn đọc lại mọi lượt cũ.

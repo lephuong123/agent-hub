@@ -957,6 +957,11 @@ class TaskDispatcher:
     ) -> dict[str, Any] | None:
         """Claim nguyên tử rồi submit run. Trả run hoặc None (đã bị tick khác claim / submit bị chặn). `provider` = ép provider của
         session MỚI (PR4: đảo chiều sang local khi cloud bị khoá hạn mức)."""
+        if json_schema and (self.store.get_agent(agent_id) or {}).get("runtime") == "grok":
+            # Grok (ACP) không có output schema → run chắc chắn hỏng; chặn với lý do rõ thay vì đốt 2 lượt rồi circuit open
+            self.tasks.set_status(t["id"], "blocked", reason=f"agent '{agent_id}' chạy Grok không trả được kết quả theo schema ({kind}) — "
+                                  "giao cho agent Claude hoặc ChatGPT (Codex)")
+            return None
         now = now_iso()
         with self.store.tx():
             cur = self.conn.execute(
