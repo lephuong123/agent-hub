@@ -210,7 +210,9 @@ def _list_text(res: dict[str, Any]) -> str:
             lines.append("  (chưa có server nào)")
         for sv in servers:
             lines.append(f"  {sv.get('name', ''):<28} {sv.get('transport', ''):<6} {sv.get('target') or '-'}")
-        cdir = None if aid is None else str(PurePath(str(acc.get("config_path") or "")).parent)
+        if acc.get("inherits_default"):
+            lines.append("  (chưa có cấu hình riêng — run của tài khoản này dùng cấu hình mặc định ở trên)")
+        cdir = None if aid is None else str(PurePath(str(acc.get("own_config_path") or acc.get("config_path") or "")).parent)
         lines.append(f"  thêm: {add_hint(cdir)}")
     lines.append("")
     lines.append("Đăng nhập OAuth: claude mcp login <tên> (tài khoản khác mặc định: thêm CLAUDE_CONFIG_DIR như trên); "

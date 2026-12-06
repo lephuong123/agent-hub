@@ -235,3 +235,39 @@ async def test_manager_connectors_auto_respects_global_off(d, user_home, monkeyp
     d.hub.config.set("connectors.auto", False)
     spec, _ = await _auto_manager(d, monkeypatch, None)
     assert not spec.connectors
+
+
+# ---- K1 (plan-runtime-codex-grok-connectors-audit, P0 ca 11): "tắt" phải tắt THẬT — CLI vẫn nạp connector từ phiên /login của máy
+# khi nguồn `user` bật + không strict (đo 2.1.336). Run không dùng connector → ENABLE_CLAUDEAI_MCP_SERVERS=false trong env.
+async def test_manager_connectors_off_sets_env_kill_switch(d, user_home, monkeypatch):
+    spec, _ = await _auto_manager(d, monkeypatch, [])
+    assert not spec.connectors
+    assert (spec.env_extra or {}).get("ENABLE_CLAUDEAI_MCP_SERVERS") == "false"
+
+
+async def test_manager_connectors_on_keeps_connectors_env(d, user_home, monkeypatch):
+    spec, _ = await _auto_manager(d, monkeypatch, None)  # auto + có phiên → bật
+    assert spec.connectors == ["*"]
+    assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in (spec.env_extra or {})
+
+
+async def test_agent_connectors_none_is_hard_off(d, user_home, monkeypatch):
+    """Agent `--connectors none` = [] (tắt hẳn): connectors.auto không bật lại; None = theo connectors.auto."""
+    from cfharness.agents import AgentConfig
+
+    assert AgentConfig.model_validate({"id": "a", "name": "A", "tool_policy": {"connectors": []}}).tool_policy.connectors == []
+    assert AgentConfig.model_validate({"id": "a", "name": "A"}).tool_policy.connectors is None
+    monkeypatch.delenv("CFHARNESS_CONNECTORS_AUTO", raising=False)
+
+    async def login_available(self, config_dir=None):
+        return True
+    monkeypatch.setattr(type(d.hub.runs.runtime()), "login_available", login_available, raising=False)
+    specs = {}
+    for aid, conns in (("off", []), ("auto", None)):
+        d.hub.agents.create({"id": aid, "name": aid, "tool_policy": {"connectors": conns}})
+        run = d.hub.runs.submit(aid, "hi")
+        await wait_status(d, run["id"], ("running", "completed", "failed"))
+        specs[aid] = [s for s in d.script.specs if s.run_id == run["id"]][-1]
+    assert not specs["off"].connectors and specs["off"].env_extra.get("ENABLE_CLAUDEAI_MCP_SERVERS") == "false"
+    assert specs["auto"].connectors == ["*"] and "ENABLE_CLAUDEAI_MCP_SERVERS" not in specs["auto"].env_extra
+

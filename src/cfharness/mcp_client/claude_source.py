@@ -358,8 +358,13 @@ def list_accounts(hub: Any) -> dict[str, Any]:
             rows.append((str(aid), str(a.get("label") or aid), Path(cdir)))
     out = []
     for aid, label, cdir in rows:
-        servers, err = raw_servers(cdir)
-        out.append({"id": aid, "label": label, "config_path": str(claude_json_path(cdir)), "servers": servers, "error": err})
+        # tài khoản token CHƯA có thư mục cấu hình riêng (chưa gắn connector / chưa `claude mcp add` cho nó): run dùng cấu hình MẶC
+        # ĐỊNH (`RunManager._account_mcp_dir` trả None) → hiện đúng server run sẽ nạp, kèm `inherits_default` (trước đây: 0 server)
+        inherits = cdir is not None and not cdir.exists()
+        src = None if inherits else cdir
+        servers, err = raw_servers(src)
+        out.append({"id": aid, "label": label, "config_path": str(claude_json_path(src)), "servers": servers, "error": err,
+                    "inherits_default": inherits, **({"own_config_path": str(claude_json_path(cdir))} if inherits else {})})
     return {"accounts": out}
 
 
