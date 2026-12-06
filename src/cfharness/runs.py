@@ -1235,6 +1235,11 @@ class RunManager:
                     from .accounts.service import MACHINE
 
                     ar.claude_session = acct[0] if spec.claude_config_dir is not None else MACHINE
+            if claude_rt and not spec.connectors:
+                # run KHÔNG dùng connector (agent/điều phối viên tắt — `[]` —, connectors.auto tắt hoặc không có phiên claude.ai): CLI vẫn
+                # nạp connector claude.ai từ phiên /login của máy khi nguồn `user` bật + không strict (đo 2.1.336: tài khoản `machine`,
+                # `connectors none` → 49 connector). Biến này tắt riêng connector, giữ MCP user-scope (đo: 70 → 21 server)
+                spec.env_extra = {**(spec.env_extra or {}), "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
             if ar.open_mcp and mcp_dir is not None and spec.claude_config_dir is None and claude_rt:
                 spec.claude_config_dir = mcp_dir  # MCP của tài khoản theo thư mục cấu hình của nó (cả auth_mode token)
                 ar.claude_session = acct[0]
@@ -1735,8 +1740,8 @@ class RunManager:
             mgr = getattr(self.hub, "manager", None)
             if mgr is None or not mgr.perms.capabilities().get("connectors_auto"):
                 return False
-        elif (agent.get("tool_policy") or {}).get("connectors"):
-            return False
+        elif (agent.get("tool_policy") or {}).get("connectors") is not None:
+            return False  # danh sách người đặt thắng; `[]` = tắt hẳn (không tự bật)
         if str(self.hub.config.get("runtime.claude.connectors_auth") or "auto") == "token":
             return False
         try:
