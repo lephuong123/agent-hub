@@ -18,6 +18,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 - Danh sách tài khoản Claude luôn theo thứ tự thêm vào, kể cả khi thêm hai tài khoản gần như cùng lúc.
 - Hub có nhiều lịch sử điều phối viên kiểm "lượt đang chạy" nhanh hơn: không còn đọc lại mọi lượt cũ.
 - **Model local (Ollama) không còn tự chuyển sang cloud khi lỗi (mặc định).** Ollama hỏng hoặc thiếu model thì run báo lỗi, task chờ Ollama lên lại, và hub gửi thông báo "Ollama down". Muốn dùng lại hành vi cũ: `cfharness config set runtime.ollama.fallback true`.
+- Run model local đi **qua gateway ai-local** (`runtime.ollama.require_api_key: true`) giờ xếp hàng khi app khác đang dùng model (gửi `Prefer: wait`), thay vì nhận 429 rồi hỏng.
 
 ## v0.2.45 — 2026-12-03
 

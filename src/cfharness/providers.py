@@ -332,7 +332,7 @@ class ProviderSpec:
         if not self.local:
             return {}
         small = self.small_model or self.model or ""
-        return {
+        env = {
             "ANTHROPIC_BASE_URL": str(self.base_url or ""),
             "ANTHROPIC_AUTH_TOKEN": OLLAMA_KEY_REF if self.require_api_key else OLLAMA_AUTH_TOKEN,
             "ANTHROPIC_API_KEY": "",
@@ -350,6 +350,11 @@ class ProviderSpec:
             # plan-local-models §5.2 (PR5): không nạp connector claude.ai (nội dung run local_only không tới MCP HTTP/connector)
             "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
         }
+        if self.require_api_key:
+            # Qua gateway ai-local (cần khoá): `claude` không tự gửi `Prefer: wait` → khi app khác giữ khe, gateway trả 429 và run hỏng
+            # sau vài lần thử. Xin xếp hàng (gateway chờ ≤ 900 s, dưới `timeout_ms`). Ollama trần bỏ qua header lạ.
+            env["ANTHROPIC_CUSTOM_HEADERS"] = "Prefer: wait"
+        return env
 
 
 def spec_for(config: Any, name: str, model: Any = None) -> ProviderSpec:
