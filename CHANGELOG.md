@@ -10,6 +10,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **Tắt connector claude.ai giờ tắt thật**: agent đặt `--connectors none` hoặc điều phối viên đặt connector "tắt" không còn bị nạp connector từ phiên đăng nhập claude.ai của máy (trước đây vẫn nạp đủ). `--connectors auto` = theo cài đặt tự động của hub. Trang **MCP** hiện đúng server mà tài khoản Claude chưa có cấu hình riêng thực sự dùng (cấu hình mặc định), thay vì báo 0 server.
 - Trang **Điều phối**: các thẻ trong "Hành động gần đây" tạo cùng một lúc giờ hiện đúng thứ tự, mới nhất ở trên.
 - Danh sách tài khoản Claude luôn theo thứ tự thêm vào, kể cả khi thêm hai tài khoản gần như cùng lúc.
 - Hub có nhiều lịch sử điều phối viên kiểm "lượt đang chạy" nhanh hơn: không còn đọc lại mọi lượt cũ.
