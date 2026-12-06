@@ -1013,8 +1013,8 @@ Thêm trường token → `handoff.verify` + ca đỏ trong `test_verify_pure_re
 `test_sync_rpcs_only_machine_admin`.
 
 ## Studio nhiều người dùng — S5 thành viên (cổng) + S6 quyền theo vai trò (hub)
-Chi tiết, quyết định, lệch, việc dở: `docs/dev-notes/studio-s56.md`. Migration portal.db **v3** (`realm/store.py`), hub.db **v40** (Python
-`store.migrate_v40_conv_creator`: `manager_conversations.created_by`). Test: `tests/test_portal_members.py`, `tests/test_studio_roles.py`,
+Chi tiết, quyết định, lệch, việc dở: `docs/dev-notes/studio-s56.md`. Migration portal.db **v3** (`realm/store.py`), hub.db **v41** (Python
+`store.migrate_v41_conv_creator`: `manager_conversations.created_by`). Test: `tests/test_portal_members.py`, `tests/test_studio_roles.py`,
 `tests/test_local_unaffected.py`.
 
 | Module | Vai trò |

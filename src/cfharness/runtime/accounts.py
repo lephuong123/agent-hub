@@ -88,6 +88,19 @@ def active_account(hub_home: Path | str, kind: str) -> str:
     return a if a == MACHINE or a in known else MACHINE
 
 
+def run_account_key(hub_home: Path | str, kind: str) -> str:
+    """Khoá tài khoản của run codex/grok trong `runs.account_id` + cổng/trạng thái hạn mức của dispatcher: `<kind>:<id tài khoản
+    Đang dùng>` (vd `codex:machine`). Có dấu `:` → không bao giờ trùng id tài khoản Claude (`machine`, `a_xxxxxxxx`, `custom`)."""
+    return f"{kind}:{active_account(hub_home, kind)}"
+
+
+def key_kind(key: Any) -> str | None:
+    """Runtime của một khoá tài khoản (`codex:…` → `codex`); None = tài khoản Claude."""
+    k = str(key or "")
+    kind, sep, _ = k.partition(":")
+    return kind if sep and kind in KINDS else None
+
+
 def account_env(hub_home: Path | str | None, kind: str, acct_id: str | None = None, *, login: bool = False) -> dict[str, str]:
     """Biến môi trường để CLI dùng đúng tài khoản. Run: tài khoản Đang dùng. `login=True` (Grok): GROK_HOME = thư mục tài khoản để
     `grok login` ghi auth.json vào đó."""

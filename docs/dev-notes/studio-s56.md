@@ -41,7 +41,7 @@ S3+S4 (`studio-s34.md`). Port từ yourharness: `cloud/contracts.py` (Cap / ROLE
 - portal.db **v3**: `invitations.declined_at|send_count|last_sent_at`, `invite_attempts`, `ownership_transfers` (+ chỉ mục đề nghị mở),
   `notices`.
 
-## S6 — phía hub (`studio/roles.py`, `caps.py`, `permissions.py`, `chat_links.py`; migration hub.db v40)
+## S6 — phía hub (`studio/roles.py`, `caps.py`, `permissions.py`, `chat_links.py`; migration hub.db v41)
 
 - **Khả năng** (`roles.Cap`, 16 + `MACHINE` không vai trò nào có): viewer = read; member = + chat, answer_questions, run_agents, approve_routine,
   estop_on; admin = + approve_destructive, manage_agents|policy|secrets|ai_provider|integrations|members, view_audit, estop_off; owner = + delete_studio.
@@ -59,7 +59,7 @@ S3+S4 (`studio-s34.md`). Port từ yourharness: `cloud/contracts.py` (Cap / ROLE
   `run_opts.portal_actor` + người tạo hội thoại điều phối viên + `created_by` task + chuỗi run cha.
 - **Điều phối viên làm thay người**: run kind=manager mang `run_opts.portal_actor` (chat: người tạo hội thoại + người steer; nhịp/lịch: quyền
   NGƯỜI XEM — E16). Tool ghi của điều phối viên kiểm 2 lớp (`op_block` ở `ManagerOps.call` + `manager_block` ở daemon) với GIAO vai trò của mọi
-  người đang được phục vụ. Hội thoại gắn người tạo (`manager_conversations.created_by`, v40); người khác không nhắn/sửa/lưu trữ hội thoại đó.
+  người đang được phục vụ. Hội thoại gắn người tạo (`manager_conversations.created_by`, v41); người khác không nhắn/sửa/lưu trữ hội thoại đó.
 - **Chat cá nhân**: `studio.chat_pair_me {platform}` → mã `U` + 10 hex (10 phút, khoá sau 5 lần sai/người gửi, 50/15 phút toàn cục) → gửi trong
   DM bot → liên kết `<platform>.portal_links` + allowlist; audit `studio.chat_paired` principal của người đó. Gỡ khỏi sổ → gỡ liên kết + allowlist.
 - **Web**: `studio.me` (cache 2 s/phiên, lỗi → viewer) → `can(cap)`, `lock_reason(cap)`, `act_lock(action)` (ACTIONS → method → `cap_for`, CÙNG bảng

@@ -1040,13 +1040,19 @@ MIGRATIONS: list[str] = [
     # approval_requests/skills/ledger_entries/mem_facts|mem_entities|mem_episodes, bảng `knowledge_labels` (nhãn theo MỤC memory) + trigger
     # dán nhãn (mọi writer). Không writer nào đặt lại NULL ngoài `privacy.declassify` (người). Python để chạy lại an toàn.
     "store.migrate_v39_privacy",
-    # v40 — Studio nhiều người (plan-studio-portal S6, studio/permissions.py): `manager_conversations.created_by` = principal người tạo
+    # v40 — hiệu năng (docs/dev-notes/perf-audit-2026-12-06.md): `auth._recent_runs` chạy trong `_caller_for` của MỌI RPC qua socket
+    # (`WHERE pid IS NOT NULL AND started_at >= ?`) — trước là SCAN runs (~1,3 s khi trang DB nguội trên hub 7k run). Index một phần chỉ
+    # chứa run có pid.
+    """
+    CREATE INDEX IF NOT EXISTS runs_started_pid ON runs(started_at) WHERE pid IS NOT NULL;
+    """,
+    # v41 — Studio nhiều người (plan-studio-portal S6, studio/permissions.py): `manager_conversations.created_by` = principal người tạo
     # hội thoại (`portal:<realm>:<account>`; NULL = hội thoại cũ/nhịp/lịch/local). Python để chạy lại an toàn.
-    "store.migrate_v40_conv_creator",
+    "store.migrate_v41_conv_creator",
 ]
 
 
-def migrate_v40_conv_creator(conn: sqlite3.Connection) -> None:
+def migrate_v41_conv_creator(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(manager_conversations)")}
     if "created_by" not in cols:
         conn.execute("ALTER TABLE manager_conversations ADD COLUMN created_by TEXT")

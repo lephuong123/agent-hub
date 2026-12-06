@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import aiotasks
 from ..errors import Blocked, HubError, NotFound
 from ..events import TERMINAL_RUN_EVENTS, HubEvent, make_event
 from .canary import CanaryManager
@@ -103,6 +104,15 @@ class LearningService:
             fn(*a)
 
     def _after_run(self, run_id: str) -> None:
+        """Sau khi run kết thúc. Có event loop + DB đọc song song được → phần đọc của bộ phát hiện Signal chạy trên luồng đọc
+        (`_after_run_async`); không thì đồng bộ tại chỗ (test, DB trong RAM)."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None and self.hub.store.can_offload:
+            aiotasks.spawn(self._after_run_async(run_id), name=f"learning-after-run-{run_id}")
+            return
         run = self.hub.store.get_run(run_id)
         if run is None:
             return
@@ -110,6 +120,22 @@ class LearningService:
             self.signals.on_run_terminal(run)
         except Exception:
             log.exception("bộ phát hiện Signal lỗi run %s", run_id)
+        self._after_run_rest(run)
+
+    async def _after_run_async(self, run_id: str) -> None:
+        run = await self.hub.store.read(self.hub.store.get_run, run_id)
+        if run is None:
+            return
+        try:
+            gathered = await self.hub.store.read(self.signals.gather, run)
+            if gathered is not None:
+                self.signals.on_run_terminal(run, gathered)
+        except Exception:
+            log.exception("bộ phát hiện Signal lỗi run %s", run_id)
+        self._after_run_rest(run)
+
+    def _after_run_rest(self, run: dict[str, Any]) -> None:
+        run_id = run["id"]
         self.reviews.on_run_terminal(run)
         try:
             self.graph_extract.on_run_terminal(run)

@@ -162,7 +162,8 @@ class StreamSynth:
                    "request": {"subtype": "can_use_tool", "tool_name": tool_name, "input": inp}})
 
     def result(self, *, ok: bool, subtype: str, usage: dict[str, int], cost_usd: float, num_turns: int | None,
-               stop_reason: str | None, duration_ms: int, error: str | None = None, model: str | None = None) -> None:
+               stop_reason: str | None, duration_ms: int, error: str | None = None, model: str | None = None,
+               structured_output: Any = None) -> None:
         self.flush()
         self.close_open_tools("(tool không có kết quả: lượt đã kết thúc)")
         obj: dict[str, Any] = {
@@ -174,6 +175,8 @@ class StreamSynth:
                                          "costUSD": cost_usd, "costBasis": "subscription" if not cost_usd else "estimate"}}
         if error:
             obj["errors"] = [error]
+        if structured_output is not None:  # như `claude --json-schema`: RunManager ghi result_json/schema_valid
+            obj["structured_output"] = structured_output
         self.feed(obj)
 
 
