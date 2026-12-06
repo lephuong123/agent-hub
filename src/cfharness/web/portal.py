@@ -145,7 +145,10 @@ def client_meta(sess: Any) -> dict[str, str]:
     p = portal_session(sess)
     if p is None:
         return {}
-    return {"portal": f"{p['realm']}:{p['account_id']}", "portal_role": str(p.get("role") or "")}
+    out = {"portal": f"{p['realm']}:{p['account_id']}", "portal_role": str(p.get("role") or "")}
+    if isinstance(p.get("roster_seq"), int) and not isinstance(p.get("roster_seq"), bool):
+        out["portal_seq"] = str(p["roster_seq"])  # S6: token mới hơn sổ → daemon tin vai trò trong phiên (như lúc đăng nhập)
+    return out
 
 
 # ============================================================================ trang

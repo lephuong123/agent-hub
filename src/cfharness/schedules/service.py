@@ -349,7 +349,9 @@ class ScheduleService:
 
         c = current_caller()
         if c is None or c.human:
-            return "user"
+            from ..studio.permissions import creator_principal
+
+            return creator_principal(self.hub) or "user"  # Studio (portal): người của Studio tạo lịch → `portal:<realm>:<account>`
         if c.manager:
             why = self.manager_check(c, method, p)
             if why:

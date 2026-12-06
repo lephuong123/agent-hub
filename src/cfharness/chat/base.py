@@ -612,6 +612,37 @@ class ChatBot:
             audit.record(f"{self.NAME}.ignored", None, None, {"chat_id": chat_id, "chat_type": chat_type, "kind": kind, "from_id": from_id},
                          actor="unknown", channel=self.channel_of(chat_id), summary="tin từ chat ngoài allowlist — bỏ qua")
 
+    # ------------------------------------------------------------------ ghép nối CÁ NHÂN (Studio qua cổng — studio/chat_links.py, S6)
+    PORTAL_PAIR_OK = ("Đã ghép nối chat này với tài khoản Studio của bạn. Lệnh và nút từ đây mang đúng vai trò của bạn trong Studio.")
+
+    def portal_pair(self, cid: str, uid: str | None, code: str | None, *, private: bool) -> bool:
+        """Mã cá nhân (`U` + 10 hex, tạo ở web bằng `studio.chat_pair_me`) gửi trong chat RIÊNG → gắn người gửi với tài khoản Studio +
+        đưa chat vào allowlist. Chỉ khi `web.login_mode=portal`. Sai/hết hạn → False (tin bị bỏ qua như người lạ)."""
+        from ..studio import chat_links
+        from ..studio import permissions as SP
+
+        if not code or not uid or not private or not chat_links.looks_personal(code) or not SP.active(self.hub):
+            return False
+        pr = chat_links.pairing(self.hub, self.NAME)
+        rec = pr.take(code, by=uid)
+        if rec is None:
+            return False
+        pr.link(str(uid), str(rec["account"]), str(cid))
+        key = f"notify.{self.NAME}"
+        cur = [str(x) for x in (self.cfg().get("allowed_chat_ids") or [])]
+        if str(cid) not in cur:
+            self.hub.config.set(f"{key}.allowed_chat_ids", cur + [str(cid)])
+        if self.NAME == "slack":
+            users = [str(x) for x in (self.cfg().get("allowed_user_ids") or [])]
+            if str(uid) not in users:
+                self.hub.config.set(f"{key}.allowed_user_ids", users + [str(uid)])
+        audit = getattr(self.hub, "audit", None)
+        if audit is not None:
+            audit.record("studio.chat_paired", None, None, {"platform": self.NAME, "chat_id": str(cid)}, actor="user",
+                         channel=self.channel_of(cid), principal=SP.principal_for(self.hub, str(rec["account"])),
+                         summary=f"ghép nối {self.NAME} cá nhân")
+        return True
+
     # ------------------------------------------------------------------ ghép nối (setup)
     def start_pairing(self) -> dict[str, Any]:
         code = _secrets.token_hex(4).upper()

@@ -271,6 +271,10 @@ class TelegramBot(ChatBot):
         _UID.set(uid)
         text = str(m.get("text") or "").strip()
         if not self.is_allowed(cid, uid):
+            pm = re.match(r"^/start(?:@\w+)?\s+([A-Za-z0-9_-]{4,64})$", text)
+            if self.portal_pair(cid, uid, pm.group(1) if pm else None, private=chat.get("type") == "private"):
+                await self._send(api, cid, self.PORTAL_PAIR_OK)
+                return
             if self._try_pair(m, text):
                 await self._send(api, cid, "Đã nhận mã ghép nối. Quay lại terminal để xác nhận đưa chat này vào allowlist.")
                 return

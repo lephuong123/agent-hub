@@ -2,12 +2,19 @@
 {% macro icon(name, cls="") -%}<svg class="ic {{ cls }}" aria-hidden="true" focusable="false"><use href="{{ static('icons.svg') }}#i-{{ name }}"></use></svg>{%- endmacro %}
 
 {% macro act(name, label, fields={}, cls="btn", confirm=None, note=None, next=None, title=None, ic=None) -%}
-<form method="post" action="/do/{{ name }}" class="inline"{% if confirm %} data-confirm="{{ confirm }}"{% endif %}{% if note %} data-note="{{ note }}"{% endif %}>
+{#- Studio (plan-studio-portal S6): vai trò không đủ → nút vô hiệu + lý do (cùng bảng METHOD_CAPS với daemon; daemon mới chặn) -#}
+{%- set why = act_lock(name, fields) if act_lock is defined else None -%}
+<form method="post" action="/do/{{ name }}" class="inline"{% if confirm and not why %} data-confirm="{{ confirm }}"{% endif %}{% if note and not why %} data-note="{{ note }}"{% endif %}>
 <input type="hidden" name="csrf" value="{{ csrf }}">
 {%- for k, v in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor -%}
 <input type="hidden" name="next" value="{{ next or (path if path is defined and path else '/') }}">
-<button type="submit" class="{{ cls }}"{% if title %} title="{{ title }}"{% endif %}>{% if ic %}{{ icon(ic) }}{% endif %}<span>{{ label }}</span></button>
+<button type="submit" class="{{ cls }}{{ ' role-locked' if why }}"{% if why %} disabled aria-disabled="true" title="{{ why }}"{% elif title %} title="{{ title }}"{% endif %}>{% if why %}{{ icon('lock') }}{% elif ic %}{{ icon(ic) }}{% endif %}<span>{{ label }}</span></button>
 </form>
+{%- endmacro %}
+
+{% macro role_lock(cap) -%}
+{%- set why = lock_reason(cap) if lock_reason is defined else None -%}
+{%- if why %}<p class="role-lock-note muted small">{{ icon('lock') }} {{ why }}</p>{% endif -%}
 {%- endmacro %}
 
 {% macro rel(ts) -%}{% if ts %}<time datetime="{{ ts|iso }}" data-rel title="{{ ts|ts }}">{{ ts|ago }}</time>{% else %}—{% endif %}{%- endmacro %}

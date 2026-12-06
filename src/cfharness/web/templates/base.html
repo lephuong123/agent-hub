@@ -27,7 +27,9 @@
 {%- if badge.machine %}<a href="/machine" class="btn danger solid sm side-btn estop-ctl" title="Hub đang tạm dừng bởi quản trị máy — bạn không tắt được">{{ _m.icon('stop') }}<span class="lbl">Hub đang tạm dừng</span></a>
 {%- else %}<span class="btn danger solid sm side-btn estop-ctl" title="Hub đang tạm dừng — liên hệ quản trị">{{ _m.icon('stop') }}<span class="lbl">Hub đang tạm dừng</span></span>{% endif -%}
 {%- elif badge.estop -%}
-<div class="estop-ctl estop-on"><a href="/settings/safety#estop" class="btn danger solid sm side-btn" title="Dừng khẩn cấp đang bật — không run mới nào được chạy">{{ _m.icon('stop') }}<span class="lbl">ESTOP đang bật</span></a><form method="post" action="/do/estop" class="inline estop-off" data-confirm="Tắt dừng khẩn cấp (ESTOP) — cho phép agent chạy lại?"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="0"><input type="hidden" name="next" value="{{ path or '/manager' }}"><button type="submit" class="btn sm" title="Tắt ESTOP">Tắt</button></form></div>
+<div class="estop-ctl estop-on"><a href="/settings/safety#estop" class="btn danger solid sm side-btn" title="Dừng khẩn cấp đang bật — không run mới nào được chạy">{{ _m.icon('stop') }}<span class="lbl">ESTOP đang bật</span></a>{% if can is defined and not can('estop_off') %}<span class="btn sm role-locked" title="{{ lock_reason('estop_off') }}">{{ _m.icon('lock') }}</span>{% else %}<form method="post" action="/do/estop" class="inline estop-off" data-confirm="Tắt dừng khẩn cấp (ESTOP) — cho phép agent chạy lại?"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="0"><input type="hidden" name="next" value="{{ path or '/manager' }}"><button type="submit" class="btn sm" title="Tắt ESTOP">Tắt</button></form>{% endif %}</div>
+{%- elif can is defined and not can('estop_on') -%}
+<span class="btn sm side-btn estop-ctl role-locked" title="{{ lock_reason('estop_on') }}">{{ _m.icon('lock') }}<span class="lbl">Dừng khẩn cấp</span></span>
 {%- else -%}
 <form method="post" action="/do/estop" class="estop-ctl" data-confirm="BẬT dừng khẩn cấp (ESTOP)? Mọi run đang chạy sẽ bị dừng và không run mới nào được chạy cho tới khi bạn tắt. (Chỉ chặn run mới mà không dừng run đang chạy: Cài đặt → Chung &amp; an toàn.)" data-note="Lý do (tuỳ chọn)"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="1"><input type="hidden" name="stop_running" value="1"><input type="hidden" name="next" value="{{ path or '/manager' }}"><button type="submit" class="btn danger sm side-btn estop-btn" title="Dừng khẩn cấp: dừng mọi run và chặn run mới">{{ _m.icon('power') }}<span class="lbl">Dừng khẩn cấp</span></button></form>
 {%- endif -%}
@@ -73,12 +75,13 @@
       <details class="menu side-menu">
         <summary class="side-user" title="Tài khoản, cài đặt, đăng xuất" aria-label="Menu người dùng">
           <span class="side-av" aria-hidden="true">B</span>
-          <span class="side-user-t lbl"><span class="nm">Bạn</span><span class="daemon-st {{ 'down' if badge.down }}" title="{{ 'Không kết nối được daemon' if badge.down else 'Daemon đang chạy' }}">{{ _m.icon('dot') }}<span>{{ 'daemon tắt' if badge.down else 'daemon đang chạy' }}</span></span></span>
+          <span class="side-user-t lbl"><span class="nm">Bạn{% if studio_role %} <span class="role-chip role-{{ studio_role.role }}" title="Vai trò của bạn trong Studio">{{ studio_role.role_vi or studio_role.role }}</span>{% endif %}</span><span class="daemon-st {{ 'down' if badge.down }}" title="{{ 'Không kết nối được daemon' if badge.down else 'Daemon đang chạy' }}">{{ _m.icon('dot') }}<span>{{ 'daemon tắt' if badge.down else 'daemon đang chạy' }}</span></span></span>
           <span id="upd-dot" class="menu-dot{{ '' if update_available else ' off' }}" title="Có bản cập nhật" aria-hidden="true"></span>
           <span class="side-user-more lbl" aria-hidden="true">{{ _m.icon('more') }}</span>
         </summary>
         <div class="menu-pop side-menu-pop">
           <a class="item" href="/settings">{{ _m.icon('settings') }}<span>Cài đặt</span></a>
+          {% if studio_role and studio_role.members_url %}<a class="item" href="{{ studio_role.members_url }}" rel="noopener">{{ _m.icon('user') }}<span>Thành viên Studio</span></a>{% endif %}
           <a class="item" href="/costs">{{ _m.icon('dollar') }}<span>Chi phí</span></a>
           <a class="item" href="/update">{{ _m.icon('refresh') }}<span>Cập nhật</span><span id="upd-item" class="upd-flag{{ '' if update_available else ' off' }}">có bản mới</span></a>
           <a class="item" href="/settings/desktop">{{ _m.icon('download') }}<span>Tải app máy tính</span></a>

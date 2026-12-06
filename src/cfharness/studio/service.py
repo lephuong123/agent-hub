@@ -190,7 +190,7 @@ class StudioService:
     # ------------------------------------------------------------------ sổ thành viên
     def members_sync(self, p: dict[str, Any]) -> dict[str, Any]:
         require_machine_admin("studio.members_sync")
-        seq = p.get("seq")
+        seq = p.get("seq") if p.get("seq") is not None else p.get("roster_seq")  # admind gửi `roster_seq` (realm.members_push)
         if not isinstance(seq, int) or isinstance(seq, bool) or seq <= 0:
             raise HubError("seq phải là số nguyên dương")
         raw = p.get("members")
@@ -217,13 +217,82 @@ class StudioService:
         drop = sorted(a for a, r in before.items() if isinstance(a, str) and (a not in now_roles or H.ROLE_RANK.get(now_roles[a], -1) < H.ROLE_RANK.get(str(r), -1)))
         if drop:
             self._revoke(drop)
-        return {"seq": seq, "members": len(members), "revoked": drop}
+        gone = sorted(a for a in before if isinstance(a, str) and a not in now_roles)
+        moved = self._after_removal(gone, members) if gone else 0
+        return {"seq": seq, "members": len(members), "revoked": drop, "removed": gone, "schedules_moved": moved}
+
+    def _after_removal(self, gone: list[str], members: list[dict[str, str]]) -> int:
+        """Người rời/bị gỡ: gỡ ghép nối chat cá nhân + chuyển lịch họ tạo sang Chủ Studio (quyết định S5: lịch của người rời → chủ)."""
+        from . import chat_links
+        from .permissions import principal_for
+
+        owner = next((m["account_id"] for m in members if m["role"] == "owner"), None)
+        moved = 0
+        for acc in gone:
+            try:
+                chat_links.unlink_everywhere(self.hub, acc)
+            except Exception:  # best-effort: phiên đã thu hồi; liên kết chat còn sót chỉ mang vai trò viewer (không còn trong sổ)
+                log.warning("không gỡ được ghép nối chat của %s", acc, exc_info=True)
+            if owner:
+                cur = self.hub.store.conn.execute("UPDATE schedules SET created_by=? WHERE created_by=?",
+                                                  (principal_for(self.hub, owner), principal_for(self.hub, acc)))
+                moved += int(cur.rowcount or 0)
+        return moved
+
+    # ------------------------------------------------------------------ người đang dùng web (S6)
+    def me(self, p: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Vai trò của người đang gọi (phiên web qua cổng) + bảng khả năng cho template (chỉ UX — daemon mới chặn)."""
+        from .permissions import active, current_actor, ui_caps
+        from .roles import ROLE_VI
+
+        cur = current_actor()
+        c = self.cfg()
+        if cur is None:
+            return {"login_mode": c["mode"], "portal": False, "role": None, "caps": None}
+        members_url = f"{str(c['origin']).rstrip('/')}/studios" if c.get("origin") else None
+        return {"login_mode": c["mode"], "portal": active(self.hub) or bool(cur), "account_id": cur.get("account"), "role": cur.get("role"),
+                "role_vi": ROLE_VI.get(str(cur.get("role")), ""), "caps": ui_caps(cur.get("role")), "members_url": members_url}
+
+    def chat_pair_me(self, p: dict[str, Any]) -> dict[str, Any]:
+        """Mã ghép nối Telegram/Slack CÁ NHÂN cho người đang đăng nhập web Studio (khả năng `chat`)."""
+        from . import chat_links
+        from .permissions import current_actor
+
+        platform = str(p.get("platform") or "")
+        if platform not in chat_links.PLATFORMS:
+            raise HubError("platform phải là telegram | slack")
+        cur = current_actor()
+        if cur is None or not cur.get("account"):
+            raise Blocked("chỉ người của Studio đăng nhập qua cổng mới tạo được mã ghép nối cá nhân", data={"reason": "not_portal"})
+        r = chat_links.pairing(self.hub, platform).new_code(str(cur["account"]))
+        bot = getattr(self.hub, platform, None)
+        link = None
+        if platform == "telegram" and bot is not None:
+            try:
+                username = (getattr(bot, "info", None) or {}).get("username")
+            except Exception:  # best-effort: không có tên bot → người tự gõ /start <mã>
+                username = None
+            if username:
+                link = f"https://t.me/{username}?start={r['code']}"
+        how = (f"Gửi cho bot: /start {r['code']}" if platform == "telegram" else f"Nhắn riêng cho bot: ghepnoi {r['code']}")
+        return {"platform": platform, "code": r["code"], "ttl_s": int(r["ttl_s"]), "deep_link": link, "how": how}
+
+    def chat_unpair(self, p: dict[str, Any]) -> dict[str, Any]:
+        from . import chat_links
+        from .permissions import current_actor
+
+        cur = current_actor()
+        if cur is None or not cur.get("account"):
+            raise Blocked("chỉ người của Studio đăng nhập qua cổng", data={"reason": "not_portal"})
+        return {"removed": chat_links.unlink_everywhere(self.hub, str(cur["account"]))}
 
     # ------------------------------------------------------------------ entitlements (S2: chỉ lưu)
     def entitlements_sync(self, p: dict[str, Any]) -> dict[str, Any]:
         require_machine_admin("studio.entitlements_sync")
         seq = p.get("seq")
         ent = p.get("entitlements")
+        if ent is None and ("studio" in p or "people" in p):  # admind gửi {realm, seq, studio, people} (realm.entitlements_push)
+            ent = {"studio": p.get("studio") or {}, "people": p.get("people") or {}}
         if not isinstance(seq, int) or isinstance(seq, bool) or seq <= 0:
             raise HubError("seq phải là số nguyên dương")
         if not isinstance(ent, dict):

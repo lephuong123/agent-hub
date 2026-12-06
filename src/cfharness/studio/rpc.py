@@ -1,5 +1,7 @@
 """RPC + CLI `studio.*` (plan-studio-portal S2). Mọi method ∈ `auth.HUMAN_ONLY`, không ở MANAGER_ALLOWED; ghi = `MUTATING_STUDIO` (tự bọc audit).
 
+- `studio.me` (S6) — vai trò + bảng khả năng của người đang gọi (phiên web qua cổng) cho template; `studio.chat_pair_me {platform}` /
+  `studio.chat_unpair` — ghép nối Telegram/Slack CÁ NHÂN (`chat_links.py`, khả năng `chat`).
 - `studio.status` — chế độ đăng nhập, hệ, khoá đã đặt?, hub_id, seq sổ thành viên/entitlements (đọc, không bí mật).
 - `studio.portal_login {token, host}` — CHỈ tiến trình web (token loại `web`); token bị gỡ trước audit.
 - `studio.members_sync {seq, members}`, `studio.entitlements_sync {seq, entitlements}`, `studio.sessions_revoke {account_id}` — CHỈ CLI
@@ -18,8 +20,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from ..daemon import Daemon
 
-READ_STUDIO = ("studio.status",)
-MUTATING_STUDIO = ("studio.portal_login", "studio.members_sync", "studio.entitlements_sync", "studio.sessions_revoke")
+READ_STUDIO = ("studio.status", "studio.me")
+MUTATING_STUDIO = ("studio.portal_login", "studio.members_sync", "studio.entitlements_sync", "studio.sessions_revoke", "studio.chat_pair_me",
+                   "studio.chat_unpair")
 HUMAN_ONLY_STUDIO = (*READ_STUDIO, *MUTATING_STUDIO)
 
 
@@ -33,6 +36,9 @@ def register_rpc(daemon: "Daemon") -> None:
         "studio.members_sync": svc.members_sync,
         "studio.entitlements_sync": svc.entitlements_sync,
         "studio.sessions_revoke": svc.sessions_revoke,
+        "studio.me": svc.me,
+        "studio.chat_pair_me": svc.chat_pair_me,
+        "studio.chat_unpair": svc.chat_unpair,
     }
     for name in MUTATING_STUDIO:
         methods[name] = wrap_with_audit(daemon.hub, name, methods[name])
@@ -63,15 +69,22 @@ def cmd_status(ctx: Any) -> int:
     return 0
 
 
+def _src(ctx: Any) -> str:
+    return "-" if getattr(ctx.args, "stdin", False) else ctx.args.file
+
+
 def cmd_members(ctx: Any) -> int:
-    d = _read_json(ctx.args.file)
-    r = ctx.call("studio.members_sync", {"seq": d.get("seq"), "members": d.get("members")} if isinstance(d, dict) else {})
+    d = _read_json(_src(ctx))
+    seq = (d.get("seq") if d.get("seq") is not None else d.get("roster_seq")) if isinstance(d, dict) else None
+    r = ctx.call("studio.members_sync", {"seq": seq, "members": d.get("members")} if isinstance(d, dict) else {})
     ctx.out(r, f"đã nhận sổ thành viên seq {r['seq']} ({r['members']} người)" + (f"; thu hồi phiên: {', '.join(r['revoked'])}" if r["revoked"] else ""))
     return 0
 
 
 def cmd_entitlements(ctx: Any) -> int:
-    d = _read_json(ctx.args.file)
+    d = _read_json(_src(ctx))
+    if isinstance(d, dict) and d.get("entitlements") is None and ("studio" in d or "people" in d):
+        d = {"seq": d.get("seq"), "entitlements": {"studio": d.get("studio") or {}, "people": d.get("people") or {}}}
     r = ctx.call("studio.entitlements_sync", {"seq": d.get("seq"), "entitlements": d.get("entitlements")} if isinstance(d, dict) else {})
     ctx.out(r, f"đã ghi entitlements seq {r['seq']} ({r['keys']} khoá)")
     return 0
@@ -90,9 +103,11 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ss.add_parser("status", help="chế độ đăng nhập + sổ thành viên", parents=[common]).set_defaults(fn=cmd_status)
     m = ss.add_parser("members-sync", help="nhận sổ thành viên {seq, members[{account_id, role}]} (JSON)", parents=[common])
     m.add_argument("--file", default="-", help="tệp JSON hoặc - (stdin)")
+    m.add_argument("--stdin", action="store_true", help="đọc JSON từ stdin (admind) — như --file -")
     m.set_defaults(fn=cmd_members)
     e = ss.add_parser("entitlements-sync", help="ghi entitlements {seq, entitlements} (JSON) vào policy/entitlements.json", parents=[common])
     e.add_argument("--file", default="-", help="tệp JSON hoặc - (stdin)")
+    e.add_argument("--stdin", action="store_true", help="đọc JSON từ stdin (admind) — như --file -")
     e.set_defaults(fn=cmd_entitlements)
     r = ss.add_parser("sessions-revoke", help="thu hồi mọi phiên hub của một tài khoản cổng", parents=[common])
     r.add_argument("account_id")
