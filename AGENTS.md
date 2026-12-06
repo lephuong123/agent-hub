@@ -950,3 +950,23 @@ Bất biến: LibreOffice macOS KHÔNG chạy được trong sandbox run (Window
 = thoát sandbox); mọi chuyển đổi qua daemon → dịch vụ. Agent không bao giờ tới socket dịch vụ (sandbox chặn Unix socket + denyRead thư mục chung).
 `soffice` luôn chạy bằng binary thật với `start_new_session` (wrapper Homebrew không `exec` → mồ côi). Thêm định dạng → `IN_EXT`/`OUT_FILTERS` +
 ca test; không nhận tệp macro-enabled. Cấu hình `tools.office.*` (nhánh `tools` ∈ SECURITY_KEYS), `guard.block_soffice`.
+
+## Hệ cổng đăng nhập + Studio — S1 hạ tầng (`realm/`, op `realm.*` của admind)
+Kế hoạch: `docs/dev-notes/plan-studio-portal.md` (Q1–Q13 đã chốt); đã làm, lệch, việc dở: `docs/dev-notes/studio-s1.md`. Migration sac.db **v5**
+(`hubs.realm`, `hub_users.realm|studio_id`); `portal.db` có `MIGRATIONS` riêng (`realm/store.py`, chỉ THÊM). Test: `tests/test_realm_config.py`, `tests/test_realm_admind.py`.
+
+| Module | Vai trò |
+|---|---|
+| `realm/paths.py`, `realm/config.py` | `/etc/cfharness/realms/<id>.yml` (root, không g/o ghi, `O_NOFOLLOW`, ≤ 64 KB) → `RealmConfig` (`extra=forbid`); `check_disjoint` (hai hệ không chung zone/host/tunnel/ingress/cổng/uid). Dữ liệu `/var/db/cfharness-portal/<id>/` 0700. Test: `CFHARNESS_TEST_REALM_ROOT` (conftest) |
+| `realm/store.py` | `portal.db` (bảng §7 + `addons`/`account_addons`), audit chuỗi băm append-only, trigger "còn ít nhất một chủ", writer DUY NHẤT (`flock` → `PortalBusy`), `create_realm_admin` (token kích hoạt chỉ lưu sha256) |
+| `realm/keys.py`, `realm/ids.py` | Khoá Ed25519 handoff (riêng trong `vault/`, công khai `handoff.pub`, `kid`); Studio ID `st_…` → user macOS `<prefix><10 ký tự>` |
+| `realm/install.py`, `realm/cli.py` | User dịch vụ `_cfh_p<id>`, nhóm `cfh-realm-<id>`, LaunchDaemon portal + tunnel riêng; `cfharness realm init|show|admin-create` (in mặc định, `--write` cần root) |
+| `admind/ops_realm.py`, `admind/studio_jobs.py` | Op `realm.*` + job `studio.create|sleep|wake|delete` (bản cài chung `/opt/cfharness`, không TOTP, cổng trong dải hệ, CNAME/ingress trên tunnel của hệ, `web.login_mode=portal`) |
+
+Bất biến: op `realm.*` CHỈ nhận từ uid user dịch vụ của hệ (do kernel báo qua socket riêng `cfharness-realm-<id>/admind.sock`, không bao giờ theo
+tham số); uid đó CHỈ gọi được op `realm.*` (kể cả root/SAC không gọi được op realm — MATRIX `"realm": {}`); mọi op có `hub_ref` đi qua
+`ops_realm.realm_hub` — hub của hệ khác, hub SAC, id lạ đều trả CÙNG lỗi `forbidden`. Thêm op realm → `group="realm", realm=True`, qua `realm_hub`
+nếu chạm hub, + ca đỏ "hệ A gọi trên hub hệ B" trong `tests/test_realm_admind.py`. Khoá riêng handoff không bao giờ vào audit/DB/job/log; khoá công khai
+chỉ đọc từ dữ liệu của hệ (op không nhận khoá qua tham số). Agent không đọc/ghi `/var/db/cfharness-portal`, `/etc/cfharness/realms` (rule `admin_shared`
+qua `classifier.admin_roots()`, sandbox + `permissions.deny`, cả trust_full); `cfharness realm|portal` ∈ `HUB_HUMAN_ONLY_CLI`. Thư mục gốc mới của hệ →
+thêm vào `realm.paths.PROTECTED_ROOTS` + ca trong `tests/test_guard_classifier.py`.

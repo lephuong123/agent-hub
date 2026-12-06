@@ -10,6 +10,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **Hệ cổng đăng nhập + Studio (bước S1, hạ tầng, chưa có giao diện):** quản trị máy khai hệ ở `/etc/cfharness/realms/<hệ>.yml`, rồi chạy `sudo cfharness realm init <hệ> [--write]` để in hoặc cài user dịch vụ, LaunchDaemon, tunnel riêng, portal.db và khoá ký. `cfharness realm admin-create` in link kích hoạt một lần cho quản trị hệ đầu tiên. admind có nhóm thao tác `realm.*` (tạo, ngủ, đánh thức, khoá, xoá Studio…), chỉ user dịch vụ của đúng hệ gọi được và chỉ trên Studio của hệ đó. Lưu ý khi cập nhật: sac.db có migration v5 (thêm cột `realm`, `studio_id`).
 - Trang **Điều phối**: các thẻ trong "Hành động gần đây" tạo cùng một lúc giờ hiện đúng thứ tự, mới nhất ở trên.
 - Danh sách tài khoản Claude luôn theo thứ tự thêm vào, kể cả khi thêm hai tài khoản gần như cùng lúc.
 - Hub có nhiều lịch sử điều phối viên kiểm "lượt đang chạy" nhanh hơn: không còn đọc lại mọi lượt cũ.
