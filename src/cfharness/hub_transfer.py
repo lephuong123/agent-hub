@@ -129,7 +129,9 @@ MACHINE_STATE = ("repo_locks", "repo_locks_shared", "browser_locks", "rate_limit
                  # cổng cfharness (filehub/lane/): cursor luồng sự kiện + cây mồ côi của MÁY cũ
                  "filehub.lane",
                  # workspace song song: sổ worktree do hub tạo (đường dẫn của máy cũ; máy mới không có worktree đó → không dọn gì)
-                 "worktrees.registry")
+                 "worktrees.registry",
+                 # plan-studio-portal S2: jti token handoff đã tiêu + mốc thu hồi phiên — gắn với hub_id (băm HUB_HOME) của máy cũ
+                 "studio.portal_jti", "studio.revoked")
 # filehub: thư mục chung Không gian số đi qua CỔNG CFHARNESS (khoá `FILEHUB_LANE_*` ở secret store: `clone` bỏ, `move` giữ —
 # transfer_secrets). Đồng bộ 2 chiều cũ (H5 gỡ): token thiết bị `secrets/filehub/` + `filehub/` KHÔNG BAO GIỜ vào gói; gói CŨ còn cấu hình
 # đồng bộ → khi nhập: bỏ khoá cấu hình của đồng bộ (`SYNC_ONLY_KEYS`), thư mục đồng bộ thành "cần chuyển" (`mode: sync`, bản sao không đụng),
@@ -141,7 +143,8 @@ FILEHUB_STATE = "import_filehub"
 # Thêm cho `clone` (2 hub cùng chạy): trạng thái kênh chat của bot máy nguồn (nút/tin/map hội thoại) + run hẹn tự resume
 # người được phép có tên + app Slack đã biết (plan-chat-setup-web): clone bỏ token Telegram/Slack → bỏ luôn; move giữ (tiền tố bên dưới
 # cũng phủ — ghi rõ để bỏ tiền tố sau này không làm rò)
-CLONE_STATE = ("pending_resume", "auto_resume_pending", "telegram.peers", "slack.peers", "slack.app")
+# plan-studio-portal S2: sổ thành viên của Studio NGUỒN — bản nhân bản không phải Studio đó (portal đẩy lại sổ cho Studio mới)
+CLONE_STATE = ("pending_resume", "auto_resume_pending", "telegram.peers", "slack.peers", "slack.app", "studio.roster")
 CLONE_STATE_PREFIXES = ("telegram.", "slack.")
 # Task sẽ được dispatcher tự chạy tiếp → ở bản nhân bản: chặn lại (người gỡ chặn ở máy muốn chạy)
 CLONE_BLOCK_TASK_STATUSES = ("triage", "ready", "running", "review")

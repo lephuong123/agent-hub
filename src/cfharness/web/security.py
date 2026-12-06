@@ -131,6 +131,9 @@ class Session:
     flashes: list[tuple[str, str]] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)  # trạng thái UI ngắn hạn theo phiên (vd mã ghép nối Slack vừa tạo) — chỉ RAM
     device_id: str = ""  # phiên tạo trên thiết bị tin cậy (web/devices.py) — thiết bị bị thu hồi → phiên chết ngay (`WebAuth.device_ok`)
+    # plan-studio-portal S2: phiên tạo bằng token handoff của cổng (web/portal.py) — {account_id, role, email, name, realm, roster_seq};
+    # None = phiên thường (link một lần / TOTP / thiết bị). Thu hồi qua `WebAuth.portal_ok`.
+    portal: dict[str, Any] | None = None
 
     def flash(self, kind: str, text: str) -> None:
         self.flashes.append((kind, text))
@@ -152,6 +155,8 @@ class WebAuth:
         self._used: dict[str, int] = {}
         # thiết bị tin cậy còn hiệu lực? (`DeviceStore.valid`, cache theo mtime) — None = không kiểm (tính năng tắt)
         self.device_ok: Callable[[str], bool] | None = None
+        # phiên portal còn hiệu lực? (`PortalRevocations.ok(account_id, created)`) — None = không kiểm (chế độ local: không có phiên portal)
+        self.portal_ok: Callable[[str, float], bool] | None = None
 
     def mint(self) -> str:
         return mint_login_token(self.key)
@@ -189,6 +194,9 @@ class WebAuth:
             return None
         if s.device_id and (self.device_ok is None or not self.device_ok(s.device_id)):
             self.sessions.pop(sid, None)  # thiết bị đã bị thu hồi / hết hạn / TOTP đổi → phiên của nó chết ngay
+            return None
+        if s.portal is not None and (self.portal_ok is None or not self.portal_ok(str(s.portal.get("account_id") or ""), s.created)):
+            self.sessions.pop(sid, None)  # tài khoản bị thu hồi phiên / gỡ khỏi Studio → phiên chết ngay
             return None
         if touch:
             s.last = now

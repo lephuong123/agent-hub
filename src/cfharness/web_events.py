@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 KINDS: frozenset[str] = frozenset({"web.login", "web.logout", "web.login_locked", "web.device_trusted", "web.device_reuse_detected",
                                    "web.device_revoked", "web.devices_revoked_all"})
 MUTATING_WEB = ("web.notify",)
-METHODS = ("link", "totp", "device", "enroll")
+METHODS = ("link", "totp", "device", "enroll", "portal")
 SCOPES = ("ip", "all", "day")
 CHANNELS = ("web", "cli")
 _DID = re.compile(r"^[A-Za-z0-9_-]{8,24}$")
@@ -72,7 +72,7 @@ def sanitize(data: Any) -> dict[str, Any]:
 
 
 # ============================================================================ định dạng tin (Telegram văn bản thuần / Slack mrkdwn đã escape)
-METHOD_LABEL = {"link": "link một lần", "totp": "mã TOTP", "device": "thiết bị tin cậy", "enroll": "đăng ký TOTP"}
+METHOD_LABEL = {"link": "link một lần", "totp": "mã TOTP", "device": "thiết bị tin cậy", "enroll": "đăng ký TOTP", "portal": "cổng đăng nhập"}
 SCOPE_LABEL = {"ip": "IP này", "all": "mọi IP", "day": "mọi IP — trần trong ngày"}
 REASON_LABEL = {"totp_disabled": "tắt TOTP", "totp_reenrolled": "đăng ký lại TOTP", "user": "người dùng thu hồi", "reuse": "token bị dùng lại",
                 "logout_forget": "đăng xuất và quên thiết bị", "evicted": "vượt số thiết bị tối đa"}

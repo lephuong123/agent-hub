@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+{# plan-studio-portal S2: lỗi vào Studio qua cổng (web/portal.py). Trang độc lập theo bộ thiết kế design/studio-portal (tokens.css +
+   components.css chép vào static/portal/) — không script, không style inline (CSP 'self'). Không nêu lý do chi tiết (lý do ở audit). #}
+<html lang="vi"{% if realm %} data-realm="{{ realm }}"{% endif %}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>Chưa vào được Studio</title>
+<link rel="stylesheet" href="{{ static('portal/tokens.css') }}">
+<link rel="stylesheet" href="{{ static('portal/components.css') }}">
+</head>
+<body class="p-page">
+<main id="main" class="p-auth">
+  <section class="p-card p-card--raised">
+    <h1 class="p-h1">Chưa vào được Studio</h1>
+    <div class="p-alert p-alert--danger" role="alert">
+      <span class="p-alert__ic" aria-hidden="true">!</span>
+      <div class="p-alert__body"><p>{{ text }}</p></div>
+    </div>
+    <div class="p-actions"><a class="p-btn p-btn--primary" href="{{ back }}">Về cổng đăng nhập</a></div>
+  </section>
+</main>
+</body>
+</html>

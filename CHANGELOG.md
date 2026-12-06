@@ -16,6 +16,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 - Danh sách tài khoản Claude luôn theo thứ tự thêm vào, kể cả khi thêm hai tài khoản gần như cùng lúc.
 - Hub có nhiều lịch sử điều phối viên kiểm "lượt đang chạy" nhanh hơn: không còn đọc lại mọi lượt cũ.
 - **Model local (Ollama) không còn tự chuyển sang cloud khi lỗi (mặc định).** Ollama hỏng hoặc thiếu model thì run báo lỗi, task chờ Ollama lên lại, và hub gửi thông báo "Ollama down". Muốn dùng lại hành vi cũ: `cfharness config set runtime.ollama.fallback true`.
+- **Studio đăng nhập qua cổng (chuẩn bị Studio nhiều người dùng).** Hub có chế độ đăng nhập mới `web.login_mode: portal`: địa chỉ công khai của Studio chỉ vào được từ cổng đăng nhập của hệ (chưa đăng nhập thì tự về cổng; đăng xuất cũng về cổng), không còn mã TOTP/thiết bị tin cậy trên địa chỉ đó. Trên máy chạy hub, `cfharness web --open` vẫn dùng như cũ. Hub cài đơn lẻ giữ chế độ `local` mặc định — không có gì thay đổi. Lệnh quản trị máy mới: `cfharness studio status|members-sync|entitlements-sync|sessions-revoke`.
 
 ## v0.2.45 — 2026-12-03
 

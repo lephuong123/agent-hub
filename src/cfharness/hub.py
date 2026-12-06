@@ -163,6 +163,10 @@ class Hub:
         from .privacy import attach as _attach_privacy
 
         _attach_privacy(self)
+        # plan-studio-portal S2: đăng nhập qua cổng (token handoff Ed25519), sổ thành viên, entitlements (`hub.studio`) — studio/service.py
+        from .studio.service import attach as _attach_studio
+
+        _attach_studio(self)
         self._bg: list[Any] = []
         # hardening SEC (H-02 lớp 3): toàn vẹn policy/ + config.yaml + hub.db (`hub.integrity`) — guard/integrity.py. GIỮ CUỐI __init__
         from .guard.integrity import attach as _attach_integrity
