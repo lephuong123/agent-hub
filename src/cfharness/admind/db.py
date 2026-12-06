@@ -130,6 +130,14 @@ MIGRATIONS: list[str] = [
     CREATE INDEX hub_users_realm ON hub_users(realm) WHERE realm IS NOT NULL;
     CREATE UNIQUE INDEX hub_users_studio ON hub_users(studio_id) WHERE studio_id IS NOT NULL AND state != 'deleted';
     """,
+    # v6 — trang Admin của hệ (plan-studio-portal §6b, S6b): ESTOP do hệ nào bật (hệ chỉ gỡ được cờ do CHÍNH mình bật), kho tài khoản
+    # Claude theo hệ (NULL = kho của SAC; hai hệ không thấy kho của nhau)
+    """
+    CREATE TABLE realm_estops (
+        target TEXT PRIMARY KEY, realm TEXT NOT NULL, reason_code TEXT NOT NULL, set_at REAL NOT NULL
+    );
+    ALTER TABLE claude_accounts ADD COLUMN realm TEXT;
+    """,
 ]
 
 

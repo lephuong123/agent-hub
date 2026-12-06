@@ -113,9 +113,12 @@ class StudioService:
         c = self.cfg()
         ent = self.entitlements() or {}
         r = self.roster()
+        from . import entitlements as E
+
         return {"login_mode": c["mode"], "realm": c["realm"], "portal_origin": c["origin"], "pubkey_set": bool(c["pubkey"]),
                 "hub_id": self.hub_id(), "roster_seq": int(r.get("seq") or 0), "members": len(r.get("members") or []),
-                "entitlements_seq": ent.get("seq"), "revoked": len(self._revoked())}
+                "entitlements_seq": ent.get("seq"), "revoked": len(self._revoked()),
+                "entitlements": E.summary(self.hub) if c["mode"] == "portal" else None}
 
     # ------------------------------------------------------------------ đăng nhập qua portal
     def _cache(self) -> H.JtiCache:
@@ -250,8 +253,11 @@ class StudioService:
         if cur is None:
             return {"login_mode": c["mode"], "portal": False, "role": None, "caps": None}
         members_url = f"{str(c['origin']).rstrip('/')}/studios" if c.get("origin") else None
+        from . import entitlements as E
+
         return {"login_mode": c["mode"], "portal": active(self.hub) or bool(cur), "account_id": cur.get("account"), "role": cur.get("role"),
-                "role_vi": ROLE_VI.get(str(cur.get("role")), ""), "caps": ui_caps(cur.get("role")), "members_url": members_url}
+                "role_vi": ROLE_VI.get(str(cur.get("role")), ""), "caps": ui_caps(cur.get("role")), "members_url": members_url,
+                "entitlements": E.summary(self.hub, cur.get("account")) if active(self.hub) else None}
 
     def chat_pair_me(self, p: dict[str, Any]) -> dict[str, Any]:
         """Mã ghép nối Telegram/Slack CÁ NHÂN cho người đang đăng nhập web Studio (khả năng `chat`)."""
@@ -297,6 +303,9 @@ class StudioService:
             raise HubError("seq phải là số nguyên dương")
         if not isinstance(ent, dict):
             raise HubError("entitlements phải là mapping")
+        from . import entitlements as E
+
+        ent = E.validate(ent)  # S6b: theo danh mục addon (khoá/phạm vi/kiểu) — sai → không ghi gì
         body = json.dumps({"v": 1, "seq": seq, "at": int(time.time()), "entitlements": ent}, ensure_ascii=False, sort_keys=True, indent=1)
         if len(body.encode("utf-8")) > ENTITLEMENTS_MAX_BYTES:
             raise HubError(f"entitlements quá lớn (> {ENTITLEMENTS_MAX_BYTES // 1024} KiB)")
@@ -304,7 +313,13 @@ class StudioService:
         if isinstance(cur.get("seq"), int) and seq <= cur["seq"]:
             raise Conflict(f"entitlements cũ (seq {seq} ≤ {cur['seq']}) — bỏ qua", data={"reason": "stale_seq", "current": cur["seq"]})
         self.write_entitlements(body)
-        return {"seq": seq, "keys": len(ent)}
+        byok_removed = False
+        if not ent["studio"].get("ai.byok"):  # gỡ/hết hạn addon ai.byok → khoá API của chủ Studio bị xoá ngay (không còn dùng được)
+            try:
+                byok_removed = bool(self.hub.secrets.delete(E.BYOK_SECRET))  # type: ignore[attr-defined]
+            except Exception:  # best-effort: run vẫn không dùng khoá (RunSpec.byok chỉ khi addon bật)
+                log.warning("không xoá được secret %s", E.BYOK_SECRET, exc_info=True)
+        return {"seq": seq, "keys": len(ent["studio"]) + len(ent["people"]), "byok_removed": byok_removed}
 
     def write_entitlements(self, body: str) -> None:
         """Writer HỢP LỆ duy nhất của `policy/entitlements.json` — `guard/integrity.attach` bọc để chụp lại bản chuẩn sau khi ghi."""

@@ -727,7 +727,7 @@ class Daemon:
         Telegram/Slack khi `login_mode=portal` (vai trò của tài khoản đã ghép nối cá nhân, chưa gắn → viewer), `call_as(internal)` làm
         thay người (`permissions.DELEGATED`). Trả người đang được phục vụ (đặt vào `PORTAL_ACTOR` cho handler) hoặc None. Từ chối → Blocked
         + audit `auth.denied`. `login_mode=local` không có nhánh nào chạy."""
-        from .studio import permissions as SP
+        from .studio import entitlements as _studio_ent, permissions as SP
 
         p = params if isinstance(params, dict) else {}
         client = info.get("client_clean") or {}
@@ -736,6 +736,8 @@ class Daemon:
             principal = str(info.get("principal") or "")
             if why is None:
                 why = SP.block(self.hub, role, method, p, principal=principal)
+            if why is None:
+                why = _studio_ent.rpc_block(self.hub, method, p, role=role)  # S6b: addon của Studio (chat, khoá API riêng)
             if why:
                 raise SP.deny(self.hub, method, role, why, channel="web", audit=method in self._mutating or method in SP.DELEGATED)
             return {"principal": principal, "account": acc, "role": role}
@@ -745,7 +747,7 @@ class Daemon:
             platform = caller.via.split(":", 1)[0]
             acc, role = chat_links.identity(self.hub, platform, caller.user)
             principal = SP.principal_for(self.hub, acc) if acc else f"{platform}:{caller.user or 'unknown'}"
-            why = SP.block(self.hub, role, method, p, principal=principal)
+            why = SP.block(self.hub, role, method, p, principal=principal) or _studio_ent.rpc_block(self.hub, method, p, role=role)
             if why:
                 raise SP.deny(self.hub, method, role, why, channel=caller.via, audit=method in self._mutating or method in SP.DELEGATED)
             return {"principal": principal, "account": acc, "role": role}

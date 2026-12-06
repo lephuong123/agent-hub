@@ -91,6 +91,9 @@ class RunSpec:
     provider_env: dict[str, str] = field(default_factory=dict)
     # data_policy local_only: extra_args không được ghi đè cờ an toàn kể cả guard tắt (như provider ollama)
     local_only: bool = False
+    # plan-studio-portal Q10 (S6b): Studio có addon `ai.byok` → khi hub KHÔNG có token OAuth, run cloud dùng secret `ANTHROPIC_API_KEY`
+    # (chủ Studio tự đặt) làm env ANTHROPIC_API_KEY. Chỉ RunManager đặt (chế độ portal); local → luôn False
+    byok: bool = False
 
 
 @dataclass

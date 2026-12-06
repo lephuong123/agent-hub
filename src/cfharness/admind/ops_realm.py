@@ -366,7 +366,7 @@ class ImportP(Params):
 @op("realm.import_existing", group="realm", risk="high", params=ImportP, target=lambda p: p.os_user, realm=True)
 def import_existing(ctx, p: ImportP) -> dict[str, Any]:
     """Gắn hub có sẵn (tên miền thuộc zone của hệ, chưa thuộc hệ nào) vào hệ — giữ user macOS + tên miền cũ, không đổi zone.
-    Chuyển hostname sang tunnel của hệ là bước riêng (S7)."""
+    Chuyển hostname sang tunnel của hệ: `realm.infra` in kế hoạch lệnh (S7); bật đăng nhập qua cổng: `realm.portal_enable`."""
     u = ctx.db.one("SELECT * FROM hub_users WHERE host_id=? AND os_user=? AND state NOT IN ('deleted')", (ctx.db.host_id, p.os_user))
     if not u or (u.get("realm") and u["realm"] != ctx.realm.id):
         raise OpError("forbidden", NOT_HERE)
@@ -379,7 +379,8 @@ def import_existing(ctx, p: ImportP) -> dict[str, Any]:
     with ctx.db.tx() as c:
         c.execute("UPDATE hub_users SET realm=? WHERE id=?", (ctx.realm.id, u["id"]))
         c.execute("UPDATE hubs SET realm=? WHERE user_id=?", (ctx.realm.id, u["id"]))
-    return {"hub_ref": u["id"], "slug": d["sub"], "email": u.get("email") or "", "full_name": u.get("full_name") or "", "state": u["state"]}
+    return {"hub_ref": u["id"], "slug": d["sub"], "email": u.get("email") or "", "full_name": u.get("full_name") or "", "state": u["state"],
+            "hub_id": _hub_id(u["os_user"])}
 
 
 # ============================================================================ số liệu máy (§6b.1 — chỉ số, không dữ liệu hệ khác)

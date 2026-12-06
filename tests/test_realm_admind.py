@@ -366,7 +366,9 @@ def test_import_existing(env):
     # hệ cc (zone khác) không nhận được hub thuộc zone của tt
     assert env.rerr("cc", "realm.import_existing", {"os_user": "lamlinh"}) == "forbidden"
     out = env.rok("tt", "realm.import_existing", {"os_user": "lamlinh"})
+    hub_id = out.pop("hub_id")
     assert out == {"hub_ref": "u_00000000000000a1", "slug": "lamlinh", "email": "ll@ex.com", "full_name": "Lâm Linh", "state": "active"}
+    assert len(hub_id) == 16
     assert db.one("SELECT realm FROM hub_users WHERE id='u_00000000000000a1'")["realm"] == "tt"
     assert db.one("SELECT realm FROM hubs WHERE user_id='u_00000000000000a1'")["realm"] == "tt"
     assert env.rerr("cc", "realm.import_existing", {"os_user": "lamlinh"}) == "forbidden"

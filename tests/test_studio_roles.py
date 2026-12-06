@@ -6,6 +6,7 @@ Daemon IN-PROCESS + FakeRuntime. "Web qua cổng" = RpcClient token web + `_clie
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,8 @@ class Env:
     def portal(self, members: list[tuple[str, str]] | None = None, seq: int = 1) -> None:
         self.hub.config.set("web.portal", {"realm": REALM})
         self.hub.config.set("web.login_mode", "portal")
+        # S6b: chế độ portal áp addon — Studio thử có AI cloud (ai.claude) để run cloud của FakeRuntime chạy được
+        self.hub.studio.write_entitlements(json.dumps({"v": 1, "seq": 1, "entitlements": {"studio": {"ai.claude": "test"}, "people": {}}}))
         if members is not None:
             self.hub.store.state_set("studio.roster", {"seq": seq, "members": [{"account_id": a, "role": r} for a, r in members]})
 

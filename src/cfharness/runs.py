@@ -371,6 +371,9 @@ class RunManager:
                                                           parent_run_id=parent_run_id, task_id=task_id, team_id=team_id, fallback=fallback,
                                                           kind=kind)
         self._admin_gate(agent, model, prov)
+        from .studio import entitlements as _ent  # plan-studio-portal S6b: addon của Studio (chỉ login_mode=portal)
+
+        ent_acc = _ent.submit_gate(self.hub, prov, kind)
         es = self.estop
         if es.get("on"):
             raise Blocked(f"ESTOP đang bật — không khởi chạy run mới. Lý do: {es.get('reason') or '(không ghi)'}", data={"estop": es})
@@ -444,6 +447,7 @@ class RunManager:
             "req_id": current_req_id() or new_req_id(),
         }
         self.store.insert_run(row)
+        _ent.note_run(self.hub, ent_acc)
         try:
             if mgr_keep:
                 self.hub.manager.mark_issued(run_id, (run_opts or {}).get("manager_conversation"))
@@ -731,7 +735,9 @@ class RunManager:
         # connector claude.ai (manager.capabilities.connectors) — run dùng phiên claude.ai + nguồn setting user (manager/connectors.py)
         # + connector theo agent (tool_policy.connectors, chỉ người đặt) cho run thường
         conn: dict[str, Any] | None = None
-        if guard_on and not pspec.local and not local_only:  # model local / local_only: không connector claude.ai
+        from .studio import entitlements as _ent
+
+        if guard_on and not pspec.local and not local_only and _ent.mcp_allowed(hub):  # model local / local_only / thiếu addon: không connector
             conns = run_connectors(hub, agent, is_mgr)
             if not conns and auto_connectors:
                 conns = ("*",)  # connectors.auto: mọi connector tài khoản claude.ai (/login) đã Connect (cả điều phối viên chưa đặt riêng)
@@ -917,6 +923,9 @@ class RunManager:
             static = list(dict.fromkeys(static + list(web)))
             if tp.get("tools") is not None:
                 tp["tools"] = [t for t in tp["tools"] if t not in web]
+        ent_deny = _ent.tool_policy(hub, tp)  # plan-studio-portal S6b: addon tools.web / tools.office tắt → gỡ tool khỏi run
+        if ent_deny:
+            static = list(dict.fromkeys(static + ent_deny))
         if pspec.local:  # PR2: bộ tool gọn cho model local (vừa ngữ cảnh 16k của máy chung) — giao với bộ tool của agent nếu có
             slim = _prov.ollama_tools(cfg)
             if slim is not None:
@@ -1051,6 +1060,10 @@ class RunManager:
         if (run.get("provider") or "cloud") != "cloud" or opts.get("data_policy") == "local_only":
             # model local: MCP của tài khoản nằm trong CLAUDE_CONFIG_DIR của tài khoản Claude (bị gỡ) + connector cần OAuth claude.ai;
             # local_only: connector/MCP HTTP mang nội dung ra ngoài → giữ --strict-mcp-config, chỉ MCP stdio của hub
+            return False
+        from .studio.entitlements import mcp_allowed
+
+        if not mcp_allowed(self.hub):  # plan-studio-portal S6b: Studio chưa có addon integrations.mcp → strict, không MCP/connector tài khoản
             return False
         return not (run.get("kind") in NON_WORK_KINDS or opts.get("learning_review") or opts.get("eval_overlay"))
 
@@ -1228,6 +1241,10 @@ class RunManager:
                 spec.connectors = None
             if local_provider:  # model local: auth_mode token (ANTHROPIC_AUTH_TOKEN của hub), không thư mục cấu hình tài khoản
                 spec.connectors, spec.auth_mode, spec.claude_config_dir = None, "token", None
+            else:
+                from .studio.entitlements import byok_on
+
+                spec.byok = byok_on(hub)  # plan-studio-portal Q10: Studio có addon ai.byok → khoá API của chủ Studio (secret) khi không có token
             if spec.connectors:
                 spec.auth_mode, spec.claude_config_dir = await self._connector_auth(runtime, agent_id, run_id, acct)
                 if spec.auth_mode == "login":
