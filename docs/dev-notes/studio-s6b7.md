@@ -37,6 +37,20 @@ Test: `tests/test_admin_console.py` (20 ca trang Admin qua Portal giả), `tests
 - Hạ tầng chỉ đọc; chuyển hostname sang tunnel hệ = in lệnh cho người chạy (không tự sửa ingress/DNS).
 - Không thêm RPC hub mới, không thêm loại event mới.
 
+## Sửa theo review (S6b)
+
+- `POST /support/download` gọi `support.list` (view_audit qua `_studio_gate`) và chỉ cấp link khi gói có trong danh sách — trước đó viewer cổng
+  đoán tên gói theo dấu thời gian rồi tải được. Test `tests/test_support_bundle.py::test_web_download_viewer_portal_session_refused`.
+- `/admin/login`: sai TOTP đếm khoá `totp:acct:<id>` (+ cặp tài khoản/IP, tài khoản, IP), `password_login(clear_pair=False)` — bộ đếm chỉ xoá khi cả
+  mật khẩu lẫn TOTP đúng. Test `test_admin_totp_wrong_code_locks_even_with_right_password`.
+- Sổ thành viên: migration portal.db v5 `studios.roster_pushed_seq`; `tick()` (`push_stale_rosters`) và lúc Studio chuyển về `ready` (không chỉ
+  provisioning→ready) đẩy lại khi `roster_seq > roster_pushed_seq`. Test `test_failed_or_asleep_roster_push_is_retried_by_tick`.
+  Lệch: phía hub KHÔNG tự từ chối lệnh chat khi sổ "cũ" — hub không biết seq ở cổng; khoảng hở còn lại = tới lượt `tick` kế tiếp (Studio thức).
+- `/password/new` chỉ nhận khi `must_change_pw`; còn lại về `/account` (đổi ở `/account/password`, hỏi mật khẩu hiện tại). Test
+  `test_password_new_only_for_forced_change`.
+- `ProviderRouting.route` + `routed_oneshot`: không có addon AI cloud → như local_only (local hoặc bỏ lượt). Test
+  `tests/test_addons.py::test_background_oneshot_never_cloud_without_ai_addon`.
+
 ## Việc dở
 
 - Gửi cảnh báo admin ra Telegram/Slack/thư; ngưỡng cảnh báo cấu hình được.

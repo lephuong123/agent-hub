@@ -1050,3 +1050,8 @@ Bất biến: addon chỉ cấp cho tài khoản thuộc Studio; giá trị hi�
 không ở chế độ portal → `entitlements` không áp gì. Thêm addon → `ADDON_CATALOG` + `entitlements.validate` + ca trong `tests/test_addons.py`.
 Admin chỉ tắt ESTOP do chính hệ mình bật. Token Claude của hệ chỉ đi qua stdin tới admind (không argv/audit/log). Hạ tầng KHÔNG tự sửa DNS/ingress —
 chỉ in lệnh. Cảnh báo/trang Admin chỉ metadata (không nội dung Studio). Thao tác admin mới → `AdminOps` + audit chuỗi + ca trong `tests/test_admin_console.py`.
+Sau review S6b (portal.db **v5** `studios.roster_pushed_seq`): sổ thành viên đẩy hub lỗi/lúc ngủ → `PortalService.tick` + lúc Studio về `ready` đẩy lại
+(`push_roster_if_stale`); sai TOTP ở /admin đếm khoá riêng `totp:acct:<id>` (mật khẩu đúng không xoá), bộ đếm chỉ xoá khi CẢ HAI yếu tố đúng;
+`/password/new` chỉ cho lần đổi bắt buộc (`must_change_pw`); route web đọc file thẳng (tải gói chẩn đoán…) phải gọi một RPC có kiểm vai trò
+trước (`_studio_gate` chỉ áp khi có RPC); việc nền một lượt (`provider_routing.route`) coi Studio không có `ai.claude`/`ai.byok` như local_only
+(local hoặc bỏ lượt, `cloud_ok` fail-closed).
