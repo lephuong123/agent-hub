@@ -556,6 +556,8 @@ class PortalService:
                 owner = self.account(st["owner_account_id"])
                 self._send(owner and owner.get("email"), M.studio_ready_mail(self.cfg.display_name, self.origin, st["slug"]))
                 self.push_roster(st["id"])
+            elif upd.get("state") == "ready" and st["state"] != "ready":
+                self.push_roster_if_stale(st["id"])  # vừa thức dậy: thay đổi thành viên lúc ngủ phải tới hub NGAY
         return {"state": upd.get("state", st["state"]), "steps": self.prov_steps(job, upd.get("state", st["state"])), "job": job}
 
     @staticmethod
@@ -623,13 +625,29 @@ class PortalService:
         members = [{"account_id": m["account_id"], "role": m["role"], "name": m["name"] or "", "email": m["email"] or ""}
                    for m in self.store.all("SELECT m.account_id, m.role, a.name, a.email FROM memberships m JOIN accounts a "
                                            "ON a.id=m.account_id WHERE m.studio_id=?", (studio_id,))]
+        seq = max(1, int(st["roster_seq"]))
         try:
-            self.admind.call("realm.members_push", {"hub_ref": st["hub_ref"], "roster_seq": max(1, int(st["roster_seq"])),
-                                                    "members": members})
-            return True
+            self.admind.call("realm.members_push", {"hub_ref": st["hub_ref"], "roster_seq": seq, "members": members})
         except (AdmindError, AdmindUnavailable) as e:
             log.info("đẩy sổ thành viên %s chưa được: %s", studio_id, getattr(e, "code", e.__class__.__name__))
             return False
+        self.store.exec("UPDATE studios SET roster_pushed_seq=MAX(roster_pushed_seq, ?) WHERE id=?", (seq, studio_id))
+        return True
+
+    def push_roster_if_stale(self, studio_id: str) -> bool:
+        """Đẩy lại sổ khi bản trong hub cũ hơn bản ở cổng (lần đẩy trước lỗi / Studio đang ngủ lúc đổi thành viên) — nếu không, người bị gỡ
+        hoặc hạ vai trò vẫn giữ vai trò cũ trong hub qua Telegram/Slack (review S6b)."""
+        st = self.studio(studio_id)
+        if not st or max(1, int(st.get("roster_seq") or 0)) <= int(st.get("roster_pushed_seq") or 0):
+            return False
+        return self.push_roster(studio_id)
+
+    def push_stale_rosters(self) -> int:
+        n = 0
+        for r in self.store.all("SELECT id FROM studios WHERE state='ready' AND hub_ref IS NOT NULL "
+                                "AND MAX(1, roster_seq) > roster_pushed_seq"):
+            n += 1 if self.push_roster(r["id"]) else 0
+        return n
 
     # ================================================================== vào Studio (§4) + ngủ/đánh thức (Q8, §5.4)
     def enter(self, acct: dict[str, Any], slug: str, *, ip: str = "") -> tuple[str, dict[str, Any]]:
@@ -714,6 +732,7 @@ class PortalService:
         """Vòng nền: đối chiếu Studio đang tạo/đánh thức, cho ngủ Studio rảnh, dọn bảng."""
         for st in self.store.all("SELECT * FROM studios WHERE state='provisioning' OR (state='sleeping' AND job_id IS NOT NULL)"):
             self.refresh(st)
+        self.push_stale_rosters()  # lần đẩy trước lỗi / thay đổi lúc Studio ngủ (review S6b)
         self.sleep_idle()
         self.admin.tick()
         self.cleanup()

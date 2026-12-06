@@ -459,3 +459,32 @@ def test_audit_chain_records_member_ops(P, S):
     assert {"invite.create", "member.role", "member.remove"} <= ops
     assert P.store.audit_verify()["ok"]
     assert "token" not in str(P.store.all("SELECT params FROM audit WHERE op='invite.create'"))
+
+
+def test_failed_or_asleep_roster_push_is_retried_by_tick(P, S):
+    """Review S6b: gỡ/hạ thành viên lúc đẩy sổ lỗi hoặc Studio đang ngủ → `tick` đẩy lại bản mới nhất (không thì người bị gỡ giữ vai trò cũ
+    trong hub qua Telegram/Slack)."""
+    from cfharness.admind.client import AdmindUnavailable
+
+    st, owner = S
+    b = member(P, st, "binh", "admin")
+    c = member(P, st, "chi", "member")
+    P.svc.tick()  # đồng bộ sẵn
+    P.admind.fail["realm.members_push"] = AdmindUnavailable("down")
+    P.svc.members.remove(owner, SLUG, b["id"], confirm=SLUG)
+    del P.admind.fail["realm.members_push"]
+    n0 = len(pushes(P))
+    P.svc.tick()
+    assert len(pushes(P)) == n0 + 1
+    last = pushes(P)[-1]
+    assert last["roster_seq"] == seq(P) and b["id"] not in {m["account_id"] for m in last["members"]}
+    P.svc.tick()
+    assert len(pushes(P)) == n0 + 1  # đã khớp → không đẩy lại
+    # Studio đang ngủ lúc hạ vai trò → thức dậy (ready) → tick đẩy
+    P.store.exec("UPDATE studios SET state='sleeping' WHERE id=?", (st["id"],))
+    P.svc.members.change_role(owner, SLUG, c["id"], "viewer", confirm=SLUG)
+    n1 = len(pushes(P))
+    P.store.exec("UPDATE studios SET state='ready' WHERE id=?", (st["id"],))
+    P.svc.tick()
+    assert len(pushes(P)) == n1 + 1 and pushes(P)[-1]["roster_seq"] == seq(P)
+    assert {m["account_id"]: m["role"] for m in pushes(P)[-1]["members"]}[c["id"]] == "viewer"

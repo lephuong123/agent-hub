@@ -174,6 +174,10 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX account_addons_addon ON account_addons(addon_id);
     """,
+    # v5 (review S6b): seq sổ thành viên đã đẩy THÀNH CÔNG vào hub — `tick` đẩy lại khi roster_seq > roster_pushed_seq (hub ngủ/lỗi lúc đổi)
+    """
+    ALTER TABLE studios ADD COLUMN roster_pushed_seq INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 # Danh mục addon (§6b.2) — đồng bộ từ mã vào bảng `addons`; quản trị hệ sửa `default_value` theo hệ (sync không ghi đè).
