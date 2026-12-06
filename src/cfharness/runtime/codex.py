@@ -16,17 +16,108 @@ initialize → initialized → thread/start (hoặc thread/resume) → turn/star
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+from pathlib import Path
 from typing import Any
 
+from ..oscompat import IS_WINDOWS
 from .acp import native_model
 from .base import RunHandle, RunSpec, RuntimeError_
-from .rpcbase import (WEB_TOOLS, WRITE_TOOLS, RpcError, RpcRuntime, StreamSynth, hub_mcp_servers, load_native_session, mcp_tool_name,
+from .rpcbase import (WEB_TOOLS, WRITE_TOOLS, RpcError, RpcRuntime, StreamSynth, event, hub_mcp_servers, load_native_session, mcp_tool_name,
                       save_native_session, tool_allowlist)
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "features": {"apps": False},
     "project_doc_max_bytes": 0,
 }
+
+
+def rate_limit_info(rl: dict[str, Any]) -> dict[str, Any]:
+    """`account/rateLimits/updated` của Codex (`primary`/`secondary` = {usedPercent, windowDurationMins, resetsAt}, `rateLimitReachedType`)
+    → `rate_limit_info` dạng Claude mà dispatcher hiểu (`status` allowed|allowed_warning|rejected, `utilization` 0..1, `resetsAt`,
+    `rateLimitType`). Bản gốc giữ ở khoá `codex`. Dispatcher ghi nó vào cổng/trạng thái của khoá `codex:<tài khoản>` (runs.account_id),
+    không bao giờ của tài khoản Claude."""
+    wins: list[tuple[str, float, Any]] = []
+    for key in ("primary", "secondary"):
+        w = rl.get(key)
+        if isinstance(w, dict) and isinstance(w.get("usedPercent"), (int, float)):
+            wins.append((key, float(w["usedPercent"]), w.get("resetsAt")))
+    reached = bool(rl.get("rateLimitReachedType")) or any(p >= 100 for _, p, _ in wins)
+    top = max(wins, key=lambda x: (x[1] >= 100, x[1]), default=None)
+    if reached:  # cửa sổ đã chạm trần (ưu tiên cửa sổ reset muộn nhất trong số đã chạm — chờ ngắn hơn là chạy vào tường lần nữa)
+        full = [w for w in wins if w[1] >= 100] or ([top] if top else [])
+        top = max(full, key=lambda x: float(x[2] or 0)) if full else None
+    util = max((p for _, p, _ in wins), default=0.0) / 100.0
+    status = "rejected" if reached else ("allowed_warning" if util >= 0.8 else "allowed")
+    out: dict[str, Any] = {"status": status, "utilization": round(min(util, 1.0), 4), "codex": rl}
+    if top is not None:
+        out["rateLimitType"] = f"codex_{top[0]}"
+        if top[2]:
+            out["resetsAt"] = top[2]
+    return out
+
+
+def output_schema(schema: Any) -> Any:
+    """Schema của hub → `outputSchema` của Codex. OpenAI chạy structured output ở chế độ STRICT (đo thật codex-cli 0.173: thiếu
+    `additionalProperties:false` → `invalid_json_schema`): mọi object phải `additionalProperties:false` và liệt kê MỌI thuộc tính
+    trong `required`. Trường tuỳ chọn của hub → vẫn `required` nhưng cho phép `null`; `drop_optional_nulls` gỡ lại các `null` đó
+    để hub thấy đúng dạng schema gốc (trường vắng mặt)."""
+    if isinstance(schema, list):
+        return [output_schema(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: output_schema(v) for k, v in schema.items() if k not in ("properties", "required", "additionalProperties")}
+    props = schema.get("properties")
+    if schema.get("type") == "object" or isinstance(props, dict):
+        props = props if isinstance(props, dict) else {}
+        req = set(schema.get("required") or [])
+        out["properties"] = {n: (output_schema(v) if n in req else _nullable(output_schema(v))) for n, v in props.items()}
+        out["required"] = list(props)
+        out["additionalProperties"] = False
+    return out
+
+
+def _nullable(sub: Any) -> Any:
+    if not isinstance(sub, dict):
+        return sub
+    t = sub.get("type")
+    if isinstance(t, str):
+        sub = {**sub, "type": [t, "null"]}
+        if "enum" in sub:
+            sub["enum"] = [*sub["enum"], None]
+        return sub
+    if isinstance(t, list):
+        return sub if "null" in t else {**sub, "type": [*t, "null"]}
+    return {"anyOf": [sub, {"type": "null"}]}
+
+
+def drop_optional_nulls(value: Any, schema: Any) -> Any:
+    """Ngược với `output_schema`: bỏ khoá giá trị `null` của thuộc tính KHÔNG bắt buộc trong schema gốc (đệ quy object/mảng)."""
+    if not isinstance(schema, dict):
+        return value
+    if isinstance(value, dict) and isinstance(schema.get("properties"), dict):
+        req = set(schema.get("required") or [])
+        props = schema["properties"]
+        return {k: drop_optional_nulls(v, props.get(k)) for k, v in value.items() if not (v is None and k not in req)}
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return [drop_optional_nulls(v, schema["items"]) for v in value]
+    return value
+
+
+def parse_structured(text: str | None) -> Any:
+    """Câu trả lời cuối (đã bị ràng theo outputSchema) → object JSON; không phải JSON hợp lệ → None (`schema_valid=0`, hub coi là
+    `protocol_violation` như run Claude thiếu structured_output). Chịu được khối ```json … ``` bọc ngoài."""
+    t = (text or "").strip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[1] if "\n" in t else ""
+        t = t.rsplit("```", 1)[0].strip()
+    if not t:
+        return None
+    try:
+        return json.loads(t)
+    except (ValueError, TypeError):
+        return None
 
 
 def codex_mcp_config(spec: RunSpec, approval_mode: str = "prompt") -> dict[str, Any]:
@@ -45,6 +136,60 @@ def codex_mcp_config(spec: RunSpec, approval_mode: str = "prompt") -> dict[str, 
         ent["default_tools_approval_mode"] = approval_mode  # mọi tool MCP của hub hỏi qua elicitation → guard quyết
         out[name] = ent
     return out
+
+
+PROFILE = "cfharness"
+
+
+def _run_sandbox(spec: RunSpec) -> dict[str, Any] | None:
+    """Khối `sandbox` trong settings.json hub sinh cho run (`guard/runtime.sandbox_settings` — CÙNG danh sách chặn với run Claude).
+    None = sandbox của hub tắt cho run này (người tắt `guard.sandbox`, hoặc trust full)."""
+    p = spec.settings_path
+    if p is None:
+        return None
+    try:
+        sb = json.loads(Path(p).read_text(encoding="utf-8")).get("sandbox")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return sb if isinstance(sb, dict) and sb.get("enabled") else None
+
+
+def _expand(paths: Any) -> list[str]:
+    """Đường dẫn tuyệt đối cho profile Codex: glob KHÔNG có tác dụng trong profile (đo codex-cli 0.173) → tự liệt kê; đường dẫn
+    tương đối/lạ bỏ qua."""
+    import glob as _glob
+
+    out: list[str] = []
+    for x in paths or []:
+        x = str(x)
+        if any(c in x for c in "*?["):
+            out += _glob.glob(x)
+        elif os.path.isabs(x):
+            out.append(x)
+    return out
+
+
+def permission_profile(spec: RunSpec, mode: str) -> dict[str, Any] | None:
+    """Sandbox của hub → profile quyền của Codex (`permissions.<tên>.filesystem`, `default_permissions`). Đo thật codex-cli 0.173
+    macOS: sandbox `workspace-write` ĐỌC ĐƯỢC mọi file (secret, token socket của hub); profile `deny` chặn đọc ngay trong
+    `codex app-server`, nhưng CHỈ khi `thread/start` không kèm `sandbox` (tham số đó ghi đè profile). Không có sandbox của hub, hoặc
+    Windows (MXC chưa đo profile) → None = giữ `sandbox` như cũ."""
+    if IS_WINDOWS:
+        return None
+    sb = _run_sandbox(spec)
+    if sb is None:
+        return None
+    fsc = sb.get("filesystem") or {}
+    fs: dict[str, str] = {":root": "read", ":tmpdir": "write", ":slash_tmp": "write"}
+    if mode == "workspace-write":
+        fs[":project_roots"] = "write"
+        for x in [*_expand(fsc.get("allowWrite")), *[str(p) for p in spec.add_dirs or []]]:
+            fs[x] = "write"
+    for x in _expand(fsc.get("denyWrite")):
+        fs[x] = "read"
+    for x in _expand(fsc.get("denyRead")):  # sau cùng: cấm đọc thắng mọi quyền ghi/đọc
+        fs[x] = "deny"
+    return {PROFILE: {"filesystem": fs}}
 
 
 def sandbox_mode(spec: RunSpec, cfg: dict[str, Any]) -> str:
@@ -111,11 +256,11 @@ class CodexRuntime(RpcRuntime):
     kind = "codex"
 
     def capabilities(self) -> dict[str, bool]:
-        return {"steer": True, "approval": True, "fork": False, "resume": True, "json_schema": False, "budget": False}
+        return {"steer": True, "approval": True, "fork": False, "resume": True, "json_schema": True, "budget": False}
 
     def _argv(self, spec: RunSpec) -> list[str]:
-        if spec.agents_json or spec.plugin_dirs or spec.json_schema:
-            raise RuntimeError_("runtime codex không hỗ trợ subagents / plugin Claude Code / result_schema")
+        if spec.agents_json or spec.plugin_dirs:
+            raise RuntimeError_("runtime codex không hỗ trợ subagents / plugin Claude Code")
         argv = [self.binary()]
         ws = self.cfg.get("windows_sandbox", "mxc")
         if ws:
@@ -139,9 +284,17 @@ class CodexRuntime(RpcRuntime):
         roots = [str(p) for p in spec.add_dirs or []]
         if roots:
             cfg["sandbox_workspace_write"] = {**(cfg.get("sandbox_workspace_write") or {}), "writable_roots": roots}
+        mode = sandbox_mode(spec, self.cfg)
+        profile = permission_profile(spec, mode) if self.cfg.get("permission_profile", True) else None
         # ephemeral=false: thread được lưu → `thread/resume` ở tiến trình sau (đo X-10)
         p: dict[str, Any] = {"cwd": str(spec.cwd), "approvalPolicy": str(self.cfg.get("approval_policy") or "untrusted"),
-                             "sandbox": sandbox_mode(spec, self.cfg), "config": cfg, "ephemeral": False}
+                             "config": cfg, "ephemeral": False}
+        if profile is not None:  # KHÔNG gửi `sandbox` — nó ghi đè profile (đo thật)
+            cfg["default_permissions"] = PROFILE
+            cfg["permissions"] = profile
+            cfg.pop("sandbox_workspace_write", None)
+        else:
+            p["sandbox"] = mode
         model = native_model(spec.model) or self.cfg.get("model")
         if model:
             p["model"] = str(model)
@@ -192,7 +345,10 @@ class CodexRuntime(RpcRuntime):
         done: asyncio.Future = asyncio.get_running_loop().create_future()
         h.internal["turn_done"] = done
         synth.replay_user(spec.prompt)
-        res = await rpc.request("turn/start", {"threadId": tid, "input": [{"type": "text", "text": prompt}]}, timeout=120)
+        turn_params: dict[str, Any] = {"threadId": tid, "input": [{"type": "text", "text": prompt}]}
+        if spec.json_schema:  # lead/review/task có result_schema: câu trả lời cuối của lượt bị ràng theo schema (`outputSchema`)
+            turn_params["outputSchema"] = output_schema(spec.json_schema)
+        res = await rpc.request("turn/start", turn_params, timeout=120)
         h.internal["turn_id"] = ((res or {}).get("turn") or {}).get("id")
         turn = await self.wait_or_exit(h, done)
         h.internal["accepting"] = False
@@ -208,7 +364,11 @@ class CodexRuntime(RpcRuntime):
         status = str(turn.get("status") or "")
         err = turn.get("error") or h.internal.get("last_error")
         ok = status == "completed" and not h.stop_requested
+        structured = parse_structured(synth.last_text) if ok and h.spec.json_schema else None
+        if structured is not None:
+            structured = drop_optional_nulls(structured, h.spec.json_schema)
         synth.result(ok=ok, subtype="success" if ok else "error_during_execution", usage=usage, cost_usd=0.0, num_turns=1,
+                     structured_output=structured,
                      stop_reason=status or None, duration_ms=self._elapsed_ms(h),
                      error=None if ok else f"codex turn {status or '?'}: {(err or {}).get('message') if isinstance(err, dict) else err or ''}"[:2000],
                      model=h.internal.get("model"))
@@ -230,6 +390,12 @@ class CodexRuntime(RpcRuntime):
             if item.get("type") == "agentMessage":
                 synth.flush(final_text=str(item.get("text") or ""))
             elif _item_tool(item) is not None and item.get("id"):
+                if item.get("type") in ("commandExecution", "fileChange") and item.get("status") == "completed" \
+                        and str(item["id"]) not in h.internal.get("asked", set()):
+                    # P0 (plan-runtime-codex-grok-connectors-audit): với approvalPolicy=untrusted, codex 0.173 hỏi hub MỌI lệnh/patch —
+                    # guard là lớp chặn chính. Lệnh chạy xong mà KHÔNG hỏi = codex đổi hành vi → báo (sandbox profile vẫn giữ)
+                    synth.push(event(h, "isolation.violation", {"kind": "unapproved_exec", "name": item.get("type"),
+                                                                 "detail": "codex chạy thao tác không qua guard của hub"}))
                 if str(item["id"]) not in h.adapter.open_tools:
                     synth.tool_start(str(item["id"]), *_item_tool(item))  # type: ignore[misc]
                 synth.tool_end(str(item["id"]), *_item_result(item))
@@ -237,7 +403,9 @@ class CodexRuntime(RpcRuntime):
         elif method == "thread/tokenUsage/updated":
             h.internal["token_usage"] = params.get("tokenUsage") or {}
         elif method == "account/rateLimits/updated":
-            synth.feed({"type": "rate_limit_event", "rate_limit_info": params.get("rateLimits") or {}})
+            rl = params.get("rateLimits")
+            if isinstance(rl, dict):
+                synth.feed({"type": "rate_limit_event", "rate_limit_info": rate_limit_info(rl)})
         elif method == "error":
             h.internal["last_error"] = params.get("error") or params
         elif method == "thread/started":
@@ -252,6 +420,8 @@ class CodexRuntime(RpcRuntime):
 
     async def _on_request(self, h: RunHandle, method: str, params: dict[str, Any], rid: Any) -> Any:
         synth: StreamSynth = h.internal["synth"]
+        if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval") and params.get("itemId"):
+            h.internal.setdefault("asked", set()).add(str(params["itemId"]))
         if method == "item/commandExecution/requestApproval":
             item_id = str(params.get("itemId") or "") or None
             inp = {"command": _inner_command(params)}

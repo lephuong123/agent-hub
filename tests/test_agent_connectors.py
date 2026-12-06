@@ -52,7 +52,8 @@ async def d(hub_home):
 def test_tool_policy_connectors_normalized():
     assert ToolPolicy(connectors=["Atlassian", "claude.ai Claude Docs", "Claude Docs"]).connectors == ["Atlassian", "Claude_Docs"]
     assert ToolPolicy(connectors="Slack, Gmail").connectors == ["Slack", "Gmail"]
-    assert ToolPolicy(connectors=[]).connectors is None and ToolPolicy().connectors is None
+    # [] = tắt hẳn (CLI `--connectors none`), None = theo connectors.auto — không còn gộp [] thành None (K1)
+    assert ToolPolicy(connectors=[]).connectors == [] and ToolPolicy().connectors is None
     for bad in (["$(rm -rf)"], ["../x"], [""], 5):
         with pytest.raises(ValueError):
             ToolPolicy(connectors=bad)
