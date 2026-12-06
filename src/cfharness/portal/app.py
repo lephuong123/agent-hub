@@ -415,10 +415,11 @@ class PortalWeb:
         if isinstance(cur, Response):
             return cur
         acct, sess = cur
-        if acct["kind"] != "password" and not acct.get("pw_hash"):
+        if (acct["kind"] != "password" and not acct.get("pw_hash")) or not acct.get("must_change_pw"):
+            # Trang này KHÔNG hỏi mật khẩu hiện tại → chỉ cho lần đổi bắt buộc; đổi thường ở /account (/account/password đòi mật khẩu cũ)
             return RedirectResponse("/account", status_code=303)
         if request.method == "GET":
-            return self.render(request, "password_new.html", acct=acct, first=bool(acct.get("must_change_pw")))
+            return self.render(request, "password_new.html", acct=acct, first=True)
         f = await self.form(request)
         if f is None:
             return self.forbidden(request)

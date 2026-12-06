@@ -126,6 +126,20 @@ def test_forced_password_change_first_login(P):
     assert P.c.get("/account").status_code == 200
 
 
+def test_password_new_only_for_forced_change(P):
+    """Review S6b: /password/new (không hỏi mật khẩu hiện tại) chỉ dùng cho lần đổi BẮT BUỘC — phiên đã lấy được không đổi mật khẩu tuỳ ý."""
+    a = P.password_account()
+    P.login()
+    other = P.client()
+    assert P.login(c=other).status_code == 303
+    before = P.store.one("SELECT pw_hash FROM accounts WHERE id=?", (a["id"],))["pw_hash"]
+    assert P.c.get("/password/new").headers["location"] == "/account"
+    r = P.post("/password/new", {"password": "mot-mat-khau-moi-9x", "password2": "mot-mat-khau-moi-9x"}, csrf_from="/account")
+    assert r.status_code == 303 and r.headers["location"] == "/account"
+    assert P.store.one("SELECT pw_hash FROM accounts WHERE id=?", (a["id"],))["pw_hash"] == before
+    assert other.get("/account").status_code == 200  # phiên khác của chủ tài khoản còn nguyên
+
+
 def test_logout_and_logged_out(P):
     P.password_account()
     P.login()
