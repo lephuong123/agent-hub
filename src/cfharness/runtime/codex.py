@@ -16,6 +16,7 @@ initialize → initialized → thread/start (hoặc thread/resume) → turn/star
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 from .acp import native_model
@@ -52,6 +53,68 @@ def rate_limit_info(rl: dict[str, Any]) -> dict[str, Any]:
         if top[2]:
             out["resetsAt"] = top[2]
     return out
+
+
+def output_schema(schema: Any) -> Any:
+    """Schema của hub → `outputSchema` của Codex. OpenAI chạy structured output ở chế độ STRICT (đo thật codex-cli 0.173: thiếu
+    `additionalProperties:false` → `invalid_json_schema`): mọi object phải `additionalProperties:false` và liệt kê MỌI thuộc tính
+    trong `required`. Trường tuỳ chọn của hub → vẫn `required` nhưng cho phép `null`; `drop_optional_nulls` gỡ lại các `null` đó
+    để hub thấy đúng dạng schema gốc (trường vắng mặt)."""
+    if isinstance(schema, list):
+        return [output_schema(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: output_schema(v) for k, v in schema.items() if k not in ("properties", "required", "additionalProperties")}
+    props = schema.get("properties")
+    if schema.get("type") == "object" or isinstance(props, dict):
+        props = props if isinstance(props, dict) else {}
+        req = set(schema.get("required") or [])
+        out["properties"] = {n: (output_schema(v) if n in req else _nullable(output_schema(v))) for n, v in props.items()}
+        out["required"] = list(props)
+        out["additionalProperties"] = False
+    return out
+
+
+def _nullable(sub: Any) -> Any:
+    if not isinstance(sub, dict):
+        return sub
+    t = sub.get("type")
+    if isinstance(t, str):
+        sub = {**sub, "type": [t, "null"]}
+        if "enum" in sub:
+            sub["enum"] = [*sub["enum"], None]
+        return sub
+    if isinstance(t, list):
+        return sub if "null" in t else {**sub, "type": [*t, "null"]}
+    return {"anyOf": [sub, {"type": "null"}]}
+
+
+def drop_optional_nulls(value: Any, schema: Any) -> Any:
+    """Ngược với `output_schema`: bỏ khoá giá trị `null` của thuộc tính KHÔNG bắt buộc trong schema gốc (đệ quy object/mảng)."""
+    if not isinstance(schema, dict):
+        return value
+    if isinstance(value, dict) and isinstance(schema.get("properties"), dict):
+        req = set(schema.get("required") or [])
+        props = schema["properties"]
+        return {k: drop_optional_nulls(v, props.get(k)) for k, v in value.items() if not (v is None and k not in req)}
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return [drop_optional_nulls(v, schema["items"]) for v in value]
+    return value
+
+
+def parse_structured(text: str | None) -> Any:
+    """Câu trả lời cuối (đã bị ràng theo outputSchema) → object JSON; không phải JSON hợp lệ → None (`schema_valid=0`, hub coi là
+    `protocol_violation` như run Claude thiếu structured_output). Chịu được khối ```json … ``` bọc ngoài."""
+    t = (text or "").strip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[1] if "\n" in t else ""
+        t = t.rsplit("```", 1)[0].strip()
+    if not t:
+        return None
+    try:
+        return json.loads(t)
+    except (ValueError, TypeError):
+        return None
 
 
 def codex_mcp_config(spec: RunSpec, approval_mode: str = "prompt") -> dict[str, Any]:
@@ -136,11 +199,11 @@ class CodexRuntime(RpcRuntime):
     kind = "codex"
 
     def capabilities(self) -> dict[str, bool]:
-        return {"steer": True, "approval": True, "fork": False, "resume": True, "json_schema": False, "budget": False}
+        return {"steer": True, "approval": True, "fork": False, "resume": True, "json_schema": True, "budget": False}
 
     def _argv(self, spec: RunSpec) -> list[str]:
-        if spec.agents_json or spec.plugin_dirs or spec.json_schema:
-            raise RuntimeError_("runtime codex không hỗ trợ subagents / plugin Claude Code / result_schema")
+        if spec.agents_json or spec.plugin_dirs:
+            raise RuntimeError_("runtime codex không hỗ trợ subagents / plugin Claude Code")
         argv = [self.binary()]
         ws = self.cfg.get("windows_sandbox", "mxc")
         if ws:
@@ -217,7 +280,10 @@ class CodexRuntime(RpcRuntime):
         done: asyncio.Future = asyncio.get_running_loop().create_future()
         h.internal["turn_done"] = done
         synth.replay_user(spec.prompt)
-        res = await rpc.request("turn/start", {"threadId": tid, "input": [{"type": "text", "text": prompt}]}, timeout=120)
+        turn_params: dict[str, Any] = {"threadId": tid, "input": [{"type": "text", "text": prompt}]}
+        if spec.json_schema:  # lead/review/task có result_schema: câu trả lời cuối của lượt bị ràng theo schema (`outputSchema`)
+            turn_params["outputSchema"] = output_schema(spec.json_schema)
+        res = await rpc.request("turn/start", turn_params, timeout=120)
         h.internal["turn_id"] = ((res or {}).get("turn") or {}).get("id")
         turn = await self.wait_or_exit(h, done)
         h.internal["accepting"] = False
@@ -233,7 +299,11 @@ class CodexRuntime(RpcRuntime):
         status = str(turn.get("status") or "")
         err = turn.get("error") or h.internal.get("last_error")
         ok = status == "completed" and not h.stop_requested
+        structured = parse_structured(synth.last_text) if ok and h.spec.json_schema else None
+        if structured is not None:
+            structured = drop_optional_nulls(structured, h.spec.json_schema)
         synth.result(ok=ok, subtype="success" if ok else "error_during_execution", usage=usage, cost_usd=0.0, num_turns=1,
+                     structured_output=structured,
                      stop_reason=status or None, duration_ms=self._elapsed_ms(h),
                      error=None if ok else f"codex turn {status or '?'}: {(err or {}).get('message') if isinstance(err, dict) else err or ''}"[:2000],
                      model=h.internal.get("model"))

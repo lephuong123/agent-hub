@@ -166,6 +166,38 @@ def run_turn(text, turn_id):
     notify("turn/completed", {"threadId": THREAD, "turn": {"id": turn_id, "status": "completed", "error": None}})
 
 
+def schema_turn(schema, turn_id):
+    """turn/start có outputSchema: kiểm như OpenAI STRICT (mọi object additionalProperties:false + required đủ) — sai → turn failed
+    `invalid_json_schema` (đo thật codex-cli 0.173); đúng → câu trả lời cuối là JSON (trường tuỳ chọn = null, như model thật)."""
+    log("output_schema", schema=schema)
+
+    def bad(sc):
+        if isinstance(sc, dict):
+            if isinstance(sc.get("properties"), dict):
+                if sc.get("additionalProperties") is not False or set(sc.get("required") or []) != set(sc["properties"]):
+                    return True
+            return any(bad(v) for v in sc.values())
+        if isinstance(sc, list):
+            return any(bad(v) for v in sc)
+        return False
+
+    notify("turn/started", {"threadId": THREAD, "turn": {"id": turn_id, "status": "inProgress"}})
+    if bad(schema):
+        err = {"message": "Invalid schema for response_format 'codex_output_schema': 'schema.additionalProperties' is required"}
+        notify("turn/completed", {"threadId": THREAD, "turn": {"id": turn_id, "status": "failed", "error": err}})
+        return
+    props = schema.get("properties") or {}
+    if "verdict" in props:
+        out = {"verdict": "approve", "comment": "looks good"}
+    else:
+        out = {"summary": None, "subtasks": [{"key": "a", "title": "A", "body": "do a", "assignee": None, "role": None, "parents": None,
+                                              "isolate": None}]}
+    text = json.dumps(out)
+    notify("item/started", {"item": {"type": "agentMessage", "id": "msg-s", "text": ""}})
+    notify("item/completed", {"item": {"type": "agentMessage", "id": "msg-s", "text": text}})
+    notify("turn/completed", {"threadId": THREAD, "turn": {"id": turn_id, "status": "completed", "error": None}})
+
+
 def handle(m):
     meth, mid, p = m.get("method"), m.get("id"), m.get("params") or {}
     if meth is None:
@@ -200,7 +232,10 @@ def handle(m):
     elif meth == "turn/start":
         turn_id = "turn-1"
         send({"id": mid, "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
-        run_turn("".join(b.get("text", "") for b in p.get("input") or []), turn_id)
+        if p.get("outputSchema") is not None:
+            schema_turn(p["outputSchema"], turn_id)
+        else:
+            run_turn("".join(b.get("text", "") for b in p.get("input") or []), turn_id)
     elif handle_inline(m):
         return
     elif mid is not None:
