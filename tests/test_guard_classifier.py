@@ -218,6 +218,8 @@ DESTRUCTIVE_BASH = [
     "cfharness realm admin-create tt --email a@b.c --name A",  # hệ cổng đăng nhập (realm/cli.py) — chỉ người
     "cfharness realm show",
     "cfharness portal serve --realm tt",
+    "cfharness portal secret set --realm tt smtp.password",  # cổng đăng nhập (portal/cli.py) — chỉ người
+    "cfharness portal settings set --realm tt google.client_id x",
     "sqlite3 ~/.cfharness/hub.db 'select 1'".replace("~/.cfharness", "HUBHOME"),
     "rm -rf HUBHOME/ledger",
     "sed -i 's/rm/xx/' HUBHOME/policy/catalog.yaml",

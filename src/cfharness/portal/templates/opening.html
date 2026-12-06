@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Đang mở Studio{% endblock %}
+{% block ctx_studio %}<span class="p-ctx__sep" aria-hidden="true">/</span><span class="p-ctx__studio"><span class="p-avatar p-avatar--studio p-avatar--sm" aria-hidden="true">{{ studio.name | initials }}</span><span class="p-ctx__studio-name">{{ studio.name }}</span><span class="p-chip p-chip--{{ role }}">{{ role | role_vi }}</span></span>{% endblock %}
+{% block main %}
+{# Token handoff CHỈ nằm trong thân form POST (không URL, không log). JS 'self' tự gửi; không JS → người bấm "Mở Studio". #}
+<form class="p-card p-card--raised p-wait" action="{{ action }}" method="post" aria-busy="true" data-autosubmit>
+  <input type="hidden" name="token" value="{{ token }}">
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">{{ studio.name | initials }}</span>
+  <h1 class="p-h1">Đang mở Studio…</h1>
+  <p class="p-wait__who"><b>{{ studio.name }}</b><span class="p-chip p-chip--{{ role }}">{{ role | role_vi }}</span></p>
+  <p class="p-muted p-small">Bằng tài khoản <b>{{ acct.email or acct.username }}</b> · <span class="p-mono">{{ studio.slug }}.{{ realm.zone }}</span></p>
+  <progress class="p-progress" aria-label="Đang mở Studio"></progress>
+  <p class="p-sr" role="status">Đang mở Studio {{ studio.name }}.</p>
+  <p class="p-hint">Trang không tự chuyển sau vài giây? Bấm nút dưới đây.</p>
+  <div class="p-actions">
+    <a class="p-btn p-btn--ghost" href="/start?choose=1">Đổi Studio</a>
+    <button class="p-btn p-btn--primary" type="submit">Mở Studio</button>
+  </div>
+</form>
+{% endblock %}

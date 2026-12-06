@@ -120,6 +120,21 @@ MIGRATIONS: list[str] = [
          AND (SELECT COUNT(*) FROM memberships WHERE studio_id = OLD.studio_id AND role = 'owner') <= 1
         BEGIN SELECT RAISE(ABORT, 'studio must keep at least one owner'); END;
     """,
+    # v2 (S3/S4 — portal web): hub_id (aud của token handoff), job tạo Studio + số lần thử lại, danh sách chờ khi hệ đủ chỗ,
+    # phiên: cách đăng nhập + bước TOTP của phiên quản trị
+    """
+    ALTER TABLE studios ADD COLUMN hub_id TEXT;
+    ALTER TABLE studios ADD COLUMN job_id TEXT;
+    ALTER TABLE studios ADD COLUMN create_attempts INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE studios ADD COLUMN error_code TEXT;
+    ALTER TABLE sessions ADD COLUMN method TEXT;
+    ALTER TABLE sessions ADD COLUMN step_up_at REAL;
+    CREATE TABLE capacity_waitlist (
+        account_id TEXT PRIMARY KEY REFERENCES accounts(id), created_at REAL NOT NULL, notified_at REAL
+    );
+    CREATE INDEX invitations_email ON invitations(email);
+    CREATE INDEX email_tokens_account ON email_tokens(account_id, purpose);
+    """,
 ]
 
 # Danh mục addon (§6b.2) — đồng bộ từ mã vào bảng `addons`; quản trị hệ sửa `default_value` theo hệ (sync không ghi đè).

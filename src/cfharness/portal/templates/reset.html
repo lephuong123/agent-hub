@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert, pwfield, errof %}
+{% block title %}Đặt lại mật khẩu{% endblock %}
+{% block main %}
+<div class="p-card p-card--raised">
+  <h1 class="p-h1">Đặt lại mật khẩu</h1>
+  {% if state == "expired" %}
+    {{ alert("warn", "Link đặt lại mật khẩu đã dùng hoặc hết hạn (30 phút). Gửi yêu cầu mới nếu bạn vẫn cần.", role="alert") }}
+    <div class="p-actions"><a class="p-btn p-btn--primary" href="/password/forgot">Gửi link mới</a></div>
+  {% elif state == "done" %}
+    {{ alert("ok", "Mật khẩu đã đổi. Mọi nơi đang đăng nhập bằng tài khoản này đã được đăng xuất.") }}
+    <div class="p-actions"><a class="p-btn p-btn--primary" href="/login">Đăng nhập</a></div>
+  {% else %}
+    {% if other %}{{ alert("warn", "Trình duyệt này đang đăng nhập một tài khoản khác. Link này đặt lại mật khẩu cho " ~ (acct.username or acct.email) ~ ".") }}{% endif %}
+    <p class="p-muted">Tài khoản: <b class="p-mono">{{ acct.username or acct.email }}</b></p>
+    <form action="/password/reset" method="post" novalidate>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="t" value="{{ token }}">
+      <input class="p-sr" type="text" autocomplete="username" value="{{ acct.username or acct.email or '' }}" tabindex="-1" aria-hidden="true" readonly>
+      {{ pwfield("password", "Mật khẩu mới", rules={"len": False, "no_username": True, "not_common": True}, err=errof(errs, "password")) }}
+      {{ pwfield("password2", "Gõ lại mật khẩu mới", err=errof(errs, "password2")) }}
+      <button class="p-btn p-btn--primary p-btn--block" type="submit">Lưu mật khẩu</button>
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

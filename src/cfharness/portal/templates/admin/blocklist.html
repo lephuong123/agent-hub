@@ -1,0 +1,27 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Chặn đăng ký{% endblock %}
+{% block admin %}
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Chặn đăng ký</h1><p class="p-muted">Email/tên miền ở đây không tạo được tài khoản mới bằng Google. Tài khoản đã có không bị ảnh hưởng — khoá ở trang Tài khoản.</p></div></div>
+{% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
+<form class="p-card" action="/admin/blocklist" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="p-grid p-grid--2">
+    <div class="p-field"><label class="p-label" for="kind">Loại</label><select class="p-select" id="kind" name="kind"><option value="email">Email</option><option value="domain">Tên miền</option></select></div>
+    <div class="p-field"><label class="p-label" for="value">Giá trị</label><input class="p-input" id="value" name="value" placeholder="ai@vi-du.com hoặc vi-du.com" required></div>
+  </div>
+  <div class="p-field"><label class="p-label" for="note">Ghi chú <span class="p-label__opt">(không bắt buộc)</span></label><input class="p-input" id="note" name="note" maxlength="200"></div>
+  <div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Thêm vào danh sách chặn</button></div>
+</form>
+<div class="p-tablewrap"><table class="p-table">
+  <thead><tr><th scope="col">Loại</th><th scope="col">Giá trị</th><th scope="col">Ghi chú</th><th scope="col">Thêm lúc</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead>
+  <tbody>
+  {% for b in items %}
+    <tr><td>{{ "Email" if b.kind == "email" else "Tên miền" }}</td><td class="p-mono">{{ b.value }}</td><td>{{ b.note or "" }}</td><td>{{ b.created_at | date }}</td>
+      <td class="p-table__act"><form action="/admin/blocklist" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ b.kind }}"><input type="hidden" name="value" value="{{ b.value }}"><input type="hidden" name="remove" value="1"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">Gỡ</button></form></td></tr>
+  {% else %}
+    <tr><td colspan="5" class="p-muted">Chưa chặn gì.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

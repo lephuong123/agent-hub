@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert, pwfield %}
+{% block title %}Đăng nhập{% endblock %}
+{% block main %}
+<div class="p-card p-card--raised">
+  <div class="p-auth__brand">
+    {% if logo %}<img class="p-auth__logo" src="{{ logo }}" alt="">{% endif %}
+    <h1 class="p-h1">Đăng nhập {{ realm.display_name }}</h1>
+    <p class="p-auth__host">{{ realm.portal_host }}</p>
+  </div>
+  {% if err_text %}{{ alert("danger" if err in ("blocked", "account_locked", "sub_mismatch", "unverified") else "warn", err_text, role="alert") }}{% endif %}
+  {% if result == "bad" %}{{ alert("danger", "Tên đăng nhập hoặc mật khẩu chưa đúng." ~ (" Còn " ~ remaining ~ " lần thử trước khi tạm khoá 15 phút." if remaining is not none and remaining <= 3 else ""), role="alert") }}
+  {% elif result == "locked" %}{{ alert("danger", "Đăng nhập sai nhiều lần. Thử lại sau " ~ (until | hhmm) ~ (", hoặc đặt lại mật khẩu." if mail_on else ", hoặc nhờ quản trị hệ đặt lại mật khẩu."), title="Tạm khoá đăng nhập", role="alert") }}
+  {% elif result == "account_locked" %}{{ alert("danger", "Quản trị hệ đã tạm khoá tài khoản này. Liên hệ quản trị hệ để biết thêm.", role="alert") }}
+  {% elif result == "pending" %}{{ alert("warn", "Tài khoản này chưa kích hoạt. Mở link kích hoạt quản trị hệ đã gửi cho bạn.", role="alert") }}{% endif %}
+
+  {% if google_on %}
+  <a class="p-gbtn" href="/auth/google/start{% if next %}?next={{ next | urlencode }}{% endif %}"><img class="p-gbtn__logo" src="/static/google-g.svg" alt=""><span>Đăng nhập bằng Google</span></a>
+  <p class="p-hint p-center">Ai có Gmail cũng dùng được. Lần đầu sẽ tạo tài khoản mới cho bạn.</p>
+  <div class="p-or">hoặc tài khoản do quản trị cấp</div>
+  {% endif %}
+
+  <form action="/login" method="post" novalidate>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <div class="p-field">
+      <label class="p-label" for="username">Tên đăng nhập</label>
+      <input class="p-input" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{ username or '' }}" required>
+    </div>
+    {{ pwfield("password", "Mật khẩu", ac="current-password") }}
+    {% if mail_on %}<div class="p-linkrow p-linkrow--end"><a href="/password/forgot">Quên mật khẩu?</a></div>{% endif %}
+    <button class="p-btn p-btn--primary p-btn--block" type="submit">Đăng nhập</button>
+  </form>
+</div>
+<p class="p-small p-muted p-center">Khi đăng nhập, bạn đồng ý với <a href="{{ terms_url }}">Điều khoản sử dụng</a> và <a href="{{ privacy_url }}">Chính sách quyền riêng tư</a> của {{ realm.display_name }}.</p>
+<p class="p-small p-muted p-center">Chưa có tài khoản và không dùng Gmail? Nhờ quản trị của đơn vị cấp tài khoản cho bạn.</p>
+{% endblock %}

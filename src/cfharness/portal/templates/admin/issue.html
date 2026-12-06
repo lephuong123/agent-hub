@@ -1,0 +1,28 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Cấp tài khoản{% endblock %}
+{% block admin %}
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Cấp tài khoản</h1><p class="p-muted">Cho người không dùng Gmail. Mỗi tài khoản phải thuộc ít nhất một Studio.</p></div></div>
+{% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
+<form class="p-card" action="/admin/accounts/new" method="post" novalidate>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="p-grid p-grid--2">
+    <div class="p-field"><label class="p-label" for="name">Họ tên</label><input class="p-input" id="name" name="name" value="{{ f.name or '' }}" required></div>
+    <div class="p-field"><label class="p-label" for="username">Tên đăng nhập</label><input class="p-input p-input--mono" id="username" name="username" autocapitalize="none" spellcheck="false" value="{{ f.username or '' }}" required><p class="p-hint">3–40 ký tự: chữ thường không dấu, số, dấu chấm/gạch.</p></div>
+  </div>
+  <div class="p-field"><label class="p-label" for="email">Email <span class="p-label__opt">(không bắt buộc)</span></label><input class="p-input" id="email" name="email" type="email" value="{{ f.email or '' }}"><p class="p-hint">Có email {% if mail_on %}thì gửi thông tin đăng nhập qua thư và người dùng tự đặt lại được mật khẩu{% else %}thì người dùng nhận được thư khi hệ bật gửi thư{% endif %}.</p></div>
+  <fieldset class="p-field"><legend class="p-label">Studio của người này</legend>
+    <label class="p-check"><input type="radio" name="mode" value="new"{% if f.mode != "existing" %} checked{% endif %}><span>Tạo Studio mới, người này làm Chủ Studio</span></label>
+    <div class="p-grid p-grid--2">
+      <div class="p-field"><label class="p-label" for="studio_name">Tên Studio</label><input class="p-input" id="studio_name" name="studio_name" value="{{ f.studio_name or '' }}"></div>
+      <div class="p-field"><label class="p-label" for="studio_slug">Địa chỉ</label><div class="p-affix"><input class="p-input p-input--mono" id="studio_slug" name="studio_slug" autocapitalize="none" value="{{ f.studio_slug or '' }}"><span class="p-affix__suffix" aria-hidden="true">.{{ realm.zone }}</span></div></div>
+    </div>
+    <label class="p-check"><input type="radio" name="mode" value="existing"{% if f.mode == "existing" %} checked{% endif %}><span>Thêm vào Studio có sẵn</span></label>
+    <div class="p-grid p-grid--2">
+      <div class="p-field"><label class="p-label" for="studio_id">Studio</label><select class="p-select" id="studio_id" name="studio_id">{% for s in studios %}<option value="{{ s.id }}"{% if f.studio_id == s.id %} selected{% endif %}>{{ s.name }} ({{ s.slug }})</option>{% endfor %}</select></div>
+      <div class="p-field"><label class="p-label" for="role">Vai trò</label><select class="p-select" id="role" name="role">{% for r in ("member", "admin", "viewer") %}<option value="{{ r }}"{% if (f.role or "member") == r %} selected{% endif %}>{{ r | role_vi }}</option>{% endfor %}</select></div>
+    </div>
+  </fieldset>
+  <div class="p-actions"><a class="p-btn p-btn--ghost" href="/admin/accounts">Thôi</a><button class="p-btn p-btn--primary" type="submit">Cấp tài khoản</button></div>
+</form>
+{% endblock %}

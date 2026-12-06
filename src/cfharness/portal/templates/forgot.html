@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Quên mật khẩu{% endblock %}
+{% block main %}
+<div class="p-card p-card--raised">
+  <h1 class="p-h1">Quên mật khẩu</h1>
+  {% if state == "no_smtp" %}
+    {{ alert("info", realm.display_name ~ " chưa bật gửi thư. Nhờ quản trị hệ đặt lại mật khẩu cho bạn — họ sẽ đưa bạn một mật khẩu tạm.") }}
+  {% elif state == "sent" %}
+    {{ alert("ok", "Nếu " ~ email ~ " là email của một tài khoản dùng mật khẩu, thư đặt lại mật khẩu đang trên đường tới. Link dùng được trong 30 phút.", title="Đã gửi yêu cầu") }}
+    <p class="p-hint">Không thấy thư? Xem mục Thư rác, hoặc thử lại sau một phút.</p>
+  {% else %}
+    {% if state == "invalid" %}{{ alert("danger", "Email chưa đúng dạng.", role="alert") }}{% endif %}
+    <p class="p-muted">Nhập email của tài khoản. Tài khoản đăng nhập bằng Google thì đặt lại mật khẩu ở Google.</p>
+    <form action="/password/forgot" method="post" novalidate>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="p-field"><label class="p-label" for="email">Email</label><input class="p-input" id="email" name="email" type="email" autocomplete="email" value="{{ email or '' }}" required></div>
+      <button class="p-btn p-btn--primary p-btn--block" type="submit">Gửi link đặt lại</button>
+    </form>
+  {% endif %}
+  <div class="p-linkrow"><a href="/login">Về trang đăng nhập</a></div>
+</div>
+{% endblock %}

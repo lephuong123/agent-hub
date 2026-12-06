@@ -161,8 +161,53 @@ def studio_get(ctx, p: HubRefP) -> dict[str, Any]:
     jobs = ctx.state.jobs.list(target=u["os_user"], limit=1)
     j = ctx.state.jobs.get(jobs[0]["id"]) if jobs else None
     steps = [{"name": s["name"], "title": s["title"], "state": s["state"]} for s in (j or {}).get("steps", [])]
-    return {"hub_ref": u["id"], "state": u["state"],
-            "job": {"id": j["id"], "kind": j["kind"], "state": j["state"], "error": j.get("error"), "steps": steps} if j else None}
+    return {"hub_ref": u["id"], "state": u["state"], "hub_id": _hub_id(u["os_user"]),
+            "job": {"id": j["id"], "kind": j["kind"], "state": j["state"], "error": j.get("error"), "steps": steps,
+                    "created_at": j.get("created_at")} if j else None}
+
+
+def _hub_id(os_user: str) -> str:
+    """`aud` của token handoff = `admin_overview.hub_id(HUB_HOME)` của Studio (HUB_HOME mặc định `~/.cfharness`, S2)."""
+    from pathlib import Path
+
+    from ..admin_overview import hub_id
+    from .lifecycle import home
+
+    return hub_id(Path(home(os_user)) / ".cfharness")
+
+
+def _create_job(ctx, u: dict[str, Any]) -> dict[str, Any] | None:
+    for j in ctx.state.jobs.list(target=u["os_user"], limit=20):
+        if j["kind"] == "studio.create":
+            return j
+    return None
+
+
+@op("realm.studio_retry", group="realm", risk="normal", params=HubRefP, target=lambda p: p.hub_ref, realm=True)
+def studio_retry(ctx, p: HubRefP) -> dict[str, Any]:
+    """Thử lại job tạo Studio đang lỗi — làm tiếp từ bước lỗi (check/apply của job chạy lại được)."""
+    u = realm_hub(ctx, p.hub_ref)
+    j = _create_job(ctx, u)
+    if u["state"] != "create_failed" or not j or j["state"] != "failed":
+        raise OpError("conflict", "Studio không ở trạng thái tạo lỗi")
+    ctx.db.exec("UPDATE hub_users SET state='creating' WHERE id=? AND state='create_failed'", (u["id"],))
+    ctx.state.jobs.retry(j["id"])
+    ctx.job_id = j["id"]
+    return {"job_id": j["id"], "hub_ref": u["id"]}
+
+
+@op("realm.studio_cancel", group="realm", risk="high", params=HubRefP, target=lambda p: p.hub_ref, realm=True)
+def studio_cancel(ctx, p: HubRefP) -> dict[str, Any]:
+    """Huỷ Studio tạo lỗi (chưa có dữ liệu người dùng): huỷ job + dọn các bước đã làm (undo) → trả lại địa chỉ."""
+    u = realm_hub(ctx, p.hub_ref)
+    j = _create_job(ctx, u)
+    if u["state"] != "create_failed" or not j or j["state"] != "failed":
+        raise OpError("conflict", "Chỉ huỷ được Studio tạo chưa xong")
+    try:
+        res = ctx.state.jobs.cancel(j["id"], cleanup=True)
+    except ValueError as e:
+        raise OpError("conflict", str(e)) from None
+    return {"hub_ref": u["id"], "undone": res.get("undone", [])}
 
 
 # ============================================================================ khoá / mở / ngủ / đánh thức / xoá (§5.2, Q8)
@@ -306,10 +351,9 @@ def set_portal_pubkey(ctx, p: HubRefP) -> dict[str, Any]:
     pub = read_public(RealmPaths.of(ctx.realm.id))
     if not pub:
         raise OpError("conflict", "hệ chưa có khoá ký handoff")
-    for k, v in (("web.portal.pubkey", pub), ("web.portal.kid", key_id(pub))):
-        res = ctx.state.runner.cfh(u["os_user"], "config", "set", k, v, timeout=60)
-        if not res.ok:
-            raise OpError("failed", f"không đặt được {k}")
+    res = ctx.state.runner.cfh(u["os_user"], "config", "set", "web.portal.pubkey", pub, timeout=60)
+    if not res.ok:
+        raise OpError("failed", "không đặt được web.portal.pubkey")
     ctx.state.runner.run(["launchctl", "kickstart", "-k", f"system/com.cfharness.web.{u['os_user']}"], timeout=30)
     return {"kid": key_id(pub)}
 

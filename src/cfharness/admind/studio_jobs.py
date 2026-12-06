@@ -71,18 +71,35 @@ class SharedInstallStep(Step):
         jc.log(f"bản cài chung: {(r.out or '').strip()[:80]}")
 
 
+# AI mặc định của Studio mới = model local (Q6, plan §5.7): Ollama bật + provider ollama cho mọi agent chưa đặt riêng; việc học nền KHÔNG
+# BAO GIỜ sang cloud (jobs=local — không có tài khoản Claude) và các vòng sinh việc nền tốn model tắt (graph_extract/mirror, curation LLM,
+# eval gate); `quota_invert` tắt. Bật lại khi quản trị gán addon AI cloud (S6b). `runtime.ollama.jobs` không có giá trị "skip"
+# (provider_routing.JOB_MODES) → dùng "local" + tắt nguồn sinh việc.
+AI_LOCAL_DEFAULTS: tuple[tuple[str, str], ...] = (
+    ("runtime.ollama.enabled", "true"),
+    ("runtime.default_provider", "ollama"),
+    ("runtime.ollama.quota_invert", "false"),
+    ("runtime.ollama.jobs", '{"graph_extract": "local", "graph_mirror": "local", "eval_judge": "local", "curator": "local", '
+                            '"review": "local"}'),
+    ("learning.graph_extract", "false"),
+    ("learning.graph_mirror_memory", "false"),
+    ("curation.enabled", "false"),
+    ("eval.enabled", "false"),
+)
+
+
 class PortalConfigStep(Step):
     name, title = "portal_config", "Đăng nhập qua cổng của hệ (web.login_mode=portal, khoá công khai handoff) + AI local mặc định"
 
     def apply(self, jc: JobCtx) -> None:
         cfg, p = _realm(jc), jc.params
-        sets = [("web.login_mode", "portal"), ("web.portal.realm", cfg.id), ("web.portal.issuer", cfg.issuer),
-                ("web.portal.origin", cfg.portal_origin), ("web.portal.studio_id", p["studio_id"]),
-                ("web.portal.pubkey", p["portal_pubkey"]), ("web.portal.kid", p["portal_kid"]),
-                ("runtime.default_provider", "ollama")]
+        # hợp đồng S2 (studio/service.validate_setting): CHỈ web.portal.{pubkey, origin, realm}; `iss` của token = mã hệ (= web.portal.realm).
+        # login_mode đặt SAU CÙNG (hub kiểm đủ origin + realm + public_origin khi bật chế độ portal).
+        sets = [("web.portal.realm", cfg.id), ("web.portal.origin", cfg.portal_origin), ("web.portal.pubkey", p["portal_pubkey"]),
+                ("web.login_mode", "portal"), *AI_LOCAL_DEFAULTS]
         for k, v in sets:
             _ok(jc.runner.cfh(_u(jc), "config", "set", k, v, timeout=60), f"config set {k}")
-        jc.log(f"đăng nhập qua {cfg.portal_origin} · khoá kid {p['portal_kid']} · AI mặc định: model local")
+        jc.log(f"đăng nhập qua {cfg.portal_origin} · khoá kid {p['portal_kid']} · AI mặc định: model local, việc học nền tắt")
 
 
 class FinishStudio(FinishCreate):

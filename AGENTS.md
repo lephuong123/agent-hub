@@ -985,3 +985,24 @@ nếu chạm hub, + ca đỏ "hệ A gọi trên hub hệ B" trong `tests/test_r
 chỉ đọc từ dữ liệu của hệ (op không nhận khoá qua tham số). Agent không đọc/ghi `/var/db/cfharness-portal`, `/etc/cfharness/realms` (rule `admin_shared`
 qua `classifier.admin_roots()`, sandbox + `permissions.deny`, cả trust_full); `cfharness realm|portal` ∈ `HUB_HUMAN_ONLY_CLI`. Thư mục gốc mới của hệ →
 thêm vào `realm.paths.PROTECTED_ROOTS` + ca trong `tests/test_guard_classifier.py`.
+
+## Cổng đăng nhập của hệ — S3+S4 (`portal/`: web cổng, đăng nhập, tạo Studio, handoff, quản trị hệ tối thiểu)
+Chi tiết, lệch kế hoạch, việc dở: `docs/dev-notes/studio-s34.md`. Migration portal.db **v2** (`realm/store.py`). Test: `tests/test_portal_auth.py`,
+`tests/test_portal_studio.py` (helper `tests/portal_fakes.py`: Google/admind/Turnstile/SMTP GIẢ), ca retry/cancel trong `tests/test_realm_admind.py`.
+
+| Module | Vai trò |
+|---|---|
+| `portal/app.py` | Starlette MỘT hệ, chỉ loopback; `HostRouter` (zone → trang giới thiệu tĩnh, `hub.<zone>` → cổng, loopback → `/healthz`, khác → 421); `SecurityHeaders` (CSP `'self'`, Referrer-Policy strict-origin-when-cross-origin); cookie `__Host-cfh_<hệ>` (+ `_pre`, `_oidc`), quản trị `cfh_<hệ>_admin` Path=/admin Strict; `form()` = Origin + Sec-Fetch-Site + CSRF HMAC |
+| `portal/service.py` | Nghiệp vụ (mật khẩu scrypt + khoá, Google + luật liên kết, phiên sha256, đặt lại qua thư, tạo/tiến độ/thử lại/huỷ/vào/đánh thức Studio, lời mời, quản trị hệ); `PortalError(code, message)` |
+| `portal/oidc.py`, `handoff.py` | Google code+PKCE+state+nonce, chỉ RS256, `email_verified is True`; token handoff EdDSA theo hợp đồng S2 (`iss` mã hệ, `aud` hub_id, ≤ 60 s) |
+| `portal/mailer.py`, `turnstile.py`, `http.py`, `admind.py` | SMTP (Gmail mật khẩu ứng dụng) / hộp thư giả; Turnstile; HTTPS không proxy/redirect; op `realm.*` |
+| `portal/cli.py` | `cfharness portal serve --realm X` (LaunchDaemon của hệ), `portal settings show|set`, `portal secret set|rm|status` (stdin → vault) — chỉ người |
+
+Bất biến: cổng không bao giờ chạy lệnh máy — mọi việc trên máy qua admind `realm.*` (op mới → như mục S1). Token handoff chỉ trong thân form POST
+tự gửi (không URL/log/audit); khoá riêng chỉ ở vault của hệ. Mật khẩu/token phiên/token đặt lại/mật khẩu tạm/secret không bao giờ vào DB dạng rõ,
+audit, log (DB chỉ sha256; mật khẩu tạm hiện MỘT lần). Đăng nhập sai: CÙNG một câu cho "không có tài khoản" và "sai mật khẩu"; trạng thái khoá
+tài khoản chỉ lộ sau mật khẩu đúng; bộ đếm khoá ở portal.db. Google: `sub` đã biết thắng email; email trùng tài khoản đã gắn `sub` khác → từ chối
+(không bao giờ tự đổi liên kết). A4: mọi tài khoản thuộc ≥ 1 Studio — quản trị cấp tài khoản phải chọn tạo Studio mới hoặc thêm vào Studio có sẵn.
+POST mới → qua `PortalWeb.form()` (quản trị: `form(admin=True)`); trang mới không script/style inline — JS trong `static/portal.js`, chữ qua
+`textContent`; nới CSP chỉ theo trang (như Turnstile, `form-action` handoff) + ca trong test. Thêm cấu hình cổng → `service.SETTINGS_SAFE`
+(không bí mật) hoặc `SECRET_NAMES` (vault).

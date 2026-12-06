@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Bắt đầu{% endblock %}
+{% block mainclass %}p-auth{% endblock %}
+{% block main %}
+<h1 class="p-h1">Chào {{ (acct.name or acct.username or "").split()[-1] if (acct.name or acct.username) else "bạn" }}, bắt đầu từ đâu?</h1>
+{% if linked %}{{ alert("ok", "Đã liên kết Google với tài khoản sẵn có của bạn. Lần sau đăng nhập bằng Google là vào thẳng.") }}{% endif %}
+{% if gone %}{{ alert("warn", "Lời mời không còn hiệu lực — đã hết hạn hoặc đã được thu hồi. Nhờ người mời gửi lời mời mới nếu bạn vẫn cần vào.", title="Lời mời không còn hiệu lực") }}{% endif %}
+{% if not studios and not invites %}
+<p class="p-lead">Mọi tài khoản làm việc trong một Studio. Tạo Studio của bạn, hoặc nhờ người quen mời bạn vào Studio của họ.</p>
+{% elif invites %}
+<p class="p-lead">Bạn có {{ invites | length }} lời mời đang chờ. Vào Studio được mời để làm việc cùng mọi người{% if can_create %}, hoặc tạo Studio của riêng bạn{% endif %}.</p>
+{% endif %}
+
+{% if invites %}
+<h2 class="p-h2" id="inv">Studio được mời</h2>
+<ul class="p-choices" aria-labelledby="inv">
+  {% for i in invites %}
+  <li>
+    <form class="p-card" action="/invites/{{ i.id }}/accept" method="post">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <span class="p-avatar p-avatar--studio" aria-hidden="true">{{ i.studio_name | initials }}</span>
+      <span class="p-card__main">
+        <span class="p-row"><b>{{ i.studio_name }}</b><span class="p-chip p-chip--{{ i.role }}">{{ i.role | role_vi }}</span></span>
+        <span class="p-card__meta">{% if i.inviter_name %}{{ i.inviter_name }} mời · {% endif %}hết hạn <time>{{ i.exp | date }}</time>{% if i.studio_state == "sleeping" %} · Studio đang ngủ, mở mất khoảng nửa phút{% endif %}</span>
+        {% if need_terms %}<label class="p-check"><input type="checkbox" name="terms" value="1" required><span>Tôi đồng ý với <a href="{{ terms_url }}">Điều khoản sử dụng</a> và <a href="{{ privacy_url }}">Chính sách quyền riêng tư</a></span></label>{% endif %}
+      </span>
+      <button class="p-btn p-btn--primary p-btn--sm" type="submit">Nhận lời mời và vào</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if studios %}
+<h2 class="p-h2" id="mine">Studio của tôi</h2>
+<ul class="p-choices" aria-labelledby="mine">
+  {% for s in studios %}
+  <li>
+    <a class="p-card p-card--link" href="{{ ('/studios/' ~ s.id ~ '/progress') if s.state in ('provisioning', 'failed') and s.owner_account_id == acct.id else ('/s/' ~ s.slug) }}">
+      <span class="p-avatar p-avatar--studio" aria-hidden="true">{{ s.name | initials }}</span>
+      <span class="p-card__main">
+        <span class="p-row"><b>{{ s.name }}</b><span class="p-chip p-chip--{{ s.role }}">{{ s.role | role_vi }}</span></span>
+        <span class="p-card__meta"><span class="p-mono">{{ s.slug }}.{{ realm.zone }}</span>{% if s.last_active_at %} · dùng lần cuối <time>{{ s.last_active_at | date }}</time>{% endif %}</span>
+      </span>
+      {% if s.state == "ready" %}<span class="p-tag p-tag--ok">Sẵn sàng</span>
+      {% elif s.state == "sleeping" %}<span class="p-tag">Đang ngủ</span>
+      {% elif s.state == "provisioning" %}<span class="p-tag p-tag--info p-tag--busy">Đang tạo</span>
+      {% elif s.state == "failed" %}<span class="p-tag p-tag--danger">Tạo chưa xong</span>
+      {% elif s.state == "locked" %}<span class="p-tag p-tag--warn">Tạm khoá</span>{% endif %}
+      <span class="p-card__chev" aria-hidden="true">›</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if can_create %}
+{% if studios or invites %}<div class="p-or">hoặc</div>{% endif %}
+<div class="p-card">
+  <h2 class="p-card__title">Tạo Studio của tôi</h2>
+  <p class="p-muted">Một Studio riêng cho bạn và nhóm của bạn: điều phối viên AI, các agent, việc và tệp. Mỗi tài khoản sở hữu một Studio — vẫn tham gia Studio của người khác được.</p>
+  <div class="p-actions"><a class="p-btn p-btn--secondary" href="/studios/new">Tạo Studio của tôi</a></div>
+</div>
+{% endif %}
+<nav class="p-linkrow"><a href="/account">Tài khoản</a></nav>
+{% endblock %}

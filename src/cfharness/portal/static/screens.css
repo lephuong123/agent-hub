@@ -1,0 +1,65 @@
+/* 10-auth — thành phần RIÊNG của bộ màn đăng nhập / tạo Studio. Nạp SAU tokens.css + components.css.
+ * Chỉ dùng token --p-*; tiền tố p-; trạng thái = thuộc tính chuẩn (aria-invalid, aria-busy…), không class is-*.
+ * Danh sách + lý do từng class: FLOW.md §6. Khối .p-variant* CHỈ để trình bày nhiều trạng thái trong một mockup — không vào sản phẩm. */
+
+/* ---------------------------------------------------------------- đầu thẻ đăng nhập: logo + tên hệ + tên miền (người tự kiểm đúng cổng) */
+.p-auth__brand { text-align: center; margin: 0 0 var(--p-s5); }
+.p-auth__logo { width: 48px; height: 48px; display: block; margin: 0 auto var(--p-s3); }
+.p-auth__host { margin: 0; font-size: var(--p-fs-sm); color: var(--p-muted); font-family: var(--p-mono); }
+.p-auth__brand .p-h1 { margin-bottom: var(--p-s1); }
+.p-center { text-align: center; }
+.p-center .p-lead { margin-left: auto; margin-right: auto; }
+
+/* hàng link phụ (Quên mật khẩu, Đăng nhập lại…): mỗi link là vùng chạm 44px */
+.p-linkrow { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 var(--p-s4); margin: var(--p-s3) 0 0; font-size: var(--p-fs-sm); }
+.p-linkrow a { display: inline-flex; align-items: center; min-height: var(--p-tap); color: var(--p-accent-ink); text-underline-offset: 2px; }
+.p-linkrow--end { justify-content: flex-end; margin: calc(-1 * var(--p-s3)) 0 var(--p-s2); }
+
+/* ---------------------------------------------------------------- ô nhập có hậu tố (địa chỉ Studio: [phong-ke-hoach][.trungtamdhs.com]) */
+.p-affix { display: flex; align-items: stretch; min-width: 0; border: 1px solid var(--p-field-line); border-radius: var(--p-r); background: var(--p-surface);
+  transition: border-color var(--p-dur-fast), box-shadow var(--p-dur-fast); }
+.p-affix .p-input { flex: 1 1 6rem; min-width: 0; border: 0; border-radius: var(--p-r) 0 0 var(--p-r); box-shadow: none; }
+.p-affix .p-input:focus { box-shadow: none; }
+.p-affix__suffix { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; padding: 0 var(--p-s3); background: var(--p-surface-2);
+  border-left: 1px solid var(--p-line-2); border-radius: 0 var(--p-r) var(--p-r) 0; color: var(--p-muted); font: var(--p-fs-sm)/1.3 var(--p-mono);
+  overflow-wrap: anywhere; }
+.p-affix:focus-within { border-color: var(--p-focus); box-shadow: 0 0 0 1px var(--p-focus), 0 0 0 4px var(--p-accent-soft); }
+.p-affix:has(.p-input[aria-invalid="true"]) { border-color: var(--p-danger); box-shadow: 0 0 0 1px var(--p-danger); }
+
+/* ---------------------------------------------------------------- kết quả kiểm một ô (đang kiểm / dùng được) — lỗi vẫn dùng .p-error */
+.p-status { display: flex; gap: 6px; align-items: flex-start; margin: 0; font-size: var(--p-fs-sm); color: var(--p-muted); }
+.p-status--ok { color: var(--p-ok); font-weight: var(--p-fw-med); }
+.p-status--ok::before { content: "✓"; flex: none; font-weight: 700; }
+.p-status[aria-busy="true"]::before { content: ""; width: 12px; height: 12px; margin-top: 3px; flex: none; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; animation: p-spin .8s linear infinite; }
+
+/* gợi ý thay thế (địa chỉ đã có người dùng): mỗi gợi ý là một <button> chọn nhanh */
+.p-suggest { display: flex; flex-wrap: wrap; gap: var(--p-s2); margin: var(--p-s1) 0 0; padding: 0; list-style: none; }
+.p-suggest button { min-height: var(--p-tap); padding: 0 var(--p-s3); border: 1px solid var(--p-field-line); border-radius: var(--p-r-pill);
+  background: var(--p-surface); color: var(--p-text); font: var(--p-fs-sm) var(--p-mono); cursor: pointer; }
+.p-suggest button:hover { background: var(--p-surface-2); }
+.p-suggest button:focus-visible { outline: var(--p-ring-w) solid var(--p-focus); outline-offset: var(--p-ring-off); }
+
+/* ---------------------------------------------------------------- chỗ đặt widget Cloudflare Turnstile (widget thật do tệp 'self' nạp; ở đây là khung giữ chỗ) */
+.p-turnstile { display: flex; align-items: center; gap: var(--p-s3); width: 300px; max-width: 100%; min-height: 65px; padding: var(--p-s2) var(--p-s3);
+  border: 1px dashed var(--p-field-line); border-radius: var(--p-r-sm); background: var(--p-surface-2); color: var(--p-text-2); font-size: var(--p-fs-sm); }
+.p-turnstile__box { width: 24px; height: 24px; flex: none; border: 2px solid var(--p-field-line); border-radius: 4px; background: var(--p-surface); }
+.p-turnstile[data-state="ok"] .p-turnstile__box { border-color: var(--p-ok); background: var(--p-ok); }
+
+/* ---------------------------------------------------------------- màn chờ ngắn (vào Studio, đánh thức): khối giữa trang */
+.p-wait { text-align: center; }
+.p-wait .p-avatar--studio { margin: 0 auto var(--p-s4); }
+.p-wait .p-progress { margin: var(--p-s5) 0 var(--p-s2); }
+.p-wait .p-steps { text-align: left; margin-top: var(--p-s5); }
+.p-wait__who { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--p-s2); margin: 0 0 var(--p-s2); color: var(--p-text-2); }
+
+/* ---------------------------------------------------------------- danh sách lựa chọn (Studio được mời / tạo Studio mới) */
+.p-choices { list-style: none; margin: 0 0 var(--p-s5); padding: 0; display: grid; gap: var(--p-s3); }
+.p-choices .p-card--link { padding: var(--p-s4); }
+
+
+@media (prefers-reduced-motion: reduce) { .p-status[aria-busy="true"]::before { animation: none; border-right-color: currentColor; opacity: .5; } }
+@media (forced-colors: active) { .p-affix, .p-turnstile, .p-suggest button { border: 1px solid CanvasText; } }
+
+/* biểu tượng nhà cung cấp đăng nhập đứng một mình (trang Tài khoản: dòng "Google · email đã liên kết") — logo G gốc, không đổi màu */
+.p-provider-ic { width: 24px; height: 24px; flex: none; }
