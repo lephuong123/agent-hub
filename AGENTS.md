@@ -950,3 +950,23 @@ Bất biến: LibreOffice macOS KHÔNG chạy được trong sandbox run (Window
 = thoát sandbox); mọi chuyển đổi qua daemon → dịch vụ. Agent không bao giờ tới socket dịch vụ (sandbox chặn Unix socket + denyRead thư mục chung).
 `soffice` luôn chạy bằng binary thật với `start_new_session` (wrapper Homebrew không `exec` → mồ côi). Thêm định dạng → `IN_EXT`/`OUT_FILTERS` +
 ca test; không nhận tệp macro-enabled. Cấu hình `tools.office.*` (nhánh `tools` ∈ SECURITY_KEYS), `guard.block_soffice`.
+
+## Studio qua cổng đăng nhập — phía hub (plan-studio-portal S2)
+Kế hoạch: `docs/dev-notes/plan-studio-portal.md`; đã làm, hợp đồng token cho portal/admind, lệch, việc dở: `docs/dev-notes/studio-s2.md`.
+Không migration (`hub_state studio.portal_jti|roster|revoked` + `policy/entitlements.json` + `auth/portal-revoked.json`). Test: `tests/test_web_portal_login.py`.
+
+| Module | Vai trò |
+|---|---|
+| `studio/handoff.py` | THUẦN: token handoff JWS Ed25519 tự viết (`alg`/`typ` ghim cứng), `verify` → `HandoffClaims` / `HandoffInvalid(reason ∈ REASONS)`, `JtiCache`, `mint` (portal + test) |
+| `studio/service.py` | `hub.studio`: `portal_login` (chữ ký, iss=`web.portal.realm`, aud=hub_id, exp−iat ≤ 60 s, lệch ≤ 30 s, jti RAM+hub_state, Host, sổ thành viên, thu hồi), `members_sync`/`entitlements_sync`/`sessions_revoke` (`require_machine_admin`), `validate_setting` của `web.login_mode`/`web.portal.*` |
+| `studio/rpc.py` | RPC `studio.*` (∈ HUMAN_ONLY, ghi = `MUTATING_STUDIO` tự bọc audit) + CLI `cfharness studio …` (∈ `HUB_HUMAN_ONLY_CLI`) |
+| `web/portal.py` | `web.login_mode=portal`: `POST /login/portal`, chuyển hướng về `<cổng>/s/<slug>?next=…`, `PortalRevocations` (file thu hồi theo mtime, fail-closed), `client_meta` (principal `portal:<realm>:<account_id>`) |
+
+Bất biến: `login_mode=local` (mặc định) = hành vi cũ từng byte (`WebState.portal is None`, route `/login/portal` không đăng ký — `test_local_unaffected`).
+Chế độ portal trên host public: KHÔNG có đường đăng nhập nào khác (TOTP/`/enroll`/thiết bị tin cậy/link một lần tắt); `cfharness.localhost` + link CLI giữ
+nguyên. Token handoff chỉ trong THÂN POST (query/GET → từ chối), không bao giờ vào audit/log; Origin phải là `web.portal.origin`. Kiểm token ở DAEMON
+(`studio.portal_login` chỉ nhận token web). Sổ thành viên/entitlements/thu hồi chỉ từ CLI người trên máy (admind) hoặc nội bộ — web/MCP/chat/điều phối
+viên/agent bị chặn. `seq` sổ/entitlements chỉ tăng. Gỡ/hạ vai trò → thu hồi phiên ngay. `policy/entitlements.json` chỉ ghi qua
+`StudioService.write_entitlements` (bọc trong `guard/integrity.attach`). Khoá RIÊNG ký handoff không bao giờ ở hub (chỉ `web.portal.pubkey` công khai).
+Thêm trường token → `handoff.verify` + ca đỏ trong `test_verify_pure_red_cases`; thêm kênh được gọi sync → sửa `require_machine_admin` + ca trong
+`test_sync_rpcs_only_machine_admin`.

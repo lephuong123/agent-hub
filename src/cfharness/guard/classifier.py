@@ -166,6 +166,7 @@ HUB_HUMAN_ONLY_CLI: dict[str, set[str] | None] = {
     # model local (provider_rpc.py, PR6): bật/tắt/đổi endpoint + model Ollama, probe — provider.* ∈ HUMAN_ONLY (kể cả status) — agent gõ đều chặn
     "provider": None,
     "privacy": None,  # PR5: hạ mức/giải mật dữ liệu local_only — chỉ người
+    "studio": None,  # plan-studio-portal S2: sổ thành viên / entitlements / thu hồi phiên Studio — chỉ quản trị máy (admind)
 }
 
 # H-03: API dạng phương thức (`Path(..).unlink()`) đứng sau `)`/`]` nên KHÔNG dùng `\b` trước dấu chấm

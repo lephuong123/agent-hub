@@ -100,6 +100,10 @@ def validate_setting(key: str, value: Any) -> None:
             raise ValueError("web.login phải là mapping")
         for k, v in value.items():
             validate_setting(f"web.login.{k}", v)
+    elif key == "web.login_mode" or key == "web.portal" or key.startswith("web.portal."):
+        from ..studio.service import validate_setting as _studio
+
+        _studio(key, value)
     elif key == "web.trusted_devices" or key.startswith("web.trusted_devices."):
         from .devices import validate_setting as _dev
 
@@ -110,7 +114,7 @@ def validate_setting(key: str, value: Any) -> None:
             raise ValueError(f"khoá lạ {key} (có: {', '.join(LOGIN_KEYS)})")
         _int(key, value, 1, 30 * 86400)
     else:
-        raise ValueError(f"khoá lạ {key} (web.public_origin | port | display_name | session_max_age_s | session_idle_s | client_ip_header | login.* | trusted_devices.*)")
+        raise ValueError(f"khoá lạ {key} (web.public_origin | port | display_name | session_max_age_s | session_idle_s | client_ip_header | login.* | trusted_devices.* | login_mode | portal.*)")
 
 
 # ============================================================================ IP thật của client

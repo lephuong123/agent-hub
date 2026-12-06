@@ -328,6 +328,12 @@ DEFAULTS: dict[str, Any] = {
         # tối đa N thiết bị (1..20); token xoay mỗi lần dùng, token cũ còn hợp lệ rotate_grace_s (0..300). `allow_port`: bật cả khi
         # public_origin có cổng ≠ 443 (Funnel nhiều hub cùng host — cookie không tách cổng nên mặc định tắt). Đổi → khởi động lại web.
         "trusted_devices": {"enabled": True, "ttl_days": 30, "max_devices": 5, "rotate_grace_s": 60, "allow_port": False},
+        # plan-studio-portal S2 (docs/dev-notes/studio-s2.md): `portal` = host public chỉ vào bằng token handoff của cổng đăng nhập
+        # (`POST /login/portal`); TOTP/`/enroll`/thiết bị tin cậy tắt; `cfharness.localhost` + link một lần CLI giữ nguyên. Admind đặt
+        # lúc tạo Studio; đổi chế độ → khởi động lại web. `pubkey` = khoá CÔNG KHAI Ed25519 (32 byte base64url) của hệ, `origin` =
+        # https://hub.<zone>, `realm` = mã hệ (iss của token).
+        "login_mode": "local",
+        "portal": {"pubkey": None, "origin": None, "realm": None},
     },
     # M1 luồng A — MCP server của hub (FR-MS-*)
     "mcp_server": {
