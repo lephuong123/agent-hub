@@ -15,6 +15,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 - Danh sách tài khoản Claude luôn theo thứ tự thêm vào, kể cả khi thêm hai tài khoản gần như cùng lúc.
 - Hub có nhiều lịch sử điều phối viên kiểm "lượt đang chạy" nhanh hơn: không còn đọc lại mọi lượt cũ.
 - **Model local (Ollama) không còn tự chuyển sang cloud khi lỗi (mặc định).** Ollama hỏng hoặc thiếu model thì run báo lỗi, task chờ Ollama lên lại, và hub gửi thông báo "Ollama down". Muốn dùng lại hành vi cũ: `cfharness config set runtime.ollama.fallback true`.
+- Hub bớt "đứng" khi máy bận: sau mỗi run, phần đọc lịch sử để phát hiện lỗi lặp / thao tác lặp chạy ngoài vòng xử lý chính và gộp còn 2 truy vấn; mọi lệnh gửi tới hub (web, CLI, chat) không còn quét toàn bộ bảng run để nhận diện người gọi. **Lưu ý khi cập nhật:** có migration DB v40 (chỉ thêm index, tự chạy khi daemon khởi động).
 
 ## v0.2.45 — 2026-12-03
 
