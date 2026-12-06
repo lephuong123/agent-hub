@@ -116,6 +116,13 @@ def run_turn(text, turn_id):
         notify("error", {"error": {"message": msg}})
         notify("turn/completed", {"threadId": THREAD, "turn": {"id": turn_id, "status": "failed", "error": {"message": msg}}})
         return
+    if "unasked" in text:  # codex chạy lệnh KHÔNG qua requestApproval (bản sau đổi hành vi `untrusted`)
+        it = {"type": "commandExecution", "id": "exec-u", "command": "ls", "commandActions": [{"type": "unknown", "command": "ls"}]}
+        notify("item/started", {"item": {**it, "status": "inProgress"}})
+        notify("item/completed", {"item": {**it, "status": "completed", "aggregatedOutput": "a", "exitCode": 0}})
+        notify("item/completed", {"item": {"type": "agentMessage", "id": "msg-u", "text": "ok"}})
+        notify("turn/completed", {"threadId": THREAD, "turn": {"id": turn_id, "status": "completed", "error": None}})
+        return
     if "slow" in text:
         notify("item/started", {"item": {"type": "commandExecution", "id": "exec-slow", "command": "sleep 60",
                                          "commandActions": [{"type": "unknown", "command": "sleep 60"}], "status": "inProgress"}})

@@ -17,11 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+from pathlib import Path
 from typing import Any
 
+from ..oscompat import IS_WINDOWS
 from .acp import native_model
 from .base import RunHandle, RunSpec, RuntimeError_
-from .rpcbase import (WEB_TOOLS, WRITE_TOOLS, RpcError, RpcRuntime, StreamSynth, hub_mcp_servers, load_native_session, mcp_tool_name,
+from .rpcbase import (WEB_TOOLS, WRITE_TOOLS, RpcError, RpcRuntime, StreamSynth, event, hub_mcp_servers, load_native_session, mcp_tool_name,
                       save_native_session, tool_allowlist)
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -135,6 +138,60 @@ def codex_mcp_config(spec: RunSpec, approval_mode: str = "prompt") -> dict[str, 
     return out
 
 
+PROFILE = "cfharness"
+
+
+def _run_sandbox(spec: RunSpec) -> dict[str, Any] | None:
+    """Khối `sandbox` trong settings.json hub sinh cho run (`guard/runtime.sandbox_settings` — CÙNG danh sách chặn với run Claude).
+    None = sandbox của hub tắt cho run này (người tắt `guard.sandbox`, hoặc trust full)."""
+    p = spec.settings_path
+    if p is None:
+        return None
+    try:
+        sb = json.loads(Path(p).read_text(encoding="utf-8")).get("sandbox")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return sb if isinstance(sb, dict) and sb.get("enabled") else None
+
+
+def _expand(paths: Any) -> list[str]:
+    """Đường dẫn tuyệt đối cho profile Codex: glob KHÔNG có tác dụng trong profile (đo codex-cli 0.173) → tự liệt kê; đường dẫn
+    tương đối/lạ bỏ qua."""
+    import glob as _glob
+
+    out: list[str] = []
+    for x in paths or []:
+        x = str(x)
+        if any(c in x for c in "*?["):
+            out += _glob.glob(x)
+        elif os.path.isabs(x):
+            out.append(x)
+    return out
+
+
+def permission_profile(spec: RunSpec, mode: str) -> dict[str, Any] | None:
+    """Sandbox của hub → profile quyền của Codex (`permissions.<tên>.filesystem`, `default_permissions`). Đo thật codex-cli 0.173
+    macOS: sandbox `workspace-write` ĐỌC ĐƯỢC mọi file (secret, token socket của hub); profile `deny` chặn đọc ngay trong
+    `codex app-server`, nhưng CHỈ khi `thread/start` không kèm `sandbox` (tham số đó ghi đè profile). Không có sandbox của hub, hoặc
+    Windows (MXC chưa đo profile) → None = giữ `sandbox` như cũ."""
+    if IS_WINDOWS:
+        return None
+    sb = _run_sandbox(spec)
+    if sb is None:
+        return None
+    fsc = sb.get("filesystem") or {}
+    fs: dict[str, str] = {":root": "read", ":tmpdir": "write", ":slash_tmp": "write"}
+    if mode == "workspace-write":
+        fs[":project_roots"] = "write"
+        for x in [*_expand(fsc.get("allowWrite")), *[str(p) for p in spec.add_dirs or []]]:
+            fs[x] = "write"
+    for x in _expand(fsc.get("denyWrite")):
+        fs[x] = "read"
+    for x in _expand(fsc.get("denyRead")):  # sau cùng: cấm đọc thắng mọi quyền ghi/đọc
+        fs[x] = "deny"
+    return {PROFILE: {"filesystem": fs}}
+
+
 def sandbox_mode(spec: RunSpec, cfg: dict[str, Any]) -> str:
     if (spec.tool_policy or {}).get("permission_mode") == "plan":
         return "read-only"
@@ -227,9 +284,17 @@ class CodexRuntime(RpcRuntime):
         roots = [str(p) for p in spec.add_dirs or []]
         if roots:
             cfg["sandbox_workspace_write"] = {**(cfg.get("sandbox_workspace_write") or {}), "writable_roots": roots}
+        mode = sandbox_mode(spec, self.cfg)
+        profile = permission_profile(spec, mode) if self.cfg.get("permission_profile", True) else None
         # ephemeral=false: thread được lưu → `thread/resume` ở tiến trình sau (đo X-10)
         p: dict[str, Any] = {"cwd": str(spec.cwd), "approvalPolicy": str(self.cfg.get("approval_policy") or "untrusted"),
-                             "sandbox": sandbox_mode(spec, self.cfg), "config": cfg, "ephemeral": False}
+                             "config": cfg, "ephemeral": False}
+        if profile is not None:  # KHÔNG gửi `sandbox` — nó ghi đè profile (đo thật)
+            cfg["default_permissions"] = PROFILE
+            cfg["permissions"] = profile
+            cfg.pop("sandbox_workspace_write", None)
+        else:
+            p["sandbox"] = mode
         model = native_model(spec.model) or self.cfg.get("model")
         if model:
             p["model"] = str(model)
@@ -325,6 +390,12 @@ class CodexRuntime(RpcRuntime):
             if item.get("type") == "agentMessage":
                 synth.flush(final_text=str(item.get("text") or ""))
             elif _item_tool(item) is not None and item.get("id"):
+                if item.get("type") in ("commandExecution", "fileChange") and item.get("status") == "completed" \
+                        and str(item["id"]) not in h.internal.get("asked", set()):
+                    # P0 (plan-runtime-codex-grok-connectors-audit): với approvalPolicy=untrusted, codex 0.173 hỏi hub MỌI lệnh/patch —
+                    # guard là lớp chặn chính. Lệnh chạy xong mà KHÔNG hỏi = codex đổi hành vi → báo (sandbox profile vẫn giữ)
+                    synth.push(event(h, "isolation.violation", {"kind": "unapproved_exec", "name": item.get("type"),
+                                                                 "detail": "codex chạy thao tác không qua guard của hub"}))
                 if str(item["id"]) not in h.adapter.open_tools:
                     synth.tool_start(str(item["id"]), *_item_tool(item))  # type: ignore[misc]
                 synth.tool_end(str(item["id"]), *_item_result(item))
@@ -349,6 +420,8 @@ class CodexRuntime(RpcRuntime):
 
     async def _on_request(self, h: RunHandle, method: str, params: dict[str, Any], rid: Any) -> Any:
         synth: StreamSynth = h.internal["synth"]
+        if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval") and params.get("itemId"):
+            h.internal.setdefault("asked", set()).add(str(params["itemId"]))
         if method == "item/commandExecution/requestApproval":
             item_id = str(params.get("itemId") or "") or None
             inp = {"command": _inner_command(params)}
