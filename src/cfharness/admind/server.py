@@ -47,11 +47,43 @@ def sac_uid_gid() -> tuple[int | None, int | None]:
         return None, None
 
 
+def load_realms(state: State) -> dict[int, str]:
+    """Nạp cấu hình mọi hệ (`/etc/cfharness/realms/*.yml`) vào `state.extra["realms"]` và trả {uid user dịch vụ: mã hệ}.
+    File hỏng → bỏ hệ đó (log), hệ còn lại vẫn chạy. Hệ chưa có user dịch vụ trên máy → không nhận kết nối nào cho hệ đó."""
+    from ..realm.config import RealmConfigError, load_all
+
+    try:
+        cfgs = load_all(strict=False)
+    except RealmConfigError as e:
+        log.error("cấu hình hệ chồng nhau — không nhận portal nào: %s", e)
+        cfgs = {}
+    state.extra["realms"] = cfgs
+    uids: dict[int, str] = {}
+    try:
+        import pwd
+    except ImportError:  # pragma: no cover — Windows
+        return uids
+    for rid, cfg in cfgs.items():
+        try:
+            pw = pwd.getpwnam(cfg.service_user)
+        except KeyError:
+            continue
+        if cfg.service_uid and int(pw.pw_uid) != cfg.service_uid:
+            log.error("uid của %s (%s) khác service_uid trong cấu hình hệ %s — bỏ qua hệ", cfg.service_user, pw.pw_uid, rid)
+            continue
+        if int(pw.pw_uid) == 0:
+            continue
+        uids[int(pw.pw_uid)] = rid
+    return uids
+
+
 class Server:
-    def __init__(self, state: State, *, allowed_uids: set[int] | None = None) -> None:
+    def __init__(self, state: State, *, allowed_uids: set[int] | None = None, realm_uids: dict[int, str] | None = None) -> None:
         sac_uid, self.sac_gid = sac_uid_gid()
         uids = allowed_uids if allowed_uids is not None else ({sac_uid} if sac_uid is not None else set())
-        self.dispatcher = Dispatcher(state, allowed_uids=uids)
+        ruids = realm_uids if realm_uids is not None else load_realms(state)
+        self.realm_uids = ruids
+        self.dispatcher = Dispatcher(state, allowed_uids=uids, realm_uids=ruids)
         state.extra["dispatcher"] = self.dispatcher
         self.state = state
         self.periodic: list[tuple[float, Callable[[State], Any]]] = []
@@ -114,6 +146,7 @@ class Server:
             os.chown(path, 0, self.sac_gid)  # type: ignore[attr-defined]
             os.chown(self.state.paths.run_dir, 0, self.sac_gid)  # type: ignore[attr-defined]
         os.chmod(path, 0o660)
+        extra = [await self._realm_server(rid, uid) for uid, rid in sorted(self.realm_uids.items())]
         tasks = [asyncio.create_task(self._loop(s, f)) for s, f in self.periodic]
         log.info("admind nghe %s", path)
         if ready:
@@ -126,3 +159,34 @@ class Server:
         finally:
             for t in tasks:
                 t.cancel()
+            for x in extra:
+                x.close()
+
+    async def _realm_server(self, realm: str, uid: int) -> Any:
+        """Socket của portal hệ `realm`: thư mục 0750 + socket 0660, chủ root:<gid user dịch vụ>."""
+        d = self.state.paths.realm_dir(realm)
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o750)
+        path = self.state.paths.realm_socket(realm)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        old = os.umask(0o117)
+        try:
+            srv = await asyncio.start_unix_server(self._client, path=str(path), limit=MAX_REQ_BYTES)  # type: ignore[attr-defined]
+        finally:
+            os.umask(old)
+        if os.geteuid() == 0:  # type: ignore[attr-defined]
+            try:
+                import pwd
+
+                gid = pwd.getpwuid(uid).pw_gid
+            except (ImportError, KeyError):
+                gid = None
+            if gid is not None:
+                os.chown(d, 0, gid)  # type: ignore[attr-defined]
+                os.chown(path, 0, gid)  # type: ignore[attr-defined]
+        os.chmod(path, 0o660)
+        log.info("admind nghe %s (portal hệ %s)", path, realm)
+        return srv

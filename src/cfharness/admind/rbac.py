@@ -43,6 +43,7 @@ MATRIX: dict[str, dict[str, str]] = {
     "system": {SUPER: W},                                                # SYS
     "job": {SUPER: W, OPERATOR: W, AUDITOR: R},                          # xem/thử lại/huỷ job
     "approval": {SUPER: W},                                              # duyệt four-eyes
+    "realm": {},                                                         # op realm.* — CHỈ user dịch vụ của hệ (dispatch._handle_realm)
 }
 
 

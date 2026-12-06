@@ -22,9 +22,23 @@ def fqdn(d: dict[str, Any]) -> str:
     return d["zone"] if d["sub"] == "@" else f"{d['sub']}.{d['zone']}"
 
 
+def _realm(jc: JobCtx) -> Any:
+    """Cấu hình hệ của job (`params.realm`) — Studio của hệ dùng tunnel RIÊNG của hệ (tunnel_id, file ingress, nhãn launchd)."""
+    rid = jc.params.get("realm")
+    if not rid:
+        return None
+    cfg = (jc.state.extra.get("realms") or {}).get(rid)
+    if cfg is None:
+        raise StepError(f"không có cấu hình hệ {rid}")
+    return cfg
+
+
 def tunnel_id(jc: JobCtx) -> str:
     from .ops_system import setting
 
+    rc = _realm(jc)
+    if rc is not None:
+        return rc.tunnel_id
     tid = setting(jc.state.db, "cf.tunnel_id")
     if not tid:
         try:
@@ -43,6 +57,10 @@ def _tunnel(jc: JobCtx) -> Any:
     def mcp_ports() -> set[int]:
         return {int(r["mcp_port"]) for r in jc.state.db.all("SELECT mcp_port FROM hubs WHERE mcp_port IS NOT NULL")}
 
+    rc = _realm(jc)
+    if rc is not None:
+        return TunnelConfig(rc.ingress_path, jc.runner, forbidden_ports=mcp_ports, probe=jc.state.extra.get("ingress_probe"),
+                            label=rc.tunnel_label)
     return TunnelConfig(setting(jc.state.db, "cf.ingress_path"), jc.runner, forbidden_ports=mcp_ports,
                         probe=jc.state.extra.get("ingress_probe"))
 

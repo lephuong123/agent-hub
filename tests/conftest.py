@@ -141,6 +141,23 @@ def _hubs_registry(tmp_path_factory):
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _realm_root(tmp_path_factory):
+    """Hệ cổng đăng nhập (realm/paths.py): cấu hình `/etc/cfharness/realms`, dữ liệu `/var/db/cfharness-portal` — test KHÔNG BAO GIỜ đọc/ghi
+    thư mục thật của máy (thư mục tạm rỗng; chỉ có hiệu lực khi CFHARNESS_TESTING=1). Test nào cần thì monkeypatch biến này."""
+    import os
+
+    prev = os.environ.get("CFHARNESS_TEST_REALM_ROOT")
+    os.environ["CFHARNESS_TEST_REALM_ROOT"] = str(tmp_path_factory.mktemp("realm-root"))
+    try:
+        yield
+    finally:
+        if prev is None:
+            os.environ.pop("CFHARNESS_TEST_REALM_ROOT", None)
+        else:
+            os.environ["CFHARNESS_TEST_REALM_ROOT"] = prev
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _claude_home_for_transfer(tmp_path_factory):
     """Hub clone PR3: `hub export|import` đọc/ghi session Claude Code ở `<claude home>/projects` — test KHÔNG BAO GIỜ đụng ~/.claude thật
     (thư mục tạm rỗng; chỉ có hiệu lực khi CFHARNESS_TESTING=1). Test nào cần thì monkeypatch biến này."""

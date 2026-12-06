@@ -81,6 +81,7 @@ class Ctx:
     approved_by: str | None = None   # đang chạy một yêu cầu four-eyes đã duyệt
     job_id: str | None = None
     audit_target: str | None = None  # handler đặt lại khi target chỉ biết sau khi chạy
+    realm: Any = None                # realm.config.RealmConfig khi người gọi là user dịch vụ của một hệ (op realm.*)
 
     @property
     def db(self) -> SacDB:
@@ -88,6 +89,8 @@ class Ctx:
 
     @property
     def actor_id(self) -> str | None:
+        if self.realm is not None:
+            return f"realm:{self.realm.id}"
         return self.account["id"] if self.account else ("root" if self.peer.root else None)
 
     def require(self, cond: bool, code: str, message: str, data: Any = None) -> None:
@@ -119,9 +122,14 @@ class Ctx:
 
 
 class Dispatcher:
-    def __init__(self, state: State, *, allowed_uids: set[int] | None = None) -> None:
+    """`realm_uids` = {uid user dịch vụ: mã hệ} (plan-studio-portal §2.1): người gọi này CHỈ được op `realm.*` (Op.meta realm=True), không
+    cần phiên SAC, và chỉ trên hub của chính hệ đó (handler kiểm qua `ops_realm.realm_hub`). Ngược lại op `realm.*` từ mọi người gọi khác
+    (SAC, root) bị từ chối. Cấu hình hệ lấy từ `state.extra["realms"]` ({id: RealmConfig}) — nạp lúc khởi động (`server.load_realms`)."""
+
+    def __init__(self, state: State, *, allowed_uids: set[int] | None = None, realm_uids: dict[int, str] | None = None) -> None:
         self.state = state
         self.allowed_uids = allowed_uids
+        self.realm_uids = dict(realm_uids or {})
         self.ops = load_all()
         self.lock = threading.RLock()
 
@@ -135,6 +143,10 @@ class Dispatcher:
 
     def _audit(self, ctx: Ctx | None, op_name: str, outcome: str, *, params: Any = None, code: str | None = None, ip: str = "",
                actor: dict[str, Any] | None = None, target: str | None = None) -> None:
+        if actor is None and ctx is not None and ctx.realm is not None:
+            actor = {"id": f"realm:{ctx.realm.id}", "role": "realm"}
+        elif actor is None and ctx is not None and ctx.peer.uid in self.realm_uids and not ctx.peer.root:
+            actor = {"id": f"realm:{self.realm_uids[ctx.peer.uid]}", "role": "realm"}
         try:
             self.state.audit.record(op=op_name, outcome=outcome, actor=actor or (ctx.account if ctx else None) or
                                     ({"id": "root", "role": "root"} if ctx and ctx.peer.root else None),
@@ -148,7 +160,8 @@ class Dispatcher:
         if not isinstance(req, dict):
             return self._err("invalid", "yêu cầu không hợp lệ")
         rid = str(req.get("req_id") or "")[:64]
-        if self.allowed_uids is not None and not peer.root and peer.uid not in self.allowed_uids:
+        realm_id = self.realm_uids.get(peer.uid) if (peer.uid is not None and not peer.root) else None
+        if self.allowed_uids is not None and not peer.root and peer.uid not in self.allowed_uids and realm_id is None:
             return self._err("forbidden", "người gọi không được phép", req_id=rid)
         name = req.get("op")
         o = self.ops.get(name) if isinstance(name, str) else None
@@ -159,7 +172,10 @@ class Dispatcher:
         raw = req.get("params") if req.get("params") is not None else {}
         ctx = Ctx(state=self.state, op=o, peer=peer, ip=ip, ua=ua, req_id=rid, approved_by=approved_by)
         audited = o.need == "write" or o.audit_read
+        is_realm_op = bool(o.meta.get("realm"))
         try:
+            if is_realm_op or realm_id is not None:
+                return self._handle_realm(ctx, o, raw, realm_id, rid)
             if o.root_only:
                 ctx.require(peer.root, "forbidden", "thao tác chỉ chạy từ root trên máy")
             elif run_as is not None:
@@ -210,4 +226,32 @@ class Dispatcher:
             return self._err("internal", f"lỗi nội bộ ({type(e).__name__})", req_id=rid)
         if audited:
             self._audit(ctx, o.name, "ok", params=raw)
+        return {"ok": True, "result": result, "req_id": rid}
+
+    def _handle_realm(self, ctx: Ctx, o: Op, raw: Any, realm_id: str | None, rid: str) -> dict[str, Any]:
+        """Nhánh của user dịch vụ hệ: chỉ op realm.*, không phiên SAC, cấu hình hệ theo uid KERNEL báo (không theo tham số)."""
+        try:
+            if realm_id is None:
+                raise OpError("forbidden", "thao tác chỉ dành cho portal của hệ")
+            if not o.meta.get("realm"):
+                raise OpError("forbidden", "portal của hệ chỉ gọi được thao tác realm.*")
+            cfg = (self.state.extra.get("realms") or {}).get(realm_id)
+            if cfg is None:
+                raise OpError("forbidden", "hệ chưa được khai trên máy")
+            ctx.realm = cfg
+            try:
+                params = o.params.model_validate(raw)
+            except ValidationError as e:
+                raise OpError("invalid", "tham số không hợp lệ",
+                              [{"field": ".".join(str(x) for x in er["loc"]), "error": er["msg"]} for er in e.errors()[:10]]) from None
+            ctx.audit_target = o.target(params) if o.target else None
+            result = o.handler(ctx, params)
+        except OpError as e:
+            self._audit(ctx, o.name, "denied" if e.code in ("forbidden", "unauthenticated", "locked") else "error", params=raw, code=e.code)
+            return self._err(e.code, e.message, e.data, rid)
+        except Exception as e:  # noqa: BLE001 — lỗi lạ: không lộ chi tiết, log đầy đủ
+            log.exception("thao tác %s lỗi", o.name)
+            self._audit(ctx, o.name, "error", params=raw, code="internal")
+            return self._err("internal", f"lỗi nội bộ ({type(e).__name__})", req_id=rid)
+        self._audit(ctx, o.name, "ok", params=raw)
         return {"ok": True, "result": result, "req_id": rid}

@@ -1094,6 +1094,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_admind_parsers(sub, common)
 
+    # Hệ cổng đăng nhập + Studio: cfharness realm init|show|admin-create (realm/cli.py) — chỉ root / user dịch vụ của hệ thấy
+    from .realm.cli import add_parsers as _add_realm_parsers
+
+    _add_realm_parsers(sub, common)
+
     # tự kiểm bảo mật với claude thật trên hub tạm: cfharness selftest [--live|--dry-run] (selftest.py)
     from .selftest import add_parsers as _add_selftest_parsers
 

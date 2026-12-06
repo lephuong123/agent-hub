@@ -144,6 +144,9 @@ HUB_HUMAN_ONLY_CLI: dict[str, set[str] | None] = {
     "home": {"migrate"},  # đổi tên cfharness: chuyển HUB_HOME (dừng daemon, đổi thư mục, viết lại DB) — chỉ người
     "admind": None,  # Super Admin Console: tiến trình root + khởi tạo/khôi phục tài khoản quản trị — agent gõ đều chặn
     "superadmin": None,
+    # Hệ cổng đăng nhập + Studio (realm/, plan-studio-portal): cấu hình hệ, khoá ký handoff, tạo quản trị hệ (link kích hoạt) — agent gõ đều chặn
+    "realm": None,
+    "portal": None,
     "admin": None,  # plan-multi-instance: install-daemon (LaunchDaemon, root) + overview (admin.overview ∈ HUMAN_ONLY, lộ hoạt động user OS khác) — agent gõ đều chặn
     "update": None,
     # Sao lưu (backup.py): khôi phục ghi đè hub.db/policy/tri thức; tạo/kiểm đọc + ghi toàn bộ dữ liệu hub — agent gõ, kể cả list, đều chặn
@@ -926,17 +929,27 @@ def lane_other_in_script(script: str, ctx: GuardContext) -> str | None:
     return None
 
 
+def admin_roots() -> tuple[str, ...]:
+    """Vùng quản trị máy agent không bao giờ đọc/ghi: thư mục chung (`/Users/Shared/cfharness`) + dữ liệu/cấu hình hệ cổng đăng nhập
+    (`/var/db/cfharness-portal` — portal.db, khoá ký handoff; `/etc/cfharness/realms` — plan-studio-portal §11)."""
+    from ..admin_overview import SHARED_ROOT
+    from ..realm.paths import PROTECTED_ROOTS
+
+    return (SHARED_ROOT, *PROTECTED_ROOTS)
+
+
 def admin_shared(p: str) -> bool:
-    """Thư mục chung của quản trị máy (trạng thái/audit/chính sách/cờ ESTOP/admin-log của MỌI user) — agent không đọc/ghi (plan-admin-users §4)."""
+    """Thư mục chung của quản trị máy (trạng thái/audit/chính sách/cờ ESTOP/admin-log của MỌI user) + dữ liệu/cấu hình hệ cổng đăng nhập
+    — agent không đọc/ghi (plan-admin-users §4, plan-studio-portal)."""
     if IS_WINDOWS:
         return False
-    from ..admin_overview import SHARED_ROOT
-
-    roots = {SHARED_ROOT, _real(SHARED_ROOT)}
+    roots: set[str] = set()
+    for r in admin_roots():
+        roots |= {r, _real(r)}
     return any(_under(c, r) for c in {canon_path(p), _real(p)} for r in roots)
 
 
-ADMIN_SHARED_REASON = "agent không được đọc/ghi thư mục chung của quản trị máy (dữ liệu của mọi user trên máy)"
+ADMIN_SHARED_REASON = "agent không được đọc/ghi thư mục chung của quản trị máy hay dữ liệu/cấu hình hệ cổng đăng nhập (dữ liệu của mọi user trên máy)"
 
 
 def glob_app_data(pattern: str, path: Any, ctx: GuardContext) -> str | None:
@@ -1536,10 +1549,10 @@ class BashAnalyzer:
         if lo:
             self.hit("destructive", "lane_other_tree", "hub", LANE_OTHER_REASON, [lo], forbidden=True)
         if not IS_WINDOWS:
-            from ..admin_overview import SHARED_ROOT
-
-            if re.search(re.escape(SHARED_ROOT) + r"(?![A-Za-z0-9_.\-])", norm):
-                self.hit("destructive", "admin_shared", "hub", ADMIN_SHARED_REASON, [SHARED_ROOT], forbidden=True)
+            for root in admin_roots():
+                if re.search(re.escape(root) + r"(?![A-Za-z0-9_.\-])", norm):
+                    self.hit("destructive", "admin_shared", "hub", ADMIN_SHARED_REASON, [root], forbidden=True)
+                    break
         from ..desktop_app import APP_ID, shell_mentions
 
         if shell_mentions(norm) or shell_mentions(script):
