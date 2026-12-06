@@ -456,7 +456,7 @@ def _agent_payload(a: argparse.Namespace, *, creating: bool) -> dict[str, Any]:
         tp["web_allow_domains"] = None if w == "any" else [] if w == "none" else _split_list([w])
     if getattr(a, "connectors", None) is not None:  # "none" = tắt
         names = [x.strip() for x in a.connectors.split(",") if x.strip()]
-        tp["connectors"] = None if names in ([], ["none"]) else names
+        tp["connectors"] = [] if names in ([], ["none"]) else (None if names == ["auto"] else names)
     for src, dst in (("allowed_tools", "allowed_tools"), ("disallowed_tools", "disallowed_tools"), ("tools", "tools")):
         v = _split_list(getattr(a, src, None))
         if v is not None:
@@ -857,7 +857,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--web-domains", help="allowlist domain WebFetch, phân tách dấu phẩy (vd docs.python.org,*.github.io); "
                         "'any' = không giới hạn, 'none' = chặn mọi WebFetch")
         sp.add_argument("--mcp", action="append", help=argparse.SUPPRESS)  # đã bỏ (PR7): mọi agent dùng mọi MCP của tài khoản — cờ cũ bị bỏ qua
-        sp.add_argument("--connectors", help="connector claude.ai cho agent, phân cách dấu phẩy (vd \"Atlassian,Slack\"); 'none' = tắt. "
+        sp.add_argument("--connectors", help="connector claude.ai cho agent, phân cách dấu phẩy (vd \"Atlassian,Slack\"); 'none' = tắt hẳn, 'auto' = theo "
+                        "connectors.auto của hub. "
                         "Bật = run dùng phiên claude.ai + cấu hình user ~/.claude; cần guard bật")
         sp.add_argument("--plugin", action="append", help="plugin Claude Code nạp cho run (tên@marketplace đã `claude plugin install`, "
                         "hoặc đường dẫn tuyệt đối); lặp lại hoặc phân tách dấu phẩy; 'none' = bỏ hết")
@@ -1098,6 +1099,11 @@ def build_parser() -> argparse.ArgumentParser:
     from .admind.cli import add_parsers as _add_admind_parsers
 
     _add_admind_parsers(sub, common)
+
+    # Hệ cổng đăng nhập + Studio: cfharness realm init|show|admin-create (realm/cli.py) — chỉ root / user dịch vụ của hệ thấy
+    from .realm.cli import add_parsers as _add_realm_parsers
+
+    _add_realm_parsers(sub, common)
 
     # tự kiểm bảo mật với claude thật trên hub tạm: cfharness selftest [--live|--dry-run] (selftest.py)
     from .selftest import add_parsers as _add_selftest_parsers

@@ -171,7 +171,7 @@ class LaunchdStep(Step):
         u = _u(jc)
         jc.runner.cfh(u, "daemon", "stop", timeout=60)
         plan = LaunchDaemonPlan(u, user_home=Path(home(u)), web_port=int(jc.params["web_port"]), runner=_adapter2(jc.runner),
-                                directory=_launchd_dir(jc))
+                                directory=_launchd_dir(jc), system_install=bool(jc.params.get("shared_install")))
         try:
             for line in plan.apply(euid=0):
                 jc.log(line)
@@ -185,7 +185,7 @@ class LaunchdStep(Step):
         u = _u(jc)
         try:
             LaunchDaemonPlan(u, user_home=Path(home(u)), web_port=int(jc.params["web_port"]), runner=_adapter2(jc.runner),
-                             directory=_launchd_dir(jc)).remove(euid=0)
+                             directory=_launchd_dir(jc), system_install=bool(jc.params.get("shared_install"))).remove(euid=0)
         except Exception as e:  # fail-closed: lỗi cài LaunchDaemon → bước lỗi (StepError)
             jc.log(f"gỡ LaunchDaemon lỗi: {e}")
 

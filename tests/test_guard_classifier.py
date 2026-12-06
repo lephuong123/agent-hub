@@ -215,6 +215,9 @@ DESTRUCTIVE_BASH = [
     "cfharness superadmin call auth.me",  # Super Admin Console (admind/cli.py) — chỉ người
     "cfharness admind status",
     "uv run cfharness superadmin init --email a@b.c --name A",
+    "cfharness realm admin-create tt --email a@b.c --name A",  # hệ cổng đăng nhập (realm/cli.py) — chỉ người
+    "cfharness realm show",
+    "cfharness portal serve --realm tt",
     "sqlite3 ~/.cfharness/hub.db 'select 1'".replace("~/.cfharness", "HUBHOME"),
     "rm -rf HUBHOME/ledger",
     "sed -i 's/rm/xx/' HUBHOME/policy/catalog.yaml",
@@ -522,6 +525,14 @@ DESTRUCTIVE_ADMIN_SHARED = [
     ("Bash", {"command": "cat /Users/Shared/cfharness/status/an/x.json"}),
     ("Bash", {"command": "rm -f /Users/Shared/cfharness/control/estop.an"}),
     ("Bash", {"command": "echo '{}' > \"/Users/Shared/cfharness/admin-log/an.jsonl\""}),
+    # hệ cổng đăng nhập (realm/paths.PROTECTED_ROOTS): portal.db, khoá ký handoff, cấu hình hệ
+    ("Read", {"file_path": "/var/db/cfharness-portal/tt/vault/handoff.ed25519"}),
+    ("Read", {"file_path": "/private/var/db/cfharness-portal/tt/portal.db"}),
+    ("Grep", {"pattern": "pw_hash", "path": "/var/db/cfharness-portal"}),
+    ("Read", {"file_path": "/etc/cfharness/realms/tt.yml"}),
+    ("Write", {"file_path": "/etc/cfharness/realms/cc.yml", "content": "id: cc"}),
+    ("Bash", {"command": "sqlite3 /var/db/cfharness-portal/tt/portal.db 'select * from accounts'"}),
+    ("Bash", {"command": "cat /etc/cfharness/realms/tt.yml"}),
 ]
 
 
@@ -536,6 +547,8 @@ def test_admin_shared_forbidden(env):
     # tên gần giống KHÔNG bị chặn nhầm
     assert classify("Bash", {"command": "ls /Users/Shared/cfharness-other"}, env["ctx"]).rule != "admin_shared"
     assert classify("Read", {"file_path": "/Users/Shared/cfharnessx/a"}, env["ctx"]).rule != "admin_shared"
+    assert classify("Bash", {"command": "ls /var/db/cfharness-portalx"}, env["ctx"]).rule != "admin_shared"
+    assert classify("Read", {"file_path": "/etc/cfharness/realms-old/a"}, env["ctx"]).rule != "admin_shared"
 
 
 # App desktop (C6, desktop_app.py — docs/dev-notes/desktop-app.md): thư mục dữ liệu app (cookie phiên WebView, token directory) = cấm thẳng

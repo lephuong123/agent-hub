@@ -170,10 +170,10 @@ def admin_shared_deny_rules() -> list[str]:
     thư mục chung (trạng thái/audit/chính sách/cờ ESTOP/admin-log của MỌI user). Áp cho mọi hub, kể cả agent trust_full."""
     if IS_WINDOWS:
         return []
-    from ..admin_overview import SHARED_ROOT
+    from .classifier import admin_roots
 
     out: list[str] = []
-    roots = list(dict.fromkeys([SHARED_ROOT, os.path.realpath(SHARED_ROOT)]))
+    roots = list(dict.fromkeys([x for r in admin_roots() for x in (r, os.path.realpath(r))]))
     for r in roots:
         for t in ("Read", "Grep", "Glob", *FILE_TOOLS):
             out += [f"{t}(/{rule_path(r)}/**)", f"{t}(/{rule_path(r)})"]
@@ -505,10 +505,10 @@ def sandbox_settings(hub_home: Path, socket: Path, sb_cfg: dict[str, Any], *, cw
     deny_w += others
     deny_r += others
     if not IS_WINDOWS:  # tổng quan máy (admin_overview.py): thư mục trạng thái chung của mọi hub — agent không đọc/ghi (giả mạo/do thám)
-        from ..admin_overview import SHARED_ROOT
+        from .classifier import admin_roots  # + dữ liệu/cấu hình hệ cổng đăng nhập (portal.db, khoá ký handoff — realm/paths.py)
 
-        deny_w.append(SHARED_ROOT)
-        deny_r.append(SHARED_ROOT)
+        deny_w += list(admin_roots())
+        deny_r += list(admin_roots())
     from ..desktop_app import app_data_dirs  # C6: thư mục dữ liệu app desktop (cookie phiên WebView, token directory) — không đọc/ghi
 
     deny_w += app_data_dirs()

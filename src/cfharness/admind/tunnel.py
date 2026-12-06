@@ -111,7 +111,8 @@ def cloudflared_bin() -> str:
 
 class TunnelConfig:
     def __init__(self, path: Path | str, runner: Runner, *, forbidden_ports: Callable[[], set[int]] = set,
-                 probe: Callable[[str], bool] | None = None, kickstart_wait_s: float = 3.0) -> None:
+                 probe: Callable[[str], bool] | None = None, kickstart_wait_s: float = 3.0, label: str = TUNNEL_LABEL) -> None:
+        self.label = label  # tunnel riêng của hệ: com.cfharness.tunnel.<realm> (plan-studio-portal §2.1)
         self.path = Path(path)
         self.runner = runner
         self.forbidden_ports = forbidden_ports
@@ -130,7 +131,7 @@ class TunnelConfig:
             raise IngressError("cloudflared ingress validate lỗi: " + (r.err or r.out).strip()[:300])
 
     def kickstart(self) -> bool:
-        return self.runner.run(["launchctl", "kickstart", "-k", f"system/{TUNNEL_LABEL}"], timeout=30).ok
+        return self.runner.run(["launchctl", "kickstart", "-k", f"system/{self.label}"], timeout=30).ok
 
     def apply(self, mutate: Callable[[Ingress], bool], *, check_host: str | None = None) -> dict[str, Any]:
         """Áp một thay đổi. `mutate` trả False = không đổi gì (không đụng file). Lỗi ở bất kỳ bước nào → giữ/khôi phục bản cũ."""

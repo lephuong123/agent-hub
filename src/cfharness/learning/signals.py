@@ -173,13 +173,41 @@ class SignalCollector:
                           run_id=p["id"], source="detector", fingerprint=fp)
         return [sid]
 
-    def on_run_terminal(self, run: dict[str, Any]) -> list[str]:
-        """failure + repeat_pattern sau mỗi run thường (không phải review/eval)."""
-        if run.get("kind") in ("review", "eval", "eval_judge", "curator"):
+    SKIP_KINDS = ("review", "eval", "eval_judge", "curator")
+
+    def gather(self, run: dict[str, Any]) -> dict[str, Any] | None:
+        """Phần CHỈ ĐỌC của `on_run_terminal`: event tool của run + chuỗi tên tool của các run gần đây của agent — chạy được trên luồng
+        đọc (`Store.read`) để vòng sự kiện daemon không chờ SQLite (faults.log: điểm làm loop đứng nhiều nhất). Hai truy vấn thay cho
+        1 + N lần `query_events` (mỗi lần sắp bằng B-tree tạm); thứ tự trong một run = (epoch, seq) — đi thẳng index `events_run`."""
+        if run.get("kind") in self.SKIP_KINDS:
+            return None
+        store = self.hub.store
+        events = store.query_events(run_id=run["id"], types=["tool.start", "tool.complete"], limit=5000)
+        seqs: dict[str, list[str]] = {}
+        if any(e.type == "tool.start" for e in events):
+            window = int(self.hub.config.get("learning.repeat_pattern_window_runs") or 20)
+            recent = [r["id"] for r in store.list_runs(agent_id=run["agent_id"], limit=window)
+                      if r["id"] != run["id"] and r.get("kind") not in ("review", "eval")]
+            if recent:
+                q = (f"SELECT run_id, json_extract(payload, '$.name') FROM events WHERE run_id IN ({','.join('?' * len(recent))}) "
+                     "AND type='tool.start' ORDER BY run_id, epoch, seq")
+                for rid, name in store.conn.execute(q, recent):
+                    lst = seqs.setdefault(rid, [])
+                    if len(lst) < 5000:
+                        lst.append(str(name))
+            seqs = {rid: seqs.get(rid, []) for rid in recent}
+        return {"events": events, "recent": seqs}
+
+    def on_run_terminal(self, run: dict[str, Any], gathered: dict[str, Any] | None = None) -> list[str]:
+        """failure + repeat_pattern sau mỗi run thường (không phải review/eval). `gathered` = kết quả `gather(run)` đã đọc sẵn
+        ngoài event loop; không truyền → đọc tại chỗ (đồng bộ, như trước)."""
+        if run.get("kind") in self.SKIP_KINDS:
             return []
+        if gathered is None:
+            gathered = self.gather(run) or {"events": [], "recent": {}}
         out: list[str] = []
         agent_id = run["agent_id"]
-        events = self.hub.store.query_events(run_id=run["id"], types=["tool.start", "tool.complete"], limit=5000)
+        events = gathered["events"]
         # failure: lỗi tool cùng dấu vân tay ở ≥ N run
         need = int(self.hub.config.get("learning.failure_min_runs") or 2)
         names: dict[str, str] = {}
@@ -204,11 +232,8 @@ class SignalCollector:
         seq = [str(e.payload.get("name")) for e in events if e.type == "tool.start"]
         grams = {tuple(seq[i : i + n]) for i in range(0, max(0, len(seq) - n + 1))}
         if grams:
-            window = int(self.hub.config.get("learning.repeat_pattern_window_runs") or 20)
-            recent = [r["id"] for r in self.hub.store.list_runs(agent_id=agent_id, limit=window) if r["id"] != run["id"] and r.get("kind") not in ("review", "eval")]
             counts = {g: 1 for g in grams}
-            for rid in recent:
-                s = [str(e.payload.get("name")) for e in self.hub.store.query_events(run_id=rid, types=["tool.start"], limit=5000)]
+            for s in gathered["recent"].values():
                 rg = {tuple(s[i : i + n]) for i in range(0, max(0, len(s) - n + 1))}
                 for g in grams & rg:
                     counts[g] += 1

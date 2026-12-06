@@ -208,3 +208,13 @@ thấy connector vì `manager.capabilities.connectors` = null nghĩa là TẮT v
 - `RunManager._auto_connectors` cho run `hub_self=manager` khi `connectors_auto`; `_prepare_spec` bỏ điều kiện `not is_mgr`.
 - CLI `cfharness manager capabilities set --connectors none` giờ ghi `[]` (tắt hẳn), `--connectors auto` ghi null; `reset` về null.
 - Test: `tests/test_manager_connectors.py` (`test_manager_connectors_auto_*`, `test_resolve_connectors_auto_flag`).
+
+## 2026-12-06 — "tắt" phải tắt thật (K1, K3 của plan-runtime-codex-grok-connectors-audit)
+
+- Đo claude 2.1.336: tài khoản `machine` (phiên /login), run làm việc (nguồn `user`, không strict) nạp MỌI connector claude.ai dù
+  agent/điều phối viên "tắt". `ENABLE_CLAUDEAI_MCP_SERVERS=false` tắt riêng connector, giữ MCP user-scope (70 → 21 server).
+- Run Claude không dùng connector (`spec.connectors` rỗng sau mọi bước quyết định) → `RunManager._run` đặt biến đó trong `env_extra`.
+- Agent: `tool_policy.connectors` `[]` = tắt hẳn (CLI `--connectors none`), `null` = theo `connectors.auto` (CLI `--connectors auto`);
+  validator không còn gộp `[]` thành `null`. Form web giữ hành vi cũ (bỏ chọn hết = `null`).
+- `mcp.list`: tài khoản token chưa có thư mục cấu hình riêng → `inherits_default: true`, server của cấu hình mặc định (đúng cái run nạp),
+  `own_config_path` = chỗ `claude mcp add` cho riêng tài khoản đó.
