@@ -1,0 +1,20 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Gán addon{% endblock %}
+{% block admin %}
+<nav class="p-crumbs" aria-label="Đường dẫn"><a href="/admin/accounts">Tài khoản</a> › <a href="/admin/accounts/{{ acct.id }}/view">{{ acct.name }}</a> › <span>Gán addon</span></nav>
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Gán addon cho {{ acct.name }}</h1><p class="p-muted">Bước sau là xem trước trước → sau rồi mới lưu.</p></div></div>
+{% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
+<form class="p-card" action="/admin/accounts/{{ acct.id }}/addons" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="p-field"><label class="p-label" for="addon">Addon</label><select class="p-select" id="addon" name="addon">{% for c in catalog %}<option value="{{ c.id }}"{% if f.addon == c.id %} selected{% endif %}>{{ c.description }} ({{ c.id }})</option>{% endfor %}</select></div>
+  <div class="p-field"><label class="p-label" for="value">Giá trị</label><input class="p-input p-input--mono" id="value" name="value" value="{{ f.value or '' }}" list="claude-accts">
+    <datalist id="claude-accts">{% for c in claude %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}<option value="hub">giữ AI Claude sẵn có của hub</option></datalist>
+    <p class="p-hint">Cờ: true/false · Số: số nguyên · Mức ưu tiên: 0–3 · AI Claude: mã tài khoản trong kho của hệ (<a href="/admin/ai">trang AI</a>).</p></div>
+  <div class="p-grid p-grid--2">
+    <div class="p-field"><label class="p-label" for="days">Hạn (ngày) <span class="p-label__opt">(trống = không hết hạn)</span></label><input class="p-input" id="days" name="days" inputmode="numeric" value="{{ f.days or '' }}"></div>
+    <div class="p-field"><label class="p-label" for="note">Ghi chú <span class="p-label__opt">(không bắt buộc)</span></label><input class="p-input" id="note" name="note" value="{{ f.note or '' }}"></div>
+  </div>
+  <div class="p-actions"><a class="p-btn p-btn--ghost" href="/admin/accounts/{{ acct.id }}/view">Thôi</a><button class="p-btn p-btn--primary" type="submit">Xem trước</button></div>
+</form>
+{% endblock %}

@@ -375,7 +375,7 @@ def test_admin_requires_totp_and_cookie_scope(P):
 def test_admin_home_machine_stats(P):
     c, _, _ = admin_setup(P)
     r = c.get("/admin")
-    assert "Tải máy" in r.text and "1.5" in r.text and "64.0" in r.text
+    assert "CPU (tải 1 phút)" in r.text and "tải 1.5" in r.text and "64.0" in r.text
     P.admind.fail["realm.machine_stats"] = AdmindError("unavailable", "x")
     assert "Chưa lấy được số liệu máy" in c.get("/admin").text
 

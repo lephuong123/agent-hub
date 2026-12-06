@@ -1,0 +1,22 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% block title %}Cài đặt hệ{% endblock %}
+{% block admin %}
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Cài đặt hệ</h1><p class="p-muted">{{ s.display_name }} — mọi thay đổi ghi nhật ký. Khoá bí mật chỉ ghi, không xem lại được.</p></div></div>
+{% if err %}{{ alert("danger", err, role="alert") }}{% elif done %}{{ alert("ok", "Đã lưu.") }}{% endif %}
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Cấu hình</h2></div>
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Mục</th><th scope="col">Giá trị</th></tr></thead><tbody>
+{% for k, v in s.safe.items() %}<tr><td>{{ labels.get(k, k) }}<div class="p-table__sub p-mono">{{ k }}</div></td>
+  <td><form class="p-inline" action="/admin/settings" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ k }}"><label class="p-sr" for="s-{{ loop.index }}">{{ k }}</label><input class="p-input" id="s-{{ loop.index }}" name="value" value="{{ v if v is not none else '' }}"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">Lưu</button></form></td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Khoá bí mật</h2></div>
+{% for x in s.secrets %}<div class="p-secret{% if not x.set %} p-secret--unset{% endif %}"><span class="p-secret__name">{{ secret_vi.get(x.name, x.name) }} <span class="p-mono">{{ x.name }}</span></span>
+  <span class="p-secret__state">{% if x.set %}Đã đặt{% if x.age_days is not none %} · {{ x.age_days }} ngày trước{% endif %}{% else %}Chưa đặt{% if x.name == "turnstile.secret" %} — tạo Studio đang KHÔNG có kiểm tra bot{% endif %}{% endif %}</span>
+  <span class="p-secret__act"><form action="/admin/settings/secret" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ x.name }}"><button class="p-btn p-btn--secondary p-btn--sm" type="submit">{{ "Thay…" if x.set else "Đặt…" }}</button></form>
+  {% if x.set %}<form action="/admin/settings/secret" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ x.name }}"><input type="hidden" name="remove" value="1"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">Gỡ…</button></form>{% endif %}</span></div>
+{% endfor %}</section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Giới hạn (tệp cấu hình hệ — chỉ đọc)</h2></div>
+<dl class="p-kv"><dt>Studio tối đa</dt><dd>{{ s.limits.max_studios }}</dd><dt>Studio hoạt động cùng lúc</dt><dd>{{ s.limits.max_active_studios }}</dd><dt>Đăng ký mỗi IP / ngày</dt><dd>{{ s.limits.signups_per_ip_day }}</dd><dt>Ngủ sau (ngày)</dt><dd>{{ s.limits.sleep_after_days }}</dd></dl>
+<p class="p-hint">Đổi giới hạn/tên hệ: sửa <span class="p-mono">/etc/cfharness/realms/{{ realm.id }}.yml</span> trên máy (root) rồi khởi động lại cổng.</p>
+</section>
+{% endblock %}

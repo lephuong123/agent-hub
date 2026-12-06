@@ -1,0 +1,38 @@
+{% extends "admin/_layout.html" %}
+{% from "_alert.html" import alert %}
+{% set a = d.account %}
+{% block title %}{{ a.name }}{% endblock %}
+{% block admin %}
+<nav class="p-crumbs" aria-label="Đường dẫn"><a href="/admin/accounts">Tài khoản</a> › <span>{{ a.name }}</span></nav>
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">{{ a.name }}{% if a.is_realm_admin %} <span class="p-chip p-chip--realm-admin">Quản trị hệ</span>{% endif %}</h1>
+  <p class="p-muted">{{ a.email or "" }}{% if a.username %} · <span class="p-mono">{{ a.username }}</span>{% endif %} · {{ "Google" if d.google else "Mật khẩu" }} · tạo {{ a.created_at | date }}</p></div>
+  <div class="p-phead__actions">
+    {% if a.id != admin.id and a.state in ("active", "locked") %}<form action="/admin/accounts/{{ a.id }}/state" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="state" value="{{ 'locked' if a.state == 'active' else 'active' }}"><button class="p-btn p-btn--secondary" type="submit">{{ "Khoá" if a.state == "active" else "Mở khoá" }}</button></form>{% endif %}
+    {% if a.id != admin.id %}<form action="/admin/accounts/{{ a.id }}/sessions/revoke" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost" type="submit">Huỷ mọi phiên</button></form>{% endif %}
+    {% if a.kind == "password" and a.id != admin.id and a.state != "pending" %}<form action="/admin/accounts/{{ a.id }}/reset" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost" type="submit">Đặt lại mật khẩu</button></form>{% endif %}
+  </div></div>
+<div class="p-vis"><span class="p-vis__ic" aria-hidden="true">i</span><p class="p-vis__body">Bạn chỉ thấy thông tin quản trị. Hội thoại, run, tệp, memory và cấu hình agent của Studio không hiển thị ở đây.</p></div>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Studio</h2></div>
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Studio</th><th scope="col">Vai trò</th><th scope="col">Trạng thái</th></tr></thead><tbody>
+{% for s in d.studios %}<tr><td><a href="/admin/studios/{{ s.id }}/view"><b>{{ s.name }}</b></a><div class="p-table__sub p-mono">{{ s.slug }}.{{ realm.zone }}</div></td><td><span class="p-chip p-chip--{{ s.role }}">{{ s.role | role_vi }}</span></td><td>{{ s.state }}</td></tr>
+{% else %}<tr><td colspan="3" class="p-muted">Chưa thuộc Studio nào — chưa cấp addon được.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Addon</h2>{% if d.studios %}<a class="p-btn p-btn--primary p-btn--sm" href="/admin/accounts/{{ a.id }}/addons">Gán addon</a>{% endif %}</div>
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Addon</th><th scope="col">Hiệu lực</th><th scope="col">Cấp riêng</th><th scope="col">Hạn</th><th scope="col"><span class="p-sr">Thao tác</span></th></tr></thead><tbody>
+{% for c in d.catalog %}{% set gr = (d.grants | selectattr("addon_id", "equalto", c.id) | list | first) %}
+<tr><td>{{ c.description }}<div class="p-table__sub p-mono">{{ c.id }} · {{ "Studio" if c.scope == "studio" else "theo người" }}</div></td>
+  <td class="p-mono">{{ d.effective[c.id] if d.effective[c.id] is not none else "—" }}</td>
+  <td>{% if gr %}<span class="p-mono">{{ gr.value }}</span>{% if gr.expired %} <span class="p-tag p-tag--warn">hết hạn</span>{% endif %}{% else %}<span class="p-muted">mặc định hệ</span>{% endif %}</td>
+  <td>{{ gr.expires_at | date if gr and gr.expires_at else "—" }}</td>
+  <td class="p-table__act">{% if gr %}<form action="/admin/accounts/{{ a.id }}/addons/{{ c.id }}/revoke" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">Gỡ</button></form>{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Phiên đang mở</h2></div>
+<div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Loại</th><th scope="col">Cách đăng nhập</th><th scope="col">Lần cuối</th><th scope="col">IP</th></tr></thead><tbody>
+{% for s in d.sessions %}<tr><td>{{ "Quản trị" if s.kind == "admin" else "Cổng" }}</td><td>{{ s.method or "—" }}</td><td>{{ s.last_seen | date }} {{ s.last_seen | hhmm }}</td><td class="p-mono">{{ s.ip or "—" }}</td></tr>
+{% else %}<tr><td colspan="4" class="p-muted">Không có phiên đang mở.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Nhật ký gần đây</h2></div>
+<ol class="p-tl">{% for e in d.events %}<li class="p-tl__item"><span class="p-tl__time">{{ e.ts | date }} {{ e.ts | hhmm }}</span> <span class="p-tl__what p-mono">{{ e.op }}</span> <span class="p-tl__who">{{ e.outcome }}</span></li>{% else %}<li class="p-muted">Chưa có.</li>{% endfor %}</ol>
+</section>
+{% endblock %}

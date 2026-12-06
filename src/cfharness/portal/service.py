@@ -48,7 +48,7 @@ RESET_RESEND_S = 60
 HANDOFF_TTL_S = 45
 MAX_CREATE_ATTEMPTS = 3
 SETTINGS_SAFE = ("google.client_id", "smtp.host", "smtp.port", "smtp.user", "smtp.from", "smtp.tls", "turnstile.site_key",
-                 "terms.url", "privacy.url", "landing.tagline")
+                 "terms.url", "privacy.url", "landing.tagline", "ai.queue_url")
 SECRET_NAMES = ("google.client_secret", "smtp.password", "turnstile.secret")
 HUB_STATE = {"creating": "provisioning", "create_failed": "failed", "active": "ready", "sleeping": "sleeping", "suspended": "locked",
              "deleting": "deleting", "revoked": "deleting", "deleted": "deleted"}
@@ -87,9 +87,12 @@ class PortalService:
         self.mailer = mailer if mailer is not None else M.SmtpMailer(store.get_setting, lambda: self.secret("smtp.password"),
                                                                    display_name=cfg.display_name)
         self._key: bytes | None = None
+        from .admin import AdminOps
+        from .http import urllib_http_any
         from .members import Members
 
         self.members = Members(self)
+        self.admin = AdminOps(self, http=urllib_http_any)
 
     # ================================================================== cấu hình / secret
     @property
@@ -710,6 +713,7 @@ class PortalService:
         for st in self.store.all("SELECT * FROM studios WHERE state='provisioning' OR (state='sleeping' AND job_id IS NOT NULL)"):
             self.refresh(st)
         self.sleep_idle()
+        self.admin.tick()
         self.cleanup()
 
     def waitlist(self, aid: str, *, ip: str = "") -> None:

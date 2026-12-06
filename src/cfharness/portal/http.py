@@ -51,4 +51,20 @@ def urllib_http(method: str, url: str, data: dict[str, str] | None = None, heade
         raise HttpError(e.__class__.__name__) from None
 
 
+def urllib_http_any(method: str, url: str, data: dict[str, str] | None = None, headers: dict[str, str] | None = None) -> tuple[int, bytes]:
+    """Như `urllib_http` nhưng nhận http:// — CHỈ dùng cho địa chỉ loopback đã kiểm (`admin.loopback_url`, hàng đợi AI local)."""
+    from .admin import loopback_url
+
+    if not loopback_url(url):
+        raise HttpError("chỉ nhận địa chỉ loopback")
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": "cfharness-portal", **(headers or {})})
+    try:
+        with _opener().open(req, timeout=5.0) as r:
+            return int(r.status), r.read(MAX_BODY + 1)[:MAX_BODY]
+    except urllib.error.HTTPError as e:
+        return int(e.code), b""
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise HttpError(e.__class__.__name__) from None
+
+
 HttpFn = Callable[..., tuple[int, bytes]]

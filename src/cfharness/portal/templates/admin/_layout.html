@@ -12,8 +12,10 @@
 {% if admin %}
 <div class="p-shell">
 <aside class="p-shell__side"><nav class="p-snav" aria-label="Mục quản trị">
-  <div class="p-snav__group" role="group" aria-label="Giám sát"><span class="p-snav__label" aria-hidden="true">Giám sát</span><a href="/admin"{% if nav == "home" %} aria-current="page"{% endif %}>Tổng quan</a></div>
-  <div class="p-snav__group" role="group" aria-label="Người dùng"><span class="p-snav__label" aria-hidden="true">Người dùng</span><a href="/admin/accounts"{% if nav == "accounts" %} aria-current="page"{% endif %}>Tài khoản</a><a href="/admin/accounts/new">Cấp tài khoản</a><a href="/admin/studios"{% if nav == "studios" %} aria-current="page"{% endif %}>Studio</a><a href="/admin/blocklist"{% if nav == "blocklist" %} aria-current="page"{% endif %}>Chặn đăng ký</a></div>
+  <div class="p-snav__group" role="group" aria-label="Giám sát"><span class="p-snav__label" aria-hidden="true">Giám sát</span><a href="/admin"{% if nav == "home" %} aria-current="page"{% endif %}>Tổng quan</a><a href="/admin/audit"{% if nav == "audit" %} aria-current="page"{% endif %}>Nhật ký &amp; cảnh báo</a></div>
+  <div class="p-snav__group" role="group" aria-label="Người dùng"><span class="p-snav__label" aria-hidden="true">Người dùng</span><a href="/admin/accounts"{% if nav == "accounts" %} aria-current="page"{% endif %}>Tài khoản</a><a href="/admin/accounts/new">Cấp tài khoản</a><a href="/admin/studios"{% if nav == "studios" %} aria-current="page"{% endif %}>Studio</a><a href="/admin/addons"{% if nav == "addons" %} aria-current="page"{% endif %}>Addon</a><a href="/admin/blocklist"{% if nav == "blocklist" %} aria-current="page"{% endif %}>Chặn đăng ký</a><a href="/admin/import"{% if nav == "import" %} aria-current="page"{% endif %}>Nhập hub cũ</a></div>
+  <div class="p-snav__group" role="group" aria-label="Máy"><span class="p-snav__label" aria-hidden="true">Máy</span><a href="/admin/ai"{% if nav == "ai" %} aria-current="page"{% endif %}>AI</a><a href="/admin/infra"{% if nav == "infra" %} aria-current="page"{% endif %}>Hạ tầng</a></div>
+  <div class="p-snav__group" role="group" aria-label="Cấu hình"><span class="p-snav__label" aria-hidden="true">Cấu hình</span><a href="/admin/settings"{% if nav == "settings" %} aria-current="page"{% endif %}>Cài đặt hệ</a></div>
 </nav></aside>
 <section class="p-shell__main">{% block admin %}{% endblock %}</section>
 </div>
