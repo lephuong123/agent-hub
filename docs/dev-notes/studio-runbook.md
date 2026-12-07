@@ -46,6 +46,8 @@ branding: {short_name: DHS, accent: "#1f6feb"}
 tunnel_id: <UUID>
 port_range: [8800, 8999]          # không trùng hệ khác / hub khác
 portal_port: 8702
+router_port: 8703                 # router Studio (loopback, NGOÀI port_range, không trùng hệ khác)
+# studio_suffix: trungtamdhs.com  # mặc định = zone → Studio ở https://st-<mã>.trungtamdhs.com
 os_user_prefix: s
 service_uid: 413                  # uid còn trống (dscl . -list /Users UniqueID)
 limits: {max_studios: 200, max_active_studios: 40, signups_per_ip_day: 5, sleep_after_days: 7}
@@ -62,7 +64,9 @@ sudo WRITE=1 ADMIN_EMAIL=ban@gmail.com ADMIN_NAME="Họ Tên" bash scripts/setup
 Script chạy `realm init tt --write --bootstrap-portal`. Lệnh này:
 
 - tạo user dịch vụ ẩn `_cfh_ptt`, nhóm `cfh-realm-tt`, thư mục dữ liệu `0700`, `portal.db` và khoá ký;
-- tạo hai LaunchDaemon: `com.cfharness.portal.tt` (cổng, chạy bằng user dịch vụ) và `com.cfharness.tunnel.tt` (cloudflared);
+- tạo các LaunchDaemon: `com.cfharness.portal.tt` (cổng, chạy bằng user dịch vụ), `com.cfharness.tunnel.tt` (cloudflared) và — khi có
+  `router_port` — `com.cfharness.router.tt` (router Studio, user dịch vụ, `KeepAlive`; nạp bằng `--bootstrap-router` hoặc
+  `sudo launchctl bootstrap system /Library/LaunchDaemons/com.cfharness.router.tt.plist`);
 - sau đó chạy `realm admin-create`, in **một link kích hoạt dùng một lần, hạn 24 giờ**.
 
 Mở link, đặt mật khẩu và quét mã TOTP. Không có link nào khác thay thế được link này.
@@ -83,9 +87,35 @@ cloudflared tunnel route dns <UUID> hub.trungtamdhs.com    # cổng đăng nhậ
 File ingress `/etc/cfharness/tunnels/tt.yml` (do bước 3 tạo) đã trỏ `hub.trungtamdhs.com` về cổng loopback.
 
 > **Studio không có tên miền riêng (plan-studio-id-routing PR2).** Tạo/xoá Studio KHÔNG ghi DNS, KHÔNG sửa ingress, KHÔNG kickstart
-> tunnel, không cần zone trong SAC. Hub của Studio được đặt `web.public_origin = https://st-<ID>.<zone>` + `web.portal.studio_id`; địa
-> chỉ đó chỉ truy cập được khi hệ đã có wildcard `*.<zone>` + router (PR3 — chưa có: tới lúc đó Studio mới tạo chưa vào được từ
-> Internet, chỉ kiểm được trên loopback).
+> tunnel, không cần zone trong SAC. Hub của Studio được đặt `web.public_origin = https://st-<ID>.<studio_suffix>` + `web.portal.studio_id`;
+> mọi Studio đi qua MỘT wildcard + router của hệ (mục 4b).
+
+### 4b. Wildcard Studio + router (một lần mỗi hệ — plan-studio-id-routing PR3)
+
+1. Kiểm zone chưa có bản ghi `*` (dashboard Cloudflare › DNS; PR5 thêm `cfharness realm dns-wildcard --check`). Có `*` sẵn → **dừng**,
+   dùng một domain riêng làm `studio_suffix`. Kiểm `_dmarc`, SPF, MX là bản ghi tường minh (tên lạ trong zone sẽ trả 404 của router thay vì NXDOMAIN).
+2. Thêm CNAME proxied `*.<studio_suffix>` → `<UUID>.cfargotunnel.com` (dashboard, hoặc `cloudflared tunnel route dns <UUID> '*.trungtamdhs.com'`
+   **không** `--overwrite-dns`). Bản ghi tường minh (`hub.`, `tools.`, …) luôn thắng wildcard.
+3. File ingress `/etc/cfharness/tunnels/tt.yml` phải có ba luật theo thứ tự — `realm init tt` in đúng nội dung; file đã có thì `--write`
+   KHÔNG ghi đè mà in "CẦN SỬA TAY":
+   ```yaml
+   ingress:
+     - hostname: hub.trungtamdhs.com
+       service: http://127.0.0.1:8702
+     - hostname: "*.trungtamdhs.com"
+       service: http://127.0.0.1:8703
+     - service: http_status:404
+   ```
+   Sửa xong: `cloudflared tunnel --config /etc/cfharness/tunnels/tt.yml ingress validate`, rồi kickstart tunnel **một lần**
+   (`sudo launchctl kickstart -k system/com.cfharness.tunnel.tt`).
+4. Nạp router: `sudo launchctl bootstrap system /Library/LaunchDaemons/com.cfharness.router.tt.plist`. Router đọc `portal.db` chỉ đọc,
+   ghi `router.db` (gợi ý cho cổng), log metadata ở `/var/db/cfharness-portal/tt/logs/router.jsonl`.
+
+Kiểm tra: `curl -sI https://st-aaaaaaaaaa.trungtamdhs.com/` (ID không có) trả `404`; Studio đang ngủ trả `303` về
+`https://hub.trungtamdhs.com/s/<ID>`; Studio `ready` trả trang của hub.
+
+> **Phụ thuộc PR4:** router chỉ chuyển cookie tên `__Host-ahub_web_*`. Hub đặt cookie phiên tên `__Host-` từ PR4 (cứng hoá cookie) —
+> trước PR4, đăng nhập qua router không giữ được phiên. Không bật wildcard + router cho người dùng trước khi PR4 vào.
 
 Kiểm tra:
 
@@ -179,11 +209,15 @@ Kiểm tra: đăng nhập cổng bằng tài khoản chủ, vào Studio, chạy 
 | Hostname về tunnel chung | Làm ngược bước 8: `route dns --overwrite-dns <UUID tunnel chung> <host>`, trả hostname về ingress chung, kickstart cả hai tunnel |
 | Bỏ addon đã cấp nhầm | `/admin` › Tài khoản › Addon › **Gỡ**. Hub nhận bản mới ở lần đẩy kế tiếp (≤ 1 nhịp) hoặc bấm "Đẩy lại vào Studio" ở trang Studio |
 | Dừng khẩn cấp | `/admin` › **Dừng khẩn cấp** (cả hệ hoặc cả máy). Chỉ hệ đã bật mới tắt được |
-| Gỡ cả hệ | `sudo launchctl bootout system/com.cfharness.portal.tt`, `sudo launchctl bootout system/com.cfharness.tunnel.tt`, gỡ DNS `hub.` + apex. Studio đã tạo vẫn là hub bình thường: Tắt đăng nhập qua cổng cho từng Studio TRƯỚC khi gỡ |
+| Router Studio lỗi | Sửa ingress về chỉ luật cổng (bỏ dòng `*.<studio_suffix>`), kickstart tunnel; `sudo launchctl bootout system/com.cfharness.router.tt`. Studio tạm không vào được, cổng vẫn chạy |
+| Gỡ cả hệ | `sudo launchctl bootout system/com.cfharness.router.tt`, `sudo launchctl bootout system/com.cfharness.portal.tt`, `sudo launchctl bootout system/com.cfharness.tunnel.tt`, gỡ DNS `hub.` + apex. Studio đã tạo vẫn là hub bình thường: Tắt đăng nhập qua cổng cho từng Studio TRƯỚC khi gỡ |
 
 ## Sự cố thường gặp
 
 - **"Chưa vào được Studio"**: người dùng không phải thành viên, hoặc Studio đang khoá. Kiểm ở trang Studio của Admin.
 - **Run báo "AI cloud chưa được cấp"**: chủ Studio thiếu `ai.claude`/`ai.byok`. Cấp ở Tài khoản › Addon. Nếu hub đã nhập, kiểm `ai.claude = hub`.
+- **Vào Studio thấy "Studio chưa sẵn sàng" (502)**: router không kết nối được hub của Studio (hub dừng/đang khởi động lại). Router ghi
+  gợi ý vào `router.db`; vòng nền của cổng đối chiếu lại Studio đó với admind. Kiểm `launchctl print system/com.cfharness.hub.<user>`.
+- **503 "quá nhiều kết nối"**: một Studio vượt trần kết nối đồng thời của router (64, `--max-conns`). Thường do nhiều tab SSE mở cùng lúc.
 - **Cảnh báo `admind_down`**: admind không trả lời. Chạy `sudo launchctl kickstart -k system/com.cfharness.admind`.
 - **Cảnh báo `tamper`**: chuỗi băm nhật ký của hệ bị gãy. Mở Nhật ký › "Kiểm chuỗi", rồi đối chiếu với bản sao lưu.

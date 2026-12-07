@@ -10,12 +10,18 @@ tunnel_id: 0b6a…-uuid                   # tunnel Cloudflare RIÊNG của hệ
 tunnel_ingress: /etc/cfharness/tunnels/tt.yml   # tuỳ chọn (mặc định theo id)
 port_range: [8800, 8999]                # cổng web/MCP của Studio trong hệ
 portal_port: 8702                       # web portal (loopback)
+router_port: 8703                       # router Studio (loopback, tuỳ chọn — 0/không khai = chưa cài router)
+studio_suffix: trungtamdhs.com          # tuỳ chọn, mặc định = zone: origin Studio `https://st-<id>.<studio_suffix>`
 os_user_prefix: s                       # user macOS = <prefix> + 10 ký tự của Studio ID (§5.5)
 service_uid: 413                        # uid user dịch vụ _cfh_p<id> (cài đặt)
 limits: {max_studios: 200, max_active_studios: 40, signups_per_ip_day: 5, sleep_after_days: 7}
 ```
 Bộ nạp KHÔNG tin file: pydantic `extra=forbid`, mọi chuỗi qua regex; ngoài test, file phải chủ root và không ghi được bởi nhóm/khác
-(`O_NOFOLLOW`, ≤ 64 KB). `load_all` kiểm chéo: zone, host portal, tunnel, dải cổng, cổng portal, uid dịch vụ KHÔNG trùng giữa các hệ.
+(`O_NOFOLLOW`, ≤ 64 KB). `load_all` kiểm chéo: zone, hậu tố Studio, host portal, tunnel, dải cổng, cổng portal/router, uid dịch vụ KHÔNG trùng giữa các hệ.
+
+`studio_suffix` + `router_port` (plan-studio-id-routing PR3): mọi Studio của hệ ở `st-<id>.<studio_suffix>` — MỘT bản ghi DNS wildcard
+`*.<studio_suffix>` + MỘT luật ingress wildcard → router (`cfharness realm router`, `realm/router.py`) trên `127.0.0.1:<router_port>`.
+`router_port` nằm NGOÀI `port_range` (như `portal_port`) để không bao giờ trùng cổng web/MCP admind cấp cho Studio.
 """
 
 from __future__ import annotations
@@ -89,6 +95,8 @@ class RealmConfig(BaseModel):
     tunnel_ingress: str = Field(default="", max_length=200, pattern=r"^$|^/[A-Za-z0-9_./-]+\.ya?ml$")
     port_range: tuple[int, int]
     portal_port: int = Field(ge=1024, le=65535)
+    router_port: int = Field(default=0, ge=0, le=65535)  # 0 = chưa cài router (hệ cũ) — ingress/plist router chỉ sinh khi đã đặt
+    studio_suffix: Annotated[str, StringConstraints(pattern=ZONE_PATTERN, to_lower=True, max_length=253)] = ""
     os_user_prefix: str = Field(default="s", pattern=r"^[a-z]{1,3}$")
     service_uid: int = Field(default=0, ge=0, le=499)  # 0 = chưa đặt (cài đặt sẽ hỏi); user dịch vụ ẩn: UID < 500
     limits: Limits = Field(default_factory=Limits)
@@ -110,6 +118,8 @@ class RealmConfig(BaseModel):
     def _default_host(cls, data: Any) -> Any:
         if isinstance(data, dict) and not data.get("portal_host") and isinstance(data.get("zone"), str):
             data = {**data, "portal_host": "hub." + data["zone"].strip().lower()}
+        if isinstance(data, dict) and not data.get("studio_suffix") and isinstance(data.get("zone"), str):
+            data = {**data, "studio_suffix": data["zone"].strip().lower()}
         return data
 
     @model_validator(mode="after")
@@ -122,6 +132,15 @@ class RealmConfig(BaseModel):
             raise ValueError("port_range phải là [lo, hi] với 1024 ≤ lo < hi ≤ 65535")
         if lo <= self.portal_port <= hi:
             raise ValueError("portal_port không được nằm trong port_range của Studio")
+        if self.router_port:
+            if self.router_port < 1024:
+                raise ValueError("router_port phải ≥ 1024")
+            if self.router_port == self.portal_port:
+                raise ValueError("router_port không được trùng portal_port")
+            if lo <= self.router_port <= hi:
+                raise ValueError("router_port không được nằm trong port_range của Studio")
+        if self.studio_suffix == host or self.studio_suffix.endswith("." + host):
+            raise ValueError("studio_suffix không được là host portal (hay tên miền con của nó)")
         return self
 
     # ------------------------------------------------------------------ suy ra
@@ -163,10 +182,14 @@ class RealmConfig(BaseModel):
         return f"https://{self.portal_host}"
 
     def studio_origin(self, studio_id: str) -> str:
-        """Origin của một Studio trong hệ: `https://st-<id>.<zone>` (plan-studio-id-routing; PR router thêm `studio_suffix`)."""
+        """Origin của một Studio trong hệ: `https://st-<id>.<studio_suffix>` (plan-studio-id-routing; mặc định suffix = zone)."""
         from .ids import studio_origin
 
-        return studio_origin(studio_id, self.zone)
+        return studio_origin(studio_id, self.studio_suffix)
+
+    @property
+    def router_label(self) -> str:
+        return f"com.cfharness.router.{self.id}"
 
     def reserved_labels(self) -> set[str]:
         out = set(RESERVED_LABELS)
@@ -177,7 +200,7 @@ class RealmConfig(BaseModel):
         """Bản hiển thị (không có gì bí mật)."""
         d = self.model_dump()
         d.update(service_user=self.service_user, group=self.group, ingress_path=self.ingress_path, portal_label=self.portal_label,
-                 tunnel_label=self.tunnel_label, issuer=self.issuer)
+                 tunnel_label=self.tunnel_label, router_label=self.router_label, issuer=self.issuer)
         return d
 
 
@@ -252,6 +275,9 @@ def check_disjoint(cfgs: list[RealmConfig]) -> None:
         claim("tunnel_id", c.tunnel_id, c.id)
         claim("ingress", c.ingress_path, c.id)
         claim("portal_port", c.portal_port, c.id)
+        claim("studio_suffix", c.studio_suffix, c.id)
+        if c.router_port:
+            claim("router_port", c.router_port, c.id)
         if c.service_uid:
             claim("service_uid", c.service_uid, c.id)
     for i, a in enumerate(cfgs):
@@ -261,6 +287,15 @@ def check_disjoint(cfgs: list[RealmConfig]) -> None:
             for c, o in ((a, b), (b, a)):
                 if o.port_range[0] <= c.portal_port <= o.port_range[1]:
                     raise RealmConfigError(f"cổng portal của hệ {c.id} nằm trong dải cổng của hệ {o.id}")
+                if c.router_port and (o.port_range[0] <= c.router_port <= o.port_range[1] or c.router_port in (o.portal_port, o.router_port)):
+                    raise RealmConfigError(f"cổng router của hệ {c.id} trùng cổng/dải cổng của hệ {o.id}")
+            names = {("zone", a.zone), ("studio_suffix", a.studio_suffix)}
+            for kb, vb in (("zone", b.zone), ("studio_suffix", b.studio_suffix)):
+                for ka, va in names:
+                    if va == vb or va.endswith("." + vb) or vb.endswith("." + va):
+                        if (ka, kb) == ("zone", "zone"):
+                            continue  # báo ở dưới (giữ thông điệp cũ)
+                        raise RealmConfigError(f"{ka} của hệ {a.id} và {kb} của hệ {b.id} trùng hoặc lồng nhau")
             if a.zone.endswith("." + b.zone) or b.zone.endswith("." + a.zone):
                 raise RealmConfigError(f"zone của hệ {a.id} và {b.id} lồng nhau")
 
@@ -284,5 +319,5 @@ def template(realm: str, *, zone: str = "example.com") -> str:
             f"id: {realm}\nzone: {zone}\nportal_host: hub.{zone}\ndisplay_name: \"{zone}\"\n"
             f"branding: {{short_name: \"{realm.upper()}\", accent: \"#1f6feb\", logo: \"\"}}\n"
             "tunnel_id: 00000000-0000-0000-0000-000000000000   # cloudflared tunnel create cfharness-" + realm + "\n"
-            "port_range: [8800, 8999]\nportal_port: 8702\nos_user_prefix: s\nservice_uid: 413\n"
+            "port_range: [8800, 8999]\nportal_port: 8702\nrouter_port: 8703\nos_user_prefix: s\nservice_uid: 413\n"
             "limits: {max_studios: 200, max_active_studios: 40, signups_per_ip_day: 5, sleep_after_days: 7}\n")

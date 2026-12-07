@@ -5,7 +5,7 @@
 - User macOS sinh từ Studio ID (`s` + 10 ký tự), vào nhóm của hệ `cfh-realm-<id>`; cổng trong dải của hệ; đặt `web.login_mode=portal` +
   khoá công khai handoff của hệ + AI local mặc định (Q6).
 - KHÔNG có bước tên miền nào (plan-studio-id-routing PR2): Studio không bao giờ ghi DNS, sửa ingress hay kickstart tunnel. Origin
-  `https://st-<id>.<zone>` suy từ Studio ID (`realm.ids.studio_origin`) và đi qua wildcard + router của hệ (đặt MỘT lần lúc cài hệ).
+  `https://st-<id>.<studio_suffix>` suy từ Studio ID (`realm.ids.studio_origin`) và đi qua wildcard + router của hệ (đặt MỘT lần lúc cài hệ).
   Module `cloudflare`/`domain_steps`/`tunnel` chỉ còn cho hub standalone — `tests/test_studio_no_domain.py` quét mã nguồn để chặn.
 """
 

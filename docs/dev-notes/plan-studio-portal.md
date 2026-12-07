@@ -4,6 +4,8 @@
 >
 > **Cập nhật — plan-studio-id-routing PR2:** Studio KHÔNG còn tên miền riêng: job `studio.create|delete` không có bước DNS/ingress/tunnel/HTTPS, không ghi bảng `domains`, không cần zone trong SAC; hub được đặt `web.public_origin = https://st-<ID>.<zone>` + `web.portal.studio_id`. Mọi chỗ "CNAME + ingress trên tunnel của hệ" / "thu hồi tên miền" của Studio dưới đây đã bỏ (chỉ còn cho hub standalone). Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR2".
 
+> **Cập nhật — plan-studio-id-routing PR3:** mọi Studio của hệ ở `https://st-<ID>.<studio_suffix>` (cấu hình hệ `studio_suffix`, mặc định = zone), đi qua MỘT CNAME wildcard + MỘT luật ingress `*.<studio_suffix>` → router `cfharness realm router <hệ>` (LaunchDaemon `com.cfharness.router.<hệ>`, user dịch vụ, `router_port` loopback). Router đọc `portal.db` chỉ đọc, ghi `router.db` (`router_hints`). Ingress của hệ = cổng → wildcard → 404 (tĩnh, đặt một lần). Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR3", runbook §4b.
+
 Trạng thái: **v3 — đã chốt Q1–Q13 với chủ repo (2026-12-06)**. Chưa có code.
 
 ## 0. Quyết định đã chốt

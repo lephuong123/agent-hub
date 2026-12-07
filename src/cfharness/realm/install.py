@@ -1,5 +1,9 @@
 """Cài đặt một hệ lên máy (plan-studio-portal §2.1): user dịch vụ ẩn `_cfh_p<id>`, nhóm Studio `cfh-realm-<id>`, thư mục dữ liệu 0700,
-LaunchDaemon portal (`com.cfharness.portal.<id>`, user dịch vụ) + tunnel riêng (`com.cfharness.tunnel.<id>`, root, cloudflared).
+LaunchDaemon portal (`com.cfharness.portal.<id>`, user dịch vụ) + tunnel riêng (`com.cfharness.tunnel.<id>`, root, cloudflared) + router
+Studio (`com.cfharness.router.<id>`, user dịch vụ — plan-studio-id-routing PR3; chỉ khi cấu hình hệ có `router_port`).
+
+Ingress của tunnel hệ là file TĨNH, đặt MỘT lần: host portal → portal; `*.<studio_suffix>` → router; còn lại 404. Tạo/ngủ/xoá Studio không
+bao giờ sửa ingress hay DNS (wildcard `*.<studio_suffix>` do người đặt — `docs/dev-notes/studio-runbook.md`).
 
 THUẦN ngoài `apply`: dựng plist + danh sách lệnh (in ra mặc định, giống `admind install`); `apply` (root) mới chạy. Portal chạy bản cài
 dùng chung `/opt/cfharness` (root-owned) — không bao giờ chạy code trong thư mục user ghi được.
@@ -52,12 +56,44 @@ def tunnel_plist(cfg: RealmConfig, cloudflared: str = CLOUDFLARED) -> bytes:
     })
 
 
+def router_plist(cfg: RealmConfig, program: str = PROGRAM) -> bytes:
+    """Router Studio (plan-studio-id-routing PR3): user dịch vụ của hệ (không bao giờ root / user Studio), loopback, KeepAlive (điểm chịu lỗi
+    chung của mọi Studio trong hệ), nâng `NumberOfFiles` cho nhiều kết nối SSE đồng thời."""
+    if not cfg.router_port:
+        raise ValueError(f"hệ {cfg.id} chưa đặt router_port")
+    data = str(RealmPaths.of(cfg.id).root)
+    return plistlib.dumps({
+        "Label": cfg.router_label,
+        "UserName": cfg.service_user,
+        "GroupName": cfg.service_user,
+        "ProgramArguments": [program, "realm", "router", cfg.id, "--port", str(cfg.router_port), "--host", "127.0.0.1"],
+        "EnvironmentVariables": {"PATH": PATH_ENV, "HOME": data},
+        "WorkingDirectory": data,
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "ThrottleInterval": 10,
+        "Umask": 0o077,
+        "SoftResourceLimits": {"NumberOfFiles": 8192},
+        "HardResourceLimits": {"NumberOfFiles": 8192},
+        "StandardOutPath": f"{LOG_DIR}/cfharness-router-{cfg.id}.log",
+        "StandardErrorPath": f"{LOG_DIR}/cfharness-router-{cfg.id}.log",
+    })
+
+
 def ingress_template(cfg: RealmConfig) -> str:
-    """File ingress ban đầu của tunnel hệ: host portal → portal loopback; Studio do admind thêm dần (realm.studio_create)."""
+    """File ingress của tunnel hệ (tĩnh, một lần): host portal → portal; `*.<studio_suffix>` → router (khi đã đặt `router_port`); còn lại 404.
+    Không có luật apex — apex của zone không bao giờ tới hub."""
     cred = f"/etc/cfharness/tunnels/{cfg.tunnel_id}.json"
-    return (f"tunnel: {cfg.tunnel_id}\ncredentials-file: {cred}\ningress:\n"
-            f"  - hostname: {cfg.portal_host}\n    service: http://127.0.0.1:{cfg.portal_port}\n"
-            "  - service: http_status:404\n")
+    rules = f"  - hostname: {cfg.portal_host}\n    service: http://127.0.0.1:{cfg.portal_port}\n"
+    if cfg.router_port:
+        rules += f"  - hostname: \"*.{cfg.studio_suffix}\"\n    service: http://127.0.0.1:{cfg.router_port}\n"
+    return f"tunnel: {cfg.tunnel_id}\ncredentials-file: {cred}\ningress:\n{rules}  - service: http_status:404\n"
+
+
+def ingress_has_router(text: str, cfg: RealmConfig) -> bool:
+    """File ingress đang có đã có luật wildcard → router chưa (để `apply` nhắc người thay file — không bao giờ tự ghi đè)."""
+    want = f"http://127.0.0.1:{cfg.router_port}"
+    return f"*.{cfg.studio_suffix}" in text and want in text
 
 
 def service_user_cmds(cfg: RealmConfig) -> list[list[str]]:
@@ -86,23 +122,28 @@ def service_user_cmds(cfg: RealmConfig) -> list[list[str]]:
 def plan(cfg: RealmConfig, *, directory: Path = LAUNCH_DAEMONS_DIR) -> dict[str, object]:
     pp = directory / f"{cfg.portal_label}.plist"
     tp = directory / f"{cfg.tunnel_label}.plist"
+    rp = directory / f"{cfg.router_label}.plist" if cfg.router_port else None
     cmds = [*service_user_cmds(cfg),
             ["mkdir", "-p", str(Path(cfg.ingress_path).parent)],
             ["install", "-m", "0644", "-o", "root", "-g", "wheel", "<ingress.yml>", cfg.ingress_path],
             ["install", "-m", "0644", "-o", "root", "-g", "wheel", "<portal.plist>", str(pp)],
             ["install", "-m", "0644", "-o", "root", "-g", "wheel", "<tunnel.plist>", str(tp)],
+            *([["install", "-m", "0644", "-o", "root", "-g", "wheel", "<router.plist>", str(rp)]] if rp else []),
             # khoá ký + portal.db: chạy bằng user dịch vụ (writer duy nhất)
             ["sudo", "-u", cfg.service_user, PROGRAM, "realm", "init", cfg.id, "--keys-only"],
             ["launchctl", "bootstrap", "system", str(tp)],
-            ["launchctl", "bootstrap", "system", str(pp)]]
-    return {"portal_plist": pp, "tunnel_plist": tp, "commands": cmds, "portal": portal_plist(cfg), "tunnel": tunnel_plist(cfg),
-            "ingress": ingress_template(cfg)}
+            ["launchctl", "bootstrap", "system", str(pp)],
+            *([["launchctl", "bootstrap", "system", str(rp)]] if rp else [])]
+    return {"portal_plist": pp, "tunnel_plist": tp, "router_plist": rp, "commands": cmds, "portal": portal_plist(cfg),
+            "tunnel": tunnel_plist(cfg), "router": router_plist(cfg) if rp else None, "ingress": ingress_template(cfg)}
 
 
 def apply(cfg: RealmConfig, runner: Callable[[list[str]], tuple[int, str, str]], *, directory: Path = LAUNCH_DAEMONS_DIR,
-          bootstrap_portal: bool = False) -> list[str]:
-    """Chạy bằng root. Idempotent: user/nhóm có rồi → dscl/dseditgroup báo lỗi vô hại; plist ghi đè; ingress KHÔNG ghi đè nếu đã có.
-    `bootstrap_portal=False` (mặc định ở S1): plist portal được ghi nhưng chưa nạp — lệnh `portal serve` thuộc PR S3."""
+          bootstrap_portal: bool = False, bootstrap_router: bool = False) -> list[str]:
+    """Chạy bằng root. Idempotent: user/nhóm có rồi → dscl/dseditgroup báo lỗi vô hại; plist ghi đè; ingress KHÔNG ghi đè nếu đã có
+    (thiếu luật wildcard → router: chỉ in nhắc + nội dung cần thay, người sửa rồi kickstart tunnel MỘT lần).
+    `bootstrap_portal=False` (mặc định ở S1): plist portal được ghi nhưng chưa nạp — lệnh `portal serve` thuộc PR S3.
+    `bootstrap_router=False`: plist router được ghi (khi có `router_port`) nhưng chỉ nạp khi yêu cầu."""
     p = plan(cfg, directory=directory)
     out: list[str] = []
     for c in service_user_cmds(cfg):
@@ -116,12 +157,18 @@ def apply(cfg: RealmConfig, runner: Callable[[list[str]], tuple[int, str, str]],
         out.append(f"đã tạo {ing}")
     else:
         out.append(f"giữ nguyên {ing} (đã có)")
-    for path, data in ((p["tunnel_plist"], p["tunnel"]), (p["portal_plist"], p["portal"])):
+        if cfg.router_port and not ingress_has_router(ing.read_text(encoding="utf-8", errors="replace"), cfg):
+            out.append(f"CẦN SỬA TAY {ing}: thiếu luật *.{cfg.studio_suffix} → router — thay bằng nội dung `realm init {cfg.id}` in ra, "
+                       f"chạy `cloudflared tunnel --config {ing} ingress validate` rồi kickstart tunnel MỘT lần")
+    files = [(p["tunnel_plist"], p["tunnel"], True), (p["portal_plist"], p["portal"], bootstrap_portal)]
+    if p["router_plist"] is not None:
+        files.append((p["router_plist"], p["router"], bootstrap_router))
+    for path, data, _go in files:
         Path(path).write_bytes(data)  # type: ignore[arg-type]
         Path(path).chmod(0o644)  # type: ignore[arg-type]
-    for path, go in ((p["tunnel_plist"], True), (p["portal_plist"], bootstrap_portal)):
+    for path, _data, go in files:
         if not go:
-            out.append(f"chưa nạp {path} (portal serve có ở bản S3: sudo launchctl bootstrap system {path})")
+            out.append(f"chưa nạp {path} (sudo launchctl bootstrap system {path})")
             continue
         rc, _o, e = runner(["launchctl", "bootstrap", "system", str(path)])
         out.append(f"bootstrap {path}: {'ok' if rc == 0 else e.strip()[:120]}")
