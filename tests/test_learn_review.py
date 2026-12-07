@@ -279,3 +279,23 @@ async def test_review_fork_has_no_browser_and_no_isolation_violation(env):
     rv = h.store.get_run(job["run_id"])
     assert rv["kind"] == "review" and "--chrome" not in rv["argv_redacted"]
     assert not list(h.store.query_events(run_id=rv["id"], types=["isolation.violation"]))
+
+
+async def test_edit_output_skips_mass_change_without_reading_files(env, tmp_path, monkeypatch):
+    """Run trước đụng quá nhiều file (đổi branch/rebase) → không quét: detector chạy trên event loop (sự cố 2026-12-07)."""
+    from cfharness import workspace
+    from cfharness.learning.signals import EDIT_DETECT_MAX_FILES
+
+    h = env[0].hub
+    files = [{"path": f"src/f{i}.ts", "after_sha": "x"} for i in range(EDIT_DETECT_MAX_FILES + 1)]
+    h.store.insert_run({"id": "r_prev", "agent_id": "r1", "kind": "adhoc", "status": "timed_out", "queued_at": "2026-12-07T00:00:00.000Z"})
+    h.store.update_run("r_prev", {"diff": {"kind": "git", "root": str(tmp_path), "files": files}, "workspace_key": "k",
+                                  "ended_at": "2026-12-07T00:01:00.000Z"})
+    h.store.insert_run({"id": "r_new", "agent_id": "r1", "kind": "adhoc", "status": "queued", "queued_at": "2026-12-07T00:02:00.000Z"})
+    h.store.update_run("r_new", {"workspace_key": "k"})
+
+    def boom(_diff):
+        raise AssertionError("không được đọc file khi diff vượt trần")
+
+    monkeypatch.setattr(workspace, "modified_since", boom)
+    assert h.learning.signals.detect_human_edits("r_new") == []
