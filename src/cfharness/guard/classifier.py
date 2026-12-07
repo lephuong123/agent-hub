@@ -308,6 +308,8 @@ class GuardContext:
     lane_ports: tuple[int, ...] = ()
     # endpoint model local (plan-local-models §5.3): (host, cổng) của `runtime.ollama.base_url` — loopback:11434 luôn bị kiểm kể cả rỗng
     model_endpoints: tuple[tuple[str, int], ...] = ()
+    # cổng loopback của dịch vụ hệ cổng đăng nhập (portal + router của mọi hệ trên máy — realm/config.service_ports): agent nhắm tới = cấm
+    realm_ports: tuple[int, ...] = ()
 
     @property
     def home(self) -> str:
@@ -624,6 +626,8 @@ def _classify(tool_name: str, tool_input: dict[str, Any] | None, ctx: GuardConte
                 return Verdict("destructive", "filehub_lane", "hub", FILEHUB_LANE_REASON, [str(ti.get("url"))[:200]], forbidden=True)
             if model_endpoint_hit(str(ti.get("url") or ""), ctx.model_endpoints):
                 return Verdict("destructive", "model_endpoint", "hub", MODEL_ENDPOINT_REASON, [str(ti.get("url"))[:200]], forbidden=True)
+            if lane_port_hit(str(ti.get("url") or ""), ctx.realm_ports):
+                return Verdict("destructive", "admin_shared", "hub", REALM_PORT_REASON, [str(ti.get("url"))[:200]], forbidden=True)
             uv = url_verdict(str(ti.get("url") or ""), "WebFetch")
             if uv is not None:
                 return uv
@@ -932,11 +936,16 @@ def lane_other_in_script(script: str, ctx: GuardContext) -> str | None:
 
 def admin_roots() -> tuple[str, ...]:
     """Vùng quản trị máy agent không bao giờ đọc/ghi: thư mục chung (`/Users/Shared/cfharness`) + dữ liệu/cấu hình hệ cổng đăng nhập
-    (`/var/db/cfharness-portal` — portal.db, khoá ký handoff; `/etc/cfharness/realms` — plan-studio-portal §11)."""
+    (`/var/db/cfharness-portal` — portal.db, router.db, khoá ký handoff; `/etc/cfharness/realms` — plan-studio-portal §11) + log launchd
+    của portal/tunnel/router (`/var/log/cfharness-<loại>-<hệ>.log` — plan-studio-id-routing PR4)."""
     from ..admin_overview import SHARED_ROOT
-    from ..realm.paths import PROTECTED_ROOTS
+    from ..realm.paths import PROTECTED_ROOTS, protected_files
 
-    return (SHARED_ROOT, *PROTECTED_ROOTS)
+    try:
+        logs = protected_files()  # log launchd của portal/tunnel/router mọi hệ khai trên máy (đường dẫn tường minh cho sandbox/deny)
+    except Exception:  # fail-closed: mẫu `is_realm_log` trong admin_shared/Bash vẫn chặn mọi log hệ kể cả khi không liệt kê được
+        logs = ()
+    return (SHARED_ROOT, *PROTECTED_ROOTS, *logs)
 
 
 def admin_shared(p: str) -> bool:
@@ -944,13 +953,19 @@ def admin_shared(p: str) -> bool:
     — agent không đọc/ghi (plan-admin-users §4, plan-studio-portal)."""
     if IS_WINDOWS:
         return False
+    from ..realm.paths import is_realm_log
+
     roots: set[str] = set()
     for r in admin_roots():
         roots |= {r, _real(r)}
-    return any(_under(c, r) for c in {canon_path(p), _real(p)} for r in roots)
+    cands = {canon_path(p), _real(p)}
+    return any(is_realm_log(c) for c in cands) or any(_under(c, r) for c in cands for r in roots)
 
 
 ADMIN_SHARED_REASON = "agent không được đọc/ghi thư mục chung của quản trị máy hay dữ liệu/cấu hình hệ cổng đăng nhập (dữ liệu của mọi user trên máy)"
+REALM_PORT_REASON = ("agent không được gọi thẳng cổng đăng nhập/router của hệ (cổng loopback của dịch vụ hệ — mọi Studio đi qua đó; chỉ "
+                     "trình duyệt của người qua tunnel)")
+REALM_CLI_REASON = "agent không được chạy dịch vụ của hệ cổng đăng nhập (`cfharness realm router|…`) — chỉ quản trị máy"
 
 
 def glob_app_data(pattern: str, path: Any, ctx: GuardContext) -> str | None:
@@ -1549,11 +1564,19 @@ class BashAnalyzer:
         lo = lane_other_in_script(norm, self.ctx) or lane_other_in_script(_win_slashes(script), self.ctx)
         if lo:
             self.hit("destructive", "lane_other_tree", "hub", LANE_OTHER_REASON, [lo], forbidden=True)
+        if lane_port_hit(norm, self.ctx.realm_ports):
+            self.hit("destructive", "admin_shared", "hub", REALM_PORT_REASON, forbidden=True)
         if not IS_WINDOWS:
+            from ..realm.paths import LOG_PATH_RE
+
             for root in admin_roots():
                 if re.search(re.escape(root) + r"(?![A-Za-z0-9_.\-])", norm):
                     self.hit("destructive", "admin_shared", "hub", ADMIN_SHARED_REASON, [root], forbidden=True)
                     break
+            else:
+                m = LOG_PATH_RE.search(norm)
+                if m:
+                    self.hit("destructive", "admin_shared", "hub", ADMIN_SHARED_REASON, [m.group(0)], forbidden=True)
         from ..desktop_app import APP_ID, shell_mentions
 
         if shell_mentions(norm) or shell_mentions(script):

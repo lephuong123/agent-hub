@@ -2,6 +2,8 @@
 
 > **Cập nhật — plan-studio-id-routing PR1:** Studio không còn `slug`. Mọi chỗ `<slug>` dưới đây nay là Studio ID: link cổng `/s/<studio_id>`, `/studios/<studio_id>/…`; địa chỉ Studio `https://st-<10 ký tự của ID>.<zone>` (`realm.ids.host_label`/`studio_origin`); op `realm.*` khoá theo `studio_id` (bỏ `hub_ref`); xác nhận xoá/rời = gõ lại TÊN Studio. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR1".
 
+> **Cập nhật — plan-studio-id-routing PR4:** payload thêm `sid` (Studio ID, BẮT BUỘC) — hub so với `web.portal.studio_id` (thiếu khoá → `not_configured`, khác/thiếu `sid` → `bad_studio`); nhãn đầu của `web.public_origin` phải là `st-<ID>` (`config set` kiểm chéo). Cookie phiên trên host public = `__Host-ahub_web_<hash>`. Biến thể Studio khác site với cổng: `web.portal.handoff_page: true` → `/login/portal` trả trang 200 + `static/handoff.js` POST cùng origin tới `/login/portal/finish` (khoá `k` vẫn chỉ qua fragment, không nằm trong HTML). Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR4".
+
 Kế hoạch: `docs/dev-notes/plan-studio-portal.md` (v3, Q1–Q13 đã chốt). Phần này CHỈ phía hub. Test: `tests/test_web_portal_login.py`
 (+ ca `cfharness studio …` trong `tests/test_guard_classifier.py`). Không migration (trạng thái ở `hub_state studio.*` + file).
 

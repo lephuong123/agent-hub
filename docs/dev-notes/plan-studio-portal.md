@@ -6,6 +6,8 @@
 
 > **Cập nhật — plan-studio-id-routing PR3:** mọi Studio của hệ ở `https://st-<ID>.<studio_suffix>` (cấu hình hệ `studio_suffix`, mặc định = zone), đi qua MỘT CNAME wildcard + MỘT luật ingress `*.<studio_suffix>` → router `cfharness realm router <hệ>` (LaunchDaemon `com.cfharness.router.<hệ>`, user dịch vụ, `router_port` loopback). Router đọc `portal.db` chỉ đọc, ghi `router.db` (`router_hints`). Ingress của hệ = cổng → wildcard → 404 (tĩnh, đặt một lần). Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR3", runbook §4b.
 
+> **Cập nhật — plan-studio-id-routing PR4:** token handoff có claim `sid` (Studio ID) BẮT BUỘC, hub so với `web.portal.studio_id` (ba lớp ràng token vào một Studio: `aud`, `sid`, Host); nhãn host của `web.public_origin` phải là `st-<ID>`; cookie phiên hub trên host public `__Host-ahub_web_<hash>`, cookie quản trị cổng `__Host-cfh_<hệ>_admin` (Path=/, phạm vi `/admin` kiểm ở server); PDF inline có CSP `sandbox`; agent không gọi được cổng/router (`127.0.0.1:<portal_port|router_port>`) và không đọc `router.db`/log `/var/log/cfharness-{portal,tunnel,router}-<hệ>.log`. `realm.portal_enable` (hub nhập) chuyển hub sang `st-<ID>`. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR4".
+
 Trạng thái: **v3 — đã chốt Q1–Q13 với chủ repo (2026-12-06)**. Chưa có code.
 
 ## 0. Quyết định đã chốt

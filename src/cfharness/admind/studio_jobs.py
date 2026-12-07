@@ -96,9 +96,10 @@ class PortalConfigStep(Step):
 
     def apply(self, jc: JobCtx) -> None:
         cfg, p = _realm(jc), jc.params
-        # hợp đồng S2 (studio/service.validate_setting): CHỈ web.portal.{pubkey, origin, realm}; `iss` của token = mã hệ (= web.portal.realm).
+        # hợp đồng S2 (studio/service.validate_setting): web.portal.{studio_id, pubkey, origin, realm}; `iss` của token = mã hệ
+        # (= web.portal.realm), `sid` = Studio ID (= web.portal.studio_id, đã đặt cùng public_origin ở StudioConfigStep — đặt lại vô hại).
         # login_mode đặt SAU CÙNG (hub kiểm đủ origin + realm + public_origin khi bật chế độ portal).
-        sets = [("web.portal.realm", cfg.id), ("web.portal.origin", cfg.portal_origin), ("web.portal.pubkey", p["portal_pubkey"]),
+        sets = [("web.portal.studio_id", p["studio_id"]), ("web.portal.realm", cfg.id), ("web.portal.origin", cfg.portal_origin), ("web.portal.pubkey", p["portal_pubkey"]),
                 ("web.login_mode", "portal"), *AI_LOCAL_DEFAULTS]
         for k, v in sets:
             _ok(jc.runner.cfh(_u(jc), "config", "set", k, v, timeout=60), f"config set {k}")

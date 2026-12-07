@@ -189,6 +189,7 @@ def test_studio_create_full_job(env, realm_root):
     # hợp đồng S2: chỉ web.portal.{realm, origin, pubkey}; iss = mã hệ; login_mode đặt SAU khoá
     assert r.ran("config set web.portal.realm tt") and r.ran("config set web.portal.origin https://hub.example.com")
     assert not r.ran("config set web.portal.kid") and not r.ran("config set web.portal.issuer")
+    assert r.ran("config set web.portal.studio_id st_")  # PR4: claim `sid` của token handoff = Studio ID
     order = [c for c in calls if " config set web." in c or "config set web." in c]
     assert [i for i, c in enumerate(order) if "web.login_mode" in c][0] > [i for i, c in enumerate(order) if "web.portal.pubkey" in c][0]
     # AI local mặc định (plan §5.7): Ollama + provider ollama, việc nền không bao giờ sang cloud, quota_invert tắt

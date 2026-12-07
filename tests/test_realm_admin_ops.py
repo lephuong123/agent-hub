@@ -97,6 +97,15 @@ def test_realm_import_scan_and_portal_enable(env, realm_root):  # noqa: F811
     pub = (realm_root / "data" / "tt" / "handoff.pub").read_text().strip()
     assert out["kid"] == key_id(pub)
     assert r.ran("config set web.login_mode portal") and r.ran(f"config set web.portal.pubkey {pub}")
+    # PR4: hub nhập chuyển sang địa chỉ st-<id> (TÍNH từ ID) + web.portal.studio_id (claim `sid`); public_origin TRƯỚC studio_id
+    # (hub kiểm chéo nhãn host), login_mode SAU CÙNG; trả web_port cho router
+    origin = "https://st-" + SID[3:] + ".example.com"
+    assert out["origin"] == origin and out["web_port"] == 8731
+    calls = [" ".join(a) for a, _ in r.calls if " config set web." in " ".join(a)]
+    idx = {k: next(i for i, c in enumerate(calls) if f"config set {k} " in c) for k in
+           ("web.public_origin", "web.portal.studio_id", "web.portal.pubkey", "web.login_mode")}
+    assert idx["web.public_origin"] < idx["web.portal.studio_id"] < idx["web.login_mode"] and idx["web.portal.pubkey"] < idx["web.login_mode"]
+    assert r.ran(f"config set web.public_origin {origin}") and r.ran(f"config set web.portal.studio_id {SID}")
     assert env.rerr("cc", "realm.portal_disable", {"studio_id": SID}) == "forbidden"
     assert env.rok("tt", "realm.portal_disable", {"studio_id": SID})["login_mode"] == "local"
     assert r.ran("config set web.login_mode local")

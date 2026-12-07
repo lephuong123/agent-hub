@@ -42,6 +42,7 @@ def ws(tmp_path):
     (w / "pic.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', encoding="utf-8")
     (w / "page.html").write_text("<html><script>alert(1)</script></html>", encoding="utf-8")
     (w / "blob.bin").write_bytes(b"\x00\x01\x02binary\xff")
+    (w / "doc.pdf").write_bytes(b"%PDF-1.7\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n")
     (w / "tool.exe").write_bytes(b"MZ\x90\x00")
     (w / "run.bat").write_text("echo hi", encoding="utf-8")
     (w / ".env").write_text("TOKEN=secret", encoding="utf-8")
@@ -250,6 +251,12 @@ async def test_viewer_text_image_binary_and_raw_headers(env, ws):
     assert r.headers["x-content-type-options"] == "nosniff" and r.headers["content-disposition"].startswith("inline")
     r = await c.get(f"/files/raw?{q(rid, 'pic.svg')}")
     assert r.headers["content-type"].startswith("image/svg+xml") and "sandbox" in r.headers["content-security-policy"]
+    # PDF inline (plan-studio-id-routing PR4): CSP sandbox → origin mờ (không đọc được ahub_k/cookie), KHÔNG allow-same-origin
+    r = await c.get(f"/files/raw?{q(rid, 'doc.pdf')}")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.headers["content-disposition"].startswith("inline")
+    csp = r.headers["content-security-policy"]
+    assert csp.startswith("sandbox") and "allow-same-origin" not in csp and "frame-ancestors 'none'" in csp
+    assert r.headers["x-content-type-options"] == "nosniff"
     for name in ("page.html", "blob.bin", "src/a.py"):
         r = await c.get(f"/files/raw?{q(rid, name)}")
         assert r.status_code == 200 and r.headers["content-type"] == "application/octet-stream", name
@@ -335,11 +342,11 @@ async def test_open_refused_when_not_local(env, ws, no_real_open):
     for h in ({"x-forwarded-for": "203.0.113.9"}, {"cf-connecting-ip": "203.0.113.9"}, {"forwarded": "for=203.0.113.9"}):
         r = await env.post("/files/open", {"run": rid, "path": "notes.md"}, headers={**js, **h})
         assert r.status_code == 403 and "CHÍNH máy" in r.json()["message"]
-    # host public (web.public_origin) dùng chung phiên — vẫn từ chối mở; trình xem chạy và không hiện nút mở
+    # host public (web.public_origin) dùng chung phiên (cookie `__Host-` trên host public) — vẫn từ chối mở; trình xem chạy và không hiện nút mở
     origin = "https://an.example.com"
     pub = create_app(env.paths, auth=env.auth, port=PORT, public_origin=origin)
     sid = env.client.cookies.get(env.cookie)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=pub), base_url=origin, cookies={env.cookie: sid}) as c:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=pub), base_url=origin, cookies={"__Host-" + env.cookie: sid}) as c:
         r = await c.post("/files/open", data={"run": rid, "path": "notes.md", "csrf": env.csrf, "k": env.key}, headers={**js, "origin": origin})
         assert r.status_code == 403
         r = await c.get(f"/files/view?{q(rid, 'notes.md')}")

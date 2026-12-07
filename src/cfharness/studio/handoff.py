@@ -1,10 +1,12 @@
 """Token handoff portal → hub (plan-studio-portal §4) — hàm THUẦN + cache jti. Không I/O, không đọc cấu hình.
 
 Định dạng: JWS compact `base64url(header).base64url(payload).base64url(chữ ký)`, Ed25519 (`alg=EdDSA`), `typ=cfh-handoff+jwt`.
-Payload: `{iss: <realm>, aud: <hub_id>, sub: <account_id>, name, email, role, roster_seq, jti, iat, exp}` với `exp - iat ≤ 60 s`.
+Payload: `{iss: <realm>, aud: <hub_id>, sid: <studio_id>, sub: <account_id>, name, email, role, roster_seq, jti, iat, exp}` với
+`exp - iat ≤ 60 s`. `sid` BẮT BUỘC (plan-studio-id-routing PR4): token chỉ dùng được ở đúng Studio có `web.portal.studio_id` = `sid` —
+cùng `aud` + kiểm Host là ba lớp ràng token vào một Studio.
 Khoá RIÊNG chỉ ở vault của hệ (portal); hub chỉ giữ khoá CÔNG KHAI (`web.portal.pubkey`, 32 byte thô base64url/base64).
 
-`verify` kiểm theo thứ tự: dạng → header (alg/typ ghim cứng, không có `kid`/`jku`/`x5u` nào được dùng) → chữ ký → `iss` → `aud` →
+`verify` kiểm theo thứ tự: dạng → header (alg/typ ghim cứng, không có `kid`/`jku`/`x5u` nào được dùng) → chữ ký → `iss` → `aud` → `sid` →
 `iat`/`exp` (lệch đồng hồ ≤ 30 s) → trường bắt buộc + định dạng → `jti` một lần (`replay`). Lỗi → `HandoffInvalid(reason)` với
 `reason` thuộc từ vựng cố định `REASONS` (log/audit chỉ ghi reason, KHÔNG BAO GIỜ ghi token).
 Tự viết (cryptography) thay vì PyJWT: hub không phụ thuộc thư viện JWT, không có nhánh `alg=none`/HS256 nào để nhầm.
@@ -36,11 +38,12 @@ ROLE_RANK = {"viewer": 0, "member": 1, "admin": 2, "owner": 3}
 REALM_RE = re.compile(r"[a-z][a-z0-9_-]{0,7}")
 ACCOUNT_RE = re.compile(r"[A-Za-z0-9_-]{3,40}")
 HUB_ID_RE = re.compile(r"[0-9a-f]{16}")
+STUDIO_ID_RE = re.compile(r"st_[a-z2-7]{10}")  # = realm/ids.STUDIO_ID_RE (hub không import realm ở đường kiểm token)
 JTI_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
 NAME_MAX = 120
 EMAIL_MAX = 254
-REASONS = ("malformed", "bad_header", "bad_signature", "bad_issuer", "bad_audience", "bad_claims", "ttl_too_long", "not_yet_valid",
-           "expired", "missing_jti", "replayed")
+REASONS = ("malformed", "bad_header", "bad_signature", "bad_issuer", "bad_audience", "bad_studio", "bad_claims", "ttl_too_long",
+           "not_yet_valid", "expired", "missing_jti", "replayed")
 
 
 class HandoffInvalid(ValueError):
@@ -55,6 +58,7 @@ class HandoffInvalid(ValueError):
 class HandoffClaims:
     iss: str
     aud: str
+    sid: str
     sub: str
     name: str
     email: str
@@ -65,7 +69,7 @@ class HandoffClaims:
     exp: int
 
     def public(self) -> dict[str, Any]:
-        return {"realm": self.iss, "account_id": self.sub, "name": self.name, "email": self.email, "role": self.role,
+        return {"realm": self.iss, "studio_id": self.sid, "account_id": self.sub, "name": self.name, "email": self.email, "role": self.role,
                 "roster_seq": self.roster_seq, "iat": self.iat, "exp": self.exp}
 
 
@@ -109,12 +113,12 @@ def _one_line(v: Any, n: int) -> str | None:
 
 
 # ============================================================================ ký (portal — và test)
-def mint(private_key: Ed25519PrivateKey, *, iss: str, aud: str, sub: str, role: str, name: str = "", email: str = "", roster_seq: int = 0,
+def mint(private_key: Ed25519PrivateKey, *, iss: str, aud: str, sid: str, sub: str, role: str, name: str = "", email: str = "", roster_seq: int = 0,
          ttl_s: int = 30, now: float | None = None, jti: str | None = None, header: dict[str, Any] | None = None,
          extra: dict[str, Any] | None = None) -> str:
     """Ký token handoff. THUẦN trừ `jti` ngẫu nhiên khi không truyền. `header`/`extra` chỉ để test ca đỏ (không kiểm)."""
     iat = int(time.time() if now is None else now)
-    payload: dict[str, Any] = {"iss": iss, "aud": aud, "sub": sub, "name": name, "email": email, "role": role, "roster_seq": roster_seq,
+    payload: dict[str, Any] = {"iss": iss, "aud": aud, "sid": sid, "sub": sub, "name": name, "email": email, "role": role, "roster_seq": roster_seq,
                                "jti": secrets.token_urlsafe(18) if jti is None else jti, "iat": iat, "exp": iat + int(ttl_s)}
     if extra:
         payload.update(extra)
@@ -125,9 +129,10 @@ def mint(private_key: Ed25519PrivateKey, *, iss: str, aud: str, sub: str, role: 
 
 
 # ============================================================================ kiểm (hub)
-def verify(token: Any, *, public_key: Ed25519PublicKey, issuer: str, audience: str, now: float | None = None,
+def verify(token: Any, *, public_key: Ed25519PublicKey, issuer: str, audience: str, studio_id: str, now: float | None = None,
            skew_s: int = MAX_SKEW_S, replay: "JtiCache | None" = None) -> HandoffClaims:
-    """Kiểm token handoff. Ném `HandoffInvalid(reason)`. `replay=None` CHỈ cho test thuần — đường đăng nhập luôn truyền cache."""
+    """Kiểm token handoff. Ném `HandoffInvalid(reason)`. `studio_id` = `web.portal.studio_id` của hub (bắt buộc — rỗng/sai dạng → mọi
+    token bị từ chối `bad_studio`). `replay=None` CHỈ cho test thuần — đường đăng nhập luôn truyền cache."""
     if not isinstance(token, str) or not 0 < len(token) <= TOKEN_MAX or token.count(".") != 2:
         raise HandoffInvalid("malformed")
     skew = max(0, min(int(skew_s), MAX_SKEW_S))
@@ -154,6 +159,9 @@ def verify(token: Any, *, public_key: Ed25519PublicKey, issuer: str, audience: s
         raise HandoffInvalid("bad_issuer")
     if not isinstance(claims.get("aud"), str) or claims["aud"] != audience:  # đúng MỘT chuỗi, không nhận danh sách
         raise HandoffInvalid("bad_audience")
+    sid = claims.get("sid")  # đúng MỘT chuỗi, bằng hệt Studio ID của hub (thiếu → từ chối: token cũ không có sid không còn dùng được)
+    if not isinstance(studio_id, str) or not STUDIO_ID_RE.fullmatch(studio_id) or not isinstance(sid, str) or sid != studio_id:
+        raise HandoffInvalid("bad_studio")
     iat, exp = claims.get("iat"), claims.get("exp")
     if not all(isinstance(x, int) and not isinstance(x, bool) for x in (iat, exp)):
         raise HandoffInvalid("bad_claims")
@@ -175,7 +183,7 @@ def verify(token: Any, *, public_key: Ed25519PublicKey, issuer: str, audience: s
         raise HandoffInvalid("bad_claims")
     if replay is not None and not replay.check_and_add(jti, exp + skew, now=t):
         raise HandoffInvalid("replayed")
-    return HandoffClaims(iss=issuer, aud=audience, sub=sub, name=name, email=email, role=role, roster_seq=seq, jti=jti, iat=iat, exp=exp)
+    return HandoffClaims(iss=issuer, aud=audience, sid=studio_id, sub=sub, name=name, email=email, role=role, roster_seq=seq, jti=jti, iat=iat, exp=exp)
 
 
 class JtiCache:
@@ -222,4 +230,4 @@ def min_role(a: str, b: str) -> str:
 
 
 __all__ = ["ACCOUNT_RE", "HandoffClaims", "HandoffInvalid", "JtiCache", "MAX_SKEW_S", "MAX_TTL_S", "REALM_RE", "REASONS", "ROLES",
-           "ROLE_RANK", "load_public_key", "min_role", "mint", "public_key_b64", "verify"]
+           "ROLE_RANK", "STUDIO_ID_RE", "load_public_key", "min_role", "mint", "public_key_b64", "verify"]

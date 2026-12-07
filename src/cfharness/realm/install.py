@@ -17,12 +17,11 @@ from typing import Callable
 
 from ..systems.autostart import LAUNCH_DAEMONS_DIR, SYSTEM_PREFIX
 from .config import RealmConfig
-from .paths import RealmPaths
+from .paths import RealmPaths, log_file
 
 PROGRAM = f"{SYSTEM_PREFIX}/bin/cfharness"
 PATH_ENV = f"{SYSTEM_PREFIX}/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 CLOUDFLARED = "/opt/homebrew/bin/cloudflared"
-LOG_DIR = "/var/log"
 
 
 def portal_plist(cfg: RealmConfig, program: str = PROGRAM) -> bytes:
@@ -38,8 +37,8 @@ def portal_plist(cfg: RealmConfig, program: str = PROGRAM) -> bytes:
         "KeepAlive": True,
         "ThrottleInterval": 30,
         "Umask": 0o077,
-        "StandardOutPath": f"{LOG_DIR}/cfharness-portal-{cfg.id}.log",
-        "StandardErrorPath": f"{LOG_DIR}/cfharness-portal-{cfg.id}.log",
+        "StandardOutPath": log_file("portal", cfg.id),
+        "StandardErrorPath": log_file("portal", cfg.id),
     })
 
 
@@ -51,8 +50,8 @@ def tunnel_plist(cfg: RealmConfig, cloudflared: str = CLOUDFLARED) -> bytes:
         "RunAtLoad": True,
         "KeepAlive": True,
         "ThrottleInterval": 30,
-        "StandardOutPath": f"{LOG_DIR}/cfharness-tunnel-{cfg.id}.log",
-        "StandardErrorPath": f"{LOG_DIR}/cfharness-tunnel-{cfg.id}.log",
+        "StandardOutPath": log_file("tunnel", cfg.id),
+        "StandardErrorPath": log_file("tunnel", cfg.id),
     })
 
 
@@ -75,8 +74,8 @@ def router_plist(cfg: RealmConfig, program: str = PROGRAM) -> bytes:
         "Umask": 0o077,
         "SoftResourceLimits": {"NumberOfFiles": 8192},
         "HardResourceLimits": {"NumberOfFiles": 8192},
-        "StandardOutPath": f"{LOG_DIR}/cfharness-router-{cfg.id}.log",
-        "StandardErrorPath": f"{LOG_DIR}/cfharness-router-{cfg.id}.log",
+        "StandardOutPath": log_file("router", cfg.id),
+        "StandardErrorPath": log_file("router", cfg.id),
     })
 
 

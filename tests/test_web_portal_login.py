@@ -41,12 +41,17 @@ class Env:
     def portal_mode(self, *, pubkey: str | None = None) -> None:
         cfg = self.hub.config
         cfg.set("web.public_origin", STUDIO)
-        cfg.set("web.portal", {"pubkey": pubkey or H.public_key_b64(self.key), "origin": PORTAL, "realm": REALM})
+        cfg.set("web.portal", {"pubkey": pubkey or H.public_key_b64(self.key), "origin": PORTAL, "realm": REALM, "studio_id": SID})
         cfg.set("web.login_mode", "portal")
 
     def app(self, *, web_cfg: dict | None | str = "live", public: str | None = STUDIO):
         wc = self.hub.config.get("web") if web_cfg == "live" else web_cfg
         return create_app(self.paths, auth=WebAuth(), port=PORT, public_origin=public, web_cfg=wc)
+
+    def app_cookie(self) -> str:
+        from cfharness.web.security import cookie_name
+
+        return cookie_name(self.paths.home)
 
     def client(self, app, base: str = STUDIO) -> httpx.AsyncClient:
         c = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base)
@@ -54,7 +59,7 @@ class Env:
         return c
 
     def token(self, **kw) -> str:
-        args = {"iss": REALM, "aud": self.hub.studio.hub_id(), "sub": ACC, "role": "admin", "name": "Lâm Linh", "email": "linh@example.com",
+        args = {"iss": REALM, "aud": self.hub.studio.hub_id(), "sid": SID, "sub": ACC, "role": "admin", "name": "Lâm Linh", "email": "linh@example.com",
                 "roster_seq": 0}
         args.update(kw)
         key = args.pop("key", self.key)
@@ -102,8 +107,8 @@ def test_verify_pure_red_cases():
     aud = "0123456789abcdef"
     now = 1_800_000_000.0
 
-    def v(tok, *, replay=None, t=now, iss="tt", a=aud):
-        return H.verify(tok, public_key=k.public_key(), issuer=iss, audience=a, now=t, replay=replay)
+    def v(tok, *, replay=None, t=now, iss="tt", a=aud, sid=SID):
+        return H.verify(tok, public_key=k.public_key(), issuer=iss, audience=a, studio_id=sid, now=t, replay=replay)
 
     def reason(tok, **kw) -> str:
         with pytest.raises(H.HandoffInvalid) as ei:
@@ -111,7 +116,7 @@ def test_verify_pure_red_cases():
         return ei.value.reason
 
     def mk(**kw):
-        a = {"iss": "tt", "aud": aud, "sub": "acc_1234", "role": "member", "now": now}
+        a = {"iss": "tt", "aud": aud, "sid": SID, "sub": "acc_1234", "role": "member", "now": now}
         a.update(kw)
         key = a.pop("key", k)
         return H.mint(key, **a)
@@ -129,6 +134,14 @@ def test_verify_pure_red_cases():
     assert reason(mk(iss="cc")) == "bad_issuer"  # sai hệ
     assert reason(mk(aud="fedcba9876543210")) == "bad_audience"  # sai hub
     assert reason(mk(extra={"aud": [aud]})) == "bad_audience"
+    # plan-studio-id-routing PR4: `sid` bắt buộc, bằng hệt Studio ID của hub
+    assert c.sid == SID
+    assert reason(mk(sid="st_zzzzzzzz22")) == "bad_studio"  # token của Studio khác
+    assert reason(mk(extra={"sid": ...})) == "bad_studio"  # token thiếu sid (bản cũ)
+    assert reason(mk(extra={"sid": [SID]})) == "bad_studio"
+    assert reason(mk(sid=SID.upper())) == "bad_studio"
+    assert reason(good, sid="") == "bad_studio" and reason(good, sid=None) == "bad_studio"  # hub chưa cấu hình → không token nào qua
+    assert reason(good, sid=SID + "\n") == "bad_studio"
     assert reason(mk(ttl_s=61)) == "ttl_too_long"
     assert reason(mk(now=now - 100)) == "expired"
     v(mk(now=now - 60, ttl_s=60), t=now + 29)  # lệch đồng hồ ≤ 30 s được chấp nhận
@@ -168,6 +181,21 @@ def test_config_validation_and_protection(hub_home):
     cfg.set("web.portal", {"pubkey": k, "origin": "https://hub.example.com", "realm": "tt"})
     cfg.set("web.login_mode", "portal")
     assert cfg.get("web.portal.realm") == "tt"
+    # PR4: nhãn đầu của public_origin PHẢI là host_label(studio_id) — kiểm chéo, theo thứ tự nào cũng vậy
+    cfg.set("web.public_origin", STUDIO)
+    with pytest.raises(ValueError):
+        cfg.set("web.portal.studio_id", "st_zzzzzzzz22")
+    cfg.set("web.portal.studio_id", SID)
+    for bad_origin in ("https://st-zzzzzzzz22.example.com", "https://lamlinh.example.com", "https://x.st-abcdefgh23.example.com"):
+        with pytest.raises(ValueError):
+            cfg.set("web.public_origin", bad_origin)
+    with pytest.raises(ValueError):
+        cfg.set("web", {**cfg.get("web"), "public_origin": "https://st-zzzzzzzz22.example.com"})
+    assert cfg.get("web.public_origin") == STUDIO and cfg.get("web.portal.studio_id") == SID
+    for bad in ("yes", 1, None):
+        with pytest.raises(ValueError):
+            cfg.set("web.portal.handoff_page", bad)
+    cfg.set("web.portal.handoff_page", True)
     assert "web" in SECURITY_KEYS and "config.set" in auth.HUMAN_ONLY and "config.set" not in auth.MANAGER_ALLOWED
     for m in ("studio.status", "studio.portal_login", "studio.members_sync", "studio.entitlements_sync", "studio.sessions_revoke"):
         assert m in auth.HUMAN_ONLY and m not in auth.MANAGER_ALLOWED
@@ -192,6 +220,8 @@ async def test_portal_login_ok_session_and_principal(env):
     assert loc.startswith("/agents#k=")
     ck = r.headers["set-cookie"].lower()
     assert "httponly" in ck and "secure" in ck and "samesite=strict" in ck
+    # PR4: cookie phiên trên host public = `__Host-ahub_web_<hash>` (Path=/, không Domain) — router của hệ chỉ chuyển tên này
+    assert ck.startswith(f"__host-{env.app_cookie()}=".lower()) and "path=/" in ck and "domain" not in ck
     assert (await c.get("/agents")).status_code == 200
     rows = env.audit("studio.portal_login")
     assert rows[-1]["outcome"] == "ok" and rows[-1]["principal"] == f"portal:{REALM}:{ACC}"
@@ -208,7 +238,7 @@ async def test_portal_login_ok_session_and_principal(env):
     assert (await c.get("/agents")).status_code == 303  # phiên hub đã xoá
 
 
-@pytest.mark.parametrize("case", ["forged", "expired", "wrong_aud", "wrong_iss", "missing_jti", "bad_role"])
+@pytest.mark.parametrize("case", ["forged", "expired", "wrong_aud", "wrong_iss", "missing_jti", "bad_role", "wrong_sid", "no_sid"])
 async def test_portal_login_red_tokens(env, case):
     env.portal_mode()
     c = env.client(env.app())
@@ -217,7 +247,9 @@ async def test_portal_login_red_tokens(env, case):
            "wrong_aud": lambda: env.token(aud="fedcba9876543210"),
            "wrong_iss": lambda: env.token(iss="cc"),
            "missing_jti": lambda: env.token(jti=""),
-           "bad_role": lambda: env.token(role="root")}[case]()
+           "bad_role": lambda: env.token(role="root"),
+           "wrong_sid": lambda: env.token(sid="st_zzzzzzzz22"),
+           "no_sid": lambda: env.token(extra={"sid": ...})}[case]()
     r = await _enter(env, c, tok)
     assert r.status_code == 401 and "set-cookie" not in r.headers
     assert "Về cổng đăng nhập" in r.text and f"{PORTAL}/s/{SID}" in r.text
@@ -446,11 +478,108 @@ def test_cli_studio_admind_path(hub_home, capsys, tmp_path):
         main(["daemon", "stop"])
 
 
-def test_studio_id_of_public_origin():
-    """Hub suy Studio ID từ nhãn host `st-<id>` (hai chiều với `realm.ids.host_label`); host cũ kiểu địa chỉ tự chọn → None (link về trang chủ cổng)."""
-    from cfharness.web.portal import studio_id_of
+async def test_token_of_studio_a_rejected_at_studio_b(env):
+    """Ba lớp ràng token vào MỘT Studio (aud = hub_id, sid, Host): token đúng aud của hub này nhưng `sid` của Studio A → hub B từ chối;
+    hub chưa có `web.portal.studio_id` → không ai vào được (not_configured)."""
+    from cfharness.errors import Blocked
 
-    assert studio_id_of(STUDIO) == SID
-    assert studio_id_of("https://ST-ABCDEFGH23.example.com") == SID  # host không phân biệt hoa/thường
-    for bad in ("https://lamlinh.example.com", "https://st-x.example.com", "https://example.com", "", None, "st-abcdefgh23"):
-        assert studio_id_of(bad) is None, bad
+    sid_b, origin_b = "st_bbbbbbbbb2", "https://st-bbbbbbbbb2.example.com"
+    env.hub.config.set("web.public_origin", origin_b)
+    env.hub.config.set("web.portal", {"pubkey": H.public_key_b64(env.key), "origin": PORTAL, "realm": REALM, "studio_id": sid_b})
+    env.hub.config.set("web.login_mode", "portal")
+    host_b = "st-bbbbbbbbb2.example.com"
+    with pytest.raises(Blocked) as eb:
+        env.hub.studio.portal_login({"token": env.token(sid=SID), "host": host_b})  # token của A (sid A, aud đúng hub này)
+    assert eb.value.data["reason"] == "bad_studio"
+    with pytest.raises(Blocked) as eb:  # token của B nhưng gửi tới host của A → Host sai
+        env.hub.studio.portal_login({"token": env.token(sid=sid_b), "host": "st-abcdefgh23.example.com"})
+    assert eb.value.data["reason"] == "bad_host"
+    assert env.hub.studio.portal_login({"token": env.token(sid=sid_b), "host": host_b})["studio_id"] == sid_b
+    c = env.client(env.app(public=origin_b), origin_b)
+    r = await c.post("/login/portal", data={"token": env.token(sid=SID)}, headers={"origin": PORTAL, "sec-fetch-site": "same-site"})
+    assert r.status_code == 401 and "set-cookie" not in r.headers
+    assert f"{PORTAL}/s/{sid_b}" in r.text  # link về cổng theo web.portal.studio_id
+    # hub chưa có studio_id → mọi token bị từ chối
+    env.hub.config.set("web.portal.studio_id", None)
+    with pytest.raises(Blocked) as eb:
+        env.hub.studio.portal_login({"token": env.token(sid=sid_b), "host": host_b})
+    assert eb.value.data["reason"] == "not_configured"
+
+
+def test_portal_url_from_config_studio_id(hub_home):
+    """`portal_url` = `<cổng>/s/<web.portal.studio_id>` (không còn suy từ host); chưa cấu hình → trang chủ cổng."""
+    from cfharness.web import portal as WP
+
+    class St:
+        public_origin = STUDIO
+        portal = None
+
+    st = St()
+    st.portal = WP.PortalWeb.from_cfg({"login_mode": "portal", "portal": {"origin": PORTAL, "realm": REALM, "studio_id": SID}}, hub_home)
+    assert WP.portal_url(st, "/runs?x=1") == f"{PORTAL}/s/{SID}?next=/runs%3Fx%3D1"
+    for bad in (None, "st-abcdefgh23", "st_ABCDEFGH23", 7):
+        st.portal = WP.PortalWeb.from_cfg({"login_mode": "portal", "portal": {"origin": PORTAL, "realm": REALM, "studio_id": bad}}, hub_home)
+        assert WP.portal_url(st) == PORTAL + "/", bad
+    assert not hasattr(WP, "studio_id_of")
+
+
+async def test_session_cookie_names_by_host(env):
+    """Host public → `__Host-ahub_web_<hash>` (Secure, Path=/, không Domain); host cục bộ http → `ahub_web_<hash>` như cũ. Cookie tên cũ
+    trên host public không còn được nhận (router của hệ cũng không chuyển)."""
+    env.portal_mode()
+    app = env.app()
+    c = env.client(app)
+    assert (await _enter(env, c, env.token())).status_code == 303
+    name = env.app_cookie()
+    sid = c.cookies.get("__Host-" + name)
+    assert sid and c.cookies.get(name) is None
+    old = env.client(app)
+    old.cookies.set(name, sid, domain="st-abcdefgh23.example.com", path="/")  # tên không __Host- trên host public → không phải phiên
+    assert (await old.get("/agents")).status_code == 303
+    lc = env.client(app, LOCAL)
+    r = await lc.get(f"/login?t={app.state.web.auth.mint()}")
+    sc = r.headers["set-cookie"]
+    assert sc.startswith(name + "=") and "secure" not in sc.lower()
+
+
+async def test_handoff_page_variant(env):
+    """`web.portal.handoff_page` (Studio trên tên miền riêng): /login/portal → 200 + cookie + handoff.js, KHÔNG có khoá `k` trong HTML;
+    bước 2 POST cùng origin /login/portal/finish → 303 `#k=` (một lần); cross-origin/thiếu phiên/hết hạn → từ chối."""
+    from cfharness.web import portal as WP
+
+    env.portal_mode()
+    env.hub.config.set("web.portal.handoff_page", True)
+    app = env.app()
+    c = env.client(app)
+    r = await _enter(env, c, env.token(), next="/runs")
+    assert r.status_code == 200, r.text
+    sess = next(iter(app.state.web.auth.sessions.values()))
+    assert sess.key and sess.key not in r.text and "#k=" not in r.text and "handoff.js" in r.text
+    assert 'action="/login/portal/finish"' in r.text and r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["set-cookie"].startswith("__Host-")
+    js = await env.client(app).get("/static/handoff.js")
+    assert js.status_code == 200 and "portal-handoff" in js.text
+    same = {"origin": STUDIO, "sec-fetch-site": "same-origin"}
+    assert (await c.post(WP.FINISH_PATH, headers={"origin": PORTAL, "sec-fetch-site": "cross-site"})).status_code == 403
+    assert (await c.post(WP.FINISH_PATH, headers={"origin": STUDIO, "sec-fetch-site": "same-site"})).status_code == 403
+    r2 = await c.post(WP.FINISH_PATH, headers=same)
+    assert r2.status_code == 303 and r2.headers["location"] == f"/runs#k={sess.key}"
+    assert (await c.post(WP.FINISH_PATH, headers=same)).status_code == 401  # dùng một lần
+    assert (await c.get("/agents")).status_code == 200
+    # trình duyệt khác (không có cookie phiên) → không lấy được khoá
+    other = env.client(app)
+    r3 = await other.post(WP.FINISH_PATH, headers=same)
+    assert r3.status_code >= 400 and "#k=" not in (r3.headers.get("location") or "")
+    # hết hạn
+    c3 = env.client(app)
+    assert (await _enter(env, c3, env.token(sub="acc_other001"))).status_code == 200
+    s3 = [s for s in app.state.web.auth.sessions.values() if (s.portal or {}).get("account_id") == "acc_other001"][0]
+    s3.extra[WP.HANDOFF_KEY] = ("/manager", time.time() - 1)
+    assert (await c3.post(WP.FINISH_PATH, headers=same)).status_code == 401
+    # biến thể tắt → đường bước 2 không tồn tại
+    env.hub.config.set("web.portal.handoff_page", False)
+    c4 = env.client(env.app())
+    assert (await c4.post(WP.FINISH_PATH, headers=same)).status_code in (401, 403, 404)
+    c5 = env.client(env.app())  # biến thể tắt + có phiên portal → 404 (không trao khoá ở đường này)
+    assert (await _enter(env, c5, env.token(sub="acc_other002"))).status_code == 303
+    assert (await c5.post(WP.FINISH_PATH, headers=same)).status_code == 404

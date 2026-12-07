@@ -359,6 +359,44 @@ PR1 và PR3 làm song song được. PR2 cần PR1. PR4 cần PR1 và PR3. Nghi�
   (`router.db`/log nằm trong `/var/db/cfharness-portal` — đã ∈ `realm.paths.PROTECTED_ROOTS`; `cfharness realm …` đã ∈ `HUB_HUMAN_ONLY_CLI`);
   kiểm sức khoẻ router/wildcard trong admind health + `dns-wildcard --check` để PR5.
 
+## Đã làm — PR4 (Handoff `sid` + cứng hoá cookie, nhánh `feat/studio-handoff-sid`)
+
+- Claim `sid` BẮT BUỘC: `portal/handoff.mint(…, sid=)` (Studio ID sai dạng → ValueError), `PortalService.mint_handoff` truyền `st["id"]`.
+  Hub `studio/handoff.verify(…, studio_id=)` — sau `aud`: `sid` phải là chuỗi BẰNG HỆT `web.portal.studio_id` (thiếu `sid`, danh sách, khác
+  hoa/thường, hub chưa có khoá → `bad_studio`, lý do mới trong `REASONS`); `HandoffClaims.sid`. `StudioService.portal_login`: thiếu
+  `web.portal.studio_id` → `not_configured`. `realm.ids.valid_studio_id`/`studio_id_of_label` đổi sang `fullmatch` (`$` của `re` khớp trước `\n`).
+- Kiểm chéo cấu hình: `studio.service.check_merged` gọi ở `Config.set` cho `web`/`web.public_origin`/`web.portal*` — có cả hai khoá thì nhãn
+  đầu của host `public_origin` PHẢI là `host_label(studio_id)` (thứ tự `config set` tuỳ ý; sai → ValueError, không ghi).
+  `PortalConfigStep` đặt thêm `web.portal.studio_id`; `realm.portal_enable` (hub NHẬP) đặt `web.public_origin = studio_origin(id)` TRƯỚC
+  `web.portal.studio_id`, login_mode sau cùng, trả `origin` + `web_port` → `portal/admin.portal_switch` ghi `studios.web_port` (router định tuyến
+  được hub nhập). Hệ quả: bật đăng nhập qua cổng cho hub nhập = chuyển hub sang `st-<ID>` (hostname cũ thôi được phục vụ — dọn ở PR5).
+- `web/portal.py`: `PortalWeb.studio_id` (từ cấu hình) thay `studio_id_of(public_origin)` (đã xoá) — `portal_url` = `<cổng>/s/<studio_id>`.
+- Cookie phiên hub: `WebState.session_cookie(host)` = `__Host-ahub_web_<hash>` trên host public (Secure, Path=/, không Domain), tên cũ trên
+  `cfharness.localhost`; dùng ở middleware, `set_session_cookie` (`_login_ok`, trang handoff) và `/logout` (xoá kèm `Secure`). Cookie tên cũ
+  trên host public không còn là phiên. Cổng: cookie quản trị `__Host-cfh_<hệ>_admin` (Path=/), `admin_path()` — chỉ đọc cookie này trên
+  `/admin…` (`admin_cur`, `binding(admin=True)`).
+- Biến thể tên miền riêng `web.portal.handoff_page` (mặc định false; `config.DEFAULTS`, `validate_setting` bool, `ADMIN_KEYS`): `/login/portal`
+  → trang 200 `portal_handoff.html` (đặt cookie, `Referrer-Policy: no-referrer`, KHÔNG chứa khoá `k`) + `static/handoff.js` tự gửi form POST cùng
+  origin tới `/login/portal/finish` → kiểm Origin = chính Studio + `Sec-Fetch-Site` same-origin + phiên portal + dấu chờ một lần ≤ 60 s
+  (`Session.extra["portal_handoff"]`) → 303 `<đích>#k=…`. **Lệch plan:** plan viết `location.replace('/manager#k=…')` từ trang — làm vậy thì
+  khoá `k` nằm trong HTML (trái WT-1); bước 2 POST cùng origin giữ khoá chỉ trong fragment của 303.
+- `web/file_pages.py`: `RAW_PDF_CSP` = `sandbox allow-scripts allow-downloads; default-src 'none'; …; frame-ancestors 'none'` cho PDF inline —
+  origin mờ, không `allow-same-origin`. **Lệch plan:** không dùng nguyên `RAW_CSP` (sandbox không script) vì trình xem PDF dựng sẵn của trình
+  duyệt cần script; điều cần giữ là origin mờ. Chưa kiểm bằng trình duyệt thật — cần thử Chrome/Safari/Firefox trước khi phát hành.
+- Guard: `realm.paths` thêm `log_file`/`is_realm_log`/`LOG_PATH_RE`/`protected_files()` (log launchd `/var/log/cfharness-{portal,tunnel,router}-<hệ>.log`
+  của mọi hệ khai trên máy) → `classifier.admin_roots()` (sandbox denyRead/denyWrite + `permissions.deny` + quét Bash) và `admin_shared` (mẫu, cả hệ
+  chưa khai). `realm.config.service_ports()` (cổng portal + router mọi hệ, cache 5 s) → `GuardContext.realm_ports`: Bash/WebFetch tới
+  loopback:<cổng> = `admin_shared` (forbidden, ∈ `TRUST_NEVER_RULES`). `router.db` vốn trong `/var/db/cfharness-portal` (đã cấm);
+  `cfharness realm router` = `HUB_HUMAN_ONLY_CLI["realm"]` (thêm ca vào `DESTRUCTIVE_BASH`).
+- Test: `tests/test_web_portal_login.py` (sid sai/thiếu/hoa/`\n`, token của A ở B, hub chưa có studio_id, kiểm chéo `config set`, `portal_url`, tên
+  cookie theo host, biến thể handoff_page), `tests/test_web_get_safe.py` (MỌI route GET của web hub, đã đăng nhập: không gọi method ∈
+  `auth.all_mutating()`), `tests/test_web_files.py` (CSP PDF), `tests/test_guard_classifier.py` (router.db, log, cổng hệ, `realm router`),
+  `tests/test_realm_config.py` (log vào sandbox/permissions.deny), `test_portal_studio.py` (claim `sid`, cookie quản trị), `test_realm_admin_ops.py`
+  (`portal_enable` đặt origin + studio_id đúng thứ tự, trả web_port), `test_admin_console.py` (ghi `web_port`).
+- Còn lại / lệch: GET của CỔNG vẫn có tác dụng phụ có chủ đích (`/s/<id>` đánh thức Studio đang ngủ + mint token, cần đăng nhập cổng) — test
+  "không GET nào ghi" mới phủ web hub; nâng cấp phải đồng bộ cổng + hub (hub mới từ chối token thiếu `sid`); mọi phiên web public đăng nhập lại
+  một lần (cookie đổi tên).
+
 ## Rủi ro & câu hỏi cần chủ repo chốt
 
 1. **`studio_suffix`: dùng `*.<zone>` hay một domain đăng ký riêng?**

@@ -6,7 +6,7 @@ Tiến trình web KHÔNG đọc file: mọi nội dung đi qua RPC `file.read` c
   Markdown (`.md`…) mặc định hiện bản render (`present.md`, cùng bộ lọc an toàn với chat) + nút chuyển "Mã nguồn".
   `&panel=1` → chỉ trả phần thân (`_file_body.html`) cho panel trượt bên phải (`static/files.js`), không khung trang.
 - `GET /files/raw?…[&dl=1]` — byte gốc (≤ `fileview.RAW_MAX`). Inline CHỈ cho ảnh raster + PDF; SVG inline kèm CSP `sandbox` (không
-  chạy script); mọi loại khác `Content-Disposition: attachment` + `application/octet-stream`. Luôn `X-Content-Type-Options: nosniff`.
+  chạy script); PDF inline kèm CSP `sandbox allow-scripts` (origin mờ — không đọc được `ahub_k`/cookie của Studio); mọi loại khác `Content-Disposition: attachment` + `application/octet-stream`. Luôn `X-Content-Type-Options: nosniff`.
 - `POST /files/open` (CSRF + khoá phiên WT-1 qua `post_guard`) — CHỈ khi request là CỤC BỘ (`is_local_request`): mở bằng app mặc định
   của OS hoặc mở thư mục chứa file (`reveal=1`). Web public → 403 (mở trên máy chủ thì không ai thấy).
 
@@ -33,6 +33,11 @@ PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "fo
                  "true-client-ip", "x-client-ip", "fly-client-ip", "tailscale-user-login")
 INLINE_RASTER = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon", "image/avif"}
 RAW_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+# PDF inline (plan-studio-id-routing PR4): `sandbox` → tài liệu chạy ở origin MỜ (opaque) — dù trình xem/nội dung PDF có script cũng không
+# đọc được localStorage (`ahub_k`), cookie hay gọi API cùng origin của Studio. `allow-scripts` vì trình xem PDF dựng sẵn của trình duyệt
+# cần script để vẽ; KHÔNG BAO GIỜ `allow-same-origin` (cùng script = thoát sandbox). Phần còn lại chặt như CSP mặc định của trang.
+RAW_PDF_CSP = ("sandbox allow-scripts allow-downloads; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; "
+               "frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
 LOCAL_TIP = "Mở bằng ứng dụng mặc định trên máy này (chỉ khi dùng web trên chính máy chạy hub)"
 CLOUD_TIP = "Xem trong trình duyệt (chỉ đọc)"
 
@@ -147,6 +152,7 @@ async def file_raw(request: Request) -> Response:
         headers["content-security-policy"] = RAW_CSP  # SVG có thể chứa <script> — sandbox: không chạy script, không cùng origin
     elif not dl and kind == "pdf":
         ctype, disp = "application/pdf", "inline"
+        headers["content-security-policy"] = RAW_PDF_CSP
     else:
         ctype, disp = "application/octet-stream", "attachment"
     if disp == "attachment" and not local and not info.get("cloud_download", True):  # loại không xem inline được = tải về

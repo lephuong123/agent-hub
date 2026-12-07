@@ -223,7 +223,8 @@ class FakeAdmind:
                 "hub_id": "fedcba9876543210"}
 
     def _portal_enable(self, p: dict[str, Any]) -> dict[str, Any]:
-        return {"studio_id": p["studio_id"], "kid": "k", "hub_id": self.hubs.get(p["studio_id"], {}).get("hub_id") or HUB_ID}
+        return {"studio_id": p["studio_id"], "kid": "k", "hub_id": self.hubs.get(p["studio_id"], {}).get("hub_id") or HUB_ID,
+                "web_port": 8731}
 
     def _studio_suspend(self, p: dict[str, Any]) -> dict[str, Any]:
         self.hubs[p["studio_id"]]["state"] = "suspended"
