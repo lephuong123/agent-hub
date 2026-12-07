@@ -178,6 +178,42 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE studios ADD COLUMN roster_pushed_seq INTEGER NOT NULL DEFAULT 0;
     """,
+    # v6 (plan-studio-id-routing PR1): Studio định danh DUY NHẤT bằng `id` (st_…) — bỏ `slug` (địa chỉ do người chọn) và `hub_ref`
+    # (id hub_users của sac.db: op `realm.*` nay khoá theo studio_id); thêm `web_port` (chép một lần từ `realm.studio_create`).
+    # `slug` là UNIQUE → không DROP COLUMN được: dựng lại bảng (migrate() tắt foreign_keys trong lúc chạy). Trigger của memberships đọc
+    # `studios` → gỡ trước khi DROP, tạo lại y nguyên sau khi đổi tên. Không giữ tương thích ngược (chủ repo chốt 2026-12-07).
+    """
+    DROP TRIGGER memberships_last_owner_delete;
+    DROP TRIGGER memberships_last_owner_update;
+    DROP INDEX IF EXISTS studios_hub;
+    CREATE TABLE studios_v6 (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_account_id TEXT NOT NULL REFERENCES accounts(id),
+        owner_slot INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'provisioning'
+            CHECK (state IN ('provisioning','ready','sleeping','locked','deleting','deleted','failed')),
+        roster_seq INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL, last_active_at REAL, deleted_at REAL,
+        hub_id TEXT, job_id TEXT, create_attempts INTEGER NOT NULL DEFAULT 0, error_code TEXT,
+        ent_seq INTEGER NOT NULL DEFAULT 0, ent_hash TEXT, ent_pushed_at REAL, imported INTEGER NOT NULL DEFAULT 0,
+        roster_pushed_seq INTEGER NOT NULL DEFAULT 0, web_port INTEGER
+    );
+    INSERT INTO studios_v6(id, name, owner_account_id, owner_slot, state, roster_seq, created_at, updated_at, last_active_at, deleted_at,
+                           hub_id, job_id, create_attempts, error_code, ent_seq, ent_hash, ent_pushed_at, imported, roster_pushed_seq)
+        SELECT id, name, owner_account_id, owner_slot, state, roster_seq, created_at, updated_at, last_active_at, deleted_at,
+               hub_id, job_id, create_attempts, error_code, ent_seq, ent_hash, ent_pushed_at, imported, roster_pushed_seq FROM studios;
+    DROP TABLE studios;
+    ALTER TABLE studios_v6 RENAME TO studios;
+    CREATE UNIQUE INDEX studios_owner ON studios(owner_account_id, owner_slot) WHERE state != 'deleted';
+    CREATE TRIGGER memberships_last_owner_delete BEFORE DELETE ON memberships
+        WHEN OLD.role = 'owner'
+         AND (SELECT state FROM studios WHERE id = OLD.studio_id) NOT IN ('deleting','deleted','failed')
+         AND (SELECT COUNT(*) FROM memberships WHERE studio_id = OLD.studio_id AND role = 'owner') <= 1
+        BEGIN SELECT RAISE(ABORT, 'studio must keep at least one owner'); END;
+    CREATE TRIGGER memberships_last_owner_update BEFORE UPDATE OF role ON memberships
+        WHEN OLD.role = 'owner' AND NEW.role != 'owner'
+         AND (SELECT state FROM studios WHERE id = OLD.studio_id) NOT IN ('deleting','deleted','failed')
+         AND (SELECT COUNT(*) FROM memberships WHERE studio_id = OLD.studio_id AND role = 'owner') <= 1
+        BEGIN SELECT RAISE(ABORT, 'studio must keep at least one owner'); END;
+    """,
 ]
 
 # Danh mục addon (§6b.2) — đồng bộ từ mã vào bảng `addons`; quản trị hệ sửa `default_value` theo hệ (sync không ghi đè).
@@ -329,16 +365,27 @@ class PortalStore:
         self._need_writer()
         with self.lock:
             cur = self.version()
-            for i, sql in enumerate(MIGRATIONS, start=1):
-                if i <= cur:
-                    continue
-                # executescript: khối TRIGGER (BEGIN … END;) chạy nguyên vẹn; lỗi giữa chừng → transaction còn mở → ROLLBACK
-                try:
-                    self.conn.executescript(f"BEGIN IMMEDIATE;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
-                except BaseException:
-                    if self.conn.in_transaction:
-                        self.conn.execute("ROLLBACK")
-                    raise
+            if cur >= len(MIGRATIONS):
+                return
+            # dựng lại bảng (v6) cần tắt foreign_keys — PRAGMA này không đổi được trong transaction; kiểm lại toàn bộ khoá ngoại sau cùng
+            fk = int(self.conn.execute("PRAGMA foreign_keys").fetchone()[0])
+            self.conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                for i, sql in enumerate(MIGRATIONS, start=1):
+                    if i <= cur:
+                        continue
+                    # executescript: khối TRIGGER (BEGIN … END;) chạy nguyên vẹn; lỗi giữa chừng → transaction còn mở → ROLLBACK
+                    try:
+                        self.conn.executescript(f"BEGIN IMMEDIATE;\n{sql}\nPRAGMA user_version={i};\nCOMMIT;")
+                    except BaseException:
+                        if self.conn.in_transaction:
+                            self.conn.execute("ROLLBACK")
+                        raise
+                bad = self.conn.execute("PRAGMA foreign_key_check").fetchall()
+                if bad:
+                    raise StoreError(f"portal.db vi phạm khoá ngoại sau migration ({len(bad)} dòng)")
+            finally:
+                self.conn.execute(f"PRAGMA foreign_keys={'ON' if fk else 'OFF'}")
 
     # ------------------------------------------------------------------ truy vấn
     def _need_writer(self) -> None:

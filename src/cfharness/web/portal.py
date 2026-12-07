@@ -1,11 +1,11 @@
 """Web hub ở `web.login_mode: portal` — vào Studio bằng token handoff của cổng đăng nhập (plan-studio-portal §4, S2).
 
-Luồng: cổng (`https://hub.<zone>`) ký token Ed25519 ≤ 60 s rồi cho trình duyệt POST form tự gửi tới `https://<slug>.<zone>/login/portal`
+Luồng: cổng (`https://hub.<zone>`) ký token Ed25519 ≤ 60 s rồi cho trình duyệt POST form tự gửi tới `https://st-<id>.<zone>/login/portal`
 (token trong THÂN form — không bao giờ trong URL/lịch sử/Referer). Tiến trình web chuyển token cho daemon (`studio.portal_login`, token
 loại `web`) — daemon kiểm chữ ký/iss/aud/hạn/jti/Host/sổ thành viên/thu hồi, ghi audit principal `portal:<realm>:<account_id>`. Đúng →
 phiên hub như mọi đăng nhập (cookie HttpOnly + khoá `k` qua fragment + CSRF), phiên mang `account_id/role/email`.
 
-Ở chế độ portal, TRÊN HOST PUBLIC: chưa đăng nhập → chuyển về `<portal>/s/<slug>?next=…`; `/login` không nhận mã TOTP/link/thiết bị;
+Ở chế độ portal, TRÊN HOST PUBLIC: chưa đăng nhập → chuyển về `<portal>/s/<studio_id>?next=…`; `/login` không nhận mã TOTP/link/thiết bị;
 `/enroll` + thiết bị tin cậy tắt; `/logout` xoá phiên hub rồi về cổng. `cfharness.localhost` + link một lần CLI giữ nguyên (chủ máy).
 Chế độ `local` (mặc định): không có gì ở đây chạy — `WebState.portal is None`.
 
@@ -41,7 +41,6 @@ LOGIN_PATH = "/login/portal"
 REVOKED_FILE = "portal-revoked.json"  # = studio.service.REVOKED_FILE (web không import service của daemon)
 REVOKED_MAX = 512 * 1024
 _NEXT_RE = re.compile(r"/[A-Za-z0-9/_\-.~%?=&+,:@]*")
-_SLUG_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 @dataclass
@@ -110,10 +109,13 @@ def portal_of(request: Request) -> PortalWeb | None:
     return getattr(request.app.state.web, "portal", None)
 
 
-def slug_of(public_origin: str | None) -> str | None:
+def studio_id_of(public_origin: str | None) -> str | None:
+    """Studio ID suy từ nhãn đầu của `public_origin` (`https://st-<id>.<zone>` → `st_<id>`); không đúng dạng → None.
+    (PR handoff `sid` thay bằng khoá cấu hình `web.portal.studio_id` — plan-studio-id-routing.)"""
+    from ..realm.ids import studio_id_of_label
+
     host = (urlsplit(public_origin or "").hostname or "").lower()
-    first = host.split(".", 1)[0] if host else ""
-    return first if _SLUG_RE.fullmatch(first or "") else None
+    return studio_id_of_label(host.split(".", 1)[0]) if host else None
 
 
 def safe_next(v: Any) -> str:
@@ -126,13 +128,13 @@ def safe_next(v: Any) -> str:
 
 
 def portal_url(st: "WebState", next_path: str = "") -> str:
-    """`<portal>/s/<slug>?next=…` — không có slug (public_origin lạ) → trang chủ cổng."""
+    """`<portal>/s/<studio_id>?next=…` — không suy được Studio ID (public_origin lạ) → trang chủ cổng."""
     assert st.portal is not None
-    slug = slug_of(st.public_origin)
-    if not slug:
+    sid = studio_id_of(st.public_origin)
+    if not sid:
         return st.portal.origin + "/"
     nxt = safe_next(next_path)
-    return f"{st.portal.origin}/s/{slug}" + (f"?next={quote(nxt, safe='/')}" if nxt else "")
+    return f"{st.portal.origin}/s/{sid}" + (f"?next={quote(nxt, safe='/')}" if nxt else "")
 
 
 def portal_session(sess: Any) -> dict[str, Any] | None:
@@ -198,7 +200,7 @@ async def login_portal(request: Request) -> Response:
     await _web_notify(request, "web.login", {"method": "portal", "ip": _ip_of(request), "ua_label": _ua_label_of(request)})
     target = safe_next(str(form.get("next") or ""))
     # 303 + khoá phiên trong FRAGMENT như mọi đăng nhập (`_login_ok`; khoá không bao giờ nằm trong HTML). Cookie SameSite=Strict vẫn được
-    # gửi ở điều hướng kế tiếp vì cổng (`hub.<zone>`) và Studio (`<slug>.<zone>`) CÙNG site — điều kiện của hợp đồng (docs/dev-notes/studio-s2.md).
+    # gửi ở điều hướng kế tiếp vì cổng (`hub.<zone>`) và Studio (`st-<id>.<zone>`) CÙNG site — điều kiện của hợp đồng (docs/dev-notes/studio-s2.md).
     return _login_ok(request, sess, target=target or "/manager")
 
 
@@ -221,4 +223,4 @@ def login_redirect(request: Request) -> Response:
 
 
 __all__ = ["LOGIN_PATH", "PortalRevocations", "PortalWeb", "client_meta", "login_portal", "login_redirect", "portal_session",
-           "portal_url", "safe_next", "slug_of"]
+           "portal_url", "safe_next", "studio_id_of"]

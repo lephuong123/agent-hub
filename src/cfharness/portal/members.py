@@ -12,7 +12,7 @@ Quyết định đã chốt (Q-S5):
 - Mỗi thay đổi sổ: `studios.roster_seq + 1` trong cùng transaction → `push_roster` (admind `realm.members_push` → hub `studio.members_sync`).
   Bị gỡ / bị hạ vai trò → thu hồi phiên hub của người đó (`realm.sessions_revoke`, best-effort — hub cũng tự thu hồi khi nhận sổ) + thông báo
   (`notices`) cho trang `/notice`.
-- Thao tác lên chính mình (tự hạ vai trò, rời Studio), gỡ một Quản trị, chuyển quyền sở hữu = 2 bước: gõ đúng địa chỉ Studio (so ở server).
+- Thao tác lên chính mình (tự hạ vai trò, rời Studio), gỡ một Quản trị, chuyển quyền sở hữu = 2 bước: gõ đúng TÊN Studio (so ở server).
 """
 
 from __future__ import annotations
@@ -72,9 +72,9 @@ class Members:
     def now(self) -> float:
         return self.svc.now()
 
-    def studio_of(self, acct: dict[str, Any], slug: Any) -> tuple[dict[str, Any], str]:
-        """→ (Studio, vai trò của `acct`). Không phải thành viên / không có Studio → cùng một lỗi `not_member`."""
-        st = self.svc.studio_by_slug(slug) if isinstance(slug, str) and ids.valid_slug(slug) else None
+    def studio_of(self, acct: dict[str, Any], studio_id: Any) -> tuple[dict[str, Any], str]:
+        """→ (Studio, vai trò của `acct`). Không phải thành viên / không có Studio / ID sai dạng → cùng một lỗi `not_member`."""
+        st = self.svc.live_studio(studio_id)
         role = self.svc.role_in(acct["id"], st["id"]) if st else None
         if st is None or role is None or st["state"] in ("deleting", "deleted"):
             raise _err("not_member", "Không tìm thấy Studio này trong danh sách của bạn.")
@@ -114,9 +114,9 @@ class Members:
             return None
         return t
 
-    def view(self, acct: dict[str, Any], slug: Any) -> dict[str, Any]:
+    def view(self, acct: dict[str, Any], studio_id: Any) -> dict[str, Any]:
         """Dữ liệu trang Thành viên. Thành viên/Người xem chỉ thấy SỐ lời mời chờ, không thấy địa chỉ (E19)."""
-        st, role = self.studio_of(acct, slug)
+        st, role = self.studio_of(acct, studio_id)
         cap = self.capacity(st)
         manage = R.can(role, R.Cap.MANAGE_MEMBERS)
         invites = self.invites_of(st["id"]) if manage else []
@@ -158,8 +158,8 @@ class Members:
             log.info("gửi thư mời %s chưa được", inv["id"])
             return False
 
-    def invite(self, acct: dict[str, Any], slug: Any, *, target: Any, role: Any, send: bool = True, ip: str = "") -> dict[str, Any]:
-        st, my = self.studio_of(acct, slug)
+    def invite(self, acct: dict[str, Any], studio_id: Any, *, target: Any, role: Any, send: bool = True, ip: str = "") -> dict[str, Any]:
+        st, my = self.studio_of(acct, studio_id)
         if role not in ASSIGNABLE or not R.can_assign_role(my, None, role):
             raise _err("forbidden", self.invite_lock(my, self.capacity(st)) or "Bạn không trao được vai trò này.")
         email, username = self._target(target)
@@ -202,8 +202,8 @@ class Members:
         mailed = self._mail_invite(st, inv, acct, token) if send else False
         return {"invite": inv, "link": self._link(token), "mailed": mailed, "studio": st}
 
-    def _own_invite(self, acct: dict[str, Any], slug: Any, inv_id: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-        st, my = self.studio_of(acct, slug)
+    def _own_invite(self, acct: dict[str, Any], studio_id: Any, inv_id: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        st, my = self.studio_of(acct, studio_id)
         if not R.can(my, R.Cap.MANAGE_MEMBERS):
             raise _err("forbidden", self.invite_lock(my, self.capacity(st)) or "")
         inv = self.store.one(f"SELECT * FROM invitations i WHERE i.id=? AND i.studio_id=? AND {LIVE_INVITE}",
@@ -212,16 +212,16 @@ class Members:
             raise _err("invite_gone", "Lời mời này không còn chờ nữa.")
         return st, inv
 
-    def revoke_invite(self, acct: dict[str, Any], slug: Any, inv_id: Any, *, ip: str = "") -> dict[str, Any]:
-        st, inv = self._own_invite(acct, slug, inv_id)
+    def revoke_invite(self, acct: dict[str, Any], studio_id: Any, inv_id: Any, *, ip: str = "") -> dict[str, Any]:
+        st, inv = self._own_invite(acct, studio_id, inv_id)
         with self.store.tx() as c:
             c.execute("UPDATE invitations SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (self.now(), inv["id"]))
             self.svc.audit("invite.revoke", actor=acct["id"], ip=ip, target=st["id"], conn=c, invite=inv["id"])
         return inv
 
-    def resend_invite(self, acct: dict[str, Any], slug: Any, inv_id: Any, *, ip: str = "") -> dict[str, Any]:
+    def resend_invite(self, acct: dict[str, Any], studio_id: Any, inv_id: Any, *, ip: str = "") -> dict[str, Any]:
         """Link mới (link cũ chết) + hạn mới 7 ngày; ≤ `RESEND_PER_DAY` lần trong 24 giờ."""
-        st, inv = self._own_invite(acct, slug, inv_id)
+        st, inv = self._own_invite(acct, studio_id, inv_id)
         now = self.now()
         if self.svc.rl_count(f"inv:resend:{inv['id']}", 86400) >= RESEND_PER_DAY:
             raise _err("resend_limit", f"Đã gửi lại {RESEND_PER_DAY} lần trong hôm nay. Thử lại ngày mai, hoặc thu hồi và mời lại.")
@@ -239,7 +239,7 @@ class Members:
     def by_token(self, token: Any) -> dict[str, Any] | None:
         if not S.plausible_token(token):
             return None
-        return self.store.one("SELECT i.*, s.name AS studio_name, s.slug, s.state AS studio_state, a.name AS inviter_name FROM invitations i "
+        return self.store.one("SELECT i.*, s.name AS studio_name, s.state AS studio_state, a.name AS inviter_name FROM invitations i "
                               "JOIN studios s ON s.id=i.studio_id LEFT JOIN accounts a ON a.id=i.invited_by WHERE i.token_hash=?",
                               (S.sha256_hex(str(token)),))
 
@@ -311,8 +311,8 @@ class Members:
 
     # ================================================================== đổi vai trò / gỡ / rời
     def _confirm(self, st: dict[str, Any], confirm: Any) -> None:
-        if not isinstance(confirm, str) or confirm.strip().lower() != st["slug"]:
-            raise _err("confirm", f"Gõ đúng địa chỉ Studio “{st['slug']}” để xác nhận.")
+        if not S.name_matches(confirm, st["name"]):
+            raise _err("confirm", f"Gõ đúng tên Studio “{st['name']}” để xác nhận.")
 
     @staticmethod
     def needs_confirm(*, actor_id: str, target_id: str, current: str, new: str | None) -> bool:
@@ -328,10 +328,10 @@ class Members:
                   (aid, studio_id, code, by, role, self.now()))
 
     def _revoke_hub(self, st: dict[str, Any], aid: str, *, ip: str = "") -> None:
-        if not st.get("hub_ref") or st["state"] in ("provisioning", "failed", "deleting", "deleted"):
+        if st["state"] in ("provisioning", "failed", "deleting", "deleted"):
             return
         try:
-            self.svc.admind.call("realm.sessions_revoke", {"hub_ref": st["hub_ref"], "account_id": aid}, ip=ip)
+            self.svc.admind.call("realm.sessions_revoke", {"studio_id": st["id"], "account_id": aid}, ip=ip)
         except (AdmindError, AdmindUnavailable) as e:  # hub tự thu hồi khi nhận sổ mới (vai trò thấp hơn thắng phiên)
             log.info("thu hồi phiên hub %s/%s chưa được: %s", st["id"], aid, getattr(e, "code", e.__class__.__name__))
 
@@ -340,9 +340,9 @@ class Members:
         tg = c.execute("SELECT role FROM memberships WHERE studio_id=? AND account_id=?", (st["id"], target_id)).fetchone()
         return (my["role"] if my else None), (tg["role"] if tg else None)
 
-    def change_role(self, acct: dict[str, Any], slug: Any, target_id: Any, new: Any, *, expect: Any = None, confirm: Any = None,
+    def change_role(self, acct: dict[str, Any], studio_id: Any, target_id: Any, new: Any, *, expect: Any = None, confirm: Any = None,
                     ip: str = "") -> dict[str, Any]:
-        st, _ = self.studio_of(acct, slug)
+        st, _ = self.studio_of(acct, studio_id)
         target_id = str(target_id or "")
         if new not in ASSIGNABLE:
             raise _err("role", "Chọn một vai trò: Quản trị, Thành viên hoặc Người xem.")
@@ -379,8 +379,8 @@ class Members:
             self._revoke_hub(st, target_id, ip=ip)
         return {"changed": True, "old": cur, "role": new, "down": down, "invites_revoked": dropped}
 
-    def remove(self, acct: dict[str, Any], slug: Any, target_id: Any, *, expect: Any = None, confirm: Any = None, ip: str = "") -> dict[str, Any]:
-        st, _ = self.studio_of(acct, slug)
+    def remove(self, acct: dict[str, Any], studio_id: Any, target_id: Any, *, expect: Any = None, confirm: Any = None, ip: str = "") -> dict[str, Any]:
+        st, _ = self.studio_of(acct, studio_id)
         target_id = str(target_id or "")
         if target_id == acct["id"]:
             raise _err("self", "Muốn tự rời Studio, dùng “Rời Studio”.")
@@ -415,8 +415,8 @@ class Members:
         c.execute("UPDATE studios SET roster_seq=roster_seq+1, updated_at=? WHERE id=?", (self.now(), st["id"]))
         return {"invites_revoked": dropped, "transfers_cancelled": tr}
 
-    def leave(self, acct: dict[str, Any], slug: Any, *, confirm: Any = None, ip: str = "") -> dict[str, Any]:
-        st, role = self.studio_of(acct, slug)
+    def leave(self, acct: dict[str, Any], studio_id: Any, *, confirm: Any = None, ip: str = "") -> dict[str, Any]:
+        st, role = self.studio_of(acct, studio_id)
         if role == "owner":
             raise _err("owner", "Bạn là Chủ Studio duy nhất. Chuyển quyền sở hữu cho một thành viên trước, rồi mới rời được.")
         self._confirm(st, confirm)
@@ -447,9 +447,9 @@ class Members:
             out.append({**m, "lock": lock, "members_max": int(self.svc.addon(m["account_id"], "studio.members_max") or 0) or 5})
         return out
 
-    def transfer_start(self, acct: dict[str, Any], slug: Any, to: Any, *, keep: Any = "admin", confirm: Any = None,
+    def transfer_start(self, acct: dict[str, Any], studio_id: Any, to: Any, *, keep: Any = "admin", confirm: Any = None,
                        ip: str = "") -> dict[str, Any]:
-        st, role = self.studio_of(acct, slug)
+        st, role = self.studio_of(acct, studio_id)
         if role != "owner":
             raise _err("forbidden", "Chỉ Chủ Studio chuyển được quyền sở hữu.")
         if keep not in KEEP_ROLES:
@@ -489,8 +489,8 @@ class Members:
             if n:
                 self.svc.audit("owner.transfer_end", actor=actor, ip=ip, conn=c, transfer=tid, code=code)
 
-    def transfer_cancel(self, acct: dict[str, Any], slug: Any, *, ip: str = "") -> None:
-        st, role = self.studio_of(acct, slug)
+    def transfer_cancel(self, acct: dict[str, Any], studio_id: Any, *, ip: str = "") -> None:
+        st, role = self.studio_of(acct, studio_id)
         tr = self.open_transfer(st["id"])
         if role != "owner" or tr is None:
             raise _err("gone", "Không có đề nghị chuyển quyền nào đang chờ.")
@@ -498,7 +498,7 @@ class Members:
 
     def transfer_for(self, acct: dict[str, Any], tid: Any) -> dict[str, Any] | None:
         """Đề nghị đang mở gửi tới `acct` (None nếu không phải người nhận / đã đóng / hết hạn)."""
-        t = self.store.one(f"SELECT t.*, s.name AS studio_name, s.slug, a.name AS from_name FROM ownership_transfers t JOIN studios s "
+        t = self.store.one(f"SELECT t.*, s.name AS studio_name, a.name AS from_name FROM ownership_transfers t JOIN studios s "
                            f"ON s.id=t.studio_id JOIN accounts a ON a.id=t.from_account WHERE t.id=? AND t.to_account=? AND {OPEN_TRANSFER}",
                            (str(tid or ""), acct["id"]))
         if t and float(t["exp"]) <= self.now():
@@ -555,14 +555,14 @@ class Members:
         self._end_transfer(t["id"], "declined", actor=acct["id"], ip=ip)
 
     # ================================================================== thông báo (/notice)
-    def notice(self, acct: dict[str, Any], slug: Any = None, code: Any = None) -> dict[str, Any] | None:
+    def notice(self, acct: dict[str, Any], studio_id: Any = None, code: Any = None) -> dict[str, Any] | None:
         """Thông báo mới nhất cho `acct` (lọc theo Studio/mã nếu có). Tên người gỡ tra từ portal.db — không lấy từ URL."""
-        q = ("SELECT n.*, s.name AS studio_name, s.slug, a.name AS by_name FROM notices n JOIN studios s ON s.id=n.studio_id "
+        q = ("SELECT n.*, s.name AS studio_name, a.name AS by_name FROM notices n JOIN studios s ON s.id=n.studio_id "
              "LEFT JOIN accounts a ON a.id=n.by_account WHERE n.account_id=?")
         args: list[Any] = [acct["id"]]
-        if isinstance(slug, str) and ids.valid_slug(slug):
-            q += " AND s.slug=?"
-            args.append(slug)
+        if ids.valid_studio_id(studio_id):
+            q += " AND n.studio_id=?"
+            args.append(studio_id)
         if code in NOTICE_CODES:
             q += " AND n.code=?"
             args.append(code)
@@ -573,11 +573,11 @@ class Members:
                 self.store.exec("UPDATE notices SET seen_at=? WHERE id=?", (self.now(), n["id"]))
         return n
 
-    def removed_from(self, acct: dict[str, Any], slug: Any) -> bool:
-        if not isinstance(slug, str) or not ids.valid_slug(slug):
+    def removed_from(self, acct: dict[str, Any], studio_id: Any) -> bool:
+        if not ids.valid_studio_id(studio_id):
             return False
-        return self.store.one("SELECT 1 FROM notices n JOIN studios s ON s.id=n.studio_id WHERE n.account_id=? AND s.slug=? AND n.code='removed'",
-                              (acct["id"], slug)) is not None
+        return self.store.one("SELECT 1 FROM notices WHERE account_id=? AND studio_id=? AND code='removed'",
+                              (acct["id"], studio_id)) is not None
 
 
 __all__ = ["Members", "ddmmyyyy", "mask_email"]

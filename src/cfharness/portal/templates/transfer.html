@@ -11,13 +11,13 @@
 {% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
 {% if v.transfer %}
 {{ alert("info" if not sent else "ok", "Đã gửi đề nghị tới " ~ (v.transfer.to_name or v.transfer.to_username or "") ~ ". Người nhận có tới " ~ (v.transfer.exp | date) ~ " để đồng ý; bạn vẫn là Chủ Studio tới lúc đó.", title="Đang chờ người nhận") }}
-<form action="/studios/{{ st.slug }}/transfer/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><div class="p-actions"><a class="p-btn" href="/studios/{{ st.slug }}/members">Về trang Thành viên</a><button class="p-btn p-btn--danger" type="submit">Huỷ đề nghị</button></div></form>
+<form action="/studios/{{ st.id }}/transfer/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><div class="p-actions"><a class="p-btn" href="/studios/{{ st.id }}/members">Về trang Thành viên</a><button class="p-btn p-btn--danger" type="submit">Huỷ đề nghị</button></div></form>
 {% elif step == 1 %}
 <p class="p-lead">Studio luôn có MỘT Chủ Studio. Người nhận phải đang là thành viên, chưa sở hữu Studio nào và tự bấm đồng ý trong 7 ngày.</p>
 {% if not cands %}
 {{ alert("warn", "Studio chưa có thành viên nào khác. Mời một người vào trước.", title="Chưa có ai để chuyển") }}
 {% else %}
-<form class="p-card" action="/studios/{{ st.slug }}/transfer" method="post">
+<form class="p-card" action="/studios/{{ st.id }}/transfer" method="post">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="step" value="1">
   <fieldset class="p-rolepick">
     <legend>Người nhận</legend>
@@ -32,11 +32,11 @@
     {% endfor %}
     <label class="p-rolepick__opt"><input type="radio" name="keep" value="leave"{% if f.keep == "leave" %} checked{% endif %}><span class="p-rolepick__head"><b>Rời Studio</b></span><span class="p-rolepick__desc">Bạn không còn ở trong Studio sau khi người nhận đồng ý.</span></label>
   </fieldset>
-  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.slug }}/members">Giữ quyền sở hữu</a><button class="p-btn p-btn--primary" type="submit">Tiếp tục</button></div>
+  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.id }}/members">Giữ quyền sở hữu</a><button class="p-btn p-btn--primary" type="submit">Tiếp tục</button></div>
 </form>
 {% endif %}
 {% else %}{% set nm = pick.name or pick.username or pick.email %}
-<form class="p-card p-card--danger" action="/studios/{{ st.slug }}/transfer" method="post">
+<form class="p-card p-card--danger" action="/studios/{{ st.id }}/transfer" method="post">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="step" value="2">
   <input type="hidden" name="to" value="{{ pick.account_id }}"><input type="hidden" name="keep" value="{{ f.keep }}">
   <p class="p-confirm__step">Bước 2/2</p>
@@ -47,7 +47,7 @@
     <li>Vai trò của bạn sau đó: {% if f.keep == "leave" %}rời Studio{% else %}{{ f.keep | role_vi }}{% endif %}. Phiên của bạn trong Studio sẽ kết thúc để áp quyền mới.</li>
   </ul>
   {{ S.confirm_field(st) }}
-  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.slug }}/members">Giữ quyền sở hữu</a><button class="p-btn p-btn--danger" type="submit">Chuyển quyền sở hữu</button></div>
+  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.id }}/members">Giữ quyền sở hữu</a><button class="p-btn p-btn--danger" type="submit">Chuyển quyền sở hữu</button></div>
 </form>
 {% endif %}
 {% endblock %}

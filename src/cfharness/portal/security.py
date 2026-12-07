@@ -1,6 +1,6 @@
 """Mảnh an toàn THUẦN của cổng đăng nhập (plan-studio-portal §2.2, §3.2) — port `yourharness/cloud/controlplane/security.py`.
 
-Băm mật khẩu scrypt, quy tắc mật khẩu, token + băm, chuẩn hoá email, CSRF HMAC, kiểm đường dẫn chuyển hướng, slug Studio gợi ý.
+Băm mật khẩu scrypt, quy tắc mật khẩu, token + băm, chuẩn hoá email, CSRF HMAC, kiểm đường dẫn chuyển hướng, xác nhận bằng tên Studio.
 Không I/O (trừ đồng hồ truyền vào). Không bao giờ ghi mật khẩu/token ra log/audit — chỉ băm.
 """
 
@@ -167,32 +167,15 @@ def safe_next(value: Any, default: str | None = "/start") -> str | None:
     return value
 
 
-# ------------------------------------------------------------------------------------------------------------- slug Studio
-def slug_from_name(name: str, max_len: int = 30) -> str:
-    """"Phòng Kế hoạch" → `phong-ke-hoach` (bỏ dấu, chữ thường, a-z0-9 nối bằng `-`)."""
-    s = unicodedata.normalize("NFKD", (name or "").replace("đ", "d").replace("Đ", "D"))
-    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
-    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
-    s = re.sub(r"-{2,}", "-", s)[:max_len].strip("-")
-    return s
+# ------------------------------------------------------------------------------------------------------------- xác nhận bằng tên Studio
+def _name_key(v: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", v).split()).casefold()
 
 
-def slug_problem(slug: Any, reserved: set[str] | frozenset[str]) -> str | None:
-    """Mã lỗi: empty | short | long | chars | dash | reserved (chữ ở template)."""
-    from ..realm import ids
-
-    if not isinstance(slug, str) or not slug:
-        return "empty"
-    if len(slug) < 3:
-        return "short"
-    if len(slug) > 40:
-        return "long"
-    if not re.fullmatch(r"[a-z0-9-]+", slug):
-        return "chars"
-    if slug.startswith("-") or slug.endswith("-") or "--" in slug:
-        return "dash"
-    if not ids.valid_slug(slug):
-        return "chars"
-    if slug in reserved:
-        return "reserved"
-    return None
+def name_matches(typed: Any, name: Any) -> bool:
+    """Xác nhận xoá/rời Studio: người gõ lại đúng TÊN Studio (không phân biệt hoa/thường, khoảng trắng thừa, dạng Unicode). Tên rỗng → không
+    bao giờ khớp. Studio không còn địa chỉ do người chọn (plan-studio-id-routing) — tên là thứ duy nhất người nhớ."""
+    if not isinstance(typed, str) or not isinstance(name, str):
+        return False
+    t, n = _name_key(typed), _name_key(name)
+    return bool(n) and hmac.compare_digest(t.encode("utf-8"), n.encode("utf-8"))

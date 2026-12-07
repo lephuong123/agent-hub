@@ -53,7 +53,7 @@ SECRET_NAMES = ("google.client_secret", "smtp.password", "turnstile.secret")
 HUB_STATE = {"creating": "provisioning", "create_failed": "failed", "active": "ready", "sleeping": "sleeping", "suspended": "locked",
              "deleting": "deleting", "revoked": "deleting", "deleted": "deleted"}
 # bước job studio.create (admind) → 6 bước người hiểu (FLOW 10-auth §3 `prov.steps`)
-PROV_STEPS = ("Giữ địa chỉ Studio", "Chuẩn bị không gian riêng", "Cài Studio", "Mở địa chỉ trên Internet", "Kết nối AI dùng chung",
+PROV_STEPS = ("Đăng ký Studio", "Chuẩn bị không gian riêng", "Cài Studio", "Mở địa chỉ trên Internet", "Kết nối AI dùng chung",
               "Kiểm tra lần cuối")
 PROV_NOTES = ("", "Mỗi Studio có vùng dữ liệu tách biệt, Studio khác không đọc được.", "Cài điều phối viên và các công cụ.", "", "",
               "")
@@ -329,9 +329,9 @@ class PortalService:
         studios_n = 0
         if hubs:
             for st in self.store.all("SELECT s.* FROM studios s JOIN memberships m ON m.studio_id=s.id WHERE m.account_id=? "
-                                     "AND s.hub_ref IS NOT NULL AND s.state IN ('ready','sleeping','locked')", (aid,)):
+                                     "AND s.state IN ('ready','sleeping','locked')", (aid,)):
                 try:
-                    self.admind.call("realm.sessions_revoke", {"hub_ref": st["hub_ref"], "account_id": aid}, ip=ip)
+                    self.admind.call("realm.sessions_revoke", {"studio_id": st["id"], "account_id": aid}, ip=ip)
                     studios_n += 1
                 except (AdmindError, AdmindUnavailable) as e:  # Studio ngủ / admind tạm lỗi: phiên hub hết theo hạn + sổ thu hồi
                     log.warning("huỷ phiên hub %s lỗi: %s", st["id"], getattr(e, "code", e.__class__.__name__))
@@ -411,14 +411,19 @@ class PortalService:
             self.audit("terms.accept", actor=aid, ip=ip)
 
     # ================================================================== Studio — xem
-    def reserved(self) -> set[str]:
-        return self.cfg.reserved_labels()
-
-    def studio(self, sid: str) -> dict[str, Any] | None:
+    def studio(self, sid: Any) -> dict[str, Any] | None:
+        if not ids.valid_studio_id(sid):
+            return None
         return self.store.one("SELECT * FROM studios WHERE id=?", (sid,))
 
-    def studio_by_slug(self, slug: str) -> dict[str, Any] | None:
-        return self.store.one("SELECT * FROM studios WHERE slug=? AND state!='deleted'", (slug,))
+    def live_studio(self, sid: Any) -> dict[str, Any] | None:
+        """Studio chưa xoá theo ID (đường dẫn `/s/<id>`, `/studios/<id>/…`) — ID sai dạng → None."""
+        st = self.studio(sid)
+        return st if st and st["state"] != "deleted" else None
+
+    def studio_origin(self, st: dict[str, Any]) -> str:
+        """Origin của Studio — suy từ ID (`https://st-<id>.<zone>`), không lưu."""
+        return self.cfg.studio_origin(st["id"])
 
     def owned(self, aid: str) -> list[dict[str, Any]]:
         return self.store.all("SELECT * FROM studios WHERE owner_account_id=? AND state!='deleted' ORDER BY created_at", (aid,))
@@ -436,7 +441,7 @@ class PortalService:
         if not acct.get("email") and not acct.get("username"):
             return []
         return self.store.all(
-            "SELECT i.*, s.name AS studio_name, s.slug, s.state AS studio_state, a.name AS inviter_name FROM invitations i "
+            "SELECT i.*, s.name AS studio_name, s.state AS studio_state, a.name AS inviter_name FROM invitations i "
             "JOIN studios s ON s.id=i.studio_id LEFT JOIN accounts a ON a.id=i.invited_by "
             "WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.declined_at IS NULL AND i.exp > ? AND s.state NOT IN ('deleted','deleting','failed') "
             "AND ((i.email IS NOT NULL AND i.email=?) OR (i.username IS NOT NULL AND i.username=?)) "
@@ -457,32 +462,12 @@ class PortalService:
         n = self.store.one("SELECT COUNT(*) n FROM studios WHERE state='ready'")
         return int((n or {"n": 0})["n"]) >= self.cfg.limits.max_active_studios
 
-    def slug_check(self, slug: Any) -> dict[str, Any]:
-        """{ok, code, slug, suggestions} — code ∈ empty|short|long|chars|dash|reserved|taken (chữ ở template)."""
-        s = slug.strip().lower() if isinstance(slug, str) else ""
-        code = S.slug_problem(s, self.reserved())
-        out: dict[str, Any] = {"slug": s, "ok": code is None, "code": code, "suggestions": [],
-                               "url": f"https://{s}.{self.cfg.zone}" if code is None else None}
-        if code == "chars" and s:
-            out["suggestions"] = [x for x in [S.slug_from_name(s)] if x and S.slug_problem(x, self.reserved()) is None]
-        if code is None and self.store.one("SELECT 1 FROM studios WHERE slug=?", (s,)):
-            out.update(ok=False, code="taken", url=None)
-            sugg = []
-            for suf in ("studio", "team", str(secrets.randbelow(90) + 10), str(secrets.randbelow(900) + 100)):
-                cand = f"{s[:40 - len(suf) - 1]}-{suf}"
-                if S.slug_problem(cand, self.reserved()) is None and not self.store.one("SELECT 1 FROM studios WHERE slug=?", (cand,)):
-                    sugg.append(cand)
-            out["suggestions"] = sugg[:3]
-        return out
-
     # ================================================================== Studio — tạo (§5.1)
-    def create_studio(self, owner: dict[str, Any], *, name: Any, slug: Any, ip: str = "", by: str | None = None) -> dict[str, Any]:
+    def create_studio(self, owner: dict[str, Any], *, name: Any, ip: str = "", by: str | None = None) -> dict[str, Any]:
+        """Chỉ hỏi TÊN (hiển thị, không unique) — Studio ID sinh ngẫu nhiên là khoá duy nhất, địa chỉ suy ra từ ID."""
         name_c = S.clean_name(name, 60)
         if not name_c:
             raise PortalError("name", "Cần tên Studio.")
-        chk = self.slug_check(slug)
-        if not chk["ok"]:
-            raise PortalError("slug", "", chk)
         if not self.can_own_more(owner["id"]):
             raise PortalError("owned", "Tài khoản đã sở hữu Studio.")
         if self.realm_full():
@@ -492,31 +477,29 @@ class PortalService:
         actor = by or owner["id"]
         try:
             with self.store.tx() as c:
-                c.execute("INSERT INTO studios(id, slug, name, owner_account_id, owner_slot, state, roster_seq, created_at, updated_at) "
-                          "VALUES (?,?,?,?,?,'provisioning',1,?,?)", (sid, chk["slug"], name_c, owner["id"], slot, now, now))
+                c.execute("INSERT INTO studios(id, name, owner_account_id, owner_slot, state, roster_seq, created_at, updated_at) "
+                          "VALUES (?,?,?,?,'provisioning',1,?,?)", (sid, name_c, owner["id"], slot, now, now))
                 c.execute("INSERT INTO memberships(studio_id, account_id, role, added_by, created_at) VALUES (?,?,'owner',?,?)",
                           (sid, owner["id"], actor, now))
-                self.audit("studio.create", actor=actor, ip=ip, target=sid, conn=c, slug=chk["slug"], owner=owner["id"])
-        except sqlite3.IntegrityError:  # hai tab cùng tạo (UNIQUE chủ/slug)
-            if not self.can_own_more(owner["id"]):
-                raise PortalError("owned", "Tài khoản đã sở hữu Studio.") from None
-            raise PortalError("slug", "", {**chk, "ok": False, "code": "taken"}) from None
+                self.audit("studio.create", actor=actor, ip=ip, target=sid, conn=c, owner=owner["id"])
+        except sqlite3.IntegrityError:  # hai tab cùng tạo (UNIQUE chủ/chỗ)
+            raise PortalError("owned", "Tài khoản đã sở hữu Studio.") from None
         try:
-            res = self.admind.call("realm.studio_create", {"studio_id": sid, "slug": chk["slug"], "name": name_c}, ip=ip)
+            res = self.admind.call("realm.studio_create", {"studio_id": sid, "name": name_c}, ip=ip)
         except (AdmindError, AdmindUnavailable) as e:
             self._drop_studio(sid, actor=actor, ip=ip, why=getattr(e, "code", "unavailable"))
             reason = (getattr(e, "data", None) or {}).get("reason") if isinstance(getattr(e, "data", None), dict) else None
             if reason in ("realm_full", "machine_full"):
                 raise PortalError("full", "", {"reason": reason}) from None
-            if getattr(e, "code", "") == "conflict" and "tên miền" in getattr(e, "message", ""):
-                raise PortalError("slug", "", {**chk, "ok": False, "code": "taken"}) from None
             raise PortalError("admind", "Máy chủ chưa nhận yêu cầu tạo Studio. Thử lại sau ít phút.") from None
-        self.store.exec("UPDATE studios SET hub_ref=?, job_id=?, create_attempts=1, updated_at=? WHERE id=?",
-                        (res.get("hub_ref"), res.get("job_id"), self.now(), sid))
+        port = res.get("web_port")
+        self.store.exec("UPDATE studios SET web_port=?, hub_id=?, job_id=?, create_attempts=1, updated_at=? WHERE id=?",
+                        (int(port) if isinstance(port, int) and not isinstance(port, bool) else None,
+                         res.get("hub_id") if isinstance(res.get("hub_id"), str) else None, res.get("job_id"), self.now(), sid))
         return self.studio(sid) or {}
 
     def _drop_studio(self, sid: str, *, actor: str | None, ip: str, why: str) -> None:
-        """Gỡ hẳn dòng Studio CHƯA có gì trên máy (admind từ chối / huỷ tạo) → trả lại địa chỉ."""
+        """Gỡ hẳn dòng Studio CHƯA có gì trên máy (admind từ chối / huỷ tạo)."""
         with self.store.tx() as c:
             c.execute("UPDATE studios SET state='deleted', deleted_at=? WHERE id=?", (self.now(), sid))
             c.execute("DELETE FROM memberships WHERE studio_id=?", (sid,))
@@ -526,10 +509,8 @@ class PortalService:
 
     def refresh(self, st: dict[str, Any], *, ip: str = "") -> dict[str, Any]:
         """Đối chiếu trạng thái với admind (`realm.studio_get`) → cập nhật `studios.state`/`hub_id`. Trả tiến độ để hiển thị."""
-        if not st.get("hub_ref"):
-            return {"state": st["state"], "steps": [], "job": None}
         try:
-            info = self.admind.call("realm.studio_get", {"hub_ref": st["hub_ref"]}, ip=ip)
+            info = self.admind.call("realm.studio_get", {"studio_id": st["id"]}, ip=ip)
         except (AdmindError, AdmindUnavailable) as e:
             log.warning("studio_get %s lỗi: %s", st["id"], getattr(e, "code", e.__class__.__name__))
             return {"state": st["state"], "steps": self.prov_steps(None, st["state"]), "job": None, "unavailable": True}
@@ -554,7 +535,7 @@ class PortalService:
                 self.audit("studio.state", target=st["id"], ip=ip, state=upd["state"], previous=st["state"])
             if upd.get("state") == "ready" and st["state"] == "provisioning":
                 owner = self.account(st["owner_account_id"])
-                self._send(owner and owner.get("email"), M.studio_ready_mail(self.cfg.display_name, self.origin, st["slug"]))
+                self._send(owner and owner.get("email"), M.studio_ready_mail(self.cfg.display_name, self.origin, st["id"], st["name"]))
                 self.push_roster(st["id"])
             elif upd.get("state") == "ready" and st["state"] != "ready":
                 self.push_roster_if_stale(st["id"])  # vừa thức dậy: thay đổi thành viên lúc ngủ phải tới hub NGAY
@@ -593,7 +574,7 @@ class PortalService:
         if int(st.get("create_attempts") or 0) >= MAX_CREATE_ATTEMPTS:
             raise PortalError("attempts", "Đã thử lại nhiều lần — cần quản trị hệ kiểm tra.")
         try:
-            self.admind.call("realm.studio_retry", {"hub_ref": st["hub_ref"]}, ip=ip)
+            self.admind.call("realm.studio_retry", {"studio_id": st["id"]}, ip=ip)
         except (AdmindError, AdmindUnavailable) as e:
             raise PortalError("admind", "Máy chủ chưa nhận yêu cầu thử lại. Thử lại sau ít phút.") from e
         self.store.exec("UPDATE studios SET state='provisioning', create_attempts=create_attempts+1, error_code=NULL, updated_at=? "
@@ -604,7 +585,7 @@ class PortalService:
         if st["owner_account_id"] != actor["id"] or st["state"] != "failed":
             raise PortalError("state", "Chỉ huỷ được Studio tạo chưa xong.")
         try:
-            self.admind.call("realm.studio_cancel", {"hub_ref": st["hub_ref"]}, ip=ip)
+            self.admind.call("realm.studio_cancel", {"studio_id": st["id"]}, ip=ip)
         except (AdmindError, AdmindUnavailable) as e:
             raise PortalError("admind", "Máy chủ chưa huỷ được. Thử lại sau ít phút.") from e
         self._drop_studio(st["id"], actor=actor["id"], ip=ip, why="cancel")
@@ -620,14 +601,14 @@ class PortalService:
     def push_roster(self, studio_id: str) -> bool:
         """Đẩy sổ thành viên vào hub (admind `realm.members_push`) — best-effort: hub ngủ/chưa có bản hỗ trợ → lần sau đẩy lại."""
         st = self.studio(studio_id)
-        if not st or not st.get("hub_ref") or st["state"] not in ("ready",):
+        if not st or st["state"] not in ("ready",):
             return False
         members = [{"account_id": m["account_id"], "role": m["role"], "name": m["name"] or "", "email": m["email"] or ""}
                    for m in self.store.all("SELECT m.account_id, m.role, a.name, a.email FROM memberships m JOIN accounts a "
                                            "ON a.id=m.account_id WHERE m.studio_id=?", (studio_id,))]
         seq = max(1, int(st["roster_seq"]))
         try:
-            self.admind.call("realm.members_push", {"hub_ref": st["hub_ref"], "roster_seq": seq, "members": members})
+            self.admind.call("realm.members_push", {"studio_id": st["id"], "roster_seq": seq, "members": members})
         except (AdmindError, AdmindUnavailable) as e:
             log.info("đẩy sổ thành viên %s chưa được: %s", studio_id, getattr(e, "code", e.__class__.__name__))
             return False
@@ -644,19 +625,19 @@ class PortalService:
 
     def push_stale_rosters(self) -> int:
         n = 0
-        for r in self.store.all("SELECT id FROM studios WHERE state='ready' AND hub_ref IS NOT NULL "
-                                "AND MAX(1, roster_seq) > roster_pushed_seq"):
+        for r in self.store.all("SELECT id FROM studios WHERE state='ready' AND MAX(1, roster_seq) > roster_pushed_seq"):
             n += 1 if self.push_roster(r["id"]) else 0
         return n
 
     # ================================================================== vào Studio (§4) + ngủ/đánh thức (Q8, §5.4)
-    def enter(self, acct: dict[str, Any], slug: str, *, ip: str = "") -> tuple[str, dict[str, Any]]:
+    def enter(self, acct: dict[str, Any], studio_id: str, *, ip: str = "") -> tuple[str, dict[str, Any]]:
         """→ (quyết định, dữ liệu): handoff | waking | queue | progress | unavailable. KHÔNG phân biệt "không có Studio" với "không phải
         thành viên" (cùng `unavailable`)."""
-        st = self.studio_by_slug(slug) if ids.valid_slug(slug or "") else None
+        st = self.live_studio(studio_id)
         role = self.role_in(acct["id"], st["id"]) if st else None
         if st is None or role is None:
-            self.audit("studio.enter", outcome="denied", actor=acct["id"], ip=ip, error_code="not_member", slug=(slug or "")[:40])
+            self.audit("studio.enter", outcome="denied", actor=acct["id"], ip=ip, error_code="not_member",
+                       studio=studio_id if ids.valid_studio_id(studio_id) else None)
             return "unavailable", {"reason": "not_member"}
         if st["state"] in ("provisioning", "failed"):
             if st["owner_account_id"] == acct["id"]:
@@ -676,19 +657,19 @@ class PortalService:
         token = self.mint_handoff(acct, st, role)
         self.store.exec("UPDATE studios SET last_active_at=? WHERE id=?", (self.now(), st["id"]))
         self.audit("studio.handoff", actor=acct["id"], ip=ip, target=st["id"], role=role)
-        return "handoff", {"studio": st, "role": role, "token": token, "action": f"https://{st['slug']}.{self.cfg.zone}/login/portal"}
+        return "handoff", {"studio": st, "role": role, "token": token, "action": self.studio_origin(st) + "/login/portal"}
 
     def _wake(self, st: dict[str, Any], acct: dict[str, Any], *, ip: str) -> tuple[str, dict[str, Any]]:
         info = self.refresh(st, ip=ip)
         if info["state"] == "ready":
-            return self.enter(acct, st["slug"], ip=ip)
+            return self.enter(acct, st["id"], ip=ip)
         job = info.get("job") or {}
         if job.get("kind") == "studio.wake" and job.get("state") in ("queued", "running"):
             return "waking", {"studio": st, "since": job.get("created_at")}
         if self.active_full():
             return "queue", {"studio": st}
         try:
-            res = self.admind.call("realm.studio_wake", {"hub_ref": st["hub_ref"]}, ip=ip)
+            res = self.admind.call("realm.studio_wake", {"studio_id": st["id"]}, ip=ip)
         except AdmindError as e:
             if e.code == "conflict":  # đang có thao tác khác (vd job đánh thức của tab khác) → chờ
                 return "waking", {"studio": st}
@@ -719,7 +700,7 @@ class PortalService:
             if self.addon(st["owner_account_id"], "studio.no_sleep"):
                 continue
             try:
-                self.admind.call("realm.studio_sleep", {"hub_ref": st["hub_ref"]})
+                self.admind.call("realm.studio_sleep", {"studio_id": st["id"]})
             except (AdmindError, AdmindUnavailable) as e:
                 log.info("cho ngủ %s chưa được: %s", st["id"], getattr(e, "code", e.__class__.__name__))
                 continue
@@ -836,7 +817,7 @@ class PortalService:
         return LoginResult("ok", account=acct)
 
     def issue_account(self, admin: dict[str, Any], *, username: Any, name: Any, email: Any = None, mode: str,
-                      studio_name: Any = None, studio_slug: Any = None, studio_id: Any = None, role: Any = "member",
+                      studio_name: Any = None, studio_id: Any = None, role: Any = "member",
                       ip: str = "") -> dict[str, Any]:
         """Quản trị cấp tài khoản mật khẩu (§3.2). A4: BẮT BUỘC `mode` = `new` (tạo Studio cho người này) hoặc `existing` (+ vai trò).
         Trả {account, temp_password (hiện MỘT lần), mailed, studio}."""
@@ -861,9 +842,6 @@ class PortalService:
             if role not in ("admin", "member", "viewer"):
                 raise PortalError("role", "Vai trò không hợp lệ.")
         else:
-            chk = self.slug_check(studio_slug)
-            if not chk["ok"]:
-                raise PortalError("slug", "Địa chỉ Studio không dùng được.", chk)
             if not S.clean_name(studio_name, 60):
                 raise PortalError("studio_name", "Cần tên Studio.")
         temp = S.temp_password()
@@ -885,7 +863,7 @@ class PortalService:
         studio = target
         if mode == "new":
             try:
-                studio = self.create_studio(acct, name=studio_name, slug=studio_slug, ip=ip, by=admin["id"])
+                studio = self.create_studio(acct, name=studio_name, ip=ip, by=admin["id"])
             except PortalError:
                 with self.store.tx() as c:  # A4: không để tài khoản không thuộc Studio nào
                     c.execute("UPDATE accounts SET state='disabled' WHERE id=?", (aid,))
@@ -944,7 +922,7 @@ class PortalService:
         return self.store.all(sql + " ORDER BY a.created_at DESC LIMIT ?", (limit,))
 
     def admin_studios(self) -> list[dict[str, Any]]:
-        return self.store.all("SELECT s.id, s.slug, s.name, s.state, s.created_at, s.last_active_at, a.name AS owner_name, "
+        return self.store.all("SELECT s.id, s.name, s.state, s.created_at, s.last_active_at, a.name AS owner_name, "
                               "a.email AS owner_email, (SELECT COUNT(*) FROM memberships m WHERE m.studio_id=s.id) AS members "
                               "FROM studios s JOIN accounts a ON a.id=s.owner_account_id WHERE s.state!='deleted' ORDER BY s.created_at DESC")
 

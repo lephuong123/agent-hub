@@ -1,5 +1,7 @@
 # S6b + S7 — Trang Admin của hệ, addon áp trong hub, nhập hub cũ, sổ tay vận hành
 
+> **Cập nhật — plan-studio-id-routing PR1:** Studio không còn `slug`. Mọi chỗ `<slug>` dưới đây nay là Studio ID: link cổng `/s/<studio_id>`, `/studios/<studio_id>/…`; địa chỉ Studio `https://st-<10 ký tự của ID>.<zone>` (`realm.ids.host_label`/`studio_origin`); op `realm.*` khoá theo `studio_id` (bỏ `hub_ref`); xác nhận xoá/rời = gõ lại TÊN Studio. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR1".
+
 Kế hoạch: `docs/dev-notes/plan-studio-portal.md` (§6b, §5.3, §7; quyết định Q1–Q13, A1–A4). Màn hình: `design/studio-portal/30-admin/` + `FLOW.md`.
 Nền: S1–S6 (`studio-s1.md` … `studio-s56.md`). Sổ tay người vận hành: `studio-runbook.md`.
 

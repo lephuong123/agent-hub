@@ -109,9 +109,11 @@ def password_changed_mail(realm_name: str, origin: str) -> tuple[str, str]:
             f"Nếu không phải bạn, hãy đặt lại mật khẩu ngay ở {origin}/password/forgot và báo quản trị hệ.\n")
 
 
-def studio_ready_mail(realm_name: str, origin: str, slug: str) -> tuple[str, str]:
+def studio_ready_mail(realm_name: str, origin: str, studio_id: str, studio_name: str = "") -> tuple[str, str]:
+    """Link vào Studio luôn qua cổng (`/s/<studio_id>`) — cổng kiểm thành viên rồi mới chuyển sang địa chỉ riêng của Studio."""
+    what = f"Studio “{studio_name}”" if studio_name else "Studio của bạn"
     return (f"Studio của bạn trên {realm_name} đã sẵn sàng",
-            f"Studio của bạn đã được tạo xong. Mở Studio: {origin}/s/{slug}\n")
+            f"{what} đã được tạo xong. Mở Studio: {origin}/s/{studio_id}\n")
 
 
 def invite_mail(realm_name: str, studio_name: str, inviter: str, role_vi: str, url: str, exp_ddmmyyyy: str) -> tuple[str, str]:

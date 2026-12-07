@@ -24,7 +24,7 @@ from pydantic import Field
 
 from .db import new_id
 from .ops import OpError, op
-from .ops_realm import HubRefP, realm_hub
+from .ops_realm import StudioP, realm_hub
 from .ptypes import Name, ObjId, Params, clean_text
 
 ESTOP_REASON = Literal["maintenance", "budget", "security", "policy", "incident", "other"]
@@ -118,7 +118,7 @@ class ClaudeAddP(Params):
     token: str = Field(min_length=20, max_length=400)
 
 
-class ClaudeAssignP(HubRefP):
+class ClaudeAssignP(StudioP):
     account_id: ObjId
 
 
@@ -131,13 +131,14 @@ def _claude(ctx, aid: str) -> dict[str, Any]:
 
 @op("realm.claude_list", group="realm", risk="read", realm=True)
 def claude_list(ctx, p) -> list[dict[str, Any]]:
-    """Kho Claude CỦA HỆ: tên, trạng thái, tuổi token, Studio đang dùng (hub_ref). Token không bao giờ trả về."""
+    """Kho Claude CỦA HỆ: tên, trạng thái, tuổi token, Studio đang dùng (studio_id). Token không bao giờ trả về."""
     out = []
     for a in ctx.db.all("SELECT id, name, state, set_at, checked_at FROM claude_accounts WHERE realm=? ORDER BY name", (ctx.realm.id,)):
         age = ctx.state.vault.age_days(f"claude.{a['id']}", ctx.state.clock())
         a["age_days"] = round(age, 1) if age is not None else None
-        a["hub_refs"] = [r["user_id"] for r in ctx.db.all("SELECT c.user_id FROM user_claude c JOIN hub_users u ON u.id=c.user_id "
-                                                           "WHERE c.account_id=? AND u.realm=?", (a["id"], ctx.realm.id))]
+        a["studio_ids"] = [r["studio_id"] for r in ctx.db.all("SELECT u.studio_id FROM user_claude c JOIN hub_users u ON u.id=c.user_id "
+                                                               "WHERE c.account_id=? AND u.realm=? AND u.studio_id IS NOT NULL",
+                                                               (a["id"], ctx.realm.id))]
         out.append(a)
     return out
 
@@ -158,12 +159,12 @@ def claude_add(ctx, p: ClaudeAddP) -> dict[str, Any]:
     return {"id": aid}
 
 
-@op("realm.claude_assign", group="realm", risk="high", params=ClaudeAssignP, target=lambda p: p.hub_ref, realm=True)
+@op("realm.claude_assign", group="realm", risk="high", params=ClaudeAssignP, target=lambda p: p.studio_id, realm=True)
 def claude_assign(ctx, p: ClaudeAssignP) -> dict[str, Any]:
     """Gán tài khoản Claude (kho của hệ) cho một Studio của hệ: token → secret store của hub qua stdin + khởi động lại daemon."""
     from .ops_claude import _push
 
-    u = realm_hub(ctx, p.hub_ref)
+    u = realm_hub(ctx, p.studio_id)
     a = _claude(ctx, p.account_id)
     if u["state"] not in ("active", "suspended", "sleeping"):
         raise OpError("conflict", "Studio không hoạt động")
@@ -172,17 +173,17 @@ def claude_assign(ctx, p: ClaudeAssignP) -> dict[str, Any]:
         raise OpError("not_found", "kho không còn token của tài khoản này")
     _push(ctx, u["os_user"], tok)
     ctx.db.exec("INSERT OR REPLACE INTO user_claude(user_id, account_id, assigned_at) VALUES (?,?,?)", (u["id"], a["id"], ctx.state.clock()))
-    return {"hub_ref": u["id"], "account_id": a["id"]}
+    return {"studio_id": u["studio_id"], "account_id": a["id"]}
 
 
-@op("realm.claude_unassign", group="realm", risk="high", params=HubRefP, target=lambda p: p.hub_ref, realm=True)
-def claude_unassign(ctx, p: HubRefP) -> dict[str, Any]:
+@op("realm.claude_unassign", group="realm", risk="high", params=StudioP, target=lambda p: p.studio_id, realm=True)
+def claude_unassign(ctx, p: StudioP) -> dict[str, Any]:
     """Gỡ tài khoản Claude khỏi Studio (gỡ addon ai.claude): xoá token trong secret store của hub + khởi động lại daemon."""
-    u = realm_hub(ctx, p.hub_ref)
+    u = realm_hub(ctx, p.studio_id)
     r = ctx.state.runner.cfh(u["os_user"], "secret", "rm", "CLAUDE_CODE_OAUTH_TOKEN", timeout=60)
     ctx.db.exec("DELETE FROM user_claude WHERE user_id=?", (u["id"],))
     ctx.state.runner.run(["launchctl", "kickstart", "-k", f"system/com.cfharness.daemon.{u['os_user']}"], timeout=60)
-    return {"hub_ref": u["id"], "removed": bool(r.ok)}
+    return {"studio_id": u["studio_id"], "removed": bool(r.ok)}
 
 
 # ============================================================================ hạ tầng — CHỈ ĐỌC (+ kế hoạch chuyển tunnel, S7)
@@ -206,7 +207,7 @@ def infra(ctx, p) -> dict[str, Any]:
     realm_hosts = _ingress_hosts(cfg.ingress_path)
     shared_path = ctx.db.get_setting("cf.ingress_path")
     shared_hosts = _ingress_hosts(shared_path) or {}
-    rows = ctx.db.all("SELECT u.id AS hub_ref, u.studio_id, u.state, h.web_port, h.version, h.last_seen, h.status, d.sub, d.state AS dstate, "
+    rows = ctx.db.all("SELECT u.studio_id, u.state, h.web_port, h.version, h.last_seen, h.status, d.sub, d.state AS dstate, "
                       "d.checked_at FROM hub_users u LEFT JOIN hubs h ON h.user_id=u.id LEFT JOIN domains d ON d.hub_user_id=u.id "
                       "AND d.kind='hub' AND d.state!='revoked' WHERE u.realm=? AND u.host_id=? AND u.state!='deleted' ORDER BY d.sub",
                       (cfg.id, ctx.db.host_id))
@@ -229,7 +230,7 @@ def infra(ctx, p) -> dict[str, Any]:
             cmds.append(f"sudo launchctl kickstart -k system/{cfg.tunnel_label}")
             if in_shared:
                 cmds.append("sudo launchctl kickstart -k system/<nhãn tunnel chung> # sau khi gỡ hostname")
-        items.append({"hub_ref": r["hub_ref"], "studio_id": r["studio_id"], "fqdn": fqdn, "domain_state": r["dstate"],
+        items.append({"studio_id": r["studio_id"], "fqdn": fqdn, "domain_state": r["dstate"],
                       "checked_at": r["checked_at"], "on_realm_tunnel": on_realm, "in_shared_tunnel": in_shared, "version": r["version"],
                       "last_seen": r["last_seen"], "commands": cmds})
     return {"zone": cfg.zone, "portal_host": cfg.portal_host, "tunnel_id": cfg.tunnel_id, "tunnel_label": cfg.tunnel_label,
@@ -242,16 +243,16 @@ def infra(ctx, p) -> dict[str, Any]:
 @op("realm.import_scan", group="realm", risk="read", realm=True)
 def import_scan(ctx, p) -> list[dict[str, Any]]:
     """Hub có sẵn (ngoài mọi hệ) có tên miền thuộc zone của hệ → ứng viên nhập: user OS, tên miền, email (portal tìm chủ theo email)."""
-    rows = ctx.db.all("SELECT u.id AS hub_ref, u.os_user, u.email, u.full_name, u.state, d.sub FROM hub_users u JOIN domains d "
+    rows = ctx.db.all("SELECT u.id AS uid, u.os_user, u.email, u.full_name, u.state, d.sub FROM hub_users u JOIN domains d "
                       "ON d.hub_user_id=u.id AND d.kind='hub' AND d.state!='revoked' JOIN zones z ON z.id=d.zone_id "
                       "WHERE u.host_id=? AND u.realm IS NULL AND u.state IN ('active','suspended') AND z.name=? ORDER BY d.sub",
                       (ctx.db.host_id, ctx.realm.zone))
     seen, out = set(), []
     for r in rows:
-        if r["hub_ref"] in seen:
+        if r["uid"] in seen:
             continue
-        seen.add(r["hub_ref"])
-        out.append({"hub_ref": r["hub_ref"], "os_user": r["os_user"], "slug": r["sub"], "email": (r["email"] or "").strip().lower(),
+        seen.add(r["uid"])
+        out.append({"os_user": r["os_user"], "host": f"{r['sub']}.{ctx.realm.zone}", "email": (r["email"] or "").strip().lower(),
                     "full_name": clean_text(r["full_name"] or ""), "state": r["state"]})
     return out
 
@@ -264,14 +265,14 @@ def _cfg_set(ctx, os_user: str, sets: list[tuple[str, str]]) -> None:
     ctx.state.runner.run(["launchctl", "kickstart", "-k", f"system/com.cfharness.web.{os_user}"], timeout=30)
 
 
-@op("realm.portal_enable", group="realm", risk="high", params=HubRefP, target=lambda p: p.hub_ref, realm=True)
-def portal_enable(ctx, p: HubRefP) -> dict[str, Any]:
+@op("realm.portal_enable", group="realm", risk="high", params=StudioP, target=lambda p: p.studio_id, realm=True)
+def portal_enable(ctx, p: StudioP) -> dict[str, Any]:
     """Bật đăng nhập qua cổng cho Studio (hub nhập từ trước): web.portal.{realm, origin, pubkey} rồi web.login_mode=portal. AI giữ nguyên."""
     from ..realm.keys import key_id, read_public
     from ..realm.paths import RealmPaths
     from .ops_realm import _hub_id
 
-    u = realm_hub(ctx, p.hub_ref)
+    u = realm_hub(ctx, p.studio_id)
     if u["state"] not in ("active", "suspended"):
         raise OpError("conflict", f"Studio đang ở trạng thái '{u['state']}'")
     pub = read_public(RealmPaths.of(ctx.realm.id))
@@ -279,12 +280,12 @@ def portal_enable(ctx, p: HubRefP) -> dict[str, Any]:
         raise OpError("conflict", "hệ chưa có khoá ký handoff")
     _cfg_set(ctx, u["os_user"], [("web.portal.realm", ctx.realm.id), ("web.portal.origin", ctx.realm.portal_origin),
                                  ("web.portal.pubkey", pub), ("web.login_mode", "portal")])
-    return {"hub_ref": u["id"], "kid": key_id(pub), "hub_id": _hub_id(u["os_user"])}
+    return {"studio_id": u["studio_id"], "kid": key_id(pub), "hub_id": _hub_id(u["os_user"])}
 
 
-@op("realm.portal_disable", group="realm", risk="high", params=HubRefP, target=lambda p: p.hub_ref, realm=True)
-def portal_disable(ctx, p: HubRefP) -> dict[str, Any]:
+@op("realm.portal_disable", group="realm", risk="high", params=StudioP, target=lambda p: p.studio_id, realm=True)
+def portal_disable(ctx, p: StudioP) -> dict[str, Any]:
     """Quay lại đăng nhập riêng của hub (web.login_mode=local) — đường rollback khi chuyển hub cũ sang cổng gặp sự cố."""
-    u = realm_hub(ctx, p.hub_ref)
+    u = realm_hub(ctx, p.studio_id)
     _cfg_set(ctx, u["os_user"], [("web.login_mode", "local")])
-    return {"hub_ref": u["id"], "login_mode": "local"}
+    return {"studio_id": u["studio_id"], "login_mode": "local"}

@@ -4,7 +4,7 @@
 {%- endmacro %}
 {% macro tabs(st, active) -%}
 <nav class="p-tabs" aria-label="Studio {{ st.name }}">
-  <a href="/s/{{ st.slug }}">Mở Studio</a><a href="/studios/{{ st.slug }}/members"{% if active == "members" %} aria-current="page"{% endif %}>Thành viên</a><a href="/start?choose=1">Studio của tôi</a>
+  <a href="/s/{{ st.id }}">Mở Studio</a><a href="/studios/{{ st.id }}/members"{% if active == "members" %} aria-current="page"{% endif %}>Thành viên</a><a href="/start?choose=1">Studio của tôi</a>
 </nav>
 {%- endmacro %}
 {% macro person(name, sub, you=False) -%}
@@ -13,10 +13,10 @@
 {% macro locked_btn(label, reason, id, cls="p-btn") -%}
 <div class="p-locked"><button class="{{ cls }}" type="button" aria-disabled="true" aria-describedby="{{ id }}">{{ label }}</button><span class="p-locked__reason" id="{{ id }}">{{ reason }}</span></div>
 {%- endmacro %}
-{% macro confirm_field(st, label="Gõ địa chỉ Studio để xác nhận") -%}
+{% macro confirm_field(st, label="Gõ tên Studio để xác nhận") -%}
 <div class="p-field">
-  <label class="p-label" for="confirm">{{ label }}: <span class="p-confirm__target">{{ st.slug }}</span></label>
-  <input class="p-input p-input--mono" id="confirm" name="confirm" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+  <label class="p-label" for="confirm">{{ label }}: <span class="p-confirm__target">{{ st.name }}</span></label>
+  <input class="p-input" id="confirm" name="confirm" type="text" autocomplete="off" spellcheck="false" required>
 </div>
 {%- endmacro %}
 {% set ROLE_DESC = {"viewer": "Theo dõi, không thao tác.", "member": "Làm việc cùng agent hằng ngày.", "admin": "Cùng quản lý Studio.", "owner": "Người chịu trách nhiệm cuối."} %}

@@ -11,7 +11,7 @@
   <form action="/admin/ai/claude" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--primary p-btn--sm" type="submit">Thêm tài khoản Claude…</button></form></div>
 {% if claude is none %}{{ alert("warn", "Chưa đọc được kho từ admind.") }}{% else %}
 <div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Tên</th><th scope="col">Mã</th><th scope="col">Trạng thái</th><th scope="col" class="p-table__num">Tuổi khoá (ngày)</th><th scope="col" class="p-table__num">Studio đang dùng</th></tr></thead><tbody>
-{% for c in claude %}<tr><td>{{ c.name }}</td><td class="p-mono">{{ c.id }}</td><td>{{ c.state }}</td><td class="p-table__num">{{ c.age_days if c.age_days is not none else "—" }}</td><td class="p-table__num">{{ c.hub_refs | length }}</td></tr>
+{% for c in claude %}<tr><td>{{ c.name }}</td><td class="p-mono">{{ c.id }}</td><td>{{ c.state }}</td><td class="p-table__num">{{ c.age_days if c.age_days is not none else "—" }}</td><td class="p-table__num">{{ c.studio_ids | length }}</td></tr>
 {% else %}<tr><td colspan="5" class="p-muted">Kho trống.</td></tr>{% endfor %}
 </tbody></table></div>{% endif %}
 </section>

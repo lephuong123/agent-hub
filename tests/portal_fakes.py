@@ -89,12 +89,13 @@ class FakeGoogle:
 
 
 class FakeAdmind:
-    """admind giả của hệ: ghi lời gọi, trạng thái hub theo `hub_ref`."""
+    """admind giả của hệ: ghi lời gọi, trạng thái hub theo `studio_id` (khoá của mọi op realm.*). Tiện cho test: `hubs["h1"]`,
+    `finish("h1")`… = Studio tạo thứ 1 (bí danh theo thứ tự tạo/nhập)."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail: dict[str, Exception] = {}
-        self.hubs: dict[str, dict[str, Any]] = {}
+        self.hubs = _Hubs()
         self.n = 0
 
     def call(self, op: str, params: dict[str, Any] | None = None, *, ip: str = "", ua: str = "") -> Any:
@@ -109,17 +110,18 @@ class FakeAdmind:
         return [p for o, p in self.calls if o == op]
 
     def _studio_create(self, p: dict[str, Any]) -> dict[str, Any]:
+        assert set(p) == {"studio_id", "name"}, p  # không còn slug: chỉ ID + tên
         self.n += 1
-        ref = f"h{self.n}"
-        self.hubs[ref] = {"state": "creating", "hub_id": None, "slug": p["slug"],
+        sid = p["studio_id"]
+        self.hubs[sid] = {"state": "creating", "hub_id": None, "name": p["name"], "web_port": 21000 + 2 * self.n,
                           "job": {"id": f"j{self.n}", "kind": "studio.create", "state": "running", "error": None,
                                   "steps": [{"name": n, "state": "done" if i < 3 else ("running" if i == 3 else "pending")}
                                             for i, n in enumerate(STEP_NAMES)]}}
-        return {"hub_ref": ref, "job_id": f"j{self.n}"}
+        return {"job_id": f"j{self.n}", "studio_id": sid, "os_user": "s" + sid[3:], "web_port": 21000 + 2 * self.n, "hub_id": None}
 
     def _studio_get(self, p: dict[str, Any]) -> dict[str, Any]:
-        h = self.hubs[p["hub_ref"]]
-        return {"hub_ref": p["hub_ref"], "state": h["state"], "hub_id": h["hub_id"], "job": h["job"]}
+        h = self.hubs[p["studio_id"]]
+        return {"studio_id": p["studio_id"], "state": h["state"], "hub_id": h["hub_id"], "web_port": h.get("web_port"), "job": h["job"]}
 
     def finish(self, ref: str, *, hub_id: str = HUB_ID) -> None:
         h = self.hubs[ref]
@@ -133,23 +135,23 @@ class FakeAdmind:
         h["job"] = {**h["job"], "state": "failed", "error": "dns", "steps": steps}
 
     def _studio_retry(self, p: dict[str, Any]) -> dict[str, Any]:
-        h = self.hubs[p["hub_ref"]]
+        h = self.hubs[p["studio_id"]]
         if h["state"] != "create_failed":
             raise AdmindError("conflict", "Studio không ở trạng thái tạo lỗi")
         h["state"] = "creating"
         h["job"] = {**h["job"], "state": "running", "error": None}
-        return {"job_id": h["job"]["id"], "hub_ref": p["hub_ref"]}
+        return {"job_id": h["job"]["id"], "studio_id": p["studio_id"]}
 
     def _studio_cancel(self, p: dict[str, Any]) -> dict[str, Any]:
-        self.hubs[p["hub_ref"]]["state"] = "deleted"
-        return {"hub_ref": p["hub_ref"], "undone": ["os_user"]}
+        self.hubs[p["studio_id"]]["state"] = "deleted"
+        return {"studio_id": p["studio_id"], "undone": ["os_user"]}
 
     def _studio_sleep(self, p: dict[str, Any]) -> dict[str, Any]:
-        self.hubs[p["hub_ref"]]["state"] = "sleeping"
+        self.hubs[p["studio_id"]]["state"] = "sleeping"
         return {"job_id": "js"}
 
     def _studio_wake(self, p: dict[str, Any]) -> dict[str, Any]:
-        h = self.hubs[p["hub_ref"]]
+        h = self.hubs[p["studio_id"]]
         h["job"] = {"id": "jw", "kind": "studio.wake", "state": "running", "error": None, "steps": []}
         return {"job_id": "jw"}
 
@@ -191,18 +193,18 @@ class FakeAdmind:
 
     def _claude_add(self, p: dict[str, Any]) -> dict[str, Any]:
         aid = f"ca_{len(self.claude) + 1:016x}"
-        self.claude = [*self.claude, {"id": aid, "name": p["name"], "state": "unknown", "age_days": 0.0, "hub_refs": []}]
+        self.claude = [*self.claude, {"id": aid, "name": p["name"], "state": "unknown", "age_days": 0.0, "studio_ids": []}]
         return {"id": aid}
 
     def _claude_assign(self, p: dict[str, Any]) -> dict[str, Any]:
         if not any(c["id"] == p["account_id"] for c in self.claude):
             raise AdmindError("not_found", "không có")
-        return {"hub_ref": p["hub_ref"], "account_id": p["account_id"]}
+        return {"studio_id": p["studio_id"], "account_id": p["account_id"]}
 
     def _infra(self, p: dict[str, Any]) -> dict[str, Any]:
         return {"zone": "example.com", "portal_host": "hub.example.com", "tunnel_id": "t", "tunnel_label": "com.cfharness.tunnel.tt",
                 "ingress_path": "/x/ingress.yml", "ingress_ok": True, "portal_on_tunnel": True, "versions": {"0.2.45": 1}, "to_move": 1,
-                "hosts": [{"hub_ref": "h1", "fqdn": "cu.example.com", "on_realm_tunnel": False, "in_shared_tunnel": True, "version": "0.2.45",
+                "hosts": [{"studio_id": "st_aaaaaaaaaa", "fqdn": "cu.example.com", "on_realm_tunnel": False, "in_shared_tunnel": True, "version": "0.2.45",
                            "commands": ["cloudflared tunnel route dns --overwrite-dns t cu.example.com"]}]}
 
     scan: list[dict[str, Any]] = []
@@ -215,27 +217,45 @@ class FakeAdmind:
         if c is None:
             raise AdmindError("forbidden", "không thuộc hệ")
         self.scan = [s for s in self.scan if s["os_user"] != p["os_user"]]
-        self.hubs[c["hub_ref"]] = {"state": "active", "hub_id": "fedcba9876543210", "slug": c["slug"], "job": None}
-        return {"hub_ref": c["hub_ref"], "slug": c["slug"], "email": c["email"], "full_name": c["full_name"], "state": c["state"],
+        self.n += 1
+        self.hubs[p["studio_id"]] = {"state": "active", "hub_id": "fedcba9876543210", "name": c.get("full_name") or "", "job": None}
+        return {"studio_id": p["studio_id"], "host": c["host"], "email": c["email"], "full_name": c["full_name"], "state": c["state"],
                 "hub_id": "fedcba9876543210"}
 
     def _portal_enable(self, p: dict[str, Any]) -> dict[str, Any]:
-        return {"hub_ref": p["hub_ref"], "kid": "k", "hub_id": self.hubs.get(p["hub_ref"], {}).get("hub_id") or HUB_ID}
+        return {"studio_id": p["studio_id"], "kid": "k", "hub_id": self.hubs.get(p["studio_id"], {}).get("hub_id") or HUB_ID}
 
     def _studio_suspend(self, p: dict[str, Any]) -> dict[str, Any]:
-        self.hubs[p["hub_ref"]]["state"] = "suspended"
+        self.hubs[p["studio_id"]]["state"] = "suspended"
         return {"job_id": "jx"}
 
     def _studio_resume(self, p: dict[str, Any]) -> dict[str, Any]:
-        self.hubs[p["hub_ref"]]["state"] = "active"
+        self.hubs[p["studio_id"]]["state"] = "active"
         return {"job_id": "jr"}
 
     def _studio_delete(self, p: dict[str, Any]) -> dict[str, Any]:
-        h = self.hubs[p["hub_ref"]]
-        if h["slug"] != p["confirm_slug"]:
-            raise AdmindError("invalid", "tên miền xác nhận không khớp")
+        assert set(p) == {"studio_id"}, p  # xác nhận bằng tên ở portal, admind chỉ nhận ID
+        h = self.hubs[p["studio_id"]]
         h["state"] = "deleting"
         return {"job_id": "jd"}
+
+
+class _Hubs(dict):
+    """dict theo studio_id; khoá `hN` = Studio thứ N (theo thứ tự thêm)."""
+
+    def _k(self, k: str) -> str:
+        if isinstance(k, str) and k[:1] == "h" and k[1:].isdigit():
+            return list(self.keys())[int(k[1:]) - 1]
+        return k
+
+    def __getitem__(self, k: str) -> Any:
+        return super().__getitem__(self._k(k))
+
+    def get(self, k: str, default: Any = None) -> Any:  # type: ignore[override]
+        try:
+            return self[k]
+        except (KeyError, IndexError):
+            return default
 
 
 class FakeTurnstile:

@@ -1,5 +1,7 @@
 # Kế hoạch: Cổng đăng nhập + Studio nhiều người dùng (thay đăng nhập TOTP theo từng subdomain)
 
+> **Cập nhật — plan-studio-id-routing PR1:** Studio không còn `slug`. Mọi chỗ `<slug>` dưới đây nay là Studio ID: link cổng `/s/<studio_id>`, `/studios/<studio_id>/…`; địa chỉ Studio `https://st-<10 ký tự của ID>.<zone>` (`realm.ids.host_label`/`studio_origin`); op `realm.*` khoá theo `studio_id` (bỏ `hub_ref`); xác nhận xoá/rời = gõ lại TÊN Studio. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR1".
+
 Trạng thái: **v3 — đã chốt Q1–Q13 với chủ repo (2026-12-06)**. Chưa có code.
 
 ## 0. Quyết định đã chốt

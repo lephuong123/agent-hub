@@ -11,9 +11,9 @@
 {% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
 {% if v.role == "owner" %}
 {{ S.locked_btn("Rời Studio", "Bạn là Chủ Studio duy nhất. Chuyển quyền sở hữu cho một thành viên trước, rồi mới rời được. Hoặc xoá Studio.", "why-leave", "p-btn p-btn--danger") }}
-<div class="p-actions"><a class="p-btn p-btn--secondary" href="/studios/{{ st.slug }}/transfer">Chuyển quyền sở hữu</a></div>
+<div class="p-actions"><a class="p-btn p-btn--secondary" href="/studios/{{ st.id }}/transfer">Chuyển quyền sở hữu</a></div>
 {% else %}
-<form class="p-card p-card--danger" action="/studios/{{ st.slug }}/leave" method="post">
+<form class="p-card p-card--danger" action="/studios/{{ st.id }}/leave" method="post">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <p class="p-confirm__step">Bước 2/2 — thao tác lên chính bạn</p>
   <ul class="p-confirm__list">
@@ -23,7 +23,7 @@
     <li>Lịch chạy bạn tạo vẫn chạy, ghi tên Chủ Studio là người chịu trách nhiệm.</li>
   </ul>
   {{ S.confirm_field(st) }}
-  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.slug }}/members">Ở lại Studio</a><button class="p-btn p-btn--danger" type="submit">Rời Studio</button></div>
+  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.id }}/members">Ở lại Studio</a><button class="p-btn p-btn--danger" type="submit">Rời Studio</button></div>
 </form>
 {% endif %}
 {% endblock %}

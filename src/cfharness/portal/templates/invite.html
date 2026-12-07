@@ -12,9 +12,9 @@
 {% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
 {% if v.invite_lock %}
 {{ alert("warn", v.invite_lock, title="Chưa mời được") }}
-<div class="p-actions"><a class="p-btn" href="/studios/{{ st.slug }}/members">Về trang Thành viên</a></div>
+<div class="p-actions"><a class="p-btn" href="/studios/{{ st.id }}/members">Về trang Thành viên</a></div>
 {% else %}
-<form class="p-card" action="/studios/{{ st.slug }}/members/invite" method="post" novalidate>
+<form class="p-card" action="/studios/{{ st.id }}/members/invite" method="post" novalidate>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="p-field">
     <label class="p-label" for="target">Email hoặc tên đăng nhập</label>
@@ -25,7 +25,7 @@
   {{ S.rolepick(None, role, legend="Vai trò trong Studio") }}
   <p class="p-small p-muted">Muốn trao vai trò Chủ Studio? Chủ Studio dùng “Chuyển quyền sở hữu” sau khi người đó đã vào Studio.</p>
   {% if mail_on %}<label class="p-check"><input type="checkbox" name="send" value="1"{% if send %} checked{% endif %}><span>Gửi thư mời<span class="p-check__sub">Không chọn: bạn tự chép link (chỉ hiện một lần) để gửi.</span></span></label>{% endif %}
-  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.slug }}/members">Huỷ</a><button class="p-btn p-btn--primary" type="submit">Gửi lời mời</button></div>
+  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.id }}/members">Huỷ</a><button class="p-btn p-btn--primary" type="submit">Gửi lời mời</button></div>
 </form>
 {% endif %}
 {% endblock %}

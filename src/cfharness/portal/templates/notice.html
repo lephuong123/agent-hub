@@ -9,11 +9,11 @@
 {% elif code == "demoted" %}
   <h1 class="p-h1">Vai trò của bạn ở {{ sname }} vừa thay đổi</h1>
   <p class="p-muted">Để áp quyền mới, phiên cũ đã kết thúc.{% if n and n.role %} Vai trò mới: {{ n.role | role_vi }}.{% endif %}</p>
-  {% if n %}<div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ n.slug }}">Vào lại Studio</a></div>{% endif %}
+  {% if n %}<div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ n.studio_id }}">Vào lại Studio</a></div>{% endif %}
 {% elif code == "promoted" %}
   <h1 class="p-h1">Bạn vừa được nâng vai trò ở {{ sname }}</h1>
   <p class="p-muted">{% if n and n.role %}Vai trò mới: {{ n.role | role_vi }}. {% endif %}Tải lại Studio để thấy nút mới.</p>
-  {% if n %}<div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ n.slug }}">Mở Studio</a></div>{% endif %}
+  {% if n %}<div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ n.studio_id }}">Mở Studio</a></div>{% endif %}
 {% elif code == "transfer_offer" %}
   <h1 class="p-h1">Bạn có đề nghị nhận quyền sở hữu {{ sname }}</h1>
   <div class="p-actions"><a class="p-btn p-btn--primary" href="/start?choose=1">Xem đề nghị</a></div>

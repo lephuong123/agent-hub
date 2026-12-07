@@ -6,7 +6,7 @@
 <dl class="p-kv">
   <dt>Họ tên</dt><dd>{{ res.account.name }}</dd>
   <dt>Tên đăng nhập</dt><dd class="p-mono">{{ res.account.username }}</dd>
-  {% if res.studio %}<dt>Studio</dt><dd>{{ res.studio.name }} <span class="p-mono">{{ res.studio.slug }}.{{ realm.zone }}</span></dd>{% endif %}
+  {% if res.studio %}<dt>Studio</dt><dd>{{ res.studio.name }} <span class="p-mono">{{ res.studio.id | studio_host }}</span></dd>{% endif %}
   <dt>Địa chỉ đăng nhập</dt><dd class="p-mono">{{ realm.portal_origin }}/login</dd>
 </dl>
 <div class="p-reveal" aria-labelledby="rv-t">

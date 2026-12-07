@@ -24,7 +24,8 @@ def P(tmp_path, monkeypatch):
     p.close()
 
 
-SLUG = "phong-ke-hoach"
+NAME = "Phòng Kế hoạch"
+SID = ""  # Studio ID của Studio mẫu — đặt trong fixture `S` (ID sinh ngẫu nhiên)
 
 
 def acct(P, username):
@@ -52,7 +53,9 @@ def link_token(link):
 
 @pytest.fixture
 def S(P):
+    global SID
     st = _ready(P)
+    SID = st["id"]
     return st, acct(P, "lan.anh")
 
 
@@ -60,21 +63,21 @@ def S(P):
 def test_members_page_owner_and_member_views(P, S):
     st, owner = S
     m = member(P, st, "binh", "member")
-    r = P.c.get(f"/studios/{SLUG}/members")
+    r = P.c.get(f"/studios/{SID}/members")
     assert r.status_code == 200 and "Mời thành viên" in r.text and "Binh" in r.text and "Chuyển quyền sở hữu" in r.text
-    P.svc.members.invite(owner, SLUG, target="khach@example.org", role="viewer", send=False)
-    assert "khach@example.org" in P.c.get(f"/studios/{SLUG}/members").text
+    P.svc.members.invite(owner, SID, target="khach@example.org", role="viewer", send=False)
+    assert "khach@example.org" in P.c.get(f"/studios/{SID}/members").text
     # Thành viên: chỉ xem, không thấy địa chỉ người được mời (E19), nút mời khoá có lý do
     c2 = P.client()
     assert P.login("binh", c=c2).status_code == 303
-    t = c2.get(f"/studios/{SLUG}/members").text
+    t = c2.get(f"/studios/{SID}/members").text
     assert "khach@example.org" not in t and "Có 1 lời mời đang chờ" in t
     assert 'aria-disabled="true"' in t and "Chỉ Quản trị hoặc Chủ Studio mới mời được" in t
     assert f"/members/{owner['id']}/role" not in t
     # người ngoài Studio: không thấy gì
     c3 = P.client()
     logged_in(P, "nguoi.ngoai", "x@example.org", c=c3)
-    assert c3.get(f"/studios/{SLUG}/members").status_code == 403
+    assert c3.get(f"/studios/{SID}/members").status_code == 403
     assert m
 
 
@@ -82,7 +85,7 @@ def test_members_page_owner_and_member_views(P, S):
 def test_invite_by_email_mail_link_accept_exact_account(P, S):
     st, owner = S
     s0 = seq(P)
-    r = P.post(f"/studios/{SLUG}/members/invite", {"target": "Binh@Example.org", "role": "member", "send": "1"})
+    r = P.post(f"/studios/{SID}/members/invite", {"target": "Binh@Example.org", "role": "member", "send": "1"})
     assert r.status_code == 200 and "Link mời — chỉ hiện một lần" in r.text
     link = re.search(r'p-reveal__value p-mono">([^<]+)<', r.text).group(1)
     assert link.startswith(ORIGIN + "/invite/")
@@ -99,7 +102,7 @@ def test_invite_by_email_mail_link_accept_exact_account(P, S):
     r = c2.get(f"/invite/{link_token(link)}")
     assert r.status_code == 200 and "Nhận lời mời và vào Studio" in r.text
     r = c2.post(f"/invite/{link_token(link)}/accept", data={"csrf": P.csrf_of(r.text), "terms": "1"}, headers={"origin": ORIGIN})
-    assert r.headers["location"] == f"/s/{SLUG}"
+    assert r.headers["location"] == f"/s/{SID}"
     assert P.svc.role_in(b["id"], st["id"]) == "member"
     assert seq(P) == s0 + 1 and pushes(P)[-1]["roster_seq"] == s0 + 1
     assert {m["account_id"] for m in pushes(P)[-1]["members"]} == {owner["id"], b["id"]}
@@ -109,7 +112,7 @@ def test_invite_by_email_mail_link_accept_exact_account(P, S):
 
 def test_invite_wrong_account_masked_and_lockout(P, S):
     st, owner = S
-    r = P.svc.members.invite(owner, SLUG, target="quynh@cchchn.vn", role="member", send=False)
+    r = P.svc.members.invite(owner, SID, target="quynh@cchchn.vn", role="member", send=False)
     tok = link_token(r["link"])
     for i in range(5):
         c = P.client()
@@ -132,10 +135,10 @@ def test_invite_wrong_account_masked_and_lockout(P, S):
 def test_invite_by_username(P, S):
     st, owner = S
     with pytest.raises(PortalError) as e:
-        P.svc.members.invite(owner, SLUG, target="chua.co", role="member")
+        P.svc.members.invite(owner, SID, target="chua.co", role="member")
     assert e.value.code == "target" and "Chưa thấy tài khoản" in e.value.message
     hoa = P.password_account("lehoa", email=None, name="Lê Hoà")
-    r = P.svc.members.invite(owner, SLUG, target="lehoa", role="viewer", send=True)
+    r = P.svc.members.invite(owner, SID, target="lehoa", role="viewer", send=True)
     assert r["invite"]["username"] == "lehoa" and r["mailed"] is False  # tài khoản cấp không email → chép link
     inv = P.svc.members.by_token(link_token(r["link"]))
     assert P.svc.members.check(hoa, inv) == "ok"
@@ -147,31 +150,31 @@ def test_invite_errors_and_capacity_counts_pending(P, S):
     st, owner = S
     member(P, st, "binh", "member")
     with pytest.raises(PortalError) as e:
-        P.svc.members.invite(owner, SLUG, target="binh@example.org", role="member")
+        P.svc.members.invite(owner, SID, target="binh@example.org", role="member")
     assert e.value.code == "member"
     with pytest.raises(PortalError) as e:
-        P.svc.members.invite(owner, SLUG, target="sai-dang@", role="member")
+        P.svc.members.invite(owner, SID, target="sai-dang@", role="member")
     assert e.value.code == "target"
     with pytest.raises(PortalError) as e:
-        P.svc.members.invite(owner, SLUG, target="x@example.org", role="owner")  # không mời làm chủ
+        P.svc.members.invite(owner, SID, target="x@example.org", role="owner")  # không mời làm chủ
     assert e.value.code == "forbidden"
-    P.svc.members.invite(owner, SLUG, target="a@example.org", role="member")
+    P.svc.members.invite(owner, SID, target="a@example.org", role="member")
     with pytest.raises(PortalError) as e:
-        P.svc.members.invite(owner, SLUG, target="a@example.org", role="member")
+        P.svc.members.invite(owner, SID, target="a@example.org", role="member")
     assert e.value.code == "dup"
     # giới hạn mặc định 5: 2 thành viên + 3 lời mời chờ = 5 → hết chỗ
-    P.svc.members.invite(owner, SLUG, target="b@example.org", role="member")
-    P.svc.members.invite(owner, SLUG, target="c@example.org", role="member")
+    P.svc.members.invite(owner, SID, target="b@example.org", role="member")
+    P.svc.members.invite(owner, SID, target="c@example.org", role="member")
     cap = P.svc.members.capacity(st)
     assert cap == {"max": 5, "members": 2, "pending": 3, "used": 5, "free": 0}
     with pytest.raises(PortalError) as e:
-        P.svc.members.invite(owner, SLUG, target="d@example.org", role="member")
+        P.svc.members.invite(owner, SID, target="d@example.org", role="member")
     assert e.value.code == "full"
-    page = P.c.get(f"/studios/{SLUG}/members").text
+    page = P.c.get(f"/studios/{SID}/members").text
     assert "Đã dùng hết 5/5 chỗ" in page and 'aria-disabled="true"' in page
     # thu hồi một lời mời → trả chỗ
     iid = P.store.one("SELECT id FROM invitations WHERE email='c@example.org'")["id"]
-    r = P.post(f"/studios/{SLUG}/invites/{iid}/revoke", {}, csrf_from=f"/studios/{SLUG}/members")
+    r = P.post(f"/studios/{SID}/invites/{iid}/revoke", {}, csrf_from=f"/studios/{SID}/members")
     assert r.headers["location"].endswith("t=revoked")
     assert P.svc.members.capacity(st)["free"] == 1
     # hết hạn cũng trả chỗ
@@ -183,39 +186,39 @@ def test_member_cannot_invite(P, S):
     st, _ = S
     b = member(P, st, "binh", "member")
     with pytest.raises(PortalError) as e:
-        P.svc.members.invite(b, SLUG, target="x@example.org", role="viewer")
+        P.svc.members.invite(b, SID, target="x@example.org", role="viewer")
     assert e.value.code == "forbidden"
     c = P.client()
     P.login("binh", c=c)
-    r = P.post(f"/studios/{SLUG}/members/invite", {"target": "x@example.org", "role": "viewer"}, c=c, csrf_from="/account")
+    r = P.post(f"/studios/{SID}/members/invite", {"target": "x@example.org", "role": "viewer"}, c=c, csrf_from="/account")
     assert r.status_code == 403 and "Chưa mời được" in r.text  # POST bị server từ chối, trang hiện lý do
     assert P.store.one("SELECT COUNT(*) n FROM invitations")["n"] == 0
 
 
 def test_resend_new_link_old_dies_and_daily_limit(P, S):
     st, owner = S
-    r = P.svc.members.invite(owner, SLUG, target="a@example.org", role="member", send=False)
+    r = P.svc.members.invite(owner, SID, target="a@example.org", role="member", send=False)
     old = link_token(r["link"])
     P.clock.t += 3 * 86400
-    r2 = P.svc.members.resend_invite(owner, SLUG, r["invite"]["id"])
+    r2 = P.svc.members.resend_invite(owner, SID, r["invite"]["id"])
     assert link_token(r2["link"]) != old and P.svc.members.by_token(old) is None
     assert r2["invite"]["exp"] == P.clock() + 7 * 86400 and r2["invite"]["send_count"] == 2
-    P.svc.members.resend_invite(owner, SLUG, r["invite"]["id"])
-    P.svc.members.resend_invite(owner, SLUG, r["invite"]["id"])
+    P.svc.members.resend_invite(owner, SID, r["invite"]["id"])
+    P.svc.members.resend_invite(owner, SID, r["invite"]["id"])
     with pytest.raises(PortalError) as e:
-        P.svc.members.resend_invite(owner, SLUG, r["invite"]["id"])
+        P.svc.members.resend_invite(owner, SID, r["invite"]["id"])
     assert e.value.code == "resend_limit"
 
 
 def test_invite_expired_and_decline(P, S):
     st, owner = S
-    r = P.svc.members.invite(owner, SLUG, target="a@example.org", role="member", send=False)
+    r = P.svc.members.invite(owner, SID, target="a@example.org", role="member", send=False)
     a = P.password_account("aa", email="a@example.org")
     inv = P.svc.members.by_token(link_token(r["link"]))
     P.svc.members.decline(a, inv)
     assert P.svc.members.check(a, P.svc.members.by_token(link_token(r["link"]))) == "gone"
     assert P.svc.members.capacity(st)["pending"] == 0
-    r = P.svc.members.invite(owner, SLUG, target="a@example.org", role="member", send=False)
+    r = P.svc.members.invite(owner, SID, target="a@example.org", role="member", send=False)
     P.clock.t += 7 * 86400 + 5
     c = P.client()
     P.login("aa", c=c)
@@ -226,15 +229,15 @@ def test_invite_expired_and_decline(P, S):
 def test_inviter_losing_manage_members_voids_their_invites(P, S):
     st, owner = S
     ad = member(P, st, "ngoc", "admin")
-    r = P.svc.members.invite(ad, SLUG, target="vu@example.org", role="member", send=False)
+    r = P.svc.members.invite(ad, SID, target="vu@example.org", role="member", send=False)
     vu = P.password_account("vu", email="vu@example.org")
-    res = P.svc.members.change_role(owner, SLUG, ad["id"], "member", expect="admin")
+    res = P.svc.members.change_role(owner, SID, ad["id"], "member", expect="admin")
     assert res["invites_revoked"] == 1
     assert P.svc.members.check(vu, P.svc.members.by_token(link_token(r["link"]))) == "gone"
     # gỡ người mời cũng huỷ lời mời của họ
     ad2 = member(P, st, "duc", "admin")
-    r2 = P.svc.members.invite(ad2, SLUG, target="vu2@example.org", role="member", send=False)
-    P.svc.members.remove(owner, SLUG, ad2["id"], confirm=SLUG)
+    r2 = P.svc.members.invite(ad2, SID, target="vu2@example.org", role="member", send=False)
+    P.svc.members.remove(owner, SID, ad2["id"], confirm=NAME)
     assert P.store.one("SELECT revoked_at FROM invitations WHERE id=?", (r2["invite"]["id"],))["revoked_at"] is not None
 
 
@@ -245,51 +248,51 @@ def test_change_role_rules_single_owner(P, S):
     b = member(P, st, "binh", "member")
     # chủ: đổi member ↔ admin ↔ viewer; không ai trao/gỡ owner
     with pytest.raises(PortalError) as e:
-        P.svc.members.change_role(owner, SLUG, b["id"], "owner")
+        P.svc.members.change_role(owner, SID, b["id"], "owner")
     assert e.value.code == "role"
     with pytest.raises(PortalError) as e:
-        P.svc.members.change_role(ad, SLUG, owner["id"], "admin")
+        P.svc.members.change_role(ad, SID, owner["id"], "admin")
     assert e.value.code == "forbidden" and "Chuyển quyền sở hữu" in e.value.message
     with pytest.raises(PortalError) as e:
-        P.svc.members.remove(ad, SLUG, owner["id"])
+        P.svc.members.remove(ad, SID, owner["id"])
     assert e.value.code == "forbidden"
     # thành viên không đổi được ai
     with pytest.raises(PortalError) as e:
-        P.svc.members.change_role(b, SLUG, ad["id"], "viewer")
+        P.svc.members.change_role(b, SID, ad["id"], "viewer")
     assert e.value.code == "forbidden"
     # quản trị đổi được thành viên
     s0 = seq(P)
-    r = P.svc.members.change_role(ad, SLUG, b["id"], "viewer", expect="member")
+    r = P.svc.members.change_role(ad, SID, b["id"], "viewer", expect="member")
     assert r["down"] and P.svc.role_in(b["id"], st["id"]) == "viewer"
     assert seq(P) == s0 + 1 and pushes(P)[-1]["roster_seq"] == s0 + 1
-    assert P.admind.ops("realm.sessions_revoke")[-1] == {"hub_ref": st["hub_ref"], "account_id": b["id"]}
+    assert P.admind.ops("realm.sessions_revoke")[-1] == {"studio_id": st["id"], "account_id": b["id"]}
     # nâng: không thu hồi phiên
     n_rev = len(P.admind.ops("realm.sessions_revoke"))
-    P.svc.members.change_role(owner, SLUG, b["id"], "member")
+    P.svc.members.change_role(owner, SID, b["id"], "member")
     assert len(P.admind.ops("realm.sessions_revoke")) == n_rev
     # vai trò cũ (tab khác) → stale
     with pytest.raises(PortalError) as e:
-        P.svc.members.change_role(owner, SLUG, b["id"], "admin", expect="viewer")
+        P.svc.members.change_role(owner, SID, b["id"], "admin", expect="viewer")
     assert e.value.code == "stale"
     # tự hạ = 2 bước
     with pytest.raises(PortalError) as e:
-        P.svc.members.change_role(ad, SLUG, ad["id"], "member")
+        P.svc.members.change_role(ad, SID, ad["id"], "member")
     assert e.value.code == "confirm"
-    P.svc.members.change_role(ad, SLUG, ad["id"], "member", confirm=SLUG)
+    P.svc.members.change_role(ad, SID, ad["id"], "member", confirm=NAME)
     assert P.svc.role_in(ad["id"], st["id"]) == "member"
 
 
 def test_role_change_via_web_and_notice(P, S):
     st, owner = S
     b = member(P, st, "binh", "member")
-    path = f"/studios/{SLUG}/members/{b['id']}/role"
+    path = f"/studios/{SID}/members/{b['id']}/role"
     page = P.c.get(path)
     assert page.status_code == 200 and 'name="role" value="admin"' in page.text and 'value="owner"' not in page.text
     r = P.post(path, {"role": "viewer", "expect": "member"})
     assert r.headers["location"].endswith("t=role")
     c = P.client()
     P.login("binh", c=c)
-    n = c.get(f"/notice?code=demoted&studio={SLUG}")
+    n = c.get(f"/notice?code=demoted&studio={SID}")
     assert "vừa thay đổi" in n.text and "Người xem" in n.text
 
 
@@ -298,9 +301,9 @@ def test_last_owner_trigger_holds(P, S):
     with pytest.raises(sqlite3.IntegrityError):
         P.store.exec("UPDATE memberships SET role='admin' WHERE account_id=?", (owner["id"],))
     with pytest.raises(PortalError) as e:
-        P.svc.members.leave(owner, SLUG, confirm=SLUG)
+        P.svc.members.leave(owner, SID, confirm=NAME)
     assert e.value.code == "owner"
-    page = P.c.get(f"/studios/{SLUG}/leave").text
+    page = P.c.get(f"/studios/{SID}/leave").text
     assert "Chủ Studio duy nhất" in page and 'aria-disabled="true"' in page
 
 
@@ -310,7 +313,7 @@ def test_remove_member_and_admin_two_step_notice(P, S):
     b = member(P, st, "binh", "member")
     ad = member(P, st, "ngoc", "admin")
     s0 = seq(P)
-    r = P.post(f"/studios/{SLUG}/members/{b['id']}/remove", {"expect": "member"})
+    r = P.post(f"/studios/{SID}/members/{b['id']}/remove", {"expect": "member"})
     assert r.headers["location"].endswith("t=removed")
     assert P.svc.role_in(b["id"], st["id"]) is None and seq(P) == s0 + 1
     assert b["id"] not in {m["account_id"] for m in pushes(P)[-1]["members"]}
@@ -318,18 +321,18 @@ def test_remove_member_and_admin_two_step_notice(P, S):
     # người bị gỡ: vào Studio → trang thông báo nêu người gỡ (tra từ DB)
     c = P.client()
     P.login("binh", c=c)
-    r = c.get(f"/s/{SLUG}")
+    r = c.get(f"/s/{SID}")
     assert r.status_code == 303 and r.headers["location"].startswith("/notice?")
     n = c.get(r.headers["location"]).text
     assert "Bạn không còn ở trong Phòng Kế hoạch" in n and "Lê Lan Anh" in n and "Chủ Studio" in n
     # URL giả không đổi được người gỡ
-    assert "Kẻ Giả" not in c.get("/notice?code=removed&studio=phong-ke-hoach&by=Kẻ+Giả").text
+    assert "Kẻ Giả" not in c.get(f"/notice?code=removed&studio={SID}&by=Kẻ+Giả").text
     # gỡ Quản trị = 2 bước
-    path = f"/studios/{SLUG}/members/{ad['id']}/remove"
+    path = f"/studios/{SID}/members/{ad['id']}/remove"
     assert "Bước 2/2" in P.c.get(path).text
     r = P.post(path, {"expect": "admin", "confirm": "sai"})
     assert r.status_code == 400 and P.svc.role_in(ad["id"], st["id"]) == "admin"
-    r = P.post(path, {"expect": "admin", "confirm": SLUG})
+    r = P.post(path, {"expect": "admin", "confirm": NAME})
     assert r.status_code == 303 and P.svc.role_in(ad["id"], st["id"]) is None
 
 
@@ -338,9 +341,14 @@ def test_leave_two_step(P, S):
     b = member(P, st, "binh", "member")
     c = P.client()
     P.login("binh", c=c)
-    r = P.post(f"/studios/{SLUG}/leave", {"confirm": "nhầm"}, c=c)
+    r = P.post(f"/studios/{SID}/leave", {"confirm": "nhầm"}, c=c)
     assert r.status_code == 400 and P.svc.role_in(b["id"], st["id"]) == "member"
-    r = P.post(f"/studios/{SLUG}/leave", {"confirm": SLUG}, c=c)
+    # xác nhận bằng TÊN Studio: địa chỉ/ID cũ không còn là chữ xác nhận
+    for wrong in ("phong-ke-hoach", st["id"], ""):
+        assert P.post(f"/studios/{SID}/leave", {"confirm": wrong}, c=c).status_code == 400
+    assert P.svc.role_in(b["id"], st["id"]) == "member"
+    # không phân biệt hoa/thường, khoảng trắng thừa
+    r = P.post(f"/studios/{SID}/leave", {"confirm": "  phòng   KẾ hoạch "}, c=c)
     assert r.headers["location"] == "/start?choose=1&left=1" and P.svc.role_in(b["id"], st["id"]) is None
     assert P.admind.ops("realm.sessions_revoke")[-1]["account_id"] == b["id"]
 
@@ -351,10 +359,10 @@ def test_roster_push_failure_keeps_change_and_seq_increases(P, S):
     st, owner = S
     b = member(P, st, "binh", "member")
     P.admind.fail["realm.members_push"] = AdmindUnavailable("down")
-    P.svc.members.change_role(owner, SLUG, b["id"], "admin")
+    P.svc.members.change_role(owner, SID, b["id"], "admin")
     s1 = seq(P)
     del P.admind.fail["realm.members_push"]
-    P.svc.members.change_role(owner, SLUG, b["id"], "member")
+    P.svc.members.change_role(owner, SID, b["id"], "member")
     assert seq(P) == s1 + 1 and pushes(P)[-1]["roster_seq"] == s1 + 1
     seqs = [p["roster_seq"] for p in pushes(P)]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
@@ -365,11 +373,11 @@ def test_transfer_ownership_flow(P, S):
     st, owner = S
     b = member(P, st, "binh", "admin")
     # bước 1 → bước 2 → gõ địa chỉ
-    r = P.post(f"/studios/{SLUG}/transfer", {"step": "1", "to": b["id"], "keep": "member"})
+    r = P.post(f"/studios/{SID}/transfer", {"step": "1", "to": b["id"], "keep": "member"})
     assert r.status_code == 200 and "Bước 2/2" in r.text
-    r = P.post(f"/studios/{SLUG}/transfer", {"step": "2", "to": b["id"], "keep": "member", "confirm": "sai"})
+    r = P.post(f"/studios/{SID}/transfer", {"step": "2", "to": b["id"], "keep": "member", "confirm": "sai"})
     assert r.status_code == 400
-    r = P.post(f"/studios/{SLUG}/transfer", {"step": "2", "to": b["id"], "keep": "member", "confirm": SLUG})
+    r = P.post(f"/studios/{SID}/transfer", {"step": "2", "to": b["id"], "keep": "member", "confirm": NAME})
     assert r.headers["location"].endswith("t=sent")
     t = P.store.one("SELECT * FROM ownership_transfers")
     assert t["exp"] - t["created_at"] == 7 * 86400
@@ -383,7 +391,7 @@ def test_transfer_ownership_flow(P, S):
     assert page.status_code == 200 and "Nhận quyền sở hữu" in page.text
     s0 = seq(P)
     r = c.post(f"/transfers/{t['id']}/accept", data={"csrf": P.csrf_of(page.text)}, headers={"origin": ORIGIN})
-    assert r.headers["location"] == f"/studios/{SLUG}/members?t=owner"
+    assert r.headers["location"] == f"/studios/{SID}/members?t=owner"
     st2 = P.store.one("SELECT * FROM studios")
     assert st2["owner_account_id"] == b["id"] and P.svc.role_in(b["id"], st["id"]) == "owner"
     assert P.svc.role_in(owner["id"], st["id"]) == "member"
@@ -398,18 +406,18 @@ def test_transfer_ownership_flow(P, S):
 def test_transfer_blocked_when_recipient_owns_studio_and_rechecked(P, S):
     st, owner = S
     b = member(P, st, "binh", "member")
-    P.store.exec("INSERT INTO studios(id, slug, name, owner_account_id, owner_slot, state, created_at) VALUES "
-                 "('st_khac','khac','Khác',?,0,'ready',?)", (b["id"], P.clock()))
+    P.store.exec("INSERT INTO studios(id, name, owner_account_id, owner_slot, state, created_at) VALUES "
+                 "('st_khackhackh','Khác',?,0,'ready',?)", (b["id"], P.clock()))
     with pytest.raises(PortalError) as e:
-        P.svc.members.transfer_start(owner, SLUG, b["id"], keep="admin", confirm=SLUG)
+        P.svc.members.transfer_start(owner, SID, b["id"], keep="admin", confirm=NAME)
     assert e.value.code == "own_limit" and "Khác" in e.value.message
-    page = P.c.get(f"/studios/{SLUG}/transfer").text
+    page = P.c.get(f"/studios/{SID}/transfer").text
     assert "đang sở hữu Studio “Khác”" in page and "disabled" in page
     # đề nghị trước, người nhận tạo Studio sau → nhận bị từ chối (OWN-LIMIT lúc nhận)
-    P.store.exec("DELETE FROM studios WHERE id='st_khac'")
-    t = P.svc.members.transfer_start(owner, SLUG, b["id"], keep="admin", confirm=SLUG)
-    P.store.exec("INSERT INTO studios(id, slug, name, owner_account_id, owner_slot, state, created_at) VALUES "
-                 "('st_khac','khac','Khác',?,0,'ready',?)", (b["id"], P.clock()))
+    P.store.exec("DELETE FROM studios WHERE id='st_khackhackh'")
+    t = P.svc.members.transfer_start(owner, SID, b["id"], keep="admin", confirm=NAME)
+    P.store.exec("INSERT INTO studios(id, name, owner_account_id, owner_slot, state, created_at) VALUES "
+                 "('st_khackhackh','Khác',?,0,'ready',?)", (b["id"], P.clock()))
     with pytest.raises(PortalError) as e:
         P.svc.members.transfer_accept(b, t["id"])
     assert e.value.code == "own_limit"
@@ -419,32 +427,32 @@ def test_transfer_blocked_when_recipient_owns_studio_and_rechecked(P, S):
 def test_transfer_expiry_decline_cancel_and_recipient_removed(P, S):
     st, owner = S
     b = member(P, st, "binh", "member")
-    t = P.svc.members.transfer_start(owner, SLUG, b["id"], keep="leave", confirm=SLUG)
+    t = P.svc.members.transfer_start(owner, SID, b["id"], keep="leave", confirm=NAME)
     with pytest.raises(PortalError) as e:
-        P.svc.members.transfer_start(owner, SLUG, b["id"], keep="leave", confirm=SLUG)
+        P.svc.members.transfer_start(owner, SID, b["id"], keep="leave", confirm=NAME)
     assert e.value.code == "pending"
     P.svc.members.transfer_decline(b, t["id"])
     assert P.svc.members.open_transfer(st["id"]) is None
-    t = P.svc.members.transfer_start(owner, SLUG, b["id"], keep="leave", confirm=SLUG)
-    P.svc.members.transfer_cancel(owner, SLUG)
+    t = P.svc.members.transfer_start(owner, SID, b["id"], keep="leave", confirm=NAME)
+    P.svc.members.transfer_cancel(owner, SID)
     assert P.svc.members.transfer_for(b, t["id"]) is None
-    t = P.svc.members.transfer_start(owner, SLUG, b["id"], keep="leave", confirm=SLUG)
+    t = P.svc.members.transfer_start(owner, SID, b["id"], keep="leave", confirm=NAME)
     P.clock.t += 7 * 86400 + 1
     assert P.svc.members.transfer_for(b, t["id"]) is None
-    t = P.svc.members.transfer_start(owner, SLUG, b["id"], keep="leave", confirm=SLUG)
-    P.svc.members.remove(owner, SLUG, b["id"])
+    t = P.svc.members.transfer_start(owner, SID, b["id"], keep="leave", confirm=NAME)
+    P.svc.members.remove(owner, SID, b["id"])
     assert P.store.one("SELECT end_code FROM ownership_transfers WHERE id=?", (t["id"],))["end_code"] == "recipient_gone"
     # chỉ chủ chuyển được
     ad = member(P, st, "ngoc", "admin")
     with pytest.raises(PortalError) as e:
-        P.svc.members.transfer_start(ad, SLUG, owner["id"], keep="admin", confirm=SLUG)
+        P.svc.members.transfer_start(ad, SID, owner["id"], keep="admin", confirm=NAME)
     assert e.value.code == "forbidden"
 
 
 def test_transfer_keep_leave_removes_old_owner(P, S):
     st, owner = S
     b = member(P, st, "binh", "member")
-    t = P.svc.members.transfer_start(owner, SLUG, b["id"], keep="leave", confirm=SLUG)
+    t = P.svc.members.transfer_start(owner, SID, b["id"], keep="leave", confirm=NAME)
     P.svc.members.transfer_accept(b, t["id"])
     assert P.svc.role_in(owner["id"], st["id"]) is None and P.svc.role_in(b["id"], st["id"]) == "owner"
 
@@ -452,9 +460,9 @@ def test_transfer_keep_leave_removes_old_owner(P, S):
 def test_audit_chain_records_member_ops(P, S):
     st, owner = S
     b = member(P, st, "binh", "member")
-    P.svc.members.invite(owner, SLUG, target="a@example.org", role="member", send=False)
-    P.svc.members.change_role(owner, SLUG, b["id"], "viewer")
-    P.svc.members.remove(owner, SLUG, b["id"])
+    P.svc.members.invite(owner, SID, target="a@example.org", role="member", send=False)
+    P.svc.members.change_role(owner, SID, b["id"], "viewer")
+    P.svc.members.remove(owner, SID, b["id"])
     ops = {r["op"] for r in P.store.all("SELECT op FROM audit")}
     assert {"invite.create", "member.role", "member.remove"} <= ops
     assert P.store.audit_verify()["ok"]
@@ -471,7 +479,7 @@ def test_failed_or_asleep_roster_push_is_retried_by_tick(P, S):
     c = member(P, st, "chi", "member")
     P.svc.tick()  # đồng bộ sẵn
     P.admind.fail["realm.members_push"] = AdmindUnavailable("down")
-    P.svc.members.remove(owner, SLUG, b["id"], confirm=SLUG)
+    P.svc.members.remove(owner, SID, b["id"], confirm=NAME)
     del P.admind.fail["realm.members_push"]
     n0 = len(pushes(P))
     P.svc.tick()
@@ -482,7 +490,7 @@ def test_failed_or_asleep_roster_push_is_retried_by_tick(P, S):
     assert len(pushes(P)) == n0 + 1  # đã khớp → không đẩy lại
     # Studio đang ngủ lúc hạ vai trò → thức dậy (ready) → tick đẩy
     P.store.exec("UPDATE studios SET state='sleeping' WHERE id=?", (st["id"],))
-    P.svc.members.change_role(owner, SLUG, c["id"], "viewer", confirm=SLUG)
+    P.svc.members.change_role(owner, SID, c["id"], "viewer", confirm=NAME)
     n1 = len(pushes(P))
     P.store.exec("UPDATE studios SET state='ready' WHERE id=?", (st["id"],))
     P.svc.tick()

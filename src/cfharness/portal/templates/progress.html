@@ -8,10 +8,10 @@
     <div class="p-row p-row--between"><h1 class="p-h1">Studio đã sẵn sàng</h1><span class="p-tag p-tag--ok">Sẵn sàng</span></div>
     <progress class="p-progress" max="{{ total }}" value="{{ total }}" aria-label="Hoàn tất"></progress>
     {{ alert("ok", "Việc đầu tiên trong Studio: chọn điều phối viên — chỉ mất một phút.") }}
-    <div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ studio.slug }}">Vào Studio</a></div>
+    <div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ studio.id }}">Vào Studio</a></div>
   {% elif info.state == "failed" %}
     <div class="p-row p-row--between"><h1 class="p-h1">Chưa tạo xong Studio</h1><span class="p-tag p-tag--danger">Lỗi</span></div>
-    <p class="p-muted p-mono p-small">{{ studio.slug }}.{{ realm.zone }}</p>
+    <p class="p-muted p-mono p-small">{{ studio.id | studio_host }}</p>
     {{ alert("danger", "Máy chủ gặp lỗi ở một bước. Địa chỉ vẫn được giữ cho bạn. Thử lại thường xong; nếu vẫn lỗi, gửi mã lỗi cho quản trị hệ." ~ (" Mã lỗi: " ~ studio.error_code if studio.error_code else ""), role="alert") }}
     <ol class="p-steps">{% for s in info.steps %}<li class="p-step{% if s.state == 'done' %} p-step--done{% elif s.state == 'failed' %} p-step--failed{% endif %}"><span class="p-step__title">{{ s.title }}</span></li>{% endfor %}</ol>
     <div class="p-actions">
@@ -21,7 +21,7 @@
     </div>
   {% else %}
     <div class="p-row p-row--between"><h1 class="p-h1">Đang tạo Studio</h1><span class="p-tag p-tag--info p-tag--busy">Đang tạo</span></div>
-    <p class="p-muted p-mono p-small">{{ studio.slug }}.{{ realm.zone }}</p>
+    <p class="p-muted p-mono p-small">{{ studio.id | studio_host }}</p>
     <progress class="p-progress" max="{{ total or 6 }}" value="{{ done }}" aria-labelledby="pg-l" data-progress></progress>
     <p class="p-progress-meta"><span id="pg-l">Bước <span data-done>{{ done }}</span> / {{ total or 6 }}</span><span>khoảng 1–3 phút</span></p>
     {% if info.unavailable %}{{ alert("warn", "Chưa lấy được tiến độ từ máy chủ. Trang sẽ tự thử lại.") }}{% endif %}

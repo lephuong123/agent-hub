@@ -19,5 +19,5 @@
   <p class="p-reveal__value p-mono">{{ r.link }}</p>
   <p class="p-reveal__note">Link chỉ nhận được bằng tài khoản có đúng {% if r.invite.email %}email {{ r.invite.email }}{% else %}tên đăng nhập {{ r.invite.username }}{% endif %}. Rời trang này là không xem lại được; cần link mới thì dùng “Gửi lại”.</p>
 </div>
-<div class="p-actions"><a class="p-btn p-btn--primary" href="/studios/{{ st.slug }}/members">Về trang Thành viên</a></div>
+<div class="p-actions"><a class="p-btn p-btn--primary" href="/studios/{{ st.id }}/members">Về trang Thành viên</a></div>
 {% endblock %}

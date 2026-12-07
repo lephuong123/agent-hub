@@ -10,9 +10,11 @@ Lớp bảo vệ mọi request của cổng:
   — `__Host-` không đặt được Path, Q11). DB chỉ giữ sha256 của mã phiên.
 - POST: `Origin` == origin cổng, `Sec-Fetch-Site` (nếu có) == same-origin, CSRF HMAC gắn phiên (hoặc cookie tiền phiên `__Host-cfh_<hệ>_pre`).
 - CSP `'self'` (không script/style inline); NGOẠI LỆ có chủ đích: trang tạo Studio khi bật Turnstile (script + khung từ
-  `challenges.cloudflare.com`) và trang vào Studio (`form-action` thêm đúng `https://<slug>.<zone>`). `Referrer-Policy:
+  `challenges.cloudflare.com`) và trang vào Studio (`form-action` thêm đúng origin của Studio `https://st-<id>.<zone>`). `Referrer-Policy:
   strict-origin-when-cross-origin` (form POST tự gửi sang Studio phải mang `Origin` của cổng — S2).
 - IP người dùng: `CF-Connecting-IP` CHỈ khi peer là loopback (cloudflared), còn lại = peer.
+- Studio định danh bằng Studio ID trong đường dẫn (`/s/<studio_id>`, `/studios/<studio_id>/…` — bộ chuyển `studio_id` chỉ khớp
+  `st_[a-z2-7]{10}`, sai dạng → 404 trước khi tới handler). Không có slug (plan-studio-id-routing).
 """
 
 from __future__ import annotations
@@ -29,10 +31,12 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.convertors import Convertor, register_url_convertor
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .. import __version__
+from ..realm import ids as RI
 from . import security as S
 from .members import mask_email
 from .oidc import GoogleOidc, OidcError
@@ -72,12 +76,21 @@ ERR_TEXT = {
     "form": "Biểu mẫu đã hết hạn. Tải lại trang rồi thử lại.",
     "sub_mismatch": "Email {email} đã gắn với một tài khoản Google khác. Đăng nhập bằng đúng tài khoản Google đó, hoặc nhờ quản trị hệ kiểm tra.",
 }
-SLUG_ERR = {
-    "empty": "Cần địa chỉ Studio.", "short": "Địa chỉ cần ít nhất 3 ký tự.", "long": "Địa chỉ dài tối đa 40 ký tự.",
-    "chars": "Chỉ dùng chữ thường không dấu, số và dấu gạch ngang.", "dash": "Không bắt đầu/kết thúc bằng dấu gạch ngang, không hai gạch liền nhau.",
-    "reserved": "\"{slug}\" là tên dành riêng của {realm}. Chọn tên khác.",
-    "taken": "Địa chỉ này đã có Studio khác dùng. Chọn một gợi ý hoặc thêm chữ:",
-}
+
+
+class StudioIdConvertor(Convertor):
+    """`{sid:studio_id}` — chỉ Studio ID hợp lệ (`st_` + 10 base32 thường)."""
+
+    regex = RI.STUDIO_ID_PATTERN.strip("^$")
+
+    def convert(self, value: str) -> str:
+        return value
+
+    def to_string(self, value: str) -> str:
+        return str(value)
+
+
+register_url_convertor("studio_id", StudioIdConvertor())
 
 
 def client_ip(request: Request) -> str:
@@ -176,6 +189,8 @@ class PortalWeb:
         self.tick_s = tick_s
         self.env = Environment(loader=FileSystemLoader(str(HERE / "templates")), autoescape=select_autoescape(["html"]))
         self.env.filters.update(hhmm=hhmm, date=ddmmyyyy, initials=initials, role_vi=lambda r: ROLE_VI.get(r, r))
+        # địa chỉ hiển thị của Studio (`st-<id>.<zone>`) — suy từ Studio ID, không lưu
+        self.env.filters["studio_host"] = lambda sid: self.cfg.studio_origin(sid).split("://", 1)[1] if RI.valid_studio_id(sid) else ""
         from .admin_web import AdminWeb
 
         self.admin_web = AdminWeb(self)
@@ -197,10 +212,11 @@ class PortalWeb:
             R("/password/new", self.password_new, methods=["GET", "POST"]), R("/password/forgot", self.forgot, methods=["GET", "POST"]),
             R("/password/reset", self.reset, methods=["GET", "POST"]), R("/start", self.start),
             R("/invites/{iid}/accept", self.invite_accept, methods=["POST"]), R("/studios/new", self.create, methods=["GET", "POST"]),
-            R("/studios/check", self.slug_check), R("/studios/{sid}/progress", self.progress), R("/studios/{sid}/progress.json", self.progress_json),
-            R("/studios/{sid}/retry", self.retry, methods=["POST"]), R("/studios/{sid}/cancel", self.cancel, methods=["POST"]),
-            R("/capacity/notify", self.capacity_notify, methods=["POST"]), R("/s/{slug}", self.enter),
-            R("/s/{slug}/status.json", self.enter_status), R("/account", self.account_page),
+            R("/studios/{sid:studio_id}/progress", self.progress), R("/studios/{sid:studio_id}/progress.json", self.progress_json),
+            R("/studios/{sid:studio_id}/retry", self.retry, methods=["POST"]),
+            R("/studios/{sid:studio_id}/cancel", self.cancel, methods=["POST"]),
+            R("/capacity/notify", self.capacity_notify, methods=["POST"]), R("/s/{sid:studio_id}", self.enter),
+            R("/s/{sid:studio_id}/status.json", self.enter_status), R("/account", self.account_page),
             R("/account/sessions/revoke", self.session_revoke, methods=["POST"]), R("/account/logout-all", self.logout_all, methods=["POST"]),
             R("/account/password", self.account_password, methods=["POST"]), R("/terms", self.terms), R("/privacy", self.terms),
             R("/healthz", lambda req: PlainTextResponse("ok")),
@@ -495,9 +511,9 @@ class PortalWeb:
                 if o["state"] in ("provisioning", "failed"):
                     return RedirectResponse(f"/studios/{o['id']}/progress", status_code=303)
                 if len(studios) == 1:
-                    return RedirectResponse(f"/s/{o['slug']}", status_code=303)
+                    return RedirectResponse(f"/s/{o['id']}", status_code=303)
             elif len(studios) == 1:
-                return RedirectResponse(f"/s/{studios[0]['slug']}", status_code=303)
+                return RedirectResponse(f"/s/{studios[0]['id']}", status_code=303)
             elif not studios:
                 return RedirectResponse("/studios/new", status_code=303)
         return self.render(request, "start.html", acct=acct, studios=studios, invites=invites,
@@ -522,7 +538,7 @@ class PortalWeb:
             st = await asyncio.to_thread(self.svc.accept_invite, acct, request.path_params["iid"], ip=ip)
         except PortalError:
             return RedirectResponse("/start?choose=1&gone=1", status_code=303)
-        return RedirectResponse(f"/s/{st['slug']}", status_code=303)
+        return RedirectResponse(f"/s/{st['id']}", status_code=303)
 
     # ================================================================== tạo Studio (§5.1)
     def create_csp(self) -> str | None:
@@ -534,9 +550,10 @@ class PortalWeb:
     def create_page(self, request: Request, acct: dict[str, Any], *, status: int = 200, **kw: Any) -> Response:
         return self.render(request, "create.html", status=status, csp=self.create_csp(), acct=acct,
                            turnstile_key=self.svc.setting("turnstile.site_key") if self.turnstile.enabled() else None,
-                           turnstile_src=SCRIPT_URL, owned=not self.svc.can_own_more(acct["id"]), slug_err=SLUG_ERR, **kw)
+                           turnstile_src=SCRIPT_URL, owned=not self.svc.can_own_more(acct["id"]), **kw)
 
     async def create(self, request: Request) -> Response:
+        """Tạo Studio: CHỈ hỏi tên (+ điều khoản) — Studio ID sinh ở server, địa chỉ suy từ ID (plan-studio-id-routing)."""
         cur = self.need(request)
         if isinstance(cur, Response):
             return cur
@@ -544,22 +561,19 @@ class PortalWeb:
         if request.method == "GET":
             if self.svc.realm_full():
                 return self.render(request, "capacity.html", acct=acct, state="full")
-            return self.create_page(request, acct, name="", slug="")
+            return self.create_page(request, acct, name="")
         f = await self.form(request)
         if f is None:
             return self.forbidden(request)
         ip = client_ip(request)
-        name, slug = (f.get("name") or "")[:80], (f.get("slug") or "").strip().lower()[:60]
+        name = (f.get("name") or "")[:80]
         if not self.svc.can_own_more(acct["id"]):
-            return self.create_page(request, acct, status=409, name=name, slug=slug)
+            return self.create_page(request, acct, status=409, name=name)
         if self.svc.realm_full():
             return self.render(request, "capacity.html", status=503, acct=acct, state="full")
         errs: list[tuple[str, str]] = []
-        chk = self.svc.slug_check(slug)
         if not S.clean_name(name, 60):
             errs.append(("name", "Cần tên Studio."))
-        if not chk["ok"]:
-            errs.append(("slug", SLUG_ERR[chk["code"]].format(slug=slug, realm=self.cfg.display_name)))
         if f.get("terms") != "1":
             errs.append(("terms", "Cần đồng ý Điều khoản sử dụng để tạo Studio."))
         if not errs and not await self.turnstile.verify(f.get("cf-turnstile-response"), ip=ip, hostname=self.cfg.portal_host):
@@ -569,31 +583,18 @@ class PortalWeb:
             self.svc.audit("studio.create", outcome="denied", actor=acct["id"], ip=ip, error_code="ip_limit")
             return self.render(request, "capacity.html", status=429, acct=acct, state="full")
         if errs:
-            return self.create_page(request, acct, status=400, name=name, slug=slug, errs=errs, chk=chk)
+            return self.create_page(request, acct, status=400, name=name, errs=errs)
         self.svc.accept_terms(acct["id"], ip=ip)
         self.svc.rl_hit(f"create:ip:day:{ip}", 86400)
         try:
-            st = await asyncio.to_thread(self.svc.create_studio, acct, name=name, slug=slug, ip=ip)
+            st = await asyncio.to_thread(self.svc.create_studio, acct, name=name, ip=ip)
         except PortalError as e:
             if e.code == "full":
                 return self.render(request, "capacity.html", status=503, acct=acct, state="full")
             if e.code == "owned":
-                return self.create_page(request, acct, status=409, name=name, slug=slug)
-            if e.code == "slug":
-                c = e.data or chk
-                return self.create_page(request, acct, status=409, name=name, slug=slug, chk=c,
-                                        errs=[("slug", SLUG_ERR[c.get("code") or "taken"].format(slug=slug, realm=self.cfg.display_name))])
-            return self.create_page(request, acct, status=503, name=name, slug=slug, errs=[("form", e.message)])
+                return self.create_page(request, acct, status=409, name=name)
+            return self.create_page(request, acct, status=503, name=name, errs=[("form", e.message)])
         return RedirectResponse(f"/studios/{st['id']}/progress", status_code=303)
-
-    async def slug_check(self, request: Request) -> Response:
-        if self.current(request) is None:
-            return JSONResponse({"error": "login"}, status_code=401)
-        if self.svc.rl_hit(f"slugcheck:{client_ip(request)}", 60) > 120:
-            return JSONResponse({"error": "rate"}, status_code=429)
-        c = self.svc.slug_check(request.query_params.get("slug"))
-        msg = SLUG_ERR[c["code"]].format(slug=c["slug"], realm=self.cfg.display_name) if c["code"] else f"Dùng được: {c['url']}"
-        return JSONResponse({"ok": c["ok"], "code": c["code"], "message": msg, "suggestions": c["suggestions"]})
 
     def _own(self, request: Request, acct: dict[str, Any]) -> dict[str, Any] | None:
         st = self.svc.studio(request.path_params["sid"])
@@ -624,7 +625,7 @@ class PortalWeb:
         info = await asyncio.to_thread(self.svc.refresh, st, ip=client_ip(request))
         steps = [x["state"] for x in info["steps"]]
         return JSONResponse({"state": info["state"], "steps": steps, "done": steps.count("done"),
-                             "next": f"/s/{st['slug']}" if info["state"] == "ready" else None})
+                             "next": f"/s/{st['id']}" if info["state"] == "ready" else None})
 
     async def retry(self, request: Request) -> Response:
         return await self._prov_action(request, "retry")
@@ -669,20 +670,20 @@ class PortalWeb:
         if isinstance(cur, Response):
             return cur
         acct, _ = cur
-        slug = request.path_params["slug"]
-        decision, data = await asyncio.to_thread(self.svc.enter, acct, slug, ip=client_ip(request))
+        sid = request.path_params["sid"]
+        decision, data = await asyncio.to_thread(self.svc.enter, acct, sid, ip=client_ip(request))
         st = data.get("studio")
         if decision == "handoff":
             nxt = S.safe_next(request.query_params.get("next"), None)
-            csp = CSP.replace("form-action 'self'", f"form-action 'self' https://{st['slug']}.{self.cfg.zone}")
+            csp = CSP.replace("form-action 'self'", f"form-action 'self' {self.svc.studio_origin(st)}")
             return self.render(request, "opening.html", csp=csp, acct=acct, studio=st, role=data["role"], token=data["token"],
                                action=data["action"], next=nxt)
         if decision == "progress":
             return RedirectResponse(f"/studios/{st['id']}/progress", status_code=303)
         if decision in ("waking", "queue"):
             return self.render(request, "waking.html", status=202, acct=acct, studio=st, queue=decision == "queue")
-        if data.get("reason") == "not_member" and await asyncio.to_thread(self.svc.members.removed_from, acct, slug):
-            return RedirectResponse("/notice?" + urlencode({"code": "removed", "studio": slug}), status_code=303)
+        if data.get("reason") == "not_member" and await asyncio.to_thread(self.svc.members.removed_from, acct, sid):
+            return RedirectResponse("/notice?" + urlencode({"code": "removed", "studio": sid}), status_code=303)
         return self.render(request, "unavailable.html", status=403 if data.get("reason") in ("not_member", "locked") else 503, acct=acct,
                            reason=data.get("reason"), studio=st if data.get("reason") != "not_member" else None)
 
@@ -690,7 +691,7 @@ class PortalWeb:
         cur = self.current(request)
         if cur is None:
             return JSONResponse({"error": "login"}, status_code=401)
-        st = self.svc.studio_by_slug(request.path_params["slug"])
+        st = self.svc.live_studio(request.path_params["sid"])
         if not st or self.svc.role_in(cur[0]["id"], st["id"]) is None:
             return JSONResponse({"error": "not_found"}, status_code=404)
         if st["state"] == "sleeping":
@@ -701,7 +702,7 @@ class PortalWeb:
     # ================================================================== thành viên Studio (S5, 20-members)
     def member_routes(self) -> list[Any]:
         R = Route
-        b = "/studios/{slug}"
+        b = "/studios/{sid:studio_id}"
         return [
             R(b + "/members", self.members_page), R(b + "/members/invite", self.member_invite, methods=["GET", "POST"]),
             R(b + "/invites/{iid}/revoke", self.invite_revoke, methods=["POST"]),
@@ -717,7 +718,7 @@ class PortalWeb:
 
     def _members_view(self, request: Request, acct: dict[str, Any]) -> dict[str, Any] | None:
         try:
-            return self.svc.members.view(acct, request.path_params["slug"])
+            return self.svc.members.view(acct, request.path_params["sid"])
         except PortalError:
             return None
 
@@ -761,7 +762,7 @@ class PortalWeb:
         if f is None:
             return self.forbidden(request)
         try:
-            r = await asyncio.to_thread(self.svc.members.invite, acct, request.path_params["slug"], target=f.get("target"),
+            r = await asyncio.to_thread(self.svc.members.invite, acct, request.path_params["sid"], target=f.get("target"),
                                         role=f.get("role"), send=f.get("send") == "1", ip=client_ip(request))
         except PortalError as e:
             v = await self._view_or_403(request, acct)
@@ -778,19 +779,19 @@ class PortalWeb:
         p = await self._post(request)
         if isinstance(p, Response):
             return p
-        slug = request.path_params["slug"]
+        sid = request.path_params["sid"]
         try:
-            await asyncio.to_thread(self.svc.members.revoke_invite, p[0], slug, request.path_params["iid"], ip=client_ip(request))
+            await asyncio.to_thread(self.svc.members.revoke_invite, p[0], sid, request.path_params["iid"], ip=client_ip(request))
         except PortalError as e:
             return await self.members_page(request, status=400, err=e.message)
-        return RedirectResponse(f"/studios/{slug}/members?t=revoked", status_code=303)
+        return RedirectResponse(f"/studios/{sid}/members?t=revoked", status_code=303)
 
     async def invite_resend(self, request: Request) -> Response:
         p = await self._post(request)
         if isinstance(p, Response):
             return p
         try:
-            r = await asyncio.to_thread(self.svc.members.resend_invite, p[0], request.path_params["slug"], request.path_params["iid"],
+            r = await asyncio.to_thread(self.svc.members.resend_invite, p[0], request.path_params["sid"], request.path_params["iid"],
                                         ip=client_ip(request))
         except PortalError as e:
             return await self.members_page(request, status=400, err=e.message)
@@ -811,24 +812,24 @@ class PortalWeb:
         v = await self._view_or_403(request, acct)
         if isinstance(v, Response):
             return v
-        aid, slug = request.path_params["aid"], request.path_params["slug"]
+        aid, sid = request.path_params["aid"], request.path_params["sid"]
         m = self._member_row(v, aid)
         if m is None:
-            return RedirectResponse(f"/studios/{slug}/members?t=gone", status_code=303)
+            return RedirectResponse(f"/studios/{sid}/members?t=gone", status_code=303)
         err = None
         if request.method == "POST":
             f = await self.form(request)
             if f is None:
                 return self.forbidden(request)
             try:
-                r = await asyncio.to_thread(self.svc.members.change_role, acct, slug, aid, f.get("role"), expect=f.get("expect"),
+                r = await asyncio.to_thread(self.svc.members.change_role, acct, sid, aid, f.get("role"), expect=f.get("expect"),
                                             confirm=f.get("confirm"), ip=client_ip(request))
             except PortalError as e:
                 err = e.message
             else:
                 if aid == acct["id"] and r.get("down"):
-                    return RedirectResponse(f"/studios/{slug}/members?t=role", status_code=303)
-                return RedirectResponse(f"/studios/{slug}/members?t=role", status_code=303)
+                    return RedirectResponse(f"/studios/{sid}/members?t=role", status_code=303)
+                return RedirectResponse(f"/studios/{sid}/members?t=role", status_code=303)
         manage = v["role"] in ("owner", "admin")
         lock = None
         if m["role"] == "owner":
@@ -846,24 +847,24 @@ class PortalWeb:
         v = await self._view_or_403(request, acct)
         if isinstance(v, Response):
             return v
-        aid, slug = request.path_params["aid"], request.path_params["slug"]
+        aid, sid = request.path_params["aid"], request.path_params["sid"]
         m = self._member_row(v, aid)
         if m is None:
-            return RedirectResponse(f"/studios/{slug}/members?t=gone", status_code=303)
+            return RedirectResponse(f"/studios/{sid}/members?t=gone", status_code=303)
         if aid == acct["id"]:
-            return RedirectResponse(f"/studios/{slug}/leave", status_code=303)
+            return RedirectResponse(f"/studios/{sid}/leave", status_code=303)
         err = None
         if request.method == "POST":
             f = await self.form(request)
             if f is None:
                 return self.forbidden(request)
             try:
-                await asyncio.to_thread(self.svc.members.remove, acct, slug, aid, expect=f.get("expect"), confirm=f.get("confirm"),
+                await asyncio.to_thread(self.svc.members.remove, acct, sid, aid, expect=f.get("expect"), confirm=f.get("confirm"),
                                         ip=client_ip(request))
             except PortalError as e:
                 err = e.message
             else:
-                return RedirectResponse(f"/studios/{slug}/members?t=removed", status_code=303)
+                return RedirectResponse(f"/studios/{sid}/members?t=removed", status_code=303)
         lock = None
         if m["role"] == "owner":
             lock = "Chỉ Chủ Studio đổi hoặc gỡ được Chủ Studio."
@@ -887,7 +888,7 @@ class PortalWeb:
             if f is None:
                 return self.forbidden(request)
             try:
-                await asyncio.to_thread(self.svc.members.leave, acct, request.path_params["slug"], confirm=f.get("confirm"),
+                await asyncio.to_thread(self.svc.members.leave, acct, request.path_params["sid"], confirm=f.get("confirm"),
                                         ip=client_ip(request))
             except PortalError as e:
                 err = e.message
@@ -904,10 +905,10 @@ class PortalWeb:
         v = await self._view_or_403(request, acct)
         if isinstance(v, Response):
             return v
-        slug = request.path_params["slug"]
+        sid = request.path_params["sid"]
         if v["role"] != "owner":
             return self.render(request, "message.html", status=403, acct=acct, heading="Chỉ Chủ Studio chuyển được quyền sở hữu",
-                               text="Bạn có thể nhờ Chủ Studio làm việc này.", link=(f"/studios/{slug}/members", "Về trang Thành viên"))
+                               text="Bạn có thể nhờ Chủ Studio làm việc này.", link=(f"/studios/{sid}/members", "Về trang Thành viên"))
         f: dict[str, Any] = {}
         err = None
         step = 1
@@ -918,12 +919,12 @@ class PortalWeb:
             f = got
             if f.get("step") == "2":
                 try:
-                    await asyncio.to_thread(self.svc.members.transfer_start, acct, slug, f.get("to"), keep=f.get("keep") or "admin",
+                    await asyncio.to_thread(self.svc.members.transfer_start, acct, sid, f.get("to"), keep=f.get("keep") or "admin",
                                             confirm=f.get("confirm"), ip=client_ip(request))
                 except PortalError as e:
                     err, step = e.message, (2 if e.code == "confirm" else 1)
                 else:
-                    return RedirectResponse(f"/studios/{slug}/transfer?t=sent", status_code=303)
+                    return RedirectResponse(f"/studios/{sid}/transfer?t=sent", status_code=303)
             else:
                 step = 2
         cands = await asyncio.to_thread(self.svc.members.transfer_candidates, v["studio"])
@@ -940,10 +941,10 @@ class PortalWeb:
         p = await self._post(request)
         if isinstance(p, Response):
             return p
-        slug = request.path_params["slug"]
+        sid = request.path_params["sid"]
         with contextlib.suppress(PortalError):
-            await asyncio.to_thread(self.svc.members.transfer_cancel, p[0], slug, ip=client_ip(request))
-        return RedirectResponse(f"/studios/{slug}/members?t=transfer_cancelled", status_code=303)
+            await asyncio.to_thread(self.svc.members.transfer_cancel, p[0], sid, ip=client_ip(request))
+        return RedirectResponse(f"/studios/{sid}/members?t=transfer_cancelled", status_code=303)
 
     async def transfer_offer(self, request: Request) -> Response:
         cur = self.need(request)
@@ -964,7 +965,7 @@ class PortalWeb:
         try:
             if act == "accept":
                 st = await asyncio.to_thread(self.svc.members.transfer_accept, p[0], tid, ip=client_ip(request))
-                return RedirectResponse(f"/studios/{st['slug']}/members?t=owner", status_code=303)
+                return RedirectResponse(f"/studios/{st['id']}/members?t=owner", status_code=303)
             if act == "decline":
                 await asyncio.to_thread(self.svc.members.transfer_decline, p[0], tid, ip=client_ip(request))
                 return RedirectResponse("/start?choose=1", status_code=303)
@@ -1005,7 +1006,7 @@ class PortalWeb:
             st = await asyncio.to_thread(self.svc.members.accept, acct, inv, ip=ip)
         except PortalError:
             return RedirectResponse(f"/invite/{token}", status_code=303)
-        return RedirectResponse(f"/s/{st['slug']}", status_code=303)
+        return RedirectResponse(f"/s/{st['id']}", status_code=303)
 
     async def notice(self, request: Request) -> Response:
         cur = self.need(request)
@@ -1168,7 +1169,7 @@ class PortalWeb:
             return self.forbidden(request)
         try:
             res = await asyncio.to_thread(self.svc.issue_account, admin, username=f.get("username"), name=f.get("name"), email=f.get("email"),
-                                          mode=f.get("mode") or "", studio_name=f.get("studio_name"), studio_slug=f.get("studio_slug"),
+                                          mode=f.get("mode") or "", studio_name=f.get("studio_name"),
                                           studio_id=f.get("studio_id"), role=f.get("role") or "member", ip=client_ip(request))
         except PortalError as e:
             return self.admin_render(request, "admin/issue.html", status=400, admin=admin, nav="accounts", studios=studios, f=f, err=e.message)

@@ -1,5 +1,7 @@
 # S5 + S6 — Thành viên Studio (cổng) + quyền theo vai trò trong hub
 
+> **Cập nhật — plan-studio-id-routing PR1:** Studio không còn `slug`. Mọi chỗ `<slug>` dưới đây nay là Studio ID: link cổng `/s/<studio_id>`, `/studios/<studio_id>/…`; địa chỉ Studio `https://st-<10 ký tự của ID>.<zone>` (`realm.ids.host_label`/`studio_origin`); op `realm.*` khoá theo `studio_id` (bỏ `hub_ref`); xác nhận xoá/rời = gõ lại TÊN Studio. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR1".
+
 Kế hoạch: `docs/dev-notes/plan-studio-portal.md` §6 (Studio nhiều người dùng), §6b.2 (`studio.members_max`), quyết định Q1–Q13.
 Thiết kế: `design/studio-portal/20-members/` (FLOW.md: luồng, ca biên E1–E20, microcopy). Nền: S1 (`studio-s1.md`), S2 (`studio-s2.md`),
 S3+S4 (`studio-s34.md`). Port từ yourharness: `cloud/contracts.py` (Cap / ROLE_CAPS / `can_assign_role`), `cloud/cell/{roles,chat_links}.py`,

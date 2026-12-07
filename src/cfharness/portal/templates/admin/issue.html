@@ -13,13 +13,10 @@
   <div class="p-field"><label class="p-label" for="email">Email <span class="p-label__opt">(không bắt buộc)</span></label><input class="p-input" id="email" name="email" type="email" value="{{ f.email or '' }}"><p class="p-hint">Có email {% if mail_on %}thì gửi thông tin đăng nhập qua thư và người dùng tự đặt lại được mật khẩu{% else %}thì người dùng nhận được thư khi hệ bật gửi thư{% endif %}.</p></div>
   <fieldset class="p-field"><legend class="p-label">Studio của người này</legend>
     <label class="p-check"><input type="radio" name="mode" value="new"{% if f.mode != "existing" %} checked{% endif %}><span>Tạo Studio mới, người này làm Chủ Studio</span></label>
-    <div class="p-grid p-grid--2">
-      <div class="p-field"><label class="p-label" for="studio_name">Tên Studio</label><input class="p-input" id="studio_name" name="studio_name" value="{{ f.studio_name or '' }}"></div>
-      <div class="p-field"><label class="p-label" for="studio_slug">Địa chỉ</label><div class="p-affix"><input class="p-input p-input--mono" id="studio_slug" name="studio_slug" autocapitalize="none" value="{{ f.studio_slug or '' }}"><span class="p-affix__suffix" aria-hidden="true">.{{ realm.zone }}</span></div></div>
-    </div>
+    <div class="p-field"><label class="p-label" for="studio_name">Tên Studio</label><input class="p-input" id="studio_name" name="studio_name" value="{{ f.studio_name or '' }}"><p class="p-hint">Địa chỉ riêng của Studio do hệ cấp theo Studio ID.</p></div>
     <label class="p-check"><input type="radio" name="mode" value="existing"{% if f.mode == "existing" %} checked{% endif %}><span>Thêm vào Studio có sẵn</span></label>
     <div class="p-grid p-grid--2">
-      <div class="p-field"><label class="p-label" for="studio_id">Studio</label><select class="p-select" id="studio_id" name="studio_id">{% for s in studios %}<option value="{{ s.id }}"{% if f.studio_id == s.id %} selected{% endif %}>{{ s.name }} ({{ s.slug }})</option>{% endfor %}</select></div>
+      <div class="p-field"><label class="p-label" for="studio_id">Studio</label><select class="p-select" id="studio_id" name="studio_id">{% for s in studios %}<option value="{{ s.id }}"{% if f.studio_id == s.id %} selected{% endif %}>{{ s.name }} ({{ s.id }})</option>{% endfor %}</select></div>
       <div class="p-field"><label class="p-label" for="role">Vai trò</label><select class="p-select" id="role" name="role">{% for r in ("member", "admin", "viewer") %}<option value="{{ r }}"{% if (f.role or "member") == r %} selected{% endif %}>{{ r | role_vi }}</option>{% endfor %}</select></div>
     </div>
   </fieldset>

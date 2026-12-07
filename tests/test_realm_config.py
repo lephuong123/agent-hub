@@ -140,10 +140,24 @@ def test_ids():
     assert ids.os_user_for("st_abcdefgh23") == "sabcdefgh23" and ids.os_user_for("st_abcdefgh23", "t") == "tabcdefgh23"
     with pytest.raises(ValueError):
         ids.os_user_for("st_ABC")
-    for ok in ("lamlinh", "abc", "a-b-c", "x1y"):
-        assert ids.valid_slug(ok), ok
-    for bad in ("ab", "-abc", "abc-", "a--b", "xn--abc", "ABC", "a_b", "a" * 41, "lâm"):
-        assert not ids.valid_slug(bad), bad
+    # Studio ID ↔ nhãn host: song ánh, chỉ chữ thường + base32
+    for sid in (s, "st_abcdefgh23", "st_2222222222"):
+        lab = ids.host_label(sid)
+        assert ids.HOST_LABEL_RE.match(lab) and lab == "st-" + sid[3:] and ids.studio_id_of_label(lab) == sid
+    for bad in ("st_ABCDEFGH23", "st_abc", "st-abcdefgh23", "sabcdefgh23", "st_abcdefgh01", "", None, 5):
+        assert not ids.valid_studio_id(bad), bad
+        with pytest.raises(ValueError):
+            ids.host_label(bad)  # type: ignore[arg-type]
+    for bad in ("st-x", "st-ABCDEFGH23", "st_abcdefgh23", "lamlinh", "st-abcdefgh234", "xst-abcdefgh23", "st-abcdefgh01", "", None):
+        assert ids.studio_id_of_label(bad) is None, bad  # type: ignore[arg-type]
+    assert ids.studio_origin("st_abcdefgh23", "studio.example.com") == "https://st-abcdefgh23.studio.example.com"
+    assert ids.studio_origin("st_abcdefgh23", "Example.COM.") == "https://st-abcdefgh23.example.com"
+    for bad in ("com", "", "a..b", "-a.b", "a b.c", "https://x.y", "x.y/z", None):
+        with pytest.raises(ValueError):
+            ids.studio_origin("st_abcdefgh23", bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        ids.studio_origin("lamlinh", "example.com")
+    assert not hasattr(ids, "valid_slug")
 
 
 # ============================================================================ khoá ký
@@ -226,7 +240,7 @@ def test_audit_chain_append_only_and_tamper(store):
 def test_last_owner_trigger_and_owner_slot(store):
     _acct(store, "acc_a", "a@x.com")
     _acct(store, "acc_b", "b@x.com")
-    store.exec("INSERT INTO studios(id, slug, name, owner_account_id, state, created_at) VALUES ('st_1','s1','S','acc_a','ready',0)")
+    store.exec("INSERT INTO studios(id, name, owner_account_id, state, created_at) VALUES ('st_1','S','acc_a','ready',0)")
     store.exec("INSERT INTO memberships(studio_id, account_id, role, created_at) VALUES ('st_1','acc_a','owner',0)")
     store.exec("INSERT INTO memberships(studio_id, account_id, role, created_at) VALUES ('st_1','acc_b','member',0)")
     with pytest.raises(sqlite3.IntegrityError, match="owner"):
@@ -239,12 +253,50 @@ def test_last_owner_trigger_and_owner_slot(store):
     store.exec("DELETE FROM memberships WHERE studio_id='st_1'")  # Studio đang xoá → gỡ được hết
     # mỗi tài khoản một Studio ở mỗi ô (owner_slot); Studio đã xoá không giữ ô
     with pytest.raises(sqlite3.IntegrityError):
-        store.exec("INSERT INTO studios(id, slug, name, owner_account_id, created_at) VALUES ('st_2','s2','S','acc_a',0)")
-    store.exec("INSERT INTO studios(id, slug, name, owner_account_id, owner_slot, created_at) VALUES ('st_2','s2','S','acc_a',1,0)")
+        store.exec("INSERT INTO studios(id, name, owner_account_id, created_at) VALUES ('st_2','S','acc_a',0)")
+    store.exec("INSERT INTO studios(id, name, owner_account_id, owner_slot, created_at) VALUES ('st_2','S','acc_a',1,0)")
     store.exec("UPDATE studios SET state='deleted' WHERE id='st_1'")
-    store.exec("INSERT INTO studios(id, slug, name, owner_account_id, created_at) VALUES ('st_3','s3','S','acc_a',0)")
-    with pytest.raises(sqlite3.IntegrityError):
-        store.exec("INSERT INTO studios(id, slug, name, owner_account_id, owner_slot, created_at) VALUES ('st_4','s2','S','acc_b',0,0)")
+    store.exec("INSERT INTO studios(id, name, owner_account_id, created_at) VALUES ('st_3','S','acc_a',0)")
+    with pytest.raises(sqlite3.IntegrityError):  # trùng ID
+        store.exec("INSERT INTO studios(id, name, owner_account_id, owner_slot, created_at) VALUES ('st_2','S','acc_b',0,0)")
+    # trùng TÊN thì được (tên không phải khoá)
+    store.exec("INSERT INTO studios(id, name, owner_account_id, owner_slot, created_at) VALUES ('st_4','S','acc_b',0,0)")
+
+
+def test_v6_drops_slug_hub_ref_keeps_rows_and_triggers(root, monkeypatch):
+    """Migration v6 dựng lại bảng `studios`: bỏ `slug`/`hub_ref`, thêm `web_port`; giữ dữ liệu, khoá ngoại, ô chủ và trigger "ít nhất một chủ"."""
+    from cfharness.realm import store as RS
+
+    p = RealmPaths.of("tt")
+    p.ensure()
+    full = list(RS.MIGRATIONS)
+    monkeypatch.setattr(RS, "MIGRATIONS", full[:5])
+    st = PortalStore.open(p, clock=lambda: 1.0)
+    assert st.version() == 5
+    _acct(st, "acc_a", "a@x.com")
+    st.exec("INSERT INTO studios(id, slug, name, owner_account_id, state, hub_ref, hub_id, created_at) "
+            "VALUES ('st_abcdefgh23','lamlinh','Lâm Linh','acc_a','ready','h1','hubid',5)")
+    st.exec("INSERT INTO memberships(studio_id, account_id, role, created_at) VALUES ('st_abcdefgh23','acc_a','owner',0)")
+    st.close()
+    monkeypatch.setattr(RS, "MIGRATIONS", full)
+    st = PortalStore.open(p, clock=lambda: 1.0)
+    try:
+        assert st.version() == len(full)
+        cols = {r["name"] for r in st.all("PRAGMA table_info(studios)")}
+        assert "slug" not in cols and "hub_ref" not in cols and "web_port" in cols
+        row = st.one("SELECT * FROM studios")
+        assert row["id"] == "st_abcdefgh23" and row["name"] == "Lâm Linh" and row["hub_id"] == "hubid" and row["web_port"] is None
+        assert st.one("SELECT COUNT(*) n FROM memberships")["n"] == 1
+        with pytest.raises(sqlite3.IntegrityError, match="owner"):
+            st.exec("DELETE FROM memberships WHERE account_id='acc_a'")
+        with pytest.raises(sqlite3.IntegrityError):  # ô chủ vẫn duy nhất
+            st.exec("INSERT INTO studios(id, name, owner_account_id, created_at) VALUES ('st_2222222222','X','acc_a',0)")
+        with pytest.raises(sqlite3.IntegrityError):  # khoá ngoại vẫn bật
+            st.exec("INSERT INTO memberships(studio_id, account_id, role, created_at) VALUES ('st_none','acc_a','member',0)")
+        idx = {r["name"] for r in st.all("SELECT name FROM sqlite_master WHERE type='index'")}
+        assert "studios_hub" not in idx
+    finally:
+        st.close()
 
 
 def test_addons_sync_and_effective(store):

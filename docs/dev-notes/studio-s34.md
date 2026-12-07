@@ -1,5 +1,7 @@
 # S3 + S4 — Web cổng đăng nhập của hệ + tạo Studio
 
+> **Cập nhật — plan-studio-id-routing PR1:** Studio không còn `slug`. Mọi chỗ `<slug>` dưới đây nay là Studio ID: link cổng `/s/<studio_id>`, `/studios/<studio_id>/…`; địa chỉ Studio `https://st-<10 ký tự của ID>.<zone>` (`realm.ids.host_label`/`studio_origin`); op `realm.*` khoá theo `studio_id` (bỏ `hub_ref`); xác nhận xoá/rời = gõ lại TÊN Studio. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR1".
+
 Kế hoạch: `docs/dev-notes/plan-studio-portal.md` (§2.2, §3, §4, §5.1–5.4, §5.7, Q1, Q8, Q11, Q13). Nền: S1 (`studio-s1.md`).
 Hợp đồng handoff phía hub: S2 (`studio-s2.md`, nhánh riêng). Màn hình theo `design/studio-portal/10-auth/` (+ `30-admin/` bản tối thiểu).
 

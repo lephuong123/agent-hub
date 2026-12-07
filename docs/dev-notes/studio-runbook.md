@@ -138,6 +138,10 @@ Một hub có tên miền thuộc zone của hệ (ví dụ `lanh.trungtamdhs.co
 3. Giữ ô "Giữ AI Claude sẵn có của hub". Ô này cấp `ai.claude = hub` cho chủ, nên hub vẫn dùng token Claude cũ. Nếu bỏ chọn, Studio chỉ còn AI local.
 4. Bấm **Nhập thành Studio**. Hub chưa đổi cách đăng nhập (vẫn `login_mode=local`).
 
+> **Giới hạn hiện tại (plan-studio-id-routing PR1):** Studio nhập được cấp Studio ID mới (`st_…`) nhưng vẫn chạy ở địa chỉ cũ (`lanh.<zone>`).
+> Nút "Vào Studio" trên cổng trỏ tới `https://st-<ID>.<zone>`, nên CHƯA bật "đăng nhập qua cổng" cho hub nhập cho tới khi có router
+> (PR3) + `decommission-hostnames` (PR5) — dùng tiếp đăng nhập cũ của hub (`login_mode=local`).
+
 Nhập hub chưa đổi đường đi mạng. Muốn chuyển hostname từ tunnel chung sang tunnel của hệ: mở **Hạ tầng**, trang in sẵn lệnh cho từng hostname. Hub KHÔNG tự chạy lệnh nào. Thứ tự:
 
 ```bash

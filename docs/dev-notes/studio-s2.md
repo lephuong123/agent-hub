@@ -1,5 +1,7 @@
 # S2 — Hub nhận đăng nhập qua cổng (plan-studio-portal §4, §8, §11 dòng S2)
 
+> **Cập nhật — plan-studio-id-routing PR1:** Studio không còn `slug`. Mọi chỗ `<slug>` dưới đây nay là Studio ID: link cổng `/s/<studio_id>`, `/studios/<studio_id>/…`; địa chỉ Studio `https://st-<10 ký tự của ID>.<zone>` (`realm.ids.host_label`/`studio_origin`); op `realm.*` khoá theo `studio_id` (bỏ `hub_ref`); xác nhận xoá/rời = gõ lại TÊN Studio. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR1".
+
 Kế hoạch: `docs/dev-notes/plan-studio-portal.md` (v3, Q1–Q13 đã chốt). Phần này CHỈ phía hub. Test: `tests/test_web_portal_login.py`
 (+ ca `cfharness studio …` trong `tests/test_guard_classifier.py`). Không migration (trạng thái ở `hub_state studio.*` + file).
 

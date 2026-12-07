@@ -5,7 +5,7 @@
 {% block admin %}
 <nav class="p-crumbs" aria-label="Đường dẫn"><a href="/admin/studios">Studio</a> › <span>{{ s.name }}</span></nav>
 <div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">{{ s.name }}</h1>
-  <p class="p-muted"><span class="p-mono">{{ s.slug }}.{{ realm.zone }}</span> · Studio ID <span class="p-mono">{{ s.id }}</span> · {{ {"ready": "Sẵn sàng", "sleeping": "Đang ngủ", "provisioning": "Đang tạo", "failed": "Tạo lỗi", "locked": "Tạm khoá", "deleting": "Đang xoá"}.get(s.state, s.state) }}{% if s.imported %} · nhập từ hub cũ{% endif %}</p></div>
+  <p class="p-muted"><span class="p-mono">{{ s.id | studio_host }}</span> · Studio ID <span class="p-mono">{{ s.id }}</span> · {{ {"ready": "Sẵn sàng", "sleeping": "Đang ngủ", "provisioning": "Đang tạo", "failed": "Tạo lỗi", "locked": "Tạm khoá", "deleting": "Đang xoá"}.get(s.state, s.state) }}{% if s.imported %} · nhập từ hub cũ{% endif %}</p></div>
   <div class="p-phead__actions">
     {% for act, states in (("wake", ("sleeping",)), ("sleep", ("ready",)), ("lock", ("ready", "sleeping")), ("unlock", ("locked",))) if s.state in states %}
     <form action="/admin/studios/{{ s.id }}/action" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="{{ act }}"><button class="p-btn p-btn--secondary" type="submit">{{ action_vi[act] }}</button></form>
@@ -32,7 +32,7 @@
   <div class="p-actions"><button class="p-btn p-btn--secondary" type="submit">Chuyển quyền sở hữu…</button></div>
 </form></section>
 {% endif %}
-{% if s.hub_ref %}<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Đăng nhập qua cổng</h2></div>
+{% if s.state not in ("provisioning", "failed", "deleting") %}<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Đăng nhập qua cổng</h2></div>
 <div class="p-actions">
   <form action="/admin/studios/{{ s.id }}/portal" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="1"><button class="p-btn p-btn--secondary" type="submit">Bật (đặt khoá + login_mode=portal)</button></form>
   <form action="/admin/studios/{{ s.id }}/portal" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="0"><button class="p-btn p-btn--ghost" type="submit">Tắt (quay lại đăng nhập riêng)…</button></form>

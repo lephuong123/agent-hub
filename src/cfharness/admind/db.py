@@ -138,6 +138,17 @@ MIGRATIONS: list[str] = [
     );
     ALTER TABLE claude_accounts ADD COLUMN realm TEXT;
     """,
+    # v7 — plan-studio-id-routing PR1: `hub_users.studio_id` là khoá tra cứu của MỌI op `realm.*` → hub thuộc hệ (realm NOT NULL)
+    # BẮT BUỘC có studio_id (NOT NULL bằng trigger — SQLite không thêm NOT NULL cho cột sẵn có); UNIQUE đã có (`hub_users_studio`).
+    # Hàng cũ không bị đụng (không giữ tương thích ngược — portal nhập lại qua `realm.import_existing{studio_id}`).
+    """
+    CREATE TRIGGER hub_users_realm_sid_ins BEFORE INSERT ON hub_users
+        WHEN NEW.realm IS NOT NULL AND NEW.studio_id IS NULL
+        BEGIN SELECT RAISE(ABORT, 'realm hub requires studio_id'); END;
+    CREATE TRIGGER hub_users_realm_sid_upd BEFORE UPDATE OF realm, studio_id ON hub_users
+        WHEN NEW.realm IS NOT NULL AND NEW.studio_id IS NULL
+        BEGIN SELECT RAISE(ABORT, 'realm hub requires studio_id'); END;
+    """,
 ]
 
 
@@ -159,7 +170,18 @@ def loads(s: Any, default: Any = None) -> Any:
 
 
 def _split(sql: str) -> list[str]:
-    return [s.strip() for s in sql.split(";") if s.strip()]
+    """Tách câu lệnh theo `;` — gom tiếp tới khi `sqlite3.complete_statement` (khối TRIGGER `BEGIN … ; END;` giữ nguyên)."""
+    out: list[str] = []
+    buf = ""
+    for part in sql.split(";"):
+        buf += part + ";"
+        if sqlite3.complete_statement(buf):
+            if buf.strip(" \n\t;"):
+                out.append(buf.strip().rstrip(";").strip())
+            buf = ""
+    if buf.strip(" \n\t;"):
+        out.append(buf.strip().rstrip(";").strip())
+    return out
 
 
 class SacDB:

@@ -96,71 +96,6 @@
     window.setTimeout(tick, delay);
   }
 
-  // Tạo Studio: gợi ý địa chỉ từ tên + kiểm địa chỉ
-  function slugify(s) {
-    return (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "d")
-      .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/-{2,}/g, "-").slice(0, 40).replace(/-+$/g, "");
-  }
-
-  function initCreate() {
-    var form = document.querySelector("form[data-create]");
-    if (!form) return;
-    var name = form.querySelector("#name");
-    var slug = form.querySelector("#slug");
-    var st = form.querySelector("#slug-st");
-    var touched = !!(slug && slug.value);
-    var timer = null;
-    function check() {
-      if (!slug || !st) return;
-      var v = slug.value.trim().toLowerCase();
-      if (!v) { st.textContent = ""; return; }
-      st.className = "p-status";
-      st.setAttribute("aria-busy", "true");
-      st.textContent = "Đang kiểm địa chỉ…";
-      fetch(slug.getAttribute("data-check") + "?slug=" + encodeURIComponent(v), { credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          st.removeAttribute("aria-busy");
-          st.className = d.ok ? "p-status p-status--ok" : "p-error";
-          st.textContent = d.message || "";
-          slug.setAttribute("aria-invalid", d.ok ? "false" : "true");
-          var old = form.querySelector(".p-suggest");
-          if (old) old.remove();
-          if (d.suggestions && d.suggestions.length) {
-            var ul = document.createElement("ul");
-            ul.className = "p-suggest";
-            ul.setAttribute("aria-label", "Gợi ý địa chỉ còn trống");
-            d.suggestions.forEach(function (x) {
-              var li = document.createElement("li");
-              var b = document.createElement("button");
-              b.type = "button";
-              b.textContent = x;
-              b.setAttribute("data-suggest", x);
-              li.appendChild(b);
-              ul.appendChild(li);
-            });
-            st.insertAdjacentElement("afterend", ul);
-          }
-        })
-        .catch(function () { st.removeAttribute("aria-busy"); st.textContent = ""; });
-    }
-    function later() { window.clearTimeout(timer); timer = window.setTimeout(check, 350); }
-    if (name && slug) {
-      name.addEventListener("input", function () {
-        if (!touched) { slug.value = slugify(name.value); later(); }
-      });
-      slug.addEventListener("input", function () { touched = true; later(); });
-    }
-    form.addEventListener("click", function (e) {
-      var t = e.target;
-      if (t && t.getAttribute && t.getAttribute("data-suggest")) {
-        slug.value = t.getAttribute("data-suggest");
-        touched = true;
-        check();
-      }
-    });
-  }
-
   // Chép mật khẩu tạm (quản trị)
   function initCopy() {
     document.querySelectorAll("[data-copy]").forEach(function (btn) {
@@ -179,7 +114,6 @@
     initPwRules();
     initAutosubmit();
     initPoll();
-    initCreate();
     initCopy();
   });
 })();

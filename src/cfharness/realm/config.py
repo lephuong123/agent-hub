@@ -162,6 +162,12 @@ class RealmConfig(BaseModel):
     def portal_origin(self) -> str:
         return f"https://{self.portal_host}"
 
+    def studio_origin(self, studio_id: str) -> str:
+        """Origin của một Studio trong hệ: `https://st-<id>.<zone>` (plan-studio-id-routing; PR router thêm `studio_suffix`)."""
+        from .ids import studio_origin
+
+        return studio_origin(studio_id, self.zone)
+
     def reserved_labels(self) -> set[str]:
         out = set(RESERVED_LABELS)
         out.add(self.portal_host[: -len(self.zone) - 1].split(".")[-1])

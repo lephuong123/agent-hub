@@ -43,10 +43,10 @@ class AdminWeb:
             R("/admin/accounts/{aid}/view", self.account), R("/admin/accounts/{aid}/sessions/revoke", self.sessions_revoke, methods=P),
             R("/admin/accounts/{aid}/addons", self.grant, methods=["GET", "POST"]),
             R("/admin/accounts/{aid}/addons/{addon}/revoke", self.revoke, methods=P),
-            R("/admin/studios", self.studios), R("/admin/studios/{sid}/view", self.studio),
-            R("/admin/studios/{sid}/action", self.studio_action, methods=P), R("/admin/studios/{sid}/transfer", self.transfer, methods=P),
-            R("/admin/studios/{sid}/delete", self.delete, methods=P), R("/admin/studios/{sid}/portal", self.portal, methods=P),
-            R("/admin/studios/{sid}/push", self.push, methods=P),
+            R("/admin/studios", self.studios), R("/admin/studios/{sid:studio_id}/view", self.studio),
+            R("/admin/studios/{sid:studio_id}/action", self.studio_action, methods=P), R("/admin/studios/{sid:studio_id}/transfer", self.transfer, methods=P),
+            R("/admin/studios/{sid:studio_id}/delete", self.delete, methods=P), R("/admin/studios/{sid:studio_id}/portal", self.portal, methods=P),
+            R("/admin/studios/{sid:studio_id}/push", self.push, methods=P),
             R("/admin/addons", self.addons), R("/admin/addons/{addon}/default", self.addon_default, methods=P),
             R("/admin/ai", self.ai), R("/admin/ai/claude", self.claude_add, methods=P),
             R("/admin/infra", self.infra), R("/admin/audit", self.audit),
@@ -182,7 +182,7 @@ class AdminWeb:
                 return self.confirm(request, admin, "accounts", action=f"/admin/accounts/{aid}/addons/{addon}/revoke",
                                     title=f"Gỡ {pv['addon']['description']}?", fields={},
                                     text=f"{pv['account']['name']} sẽ không còn quyền này. Lượt đang chạy chạy hết lượt; lượt mới theo mặc định của hệ.",
-                                    items=[f"{s['name']} ({s['slug']})" for s in pv["studios"]], submit="Gỡ addon", back=back)
+                                    items=[f"{s['name']} ({s['id']})" for s in pv["studios"]], submit="Gỡ addon", back=back)
             await asyncio.to_thread(self.ops.revoke, admin, aid, addon, ip=self.ip(request))
         except AdminError as e:
             return self.fail(request, admin, e, back, "accounts")
@@ -255,12 +255,12 @@ class AdminWeb:
             n = len(self.svc.store.all("SELECT 1 FROM memberships WHERE studio_id=?", (sid,)))
             return self.confirm(request, admin, "studios", action=f"/admin/studios/{sid}/delete", title=f"Xoá Studio “{st['name']}”?",
                                 text="Không hoàn tác được từ trang này. Máy sao lưu (mã hoá) rồi xoá vùng dữ liệu của Studio.",
-                                items=[f"{n} người mất quyền vào Studio", f"Địa chỉ {st['slug']}.{self.w.cfg.zone} ngừng hoạt động",
+                                items=[f"{n} người mất quyền vào Studio", f"Địa chỉ {self.svc.studio_origin(st)} ngừng hoạt động",
                                        "Cuộc trò chuyện, việc, tệp của Studio bị xoá khỏi máy"],
-                                fields={}, typed={"name": "confirm_slug", "label": f"Gõ {st['slug']} để xác nhận"}, submit="Xoá Studio",
+                                fields={}, typed={"name": "confirm_name", "label": f"Gõ tên Studio “{st['name']}” để xác nhận"}, submit="Xoá Studio",
                                 back=back)
         try:
-            await asyncio.to_thread(self.ops.studio_delete, admin, sid, f.get("confirm_slug"), ip=self.ip(request))
+            await asyncio.to_thread(self.ops.studio_delete, admin, sid, f.get("confirm_name"), ip=self.ip(request))
         except AdminError as e:
             return self.fail(request, admin, e, back, "studios")
         return RedirectResponse("/admin/studios?done=delete", status_code=303)
