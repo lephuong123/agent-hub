@@ -4,7 +4,10 @@
 
 /* ---------------------------------------------------------------- đầu thẻ đăng nhập: logo + tên hệ + tên miền (người tự kiểm đúng cổng) */
 .p-auth__brand { text-align: center; margin: 0 0 var(--p-s5); }
-.p-auth__logo { width: 48px; height: 48px; display: block; margin: 0 auto var(--p-s3); }
+.p-brandmark { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 var(--p-s4); }
+.p-auth__logo { width: 44px; height: 44px; display: block; }
+.p-wordmark { font-family: ui-serif, Georgia, "Times New Roman", serif; font-weight: 500; letter-spacing: -.015em; font-size: 30px; color: var(--p-text); }
+.p-wordmark--sm { font-size: 18px; }
 .p-auth__host { margin: 0; font-size: var(--p-fs-sm); color: var(--p-muted); font-family: var(--p-mono); }
 .p-auth__brand .p-h1 { margin-bottom: var(--p-s1); }
 .p-center { text-align: center; }
