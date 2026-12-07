@@ -358,3 +358,32 @@ async def test_slack_one_tap_approve_replay_and_cross_chat_cleanup(make, sk):
     assert [a["data"]["method"] for a in d.hub.audit.query(kind="slack.command")] == ["golden.suggestion_approve"]
     upd = await until(lambda: [u for u in sk.calls_of("chat.update") if u.get("channel") == DM_OTHER and u.get("ts") == other["_ts"]])
     assert not sk.buttons(upd[-1])
+
+
+async def test_auto_suggest_async_scans_on_reader_thread(hub):
+    """Vòng nền: phần quét (chỉ đọc) chạy ở luồng đọc của store, event loop chỉ làm phần ghi — kết quả như bản đồng bộ
+    (daemon đứng ~15 s/giờ vì quét task done ngay trên loop, 2026-12-07)."""
+    import threading
+
+    done_task(hub, "t_ok")
+    rid = done_task(hub, "t_corr", title="Summarize the incident timeline for ops")
+    hub.store.conn.execute("INSERT INTO signals (id, agent_id, run_id, kind, source, evidence, created_at) VALUES ('s1','a',?,'correction','cli','{}',?)", (rid, OLD))
+    g = hub.evals.golden
+    seen = []
+    orig = g._plan_suggest
+    g._plan_suggest = lambda *a, **k: seen.append(threading.current_thread().name) or orig(*a, **k)
+    out = await g.auto_suggest_async()
+    assert hub.store.can_offload and seen and seen[0].startswith("cfh-db-read")
+    assert set(sugg_ids(hub)) == {"t_ok"} and out["skipped"] == {"human_touched": 1}
+    assert (await g.auto_suggest_async())["suggested"] == []  # quét lại: không trùng
+
+
+def test_apply_skips_task_suggested_between_plan_and_write(hub):
+    """Đọc ở luồng khác rồi mới ghi: task được đề xuất ở giữa (RPC `golden.suggest_scan`) → không chèn trùng."""
+    done_task(hub, "t_ok")
+    g = hub.evals.golden
+    plan = g._plan_suggest()
+    assert g.auto_suggest()["suggested"]
+    out = g._apply_suggest(plan)
+    assert out["suggested"] == [] and out["skipped"].get("duplicate") == 1
+    assert len(sugg_ids(hub)) == 1
