@@ -8,6 +8,10 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## v0.2.49 — 2026-12-07
+
+- **Hub không còn "đứng" khoảng 15 giây mỗi giờ** (chat với điều phối viên, web, CLI không trả lời trong lúc đó). Lượt quét đề xuất golden task từ task đã xong chạy ngay trên vòng xử lý chính và hỏi DB ba lần cho từng task (hub nhiều task/event: ~14 giây mỗi lượt). Giờ phần quét chạy trên luồng đọc riêng, và việc dò "người đã sửa/hoàn tác/bình luận" gom thành ba truy vấn cho cả lượt. Kết quả đề xuất không đổi. (#285)
+
 ## v0.2.48 — 2026-12-07
 
 - **Hub không còn "đứng" khi giao việc cho điều phối viên** (chat terminal `cfharness chat`, web, Telegram không trả lời, tin gửi kẹt ở trạng thái chờ). Bộ theo dõi hồi quy sau mỗi thay đổi học được giữ danh sách "đang theo dõi" không bao giờ hết hạn; điều phối viên (run loại `manager`) không bao giờ đủ số run để đóng mục theo dõi, nên danh sách phình tới hàng nghìn mục và mỗi lượt kiểm chặn vòng xử lý chính hàng phút. Giờ: mục quá `eval.regression.track_days` (mặc định 14 ngày) tự hết hạn (`expired`); agent không có run làm việc nào thì bỏ qua bằng một truy vấn; vòng kiểm nhường chỗ cho RPC giữa các mục; thêm chỉ mục `signals(run_id, kind)`. (#283)
