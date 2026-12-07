@@ -102,6 +102,7 @@ def test_create_studio_flow_to_handoff(P):
     header, claims = json.loads(b64d(h64)), json.loads(b64d(p64))
     assert header == {"alg": "EdDSA", "typ": "cfh-handoff+jwt"}
     assert claims["iss"] == "tt" and claims["aud"] == HUB_ID and claims["sub"] == a["id"] and claims["role"] == "owner"
+    assert claims["sid"] == st["id"]  # plan-studio-id-routing PR4: claim `sid` bắt buộc = Studio ID (hub so với web.portal.studio_id)
     assert claims["exp"] - claims["iat"] <= 60 and 16 <= len(claims["jti"]) <= 64 and claims["email"] == "lan@example.org"
     load_public(read_public(P.paths)).verify(b64d(s64), f"{h64}.{p64}".encode())  # chữ ký đúng khoá công khai của hệ
     assert token not in str(P.store.all("SELECT * FROM audit"))
@@ -291,13 +292,17 @@ def test_handoff_mint_contract():
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     k = Ed25519PrivateKey.generate()
-    t = handoff.mint(k, iss="tt", aud=HUB_ID, sub="ac_x", role="member", ttl_s=500, now=100)
+    sid = "st_abcdefgh23"
+    t = handoff.mint(k, iss="tt", aud=HUB_ID, sid=sid, sub="ac_x", role="member", ttl_s=500, now=100)
     h, p = handoff.decode_unverified(t)
-    assert p["exp"] - p["iat"] == 60 and h["alg"] == "EdDSA"
+    assert p["exp"] - p["iat"] == 60 and h["alg"] == "EdDSA" and p["sid"] == sid
     with pytest.raises(ValueError):
-        handoff.mint(k, iss="tt", aud="khong-phai-hub-id", sub="x", role="member")
+        handoff.mint(k, iss="tt", aud="khong-phai-hub-id", sid=sid, sub="x", role="member")
     with pytest.raises(ValueError):
-        handoff.mint(k, iss="tt", aud=HUB_ID, sub="x", role="superuser")
+        handoff.mint(k, iss="tt", aud=HUB_ID, sid=sid, sub="x", role="superuser")
+    for bad in ("", "st-abcdefgh23", "st_ABCDEFGH23", "st_abcdefgh23\n", None):  # sid bắt buộc, đúng dạng Studio ID
+        with pytest.raises(ValueError):
+            handoff.mint(k, iss="tt", aud=HUB_ID, sid=bad, sub="x", role="member")  # type: ignore[arg-type]
 
 
 # ============================================================================ lời mời (S4 chỉ nhận)
@@ -344,8 +349,9 @@ def admin_setup(P):
     r = c.post("/admin/login", data={"csrf": tok, "username": "boss", "password": "quan-tri-he-rat-dai-1", "code": totp.totp(secret, P.clock())},
                headers={"origin": ORIGIN})
     assert r.headers["location"] == "/admin", r.text
-    ck = [x for x in r.headers.get_list("set-cookie") if x.startswith("cfh_tt_admin=")][0]
-    assert "Path=/admin" in ck and "samesite=strict" in ck.lower() and "Secure" in ck and "HttpOnly" in ck
+    # plan-studio-id-routing PR4: cookie quản trị `__Host-` (Path=/, không Domain) — Studio cùng tên miền không ghi đè/che được
+    ck = [x for x in r.headers.get_list("set-cookie") if x.startswith("__Host-cfh_tt_admin=")][0]
+    assert "Path=/;" in ck + ";" and "domain" not in ck.lower() and "samesite=strict" in ck.lower() and "Secure" in ck and "HttpOnly" in ck
     return c, acct, secret
 
 

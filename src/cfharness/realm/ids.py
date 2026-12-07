@@ -45,7 +45,7 @@ def os_user_for(studio_id: str, prefix: str = "s") -> str:
 
 
 def valid_studio_id(v: object) -> bool:
-    return isinstance(v, str) and bool(STUDIO_ID_RE.match(v))
+    return isinstance(v, str) and bool(STUDIO_ID_RE.fullmatch(v))  # fullmatch: `$` của re khớp trước "\n" cuối
 
 
 def host_label(studio_id: str) -> str:
@@ -57,7 +57,7 @@ def host_label(studio_id: str) -> str:
 
 def studio_id_of_label(label: object) -> str | None:
     """Chiều ngược của `host_label` — khớp CHÍNH XÁC `^st-[a-z2-7]{10}$` (chỉ chữ thường); sai dạng → None."""
-    if not isinstance(label, str) or not HOST_LABEL_RE.match(label):
+    if not isinstance(label, str) or not HOST_LABEL_RE.fullmatch(label):
         return None
     return "st_" + label[3:]
 

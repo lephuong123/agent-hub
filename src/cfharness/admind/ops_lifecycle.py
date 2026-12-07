@@ -398,6 +398,7 @@ def hub_pin(ctx, p: PinP) -> dict[str, Any]:
 
 ADMIN_KEYS = {"hub.max_concurrent_runs": r"^\d{1,2}$", "workspace.confine.root": r"^/Users/[A-Za-z0-9_.-]+(/[^\0]{0,200})?$",
               "web.public_origin": r"^https://[a-z0-9.-]+$", "web.portal.studio_id": STUDIO_ID_PATTERN,
+              "web.portal.handoff_page": r"^(true|false)$",
               "admin_export.enabled": r"^(true|false)$", "admin_export.interval_s": r"^\d{2,4}$"}
 
 

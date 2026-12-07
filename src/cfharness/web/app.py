@@ -182,6 +182,13 @@ class WebState:
     def cookie(self) -> str:
         return cookie_name(self.paths.home)
 
+    def session_cookie(self, host: str) -> str:
+        """Tên cookie phiên theo host của request: host public (https) → `__Host-ahub_web_<hash>` (trình duyệt từ chối mọi cookie `__Host-`
+        có Domain / thiếu Secure / Path ≠ `/` → Studio bên cạnh trên cùng tên miền không ghi đè/ném cookie vào được; router của hệ chỉ
+        chuyển tiếp tên `__Host-ahub_web_*` — plan-studio-id-routing PR4); host cục bộ http://cfharness.localhost → `ahub_web_<hash>`
+        (không Secure được)."""
+        return f"__Host-{self.cookie}" if self.is_public(host) else self.cookie
+
     @property
     def hosts(self) -> set[str]:
         return allowed_hosts(self.name, self.port) | self.public_hosts
@@ -282,7 +289,7 @@ class GuardMiddleware:
             return
         if "cfharnessdesktop/" in headers.get("user-agent", "").lower():
             _desktop.note_app_ua(headers.get("user-agent", ""))  # C7: chỉ ghi log, không đổi giao diện
-        sid = cookie_parser(headers.get("cookie", "")).get(self.state.cookie)
+        sid = cookie_parser(headers.get("cookie", "")).get(self.state.session_cookie(host))
         # polling/SSE không gia hạn phiên — chỉ thao tác của người (trang, POST) mới gia hạn
         poll = path.startswith(("/sse/", "/partials/")) or path.startswith(self.API) or path == _perf_pages.BEACON_PATH  # beacon không gia hạn
         # GET JSON của cảnh 3D không gia hạn; POST /office/do (thao tác của người) thì có
@@ -603,13 +610,20 @@ def _login_ok(request: Request, sess: Session, *, device: tuple[str, float] | No
 
     # khoá phiên đi trong FRAGMENT (không gửi lên server, không vào log/Referer); app.js lưu vào localStorage rồi xoá khỏi URL
     resp = RedirectResponse(f"{target}#{KEY_FIELD}={sess.key}" + ("&d=1" if device or sess.device_id else ""), status_code=303)
-    # web public (tunnel TLS): cookie `Secure` — chỉ gửi qua https; host cục bộ http://cfharness.localhost giữ như cũ
-    secure = ws(request).is_public(request.headers.get("host", ""))
-    resp.set_cookie(ws(request).cookie, sess.sid, httponly=True, samesite="strict", path="/", secure=secure, max_age=ws(request).auth.max_s)
+    set_session_cookie(request, resp, sess)
     if device is not None:
         resp.set_cookie(ws(request).dev_cookie, device[0], httponly=True, samesite="strict", path="/", secure=True,
                         max_age=max(1, int(device[1] - _t.time())))
     return resp
+
+
+def set_session_cookie(request: Request, resp: Response, sess: Session) -> None:
+    """Cookie phiên: web public (tunnel TLS) → `__Host-…` + `Secure` (chỉ gửi qua https, không Domain, Path=/); host cục bộ
+    http://cfharness.localhost → tên thường, không Secure (như cũ)."""
+    st = ws(request)
+    host = request.headers.get("host", "")
+    resp.set_cookie(st.session_cookie(host), sess.sid, httponly=True, samesite="strict", path="/", secure=st.is_public(host),
+                    max_age=st.auth.max_s)
 
 
 def _forget_device_cookie(request: Request, resp: Response) -> None:
@@ -881,13 +895,14 @@ async def logout(request: Request) -> Response:
     """Đăng xuất GIỮ thiết bị tin cậy (lần sau không cần mã); `forget=1` ("Đăng xuất và quên thiết bị này") → thu hồi + xoá cookie thiết bị."""
     _, form = await post_guard(request, need_key=False)
     st = ws(request)
-    ck = st.cookie
+    host = request.headers.get("host", "")
+    ck = st.session_cookie(host)
     was_portal = _portal.portal_session(session_of(request)) is not None
     st.auth.logout(request.cookies.get(ck))
     resp = RedirectResponse("/login", status_code=303)
     if st.portal is not None and (was_portal or st.is_public(request.headers.get("host", ""))):
         resp = RedirectResponse(st.portal.origin + "/", status_code=303)  # xoá phiên hub rồi về cổng (cổng có "Đăng xuất mọi nơi")
-    resp.delete_cookie(ck, path="/")
+    resp.delete_cookie(ck, path="/", secure=st.is_public(host), httponly=True, samesite="strict")  # `__Host-` chỉ xoá được khi Secure
     forget = form.get("forget") == "1"
     ip = _ip(request)
     if forget:
@@ -2613,6 +2628,7 @@ def create_app(paths: HubPaths, *, auth: WebAuth | None = None, host: str = "127
         Route("/enroll", enroll, methods=["GET", "POST"]),
         Route("/logout", logout, methods=["POST"]),
         *([Route(_portal.LOGIN_PATH, _portal.login_portal, methods=["GET", "POST"])] if state.portal is not None else []),
+        *([Route(_portal.FINISH_PATH, _portal.login_portal_finish, methods=["POST"])] if state.portal is not None else []),
         Route("/favicon.ico", favicon),
         Route("/partials/overview", partial_overview),
         Route("/agents", agents_page),

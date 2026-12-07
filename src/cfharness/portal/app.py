@@ -6,8 +6,9 @@
 - Host loopback → CHỈ `/healthz`. Host khác → 421.
 
 Lớp bảo vệ mọi request của cổng:
-- Cookie phiên `__Host-cfh_<hệ>` (Secure, HttpOnly, SameSite=Lax, Path=/); cookie quản trị riêng `cfh_<hệ>_admin` (Path=/admin, SameSite=Strict
-  — `__Host-` không đặt được Path, Q11). DB chỉ giữ sha256 của mã phiên.
+- Cookie phiên `__Host-cfh_<hệ>` (Secure, HttpOnly, SameSite=Lax, Path=/); cookie quản trị riêng `__Host-cfh_<hệ>_admin` (Path=/ vì
+  `__Host-` bắt buộc, SameSite=Strict — Studio cùng tên miền không ghi đè/che được; plan-studio-id-routing PR4). Phạm vi `/admin` kiểm ở
+  SERVER: cookie quản trị chỉ được đọc trên đường dẫn `/admin…` (`admin_path`). DB chỉ giữ sha256 của mã phiên.
 - POST: `Origin` == origin cổng, `Sec-Fetch-Site` (nếu có) == same-origin, CSRF HMAC gắn phiên (hoặc cookie tiền phiên `__Host-cfh_<hệ>_pre`).
 - CSP `'self'` (không script/style inline); NGOẠI LỆ có chủ đích: trang tạo Studio khi bật Turnstile (script + khung từ
   `challenges.cloudflare.com`) và trang vào Studio (`form-action` thêm đúng origin của Studio `https://st-<id>.<zone>`). `Referrer-Policy:
@@ -102,6 +103,11 @@ def client_ip(request: Request) -> str:
     return (peer or "?")[:64]
 
 
+def admin_path(path: str) -> bool:
+    """Đường dẫn thuộc khu quản trị (`/admin` hoặc `/admin/…`) — nơi DUY NHẤT cookie quản trị được đọc (cookie `__Host-` có Path=/)."""
+    return path == "/admin" or path.startswith("/admin/")
+
+
 def hhmm(ts: float | None) -> str:
     return time.strftime("%H:%M", time.localtime(ts)) if ts else ""
 
@@ -180,7 +186,7 @@ class PortalWeb:
         self.cookie = f"__Host-cfh_{self.realm}"
         self.pre_cookie = f"__Host-cfh_{self.realm}_pre"
         self.oidc_cookie = f"__Host-cfh_{self.realm}_oidc"
-        self.admin_cookie = f"cfh_{self.realm}_admin"
+        self.admin_cookie = f"__Host-cfh_{self.realm}_admin"
         self.origin = svc.origin
         self.oidc = oidc or GoogleOidc(client_id=lambda: svc.setting("google.client_id"), client_secret=lambda: svc.secret("google.client_secret"),
                                        redirect_uri=self.origin + "/auth/google/callback", states=svc.store, clock=svc.clock)
@@ -255,7 +261,7 @@ class PortalWeb:
 
     def binding(self, request: Request, *, admin: bool = False) -> str:
         if admin:
-            raw = request.cookies.get(self.admin_cookie)
+            raw = request.cookies.get(self.admin_cookie) if admin_path(request.url.path) else None
             return "a:" + S.sha256_hex(raw) if raw else ""
         raw = request.cookies.get(self.cookie)
         if raw and self.svc.session(raw):
@@ -1077,6 +1083,8 @@ class PortalWeb:
 
     # ================================================================== /admin (Q11, Q13 — cookie riêng Path=/admin, mật khẩu + TOTP)
     def admin_cur(self, request: Request) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        if not admin_path(request.url.path):  # cookie `__Host-` có Path=/ → phạm vi /admin kiểm ở đây (không tin Path của cookie)
+            return None
         return self.svc.session(request.cookies.get(self.admin_cookie), "admin")
 
     def admin_need(self, request: Request) -> tuple[dict[str, Any], dict[str, Any]] | Response:
@@ -1135,7 +1143,7 @@ class PortalWeb:
         raw = self.svc.create_session(r.account["id"], kind="admin", method="password+totp", ip=ip,  # type: ignore[index]
                                       ua=request.headers.get("user-agent", ""))
         resp = RedirectResponse("/admin", status_code=303)
-        resp.set_cookie(self.admin_cookie, raw, max_age=8 * 3600, path="/admin", secure=True, httponly=True, samesite="strict")
+        resp.set_cookie(self.admin_cookie, raw, max_age=8 * 3600, path="/", secure=True, httponly=True, samesite="strict")
         return resp
 
     async def admin_logout(self, request: Request) -> Response:
@@ -1145,7 +1153,7 @@ class PortalWeb:
             return RedirectResponse("/admin/login", status_code=303)
         self.svc.revoke_session(cur[1]["sid_hash"], actor=cur[0]["id"], ip=client_ip(request))
         resp = RedirectResponse("/admin/login", status_code=303)
-        resp.delete_cookie(self.admin_cookie, path="/admin", secure=True, httponly=True, samesite="strict")
+        resp.delete_cookie(self.admin_cookie, path="/", secure=True, httponly=True, samesite="strict")
         return resp
 
     async def admin_accounts(self, request: Request) -> Response:

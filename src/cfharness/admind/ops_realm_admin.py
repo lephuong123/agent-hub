@@ -268,7 +268,9 @@ def _cfg_set(ctx, os_user: str, sets: list[tuple[str, str]]) -> None:
 
 @op("realm.portal_enable", group="realm", risk="high", params=StudioP, target=lambda p: p.studio_id, realm=True)
 def portal_enable(ctx, p: StudioP) -> dict[str, Any]:
-    """Bật đăng nhập qua cổng cho Studio (hub nhập từ trước): web.portal.{realm, origin, pubkey} rồi web.login_mode=portal. AI giữ nguyên."""
+    """Bật đăng nhập qua cổng cho Studio (hub nhập từ trước): địa chỉ `https://st-<id>.<suffix>` (TÍNH từ Studio ID — hostname cũ thôi
+    được phục vụ, dọn bằng `decommission-hostnames`) + `web.portal.studio_id` (claim `sid` của token handoff phải khớp), rồi
+    web.portal.{realm, origin, pubkey}, cuối cùng web.login_mode=portal. AI giữ nguyên. Trả cả `web_port` để cổng ghi cho router."""
     from ..realm.keys import key_id, read_public
     from ..realm.paths import RealmPaths
     from .ops_realm import _hub_id
@@ -279,9 +281,16 @@ def portal_enable(ctx, p: StudioP) -> dict[str, Any]:
     pub = read_public(RealmPaths.of(ctx.realm.id))
     if not pub:
         raise OpError("conflict", "hệ chưa có khoá ký handoff")
-    _cfg_set(ctx, u["os_user"], [("web.portal.realm", ctx.realm.id), ("web.portal.origin", ctx.realm.portal_origin),
+    try:
+        origin = ctx.realm.studio_origin(u["studio_id"])
+    except ValueError as e:
+        raise OpError("conflict", f"không tính được địa chỉ Studio: {e}") from None
+    # public_origin TRƯỚC studio_id: hub kiểm chéo nhãn host = host_label(studio_id) (studio/service.check_merged)
+    _cfg_set(ctx, u["os_user"], [("web.public_origin", origin), ("web.portal.studio_id", u["studio_id"]),
+                                 ("web.portal.realm", ctx.realm.id), ("web.portal.origin", ctx.realm.portal_origin),
                                  ("web.portal.pubkey", pub), ("web.login_mode", "portal")])
-    return {"studio_id": u["studio_id"], "kid": key_id(pub), "hub_id": _hub_id(u["os_user"])}
+    h = ctx.db.one("SELECT web_port FROM hubs WHERE user_id=?", (u["id"],)) or {}
+    return {"studio_id": u["studio_id"], "kid": key_id(pub), "hub_id": _hub_id(u["os_user"]), "origin": origin, "web_port": h.get("web_port")}
 
 
 @op("realm.portal_disable", group="realm", risk="high", params=StudioP, target=lambda p: p.studio_id, realm=True)

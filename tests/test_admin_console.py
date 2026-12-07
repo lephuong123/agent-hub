@@ -352,6 +352,7 @@ def test_import_existing_hub_owner_by_email_and_manual(P):
     assert st["owner_account_id"] == owner["id"] and st["imported"] == 1 and st["state"] == "ready" and st["hub_id"] == "fedcba9876543210"
     assert P.store.one("SELECT value FROM account_addons WHERE account_id=? AND addon_id='ai.claude'", (owner["id"],))["value"] == '"hub"'
     assert P.admind.ops("realm.portal_enable")[-1] == {"studio_id": sid}
+    assert st["web_port"] == 8731  # PR4: cổng web của hub nhập ghi vào portal.db để router định tuyến st-<id>
     assert pushes(P)[-1]["studio"]["ai.claude"] == "hub" and P.admind.ops("realm.members_push")
     # không khớp email → bắt chọn chủ
     r = admin_post(P, c, "/admin/import", {"os_user": "lahub"}, "/admin/import")

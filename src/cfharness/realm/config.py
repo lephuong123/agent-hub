@@ -313,6 +313,31 @@ def load_all(*, strict: bool = True) -> dict[str, RealmConfig]:
     return out
 
 
+_PORTS_CACHE: dict[str, Any] = {"dir": None, "at": 0.0, "ports": ()}
+PORTS_TTL_S = 5.0
+
+
+def service_ports() -> tuple[int, ...]:
+    """Cổng loopback của dịch vụ MỌI hệ khai trên máy (portal + router) — guard cấm agent nhắm tới (Bash/WebFetch tới
+    `127.0.0.1:<cổng>` → `admin_shared`; sandbox vốn đã chặn TCP localhost). Đọc file cấu hình (0644) theo từng hệ, bỏ qua file hỏng;
+    cache `PORTS_TTL_S` giây (guard gọi mỗi lần kiểm)."""
+    import time
+
+    now, where = time.monotonic(), str(P.realms_dir())
+    if _PORTS_CACHE.get("dir") == where and now - float(_PORTS_CACHE["at"]) < PORTS_TTL_S:
+        return tuple(_PORTS_CACHE["ports"])
+    ports: list[int] = []
+    for rid in realm_ids():
+        try:
+            c = load(rid)
+        except RealmConfigError:
+            continue
+        ports += [c.portal_port, *([c.router_port] if c.router_port else [])]
+    out = tuple(dict.fromkeys(p for p in ports if isinstance(p, int) and p > 0))
+    _PORTS_CACHE.update(dir=where, at=now, ports=out)
+    return out
+
+
 def template(realm: str, *, zone: str = "example.com") -> str:
     check_id(realm)
     return (f"# /etc/cfharness/realms/{realm}.yml — root:wheel 0644\n"

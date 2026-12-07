@@ -433,3 +433,20 @@ def test_sandbox_and_permission_deny_realm_roots(tmp_path):
     for tool in ("Read", "Grep", "Glob", "Edit", "Write"):
         assert any(x.startswith(f"{tool}(") and "cfharness-portal" in x for x in rules), tool
         assert any(x.startswith(f"{tool}(") and "/etc/cfharness/realms" in x for x in rules), tool
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="macOS/Linux")
+def test_sandbox_and_permission_deny_realm_logs(tmp_path, monkeypatch):
+    """plan-studio-id-routing PR4: log launchd của portal/tunnel/router của mọi hệ khai trên máy vào denyRead/denyWrite + permissions.deny."""
+    from cfharness.guard.runtime import admin_shared_deny_rules, sandbox_settings
+    from cfharness.realm import config as RC
+
+    root = tmp_path / "rr"
+    (root / "etc" / "realms").mkdir(parents=True)
+    monkeypatch.setenv("CFHARNESS_TEST_REALM_ROOT", str(root))
+    (root / "etc" / "realms" / "tt.yml").write_text(RC.template("tt", zone="example.com"), encoding="utf-8")
+    s = sandbox_settings(tmp_path / "hub", tmp_path / "hub.sock", {})
+    for f in ("/var/log/cfharness-router-tt.log", "/var/log/cfharness-portal-tt.log", "/private/var/log/cfharness-tunnel-tt.log"):
+        assert f in s["filesystem"]["denyRead"] and f in s["filesystem"]["denyWrite"], f
+    rules = admin_shared_deny_rules()
+    assert any(x.startswith("Read(") and "cfharness-router-tt.log" in x for x in rules)

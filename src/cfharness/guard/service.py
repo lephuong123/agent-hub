@@ -263,6 +263,7 @@ class GuardService:
             filehub_old_copies=self._filehub_old_copies(),
             lane_ports=self._lane_ports(),
             model_endpoints=self._model_endpoints(),
+            realm_ports=self._realm_ports(),
             **self._confine_ctx(c, run, roots),
         )
 
@@ -273,6 +274,17 @@ class GuardService:
             return model_endpoints(self.hub.config)
         except Exception:  # pragma: no cover
             log.debug("guard: không đọc được endpoint model", exc_info=True)
+            return ()
+
+    def _realm_ports(self) -> tuple[int, ...]:
+        if os.name == "nt":
+            return ()
+        try:
+            from ..realm.config import service_ports
+
+            return service_ports()
+        except Exception:  # pragma: no cover — cấu hình hệ hỏng: sandbox vẫn chặn TCP localhost
+            log.debug("guard: không đọc được cổng của hệ", exc_info=True)
             return ()
 
     def _lane_ports(self) -> tuple[int, ...]:

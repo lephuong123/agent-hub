@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+{# plan-studio-id-routing PR4 — biến thể `web.portal.handoff_page` (Studio trên tên miền riêng, khác site với cổng): bước 1 của
+   /login/portal đã đặt cookie phiên; `handoff.js` gửi form CÙNG ORIGIN tới /login/portal/finish (cookie SameSite=Strict được gửi) để
+   nhận khoá phiên qua fragment. Trang KHÔNG chứa khoá `k` hay token; không script/style inline (CSP 'self'). Không JS → nút bấm tay. #}
+<html lang="vi"{% if realm %} data-realm="{{ realm }}"{% endif %}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Đang vào Studio…</title>
+<link rel="stylesheet" href="{{ static('portal/tokens.css') }}">
+<link rel="stylesheet" href="{{ static('portal/components.css') }}">
+<script src="{{ static('handoff.js') }}" defer></script>
+</head>
+<body class="p-page">
+<main id="main" class="p-auth">
+  <section class="p-card p-card--raised">
+    <h1 class="p-h1">Đang vào Studio…</h1>
+    <form id="portal-handoff" method="post" action="/login/portal/finish">
+      <p>Nếu trang không tự chuyển, bấm nút dưới đây.</p>
+      <div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Vào Studio</button></div>
+    </form>
+  </section>
+</main>
+</body>
+</html>

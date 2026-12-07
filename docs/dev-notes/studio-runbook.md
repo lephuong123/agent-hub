@@ -114,8 +114,13 @@ File ingress `/etc/cfharness/tunnels/tt.yml` (do bước 3 tạo) đã trỏ `hu
 Kiểm tra: `curl -sI https://st-aaaaaaaaaa.trungtamdhs.com/` (ID không có) trả `404`; Studio đang ngủ trả `303` về
 `https://hub.trungtamdhs.com/s/<ID>`; Studio `ready` trả trang của hub.
 
-> **Phụ thuộc PR4:** router chỉ chuyển cookie tên `__Host-ahub_web_*`. Hub đặt cookie phiên tên `__Host-` từ PR4 (cứng hoá cookie) —
-> trước PR4, đăng nhập qua router không giữ được phiên. Không bật wildcard + router cho người dùng trước khi PR4 vào.
+> **Cần hub ≥ bản có PR4:** router chỉ chuyển cookie tên `__Host-ahub_web_*`; hub đặt cookie phiên tên đó trên địa chỉ công khai từ
+> PR4 (plan-studio-id-routing). Cổng và hub của mọi Studio phải cùng lên bản PR4 trước khi mở wildcard cho người dùng: token vào Studio
+> có claim `sid` bắt buộc — hub cũ không biết `sid` vẫn nhận, nhưng hub mới từ chối token của cổng cũ (thiếu `sid`).
+>
+> **Studio trên tên miền riêng** (`studio_suffix` khác site với `hub.<zone>`): đặt thêm `web.portal.handoff_page: true` cho hub của Studio
+> (admind `hub.config_set`, hoặc `sudo -u <user> cfharness config set web.portal.handoff_page true`) — lượt 303 sau khi vào từ cổng là
+> cross-site nên cookie SameSite=Strict không đi kèm; biến thể này trả trang trung gian + `handoff.js` gửi POST cùng origin.
 
 Kiểm tra:
 
@@ -176,9 +181,10 @@ Một hub có tên miền thuộc zone của hệ (ví dụ `lanh.trungtamdhs.co
 > **Xoá Studio nhập** (PR2): job `studio.delete` không còn thu hồi tên miền. Hostname cũ (`lanh.<zone>`) + ingress của nó ở lại → gỡ bằng
 > SAC (Tên miền › Thu hồi, job `domain.revoke`) hoặc `cfharness realm decommission-hostnames` (PR5) sau khi xoá.
 >
-> **Giới hạn hiện tại (plan-studio-id-routing PR1):** Studio nhập được cấp Studio ID mới (`st_…`) nhưng vẫn chạy ở địa chỉ cũ (`lanh.<zone>`).
-> Nút "Vào Studio" trên cổng trỏ tới `https://st-<ID>.<zone>`, nên CHƯA bật "đăng nhập qua cổng" cho hub nhập cho tới khi có router
-> (PR3) + `decommission-hostnames` (PR5) — dùng tiếp đăng nhập cũ của hub (`login_mode=local`).
+> **Địa chỉ của hub nhập (plan-studio-id-routing PR4):** Studio nhập được cấp Studio ID mới (`st_…`) nhưng vẫn chạy ở địa chỉ cũ
+> (`lanh.<zone>`) cho tới khi **bật đăng nhập qua cổng** (bước 9): lúc đó admind chuyển hub sang `https://st-<ID>.<zone>` (đặt
+> `web.public_origin` + `web.portal.studio_id`) và cổng ghi cổng web của hub vào `portal.db` cho router. Chỉ bật khi wildcard + router
+> (§4b) đã chạy; địa chỉ cũ thôi được hub phục vụ — dọn hostname cũ bằng `decommission-hostnames` (PR5).
 
 Nhập hub chưa đổi đường đi mạng. Muốn chuyển hostname từ tunnel chung sang tunnel của hệ: mở **Hạ tầng**, trang in sẵn lệnh cho từng hostname. Hub KHÔNG tự chạy lệnh nào. Thứ tự:
 
@@ -193,7 +199,7 @@ Kiểm tra: tải lại trang Hạ tầng, hostname hiện "trên tunnel của h
 
 ## 9. Chuyển từng hub sang đăng nhập qua cổng (`login_mode=portal`)
 
-Ở trang Studio (`/admin/studios/<id>/view`), mục "Đăng nhập qua cổng" › **Bật** (xác nhận). admind (op `realm.portal_enable`) đặt `web.portal.realm`, `web.portal.origin`, `web.portal.pubkey`, rồi đặt `web.login_mode=portal`.
+Ở trang Studio (`/admin/studios/<id>/view`), mục "Đăng nhập qua cổng" › **Bật** (xác nhận). admind (op `realm.portal_enable`) đặt `web.public_origin = https://st-<ID>.<studio_suffix>` (tính từ Studio ID), `web.portal.studio_id`, `web.portal.realm`, `web.portal.origin`, `web.portal.pubkey`, rồi đặt `web.login_mode=portal` (PR4 — hub chỉ nhận token có `sid` = Studio ID của mình, và từ chối địa chỉ công khai không khớp `st-<ID>`).
 
 - Từ đó người dùng vào Studio qua `https://hub.trungtamdhs.com` → "Vào Studio". Link đăng nhập riêng của hub không còn dùng được.
 - Quyền trong Studio theo vai trò ở cổng (Chủ / Quản trị / Thành viên / Người xem).

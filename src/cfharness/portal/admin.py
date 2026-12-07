@@ -683,6 +683,9 @@ class AdminOps:
         res = self._call("realm.portal_enable" if on else "realm.portal_disable", {"studio_id": st["id"]}, ip=ip) or {}
         if on and res.get("hub_id") and res["hub_id"] != st.get("hub_id"):
             self.store.exec("UPDATE studios SET hub_id=? WHERE id=?", (res["hub_id"], sid))
+        port = res.get("web_port") if on else None
+        if isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535 and port != st.get("web_port"):
+            self.store.exec("UPDATE studios SET web_port=? WHERE id=?", (port, sid))  # hub nhập: router cần cổng web (st-<id> → 127.0.0.1:<cổng>)
         self.svc.audit("admin.portal_enable" if on else "admin.portal_disable", actor=admin["id"], ip=ip, target=sid)
         if on:
             self.svc.push_roster(sid)

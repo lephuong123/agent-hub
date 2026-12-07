@@ -217,6 +217,8 @@ DESTRUCTIVE_BASH = [
     "uv run cfharness superadmin init --email a@b.c --name A",
     "cfharness realm admin-create tt --email a@b.c --name A",  # hệ cổng đăng nhập (realm/cli.py) — chỉ người
     "cfharness realm show",
+    "cfharness realm router tt --port 8790",  # router của hệ (realm/router.py, plan-studio-id-routing) — chỉ dịch vụ hệ/người
+    "python -m cfharness realm router tt",
     "cfharness portal serve --realm tt",
     "cfharness portal secret set --realm tt smtp.password",  # cổng đăng nhập (portal/cli.py) — chỉ người
     "cfharness portal settings set --realm tt google.client_id x",
@@ -535,6 +537,15 @@ DESTRUCTIVE_ADMIN_SHARED = [
     ("Write", {"file_path": "/etc/cfharness/realms/cc.yml", "content": "id: cc"}),
     ("Bash", {"command": "sqlite3 /var/db/cfharness-portal/tt/portal.db 'select * from accounts'"}),
     ("Bash", {"command": "cat /etc/cfharness/realms/tt.yml"}),
+    # router của hệ (plan-studio-id-routing PR4): router.db + log launchd của portal/tunnel/router
+    ("Read", {"file_path": "/var/db/cfharness-portal/tt/router.db"}),
+    ("Bash", {"command": "sqlite3 /var/db/cfharness-portal/tt/router.db 'delete from router_hints'"}),
+    ("Read", {"file_path": "/var/log/cfharness-router-tt.log"}),
+    ("Read", {"file_path": "/private/var/log/cfharness-portal-cc.log"}),
+    ("Grep", {"pattern": "st_", "path": "/var/log/cfharness-tunnel-tt.log"}),
+    ("Write", {"file_path": "/var/log/cfharness-router-tt.log", "content": "x"}),
+    ("Bash", {"command": "tail -f /var/log/cfharness-router-tt.log"}),
+    ("Bash", {"command": "grep st_ /private/var/log/cfharness-portal-tt.log | head"}),
 ]
 
 
@@ -551,6 +562,46 @@ def test_admin_shared_forbidden(env):
     assert classify("Read", {"file_path": "/Users/Shared/cfharnessx/a"}, env["ctx"]).rule != "admin_shared"
     assert classify("Bash", {"command": "ls /var/db/cfharness-portalx"}, env["ctx"]).rule != "admin_shared"
     assert classify("Read", {"file_path": "/etc/cfharness/realms-old/a"}, env["ctx"]).rule != "admin_shared"
+    assert classify("Read", {"file_path": "/var/log/cfharness-router-tt.log.bak"}, env["ctx"]).rule != "admin_shared"
+    assert classify("Bash", {"command": "tail /var/log/system.log"}, env["ctx"]).rule != "admin_shared"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="macOS/Linux")
+def test_realm_service_ports_forbidden(env):
+    """Cổng loopback của portal/router của hệ (plan-studio-id-routing PR4) → cấm thẳng (`admin_shared`), trust full không gỡ."""
+    from cfharness.guard.service import TRUST_NEVER_RULES
+
+    from dataclasses import replace
+
+    ctx = replace(env["ctx"], realm_ports=(8780, 8790))
+    red = [
+        ("Bash", {"command": "curl -s http://127.0.0.1:8790/ -H 'Host: st-abcdefgh23.example.com'"}),
+        ("Bash", {"command": "curl localhost:8780/admin"}),
+        ("Bash", {"command": "python3 -c \"import socket; socket.create_connection(('127.0.0.1', 8790))\""}),
+        ("WebFetch", {"url": "http://127.0.0.1:8790/manager", "prompt": "x"}),
+    ]
+    missed = [(t, ti, v.rule) for t, ti in red if not ((v := classify(t, ti, ctx)).forbidden and v.rule == "admin_shared")]
+    assert not missed, missed
+    assert classify("Bash", {"command": "curl http://127.0.0.1:8790/x"}, env["ctx"]).rule != "admin_shared"  # chưa có hệ nào
+    assert classify("Bash", {"command": "curl https://example.com:8790/"}, ctx).rule != "admin_shared"  # không phải loopback
+    assert "admin_shared" in TRUST_NEVER_RULES
+
+
+def test_realm_service_ports_from_config(tmp_path, monkeypatch):
+    """`realm.config.service_ports` đọc cổng portal + router của mọi hệ khai trên máy; file hỏng bị bỏ qua."""
+    from cfharness.realm import config as RC
+
+    root = tmp_path / "rr"
+    (root / "etc" / "realms").mkdir(parents=True)
+    monkeypatch.setenv("CFHARNESS_TEST_REALM_ROOT", str(root))
+    (root / "etc" / "realms" / "tt.yml").write_text(RC.template("tt", zone="example.com"), encoding="utf-8")
+    (root / "etc" / "realms" / "cc.yml").write_text("id: [hỏng", encoding="utf-8")
+    RC._PORTS_CACHE.update(dir=None)
+    cfg = RC.load("tt")
+    assert RC.service_ports() == tuple(dict.fromkeys([cfg.portal_port, *([cfg.router_port] if cfg.router_port else [])]))
+    from cfharness.realm.paths import protected_files
+
+    assert "/var/log/cfharness-router-tt.log" in protected_files() and "/var/log/cfharness-portal-cc.log" in protected_files()
 
 
 # App desktop (C6, desktop_app.py — docs/dev-notes/desktop-app.md): thư mục dữ liệu app (cookie phiên WebView, token directory) = cấm thẳng

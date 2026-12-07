@@ -1,7 +1,8 @@
 """`hub.studio` — phía hub của cổng đăng nhập (plan-studio-portal §4, §6.3, §6b.2; S2).
 
 - `portal_login(token, host)` (RPC `studio.portal_login`, CHỈ tiến trình web — token loại `web`): kiểm token handoff bằng
-  `web.portal.pubkey` (đọc cấu hình MỖI lần — đổi khoá có hiệu lực ngay), `iss` = `web.portal.realm`, `aud` = hub_id, hạn, jti một lần
+  `web.portal.pubkey` (đọc cấu hình MỖI lần — đổi khoá có hiệu lực ngay), `iss` = `web.portal.realm`, `aud` = hub_id,
+  `sid` = `web.portal.studio_id` (bắt buộc — thiếu cấu hình → `not_configured`), hạn, jti một lần
   (RAM + `hub_state studio.portal_jti` — sống qua khởi động lại), Host = host của `web.public_origin`, sổ thành viên, danh sách thu hồi.
   Thành công → `{account_id, role, …}`; tiến trình web tạo phiên hub như đăng nhập thường. Audit principal `portal:<realm>:<account_id>`.
 - `members_sync {seq, members[{account_id, role}]}` — sổ thành viên do portal đẩy qua admind; `seq` phải TĂNG (bản cũ/trùng → Conflict).
@@ -46,6 +47,7 @@ REASON_TEXT = {
     "not_portal": "hub này không bật đăng nhập qua cổng",
     "not_configured": "chưa cấu hình khoá cổng đăng nhập",
     "bad_host": "sai địa chỉ Studio",
+    "bad_studio": "token dành cho Studio khác",
     "not_member": "tài khoản không còn là thành viên Studio",
     "revoked": "phiên của tài khoản đã bị thu hồi",
 }
@@ -139,7 +141,7 @@ class StudioService:
         cfg = self.cfg()
         if cfg["mode"] != "portal":
             return self._fail("not_portal")
-        if not cfg["pubkey"] or not cfg["realm"] or not cfg["origin"]:
+        if not cfg["pubkey"] or not cfg["realm"] or not cfg["origin"] or not cfg["studio_id"]:
             return self._fail("not_configured")
         from ..web.public import public_hosts
 
@@ -155,7 +157,8 @@ class StudioService:
             return self._fail("not_configured")
         cache = self._cache()
         try:
-            claims = H.verify(token, public_key=key, issuer=str(cfg["realm"]), audience=self.hub_id(), replay=cache)
+            claims = H.verify(token, public_key=key, issuer=str(cfg["realm"]), audience=self.hub_id(), studio_id=str(cfg["studio_id"]),
+                              replay=cache)
         except H.HandoffInvalid as e:
             return self._fail(e.reason)
         try:
@@ -415,8 +418,28 @@ def validate_setting(key: str, value: Any) -> None:
 
         if value is not None and not valid_studio_id(value):
             raise ValueError("web.portal.studio_id phải là Studio ID dạng st_<10 ký tự a-z2-7>")
+    elif key == "web.portal.handoff_page":
+        if not isinstance(value, bool):
+            raise ValueError("web.portal.handoff_page phải là true | false")
     else:
-        raise ValueError(f"khoá lạ {key} (web.portal.pubkey | origin | realm | studio_id)")
+        raise ValueError(f"khoá lạ {key} (web.portal.pubkey | origin | realm | studio_id | handoff_page)")
+
+
+def check_merged(merged: dict[str, Any]) -> None:
+    """Kiểm CHÉO trên cấu hình đã gộp (gọi ở `Config.set` cho khoá `web[.…]`): có cả `web.portal.studio_id` và `web.public_origin` thì
+    nhãn đầu của host public PHẢI là `host_label(studio_id)` (`st_abc…` ↔ `st-abc…`) — hub không thể nhận token của Studio này trên
+    địa chỉ của Studio khác. Chưa đặt một trong hai → không kiểm (thứ tự `config set` tuỳ ý). Sai → ValueError, không ghi."""
+    web = merged.get("web") if isinstance(merged.get("web"), dict) else {}
+    p = web.get("portal") if isinstance(web.get("portal"), dict) else {}
+    sid, origin = p.get("studio_id"), web.get("public_origin")
+    if not sid or not origin:
+        return
+    from ..realm.ids import host_label
+
+    host = (urlsplit(str(origin)).hostname or "").lower()
+    if host.split(".", 1)[0] != host_label(str(sid)):
+        raise ValueError(f"web.public_origin ({origin}) không khớp web.portal.studio_id ({sid}) — địa chỉ Studio phải là "
+                         f"https://{host_label(str(sid))}.<tên miền của hệ>")
 
 
 def attach(hub: "Hub") -> StudioService:
@@ -425,4 +448,4 @@ def attach(hub: "Hub") -> StudioService:
     return svc
 
 
-__all__ = ["MODES", "StudioService", "attach", "portal_cfg", "require_machine_admin", "validate_setting"]
+__all__ = ["MODES", "StudioService", "attach", "check_merged", "portal_cfg", "require_machine_admin", "validate_setting"]

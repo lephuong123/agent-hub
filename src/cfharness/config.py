@@ -335,9 +335,11 @@ DEFAULTS: dict[str, Any] = {
         # (`POST /login/portal`); TOTP/`/enroll`/thiết bị tin cậy tắt; `cfharness.localhost` + link một lần CLI giữ nguyên. Admind đặt
         # lúc tạo Studio; đổi chế độ → khởi động lại web. `pubkey` = khoá CÔNG KHAI Ed25519 (32 byte base64url) của hệ, `origin` =
         # https://hub.<zone>, `realm` = mã hệ (iss của token), `studio_id` = Studio ID (st_…) của hub này — admind đặt lúc tạo Studio
-        # cùng `web.public_origin` = https://st-<id>.<zone> (plan-studio-id-routing).
+        # cùng `web.public_origin` = https://st-<id>.<zone> (plan-studio-id-routing; claim `sid` của token phải khớp, nhãn host phải là
+        # st-<id> — kiểm chéo ở `config set`). `handoff_page` = biến thể Studio trên tên miền RIÊNG khác site với cổng (trang 200 +
+        # static/handoff.js thay cho 303 — cookie SameSite=Strict không đi theo 303 cross-site).
         "login_mode": "local",
-        "portal": {"pubkey": None, "origin": None, "realm": None, "studio_id": None},
+        "portal": {"pubkey": None, "origin": None, "realm": None, "studio_id": None, "handoff_page": False},
     },
     # M1 luồng A — MCP server của hub (FR-MS-*)
     "mcp_server": {
@@ -1157,6 +1159,10 @@ class HubConfig:
             from .providers import check_merged
 
             check_merged(deep_merge(DEFAULTS, over))
+        if key == "web" or key.startswith("web.public_origin") or key.startswith("web.portal"):  # nhãn host = host_label(studio_id)
+            from .studio.service import check_merged as _check_studio
+
+            _check_studio(deep_merge(DEFAULTS, over))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".yaml.tmp")
         tmp.write_text(yaml.safe_dump(over, allow_unicode=True, sort_keys=True), encoding="utf-8")

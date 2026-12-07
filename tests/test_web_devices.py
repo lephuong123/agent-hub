@@ -98,6 +98,11 @@ def dev_cookie(paths) -> str:
     return f"__Host-{cookie_name(paths.home)}_dev"
 
 
+def sess_cookie(paths) -> str:
+    """Cookie phiên trên host public = `__Host-ahub_web_<hash>` (plan-studio-id-routing PR4)."""
+    return f"__Host-{cookie_name(paths.home)}"
+
+
 def set_cookie_of(r, name: str) -> str:
     for v in r.headers.get_list("set-cookie"):
         if v.startswith(name + "="):
@@ -122,7 +127,7 @@ def browser(e: Env, app, token: str):
 
 
 def session_of(app, c, paths):
-    sid = c.cookies.get(cookie_name(paths.home))
+    sid = c.cookies.get(sess_cookie(paths))
     return app.state.web.auth.sessions.get(sid) if sid else None
 
 
@@ -306,7 +311,7 @@ async def test_local_host_never_trusts(env):
     c2 = env.client(app, base=LOCAL)
     c2.cookies.set(dev_cookie(env.paths), tok, domain="cfharness.localhost", path="/")
     r = await c2.post("/login", data={"device": "1"}, headers={"origin": LOCAL})
-    assert r.status_code == 200 and not c2.cookies.get(cookie_name(env.paths.home))
+    assert r.status_code == 200 and not c2.cookies.get(sess_cookie(env.paths))
     # public_origin cổng ≠ 443 (Funnel nhiều hub cùng host) → tắt mặc định
     app2 = env.app(public="https://an.example.com:8443")
     c3 = env.client(app2, base="https://an.example.com:8443")
@@ -333,7 +338,7 @@ async def test_device_login_rotates_and_reuse_revokes(env):
     # kẻ giữ token CŨ (đã xoay) → thu hồi thiết bị, phiên thật đang mở chết ngay
     thief = browser(env, app, tok0)
     r = await thief.post("/login", data={"device": "1"}, headers=HDR)
-    assert r.status_code == 401 and not thief.cookies.get(cookie_name(env.paths.home))
+    assert r.status_code == 401 and not thief.cookies.get(sess_cookie(env.paths))
     assert "max-age=0" in set_cookie_of(r, dev_cookie(env.paths)).lower() or 'expires=' in set_cookie_of(r, dev_cookie(env.paths)).lower()
     assert DeviceStore(env.paths).list() == []
     r = await b.get("/settings")

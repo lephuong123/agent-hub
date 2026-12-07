@@ -10,7 +10,8 @@ Bất biến:
   hoặc thêm vào Studio có sẵn.
 - Liên kết Google (port `yourharness/cloud/controlplane/service.py`): `sub` đã biết → tài khoản đó; `sub` mới + email trùng tài khoản CHƯA có
   Google → liên kết; email trùng tài khoản đã gắn `sub` KHÁC → từ chối (không tự đổi liên kết); không trùng → tài khoản mới.
-- Token handoff ký bằng khoá của hệ (`realm/keys.signing_key`), `iss` = mã hệ, `aud` = hub_id của Studio, ≤ 60 s, `jti` một lần (hub kiểm).
+- Token handoff ký bằng khoá của hệ (`realm/keys.signing_key`), `iss` = mã hệ, `aud` = hub_id của Studio, `sid` = Studio ID, ≤ 60 s,
+  `jti` một lần (hub kiểm).
 """
 
 from __future__ import annotations
@@ -689,7 +690,7 @@ class PortalService:
         key = signing_key(self.store.paths)
         if key is None:
             raise PortalError("no_key", "Hệ chưa có khoá ký — quản trị chạy `cfharness realm init --keys-only`.")
-        return handoff.mint(key, iss=self.cfg.id, aud=str(st["hub_id"]), sub=acct["id"], role=role, name=acct.get("name") or "",
+        return handoff.mint(key, iss=self.cfg.id, aud=str(st["hub_id"]), sid=str(st["id"]), sub=acct["id"], role=role, name=acct.get("name") or "",
                             email=acct.get("email") or "", roster_seq=int(st.get("roster_seq") or 0), ttl_s=HANDOFF_TTL_S,
                             now=self.now())
 
