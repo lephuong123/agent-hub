@@ -965,7 +965,6 @@ def admin_shared(p: str) -> bool:
 ADMIN_SHARED_REASON = "agent không được đọc/ghi thư mục chung của quản trị máy hay dữ liệu/cấu hình hệ cổng đăng nhập (dữ liệu của mọi user trên máy)"
 REALM_PORT_REASON = ("agent không được gọi thẳng cổng đăng nhập/router của hệ (cổng loopback của dịch vụ hệ — mọi Studio đi qua đó; chỉ "
                      "trình duyệt của người qua tunnel)")
-REALM_CLI_REASON = "agent không được chạy dịch vụ của hệ cổng đăng nhập (`cfharness realm router|…`) — chỉ quản trị máy"
 
 
 def glob_app_data(pattern: str, path: Any, ctx: GuardContext) -> str | None:

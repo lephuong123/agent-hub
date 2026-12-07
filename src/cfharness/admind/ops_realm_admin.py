@@ -24,7 +24,7 @@ from pydantic import Field
 
 from .db import new_id
 from .ops import OpError, op
-from .ops_realm import StudioP, realm_hub
+from .ops_realm import StudioP, _hub_id, realm_hub
 from .ptypes import Name, ObjId, Params, clean_text
 
 ESTOP_REASON = Literal["maintenance", "budget", "security", "policy", "incident", "other"]
@@ -200,10 +200,9 @@ def _ingress_hosts(path: str | None) -> dict[str, str] | None:
 
 @op("realm.infra", group="realm", risk="read", realm=True)
 def infra(ctx, p) -> dict[str, Any]:
-    """Tên miền/tunnel của hệ + phiên bản hub + kế hoạch chuyển hostname từ tunnel chung sang tunnel của hệ (lệnh để NGƯỜI chạy).
-    `hosts` chỉ còn hostname CŨ của hub nhập từ trước — Studio tạo mới không có tên miền riêng (plan-studio-id-routing PR2)."""
-    from .tunnel import cloudflared_bin, service_for
-
+    """Tên miền/tunnel của hệ + phiên bản hub + hostname CŨ của hub nhập cần dọn (lệnh để NGƯỜI chạy — trang không chạy gì).
+    Studio tạo mới không có tên miền riêng (plan-studio-id-routing PR2); hub nhập chuyển sang `st-<id>` khi bật đăng nhập qua cổng
+    rồi hostname cũ dọn bằng `cfharness realm decommission-hostnames` (PR5 — không bao giờ gợi ý `--overwrite-dns`)."""
     cfg = ctx.realm
     realm_hosts = _ingress_hosts(cfg.ingress_path)
     shared_path = ctx.db.get_setting("cf.ingress_path")
@@ -212,7 +211,6 @@ def infra(ctx, p) -> dict[str, Any]:
                       "d.checked_at FROM hub_users u LEFT JOIN hubs h ON h.user_id=u.id LEFT JOIN domains d ON d.hub_user_id=u.id "
                       "AND d.kind='hub' AND d.state!='revoked' WHERE u.realm=? AND u.host_id=? AND u.state!='deleted' ORDER BY d.sub",
                       (cfg.id, ctx.db.host_id))
-    cf = cloudflared_bin()
     items, versions = [], {}
     for r in rows:
         versions[r["version"] or "?"] = versions.get(r["version"] or "?", 0) + 1
@@ -221,29 +219,26 @@ def infra(ctx, p) -> dict[str, Any]:
         fqdn = f"{r['sub']}.{cfg.zone}"
         on_realm = realm_hosts is not None and fqdn in realm_hosts
         in_shared = fqdn in shared_hosts
-        cmds: list[str] = []
-        if not on_realm or in_shared:
-            svc = service_for(int(r["web_port"])) if r["web_port"] else "http://127.0.0.1:<cổng web>"
-            cmds = [f"{cf} tunnel route dns --overwrite-dns {cfg.tunnel_id} {fqdn}",
-                    f"# thêm vào {cfg.ingress_path}: - hostname: {fqdn}  service: {svc}"]
-            if in_shared:
-                cmds.append(f"# gỡ {fqdn} khỏi {shared_path}")
-            cmds.append(f"sudo launchctl kickstart -k system/{cfg.tunnel_label}")
-            if in_shared:
-                cmds.append("sudo launchctl kickstart -k system/<nhãn tunnel chung> # sau khi gỡ hostname")
+        cmds = [f"# 1. Trang Studio › Đăng nhập qua cổng › Bật — hub chuyển sang {cfg.studio_origin(r['studio_id'])}",
+                f"sudo cfharness realm decommission-hostnames --realm {cfg.id}   # 2. xem kế hoạch (chạy thử)",
+                f"sudo cfharness realm decommission-hostnames --realm {cfg.id} --write   # 3. dọn {fqdn} (xoá theo record id đã lưu)"]
+        if in_shared:
+            cmds.append(f"# {fqdn} còn trong ingress tunnel chung ({shared_path}) — gỡ tay ở đó rồi kickstart tunnel chung")
         items.append({"studio_id": r["studio_id"], "fqdn": fqdn, "domain_state": r["dstate"],
                       "checked_at": r["checked_at"], "on_realm_tunnel": on_realm, "in_shared_tunnel": in_shared, "version": r["version"],
                       "last_seen": r["last_seen"], "commands": cmds})
     return {"zone": cfg.zone, "portal_host": cfg.portal_host, "tunnel_id": cfg.tunnel_id, "tunnel_label": cfg.tunnel_label,
             "ingress_path": cfg.ingress_path, "ingress_ok": realm_hosts is not None,
             "portal_on_tunnel": realm_hosts is not None and cfg.portal_host in realm_hosts, "hosts": items, "versions": versions,
-            "to_move": sum(1 for i in items if i["commands"])}
+            "to_move": len(items)}
 
 
 # ============================================================================ nhập hub cũ (§5.3, S7)
 @op("realm.import_scan", group="realm", risk="read", realm=True)
 def import_scan(ctx, p) -> list[dict[str, Any]]:
-    """Hub có sẵn (ngoài mọi hệ) có tên miền thuộc zone của hệ → ứng viên nhập: user OS, tên miền, email (portal tìm chủ theo email)."""
+    """Hub có sẵn (ngoài mọi hệ) có tên miền thuộc zone của hệ → ứng viên nhập: user OS, tên miền, email (portal tìm chủ theo email).
+    Thêm hub ĐÃ thuộc hệ này nhưng thiếu `studio_id` (nhập trước plan-studio-id-routing, trigger v7 không đụng hàng cũ) → `relink: true`
+    + `hub_id` để portal nối lại đúng Studio sẵn có (giữ Studio ID của portal.db) thay vì để hub kẹt: mọi op `realm.*` khoá theo studio_id."""
     rows = ctx.db.all("SELECT u.id AS uid, u.os_user, u.email, u.full_name, u.state, d.sub FROM hub_users u JOIN domains d "
                       "ON d.hub_user_id=u.id AND d.kind='hub' AND d.state!='revoked' JOIN zones z ON z.id=d.zone_id "
                       "WHERE u.host_id=? AND u.realm IS NULL AND u.state IN ('active','suspended') AND z.name=? ORDER BY d.sub",
@@ -255,6 +250,11 @@ def import_scan(ctx, p) -> list[dict[str, Any]]:
         seen.add(r["uid"])
         out.append({"os_user": r["os_user"], "host": f"{r['sub']}.{ctx.realm.zone}", "email": (r["email"] or "").strip().lower(),
                     "full_name": clean_text(r["full_name"] or ""), "state": r["state"]})
+    stranded = ctx.db.all("SELECT os_user, email, full_name, state FROM hub_users WHERE host_id=? AND realm=? AND studio_id IS NULL "
+                          "AND state IN ('active','suspended') ORDER BY os_user", (ctx.db.host_id, ctx.realm.id))
+    for r in stranded:
+        out.append({"os_user": r["os_user"], "host": "", "email": (r["email"] or "").strip().lower(),
+                    "full_name": clean_text(r["full_name"] or ""), "state": r["state"], "relink": True, "hub_id": _hub_id(r["os_user"])})
     return out
 
 
@@ -273,7 +273,6 @@ def portal_enable(ctx, p: StudioP) -> dict[str, Any]:
     web.portal.{realm, origin, pubkey}, cuối cùng web.login_mode=portal. AI giữ nguyên. Trả cả `web_port` để cổng ghi cho router."""
     from ..realm.keys import key_id, read_public
     from ..realm.paths import RealmPaths
-    from .ops_realm import _hub_id
 
     u = realm_hub(ctx, p.studio_id)
     if u["state"] not in ("active", "suspended"):

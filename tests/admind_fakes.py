@@ -85,6 +85,14 @@ class FakeCF:
         self.records[zone_id].append(r)
         return r
 
+    def dns_list(self, zone_id: str) -> list[dict[str, Any]]:
+        self.calls.append(("dns_list", zone_id))
+        return [dict(r) for r in self.records.get(zone_id, [])]
+
+    def dns_get(self, zone_id: str, record_id: str) -> dict[str, Any] | None:
+        self.calls.append(("dns_get", (zone_id, record_id)))
+        return next((dict(r) for r in self.records.get(zone_id, []) if r["id"] == record_id), None)
+
     def dns_delete(self, zone_id: str, record_id: str) -> None:
         self.calls.append(("dns_delete", (zone_id, record_id)))
         self.records[zone_id] = [r for r in self.records.get(zone_id, []) if r["id"] != record_id]

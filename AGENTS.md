@@ -961,6 +961,7 @@ Kế hoạch: `docs/dev-notes/plan-studio-portal.md` (Q1–Q13 đã chốt); đ�
 | `realm/store.py` | `portal.db` (bảng §7 + `addons`/`account_addons`), audit chuỗi băm append-only, trigger "còn ít nhất một chủ", writer DUY NHẤT (`flock` → `PortalBusy`), `create_realm_admin` (token kích hoạt chỉ lưu sha256) |
 | `realm/keys.py`, `realm/ids.py` | Khoá Ed25519 handoff (riêng trong `vault/`, công khai `handoff.pub`, `kid`); Studio ID `st_…` → user macOS `<prefix><10 ký tự>` |
 | `realm/install.py`, `realm/cli.py` | User dịch vụ `_cfh_p<id>`, nhóm `cfh-realm-<id>`, LaunchDaemon portal + tunnel riêng; `cfharness realm init|show|admin-create` (in mặc định, `--write` cần root) |
+| `admind/ops_realm_dns.py` | Op `realmops.*` (root_only, KHÔNG phải `realm.*`): `dns_wildcard_check` (chỉ đọc DNS), `decommission_plan|apply` (xoá CNAME CHỈ theo `domains.dns_record_id` đã lưu + đích đúng tunnel hệ, không bao giờ theo tên; MỘT lần sửa ingress + MỘT kickstart trước khi xoá) ← CLI `cfharness realm dns-wildcard <hệ> --check` / `decommission-hostnames --realm <hệ> [--write]`. Test: `tests/test_realm_dns_ops.py` |
 | `admind/ops_realm.py`, `admind/studio_jobs.py` | Op `realm.*` + job `studio.create|sleep|wake|delete` (bản cài chung `/opt/cfharness`, không TOTP, cổng trong dải hệ, CNAME/ingress trên tunnel của hệ, `web.login_mode=portal`) |
 
 Bất biến: op `realm.*` CHỈ nhận từ uid user dịch vụ của hệ (do kernel báo qua socket riêng `cfharness-realm-<id>/admind.sock`, không bao giờ theo

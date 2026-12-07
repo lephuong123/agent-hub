@@ -109,3 +109,25 @@ def test_realm_import_scan_and_portal_enable(env, realm_root):  # noqa: F811
     assert env.rerr("cc", "realm.portal_disable", {"studio_id": SID}) == "forbidden"
     assert env.rok("tt", "realm.portal_disable", {"studio_id": SID})["login_mode"] == "local"
     assert r.ran("config set web.login_mode local")
+
+
+def test_realm_import_relink_stranded_hub(env):  # noqa: F811
+    """Hub nhập vào hệ TRƯỚC định tuyến theo ID (realm có, studio_id NULL — trigger v7 không đụng hàng cũ): `import_scan` liệt kê
+    `relink: true` + hub_id; `import_existing` nối lại Studio ID sẵn có của portal (không cần tên miền cũ còn trong sac.db)."""
+    db = env.state.db
+    db.exec("DROP TRIGGER hub_users_realm_sid_ins")  # mô phỏng hàng cũ trước v7
+    db.exec("INSERT INTO hub_users(id, host_id, os_user, full_name, email, state, realm, created_at) VALUES "
+            "('u_00000000000000c1', ?, 'kethub', 'Hub Kẹt', 'Ket@Ex.com', 'active', 'tt', 0)", (db.host_id,))
+    db.exec("INSERT INTO hubs(id, host_id, user_id, web_port, mcp_port, realm) VALUES ('hub_c', ?, 'u_00000000000000c1', 8741, 8742, 'tt')",
+            (db.host_id,))
+    assert env.rerr("tt", "realm.studio_get", {"studio_id": SID}) == "forbidden"  # kẹt: không op realm.* nào tới được
+    scan = env.rok("tt", "realm.import_scan")
+    assert [(s["os_user"], s.get("relink")) for s in scan] == [("kethub", True)]
+    assert scan[0]["email"] == "ket@ex.com" and len(scan[0]["hub_id"]) == 16
+    assert env.rok("cc", "realm.import_scan") == []  # hệ khác không thấy
+    assert env.rerr("cc", "realm.import_existing", {"os_user": "kethub", "studio_id": SID}) == "forbidden"
+    out = env.rok("tt", "realm.import_existing", {"os_user": "kethub", "studio_id": SID})
+    assert out["studio_id"] == SID and out["host"] == ""
+    assert db.one("SELECT studio_id FROM hub_users WHERE id='u_00000000000000c1'")["studio_id"] == SID
+    assert env.rok("tt", "realm.import_scan") == []
+    assert env.rok("tt", "realm.studio_get", {"studio_id": SID})["state"] == "active"

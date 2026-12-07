@@ -67,6 +67,7 @@ OP_MODULES = (
     "cfharness.admind.ops_extra",
     "cfharness.admind.ops_realm",
     "cfharness.admind.ops_realm_admin",
+    "cfharness.admind.ops_realm_dns",
 )
 
 

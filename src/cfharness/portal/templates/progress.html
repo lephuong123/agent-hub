@@ -12,10 +12,10 @@
   {% elif info.state == "failed" %}
     <div class="p-row p-row--between"><h1 class="p-h1">Chưa tạo xong Studio</h1><span class="p-tag p-tag--danger">Lỗi</span></div>
     <p class="p-muted p-mono p-small">{{ studio.id | studio_host }}</p>
-    {{ alert("danger", "Máy chủ gặp lỗi ở một bước. Địa chỉ vẫn được giữ cho bạn. Thử lại thường xong; nếu vẫn lỗi, gửi mã lỗi cho quản trị hệ." ~ (" Mã lỗi: " ~ studio.error_code if studio.error_code else ""), role="alert") }}
+    {{ alert("danger", "Máy chủ gặp lỗi ở một bước. Studio vẫn được giữ cho bạn. Thử lại thường xong; nếu vẫn lỗi, gửi mã lỗi cho quản trị hệ." ~ (" Mã lỗi: " ~ studio.error_code if studio.error_code else ""), role="alert") }}
     <ol class="p-steps">{% for s in info.steps %}<li class="p-step{% if s.state == 'done' %} p-step--done{% elif s.state == 'failed' %} p-step--failed{% endif %}"><span class="p-step__title">{{ s.title }}</span></li>{% endfor %}</ol>
     <div class="p-actions">
-      <form action="/studios/{{ studio.id }}/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost" type="submit">Huỷ và trả lại địa chỉ</button></form>
+      <form action="/studios/{{ studio.id }}/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost" type="submit">Huỷ tạo Studio</button></form>
       {% if attempts < 3 %}<form action="/studios/{{ studio.id }}/retry" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--primary" type="submit">Thử lại</button></form>
       {% else %}<p class="p-hint">Đã thử lại nhiều lần — cần quản trị hệ kiểm tra.</p>{% endif %}
     </div>

@@ -87,6 +87,30 @@ class CloudflareAPI:
             raise CloudflareError(f"{fqdn} đã có bản ghi {r.get('type')} — không ghi đè")
         return self._call("POST", f"/zones/{zone_id}/dns_records", body)
 
+    def dns_list(self, zone_id: str, *, max_pages: int = 50) -> list[dict[str, Any]]:
+        """MỌI bản ghi DNS của zone (CHỈ ĐỌC, phân trang 100/trang, trần `max_pages`) — cho `realm dns-wildcard --check`."""
+        out: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            status, data = self.transport("GET", f"/zones/{zone_id}/dns_records?per_page=100&page={page}", None)
+            if status >= 400 or not data.get("success", status < 400):
+                errs = data.get("errors") or []
+                msg = "; ".join(str(e.get("message")) for e in errs if isinstance(e, dict)) or f"HTTP {status}"
+                raise CloudflareError(f"Cloudflare: {msg}", status, errs)
+            out.extend(data.get("result") or [])
+            info = data.get("result_info") or {}
+            if page >= int(info.get("total_pages") or 1):
+                return out
+        raise CloudflareError(f"zone có quá {max_pages * 100} bản ghi — dừng đọc")
+
+    def dns_get(self, zone_id: str, record_id: str) -> dict[str, Any] | None:
+        """Một bản ghi theo ID (CHỈ ĐỌC); không còn (404) → None. Dọn hostname cũ chỉ xoá theo ID, không bao giờ theo tên."""
+        try:
+            return self._call("GET", f"/zones/{zone_id}/dns_records/{record_id}") or None
+        except CloudflareError as e:
+            if e.status == 404:
+                return None
+            raise
+
     def dns_delete(self, zone_id: str, record_id: str) -> None:
         self._call("DELETE", f"/zones/{zone_id}/dns_records/{record_id}")
 

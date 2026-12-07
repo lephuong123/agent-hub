@@ -517,3 +517,30 @@ def test_portal_with_real_admind_dispatcher(env, tmp_path):  # noqa: F811
     finally:
         store.close()
 
+
+
+def test_waking_keeps_deep_link_next(P):
+    """Router gửi Studio đang ngủ về `/s/<id>?next=<đường dẫn>` — trang đánh thức giữ `next` (đã lọc) cho lúc thức xong + nút thử lại."""
+    st = _ready(P)
+    P.store.exec("UPDATE studios SET state='sleeping'")
+    P.admind.hubs["h1"]["state"] = "sleeping"
+    u = f"/s/{st['id']}"
+    r = P.c.get(u + "?next=/tasks/t_1")
+    assert r.status_code == 202
+    assert f'data-next="{u}?next=%2Ftasks%2Ft_1"' in r.text and f'href="{u}?next=%2Ftasks%2Ft_1"' in r.text
+    r = P.c.get(u + "?next=//evil.example")  # next lạ bị bỏ
+    assert f'data-next="{u}"' in r.text and "evil" not in r.text
+
+
+def test_refresh_backfills_web_port_and_enter_refuses_without_it(P):
+    """Studio `ready` thiếu `web_port` (trước v6 / portal chết giữa chừng / hub nhập chưa bật cổng): refresh bù từ `realm.studio_get`;
+    vẫn thiếu → không handoff (router chắc chắn 502)."""
+    st = _ready(P)
+    acct = P.store.one("SELECT * FROM accounts WHERE id=?", (st["owner_account_id"],))
+    P.store.exec("UPDATE studios SET web_port=NULL")
+    P.admind.hubs["h1"]["web_port"] = None
+    dec, data = P.svc.enter(acct, st["id"])
+    assert dec == "unavailable" and data["reason"] == "no_web_port"
+    P.admind.hubs["h1"]["web_port"] = 8755
+    dec, _ = P.svc.enter(acct, st["id"])
+    assert dec == "handoff" and P.store.one("SELECT web_port FROM studios")["web_port"] == 8755
