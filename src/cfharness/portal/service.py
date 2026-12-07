@@ -53,12 +53,13 @@ SECRET_NAMES = ("google.client_secret", "smtp.password", "turnstile.secret")
 HUB_STATE = {"creating": "provisioning", "create_failed": "failed", "active": "ready", "sleeping": "sleeping", "suspended": "locked",
              "deleting": "deleting", "revoked": "deleting", "deleted": "deleted"}
 # bước job studio.create (admind) → 6 bước người hiểu (FLOW 10-auth §3 `prov.steps`)
-PROV_STEPS = ("Đăng ký Studio", "Chuẩn bị không gian riêng", "Cài Studio", "Mở địa chỉ trên Internet", "Kết nối AI dùng chung",
+PROV_STEPS = ("Đăng ký Studio", "Chuẩn bị không gian riêng", "Cài Studio", "Khởi động Studio", "Kết nối AI dùng chung",
               "Kiểm tra lần cuối")
 PROV_NOTES = ("", "Mỗi Studio có vùng dữ liệu tách biệt, Studio khác không đọc được.", "Cài điều phối viên và các công cụ.", "", "",
               "")
-STEP_GROUP = {"os_user": 1, "realm_group": 1, "shared_install": 2, "config": 2, "launchd": 2, "manager": 2, "shared_dirs": 2,
-              "domain": 3, "portal_config": 4, "doctor": 5, "finish": 5}
+# Studio không có bước tên miền (plan-studio-id-routing PR2) — "Khởi động Studio" = LaunchDaemon daemon + web + thư mục chung.
+STEP_GROUP = {"os_user": 1, "realm_group": 1, "shared_install": 2, "config": 2, "manager": 2, "launchd": 3, "shared_dirs": 3,
+              "portal_config": 4, "doctor": 5, "finish": 5}
 ROLE_VI = {"owner": "Chủ Studio", "admin": "Quản trị", "member": "Thành viên", "viewer": "Người xem"}
 
 

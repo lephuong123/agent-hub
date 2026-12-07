@@ -14,6 +14,12 @@ from typing import Any, Callable
 API = "https://api.cloudflare.com/client/v4"
 
 Transport = Callable[[str, str, dict[str, Any] | None], tuple[int, dict[str, Any]]]
+COMMENT = "cfharness SAC"  # comment admind gắn vào bản ghi nó tạo — dấu "của mình" khi chưa lưu record id
+
+
+def owned_record(rec: dict[str, Any], record_id: str | None) -> bool:
+    """Bản ghi DNS do admind tạo: trùng `record_id` đã lưu, hoặc mang comment `cfharness SAC`."""
+    return bool(record_id and rec.get("id") == record_id) or rec.get("comment") == COMMENT
 
 
 class CloudflareError(RuntimeError):
@@ -65,14 +71,18 @@ class CloudflareAPI:
     def dns_find(self, zone_id: str, fqdn: str) -> list[dict[str, Any]]:
         return self._call("GET", f"/zones/{zone_id}/dns_records?name={fqdn}") or []
 
-    def cname_upsert(self, zone_id: str, fqdn: str, target: str) -> dict[str, Any]:
-        """CNAME proxied `fqdn → target`. Có bản ghi cùng tên: đúng đích → giữ; khác → sửa (chỉ khi là CNAME)."""
+    def cname_upsert(self, zone_id: str, fqdn: str, target: str, *, record_id: str | None = None) -> dict[str, Any]:
+        """CNAME proxied `fqdn → target`. Có bản ghi cùng tên: đúng đích + proxied → giữ; CNAME khác đích → CHỈ sửa khi đó là bản ghi
+        CHÍNH admind đã tạo (`record_id` = `domains.dns_record_id` đã lưu, hoặc comment `cfharness SAC`); bản ghi của người/app khác hay
+        loại khác (A/AAAA/TXT…) → `CloudflareError`, không bao giờ ghi đè (plan-studio-id-routing, Câu hỏi 9)."""
         cur = self.dns_find(zone_id, fqdn)
-        body = {"type": "CNAME", "name": fqdn, "content": target, "proxied": True, "ttl": 1, "comment": "cfharness SAC"}
+        body = {"type": "CNAME", "name": fqdn, "content": target, "proxied": True, "ttl": 1, "comment": COMMENT}
         for r in cur:
             if r.get("type") == "CNAME":
                 if r.get("content") == target and r.get("proxied"):
                     return r
+                if not owned_record(r, record_id):
+                    raise CloudflareError(f"{fqdn} đã có CNAME không do cfharness tạo — không ghi đè")
                 return self._call("PUT", f"/zones/{zone_id}/dns_records/{r['id']}", body)
             raise CloudflareError(f"{fqdn} đã có bản ghi {r.get('type')} — không ghi đè")
         return self._call("POST", f"/zones/{zone_id}/dns_records", body)

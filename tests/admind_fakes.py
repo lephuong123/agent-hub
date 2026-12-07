@@ -69,14 +69,19 @@ class FakeCF:
     def dns_find(self, zone_id: str, fqdn: str) -> list[dict[str, Any]]:
         return [r for r in self.records.get(zone_id, []) if r["name"] == fqdn]
 
-    def cname_upsert(self, zone_id: str, fqdn: str, target: str) -> dict[str, Any]:
+    def cname_upsert(self, zone_id: str, fqdn: str, target: str, *, record_id: str | None = None) -> dict[str, Any]:
+        """Cùng luật với `CloudflareAPI.cname_upsert`: chỉ sửa CNAME do cfharness tạo (record id đã lưu / comment)."""
+        from cfharness.admind.cloudflare import COMMENT, CloudflareError, owned_record
+
         self.calls.append(("cname", (zone_id, fqdn, target)))
         for r in self.records.setdefault(zone_id, []):
             if r["name"] == fqdn:
+                if r.get("type") != "CNAME" or (r.get("content") != target and not owned_record(r, record_id)):
+                    raise CloudflareError(f"{fqdn} đã có bản ghi không do cfharness tạo — không ghi đè")
                 r["content"] = target
                 return r
         self.n += 1
-        r = {"id": f"rec{self.n}", "type": "CNAME", "name": fqdn, "content": target, "proxied": True}
+        r = {"id": f"rec{self.n}", "type": "CNAME", "name": fqdn, "content": target, "proxied": True, "comment": COMMENT}
         self.records[zone_id].append(r)
         return r
 

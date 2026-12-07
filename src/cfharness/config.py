@@ -334,9 +334,10 @@ DEFAULTS: dict[str, Any] = {
         # plan-studio-portal S2 (docs/dev-notes/studio-s2.md): `portal` = host public chỉ vào bằng token handoff của cổng đăng nhập
         # (`POST /login/portal`); TOTP/`/enroll`/thiết bị tin cậy tắt; `cfharness.localhost` + link một lần CLI giữ nguyên. Admind đặt
         # lúc tạo Studio; đổi chế độ → khởi động lại web. `pubkey` = khoá CÔNG KHAI Ed25519 (32 byte base64url) của hệ, `origin` =
-        # https://hub.<zone>, `realm` = mã hệ (iss của token).
+        # https://hub.<zone>, `realm` = mã hệ (iss của token), `studio_id` = Studio ID (st_…) của hub này — admind đặt lúc tạo Studio
+        # cùng `web.public_origin` = https://st-<id>.<zone> (plan-studio-id-routing).
         "login_mode": "local",
-        "portal": {"pubkey": None, "origin": None, "realm": None},
+        "portal": {"pubkey": None, "origin": None, "realm": None, "studio_id": None},
     },
     # M1 luồng A — MCP server của hub (FR-MS-*)
     "mcp_server": {

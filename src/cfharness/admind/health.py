@@ -3,6 +3,7 @@
 Mỗi tên miền: DNS (CNAME đúng `<tunnel-id>.cfargotunnel.com` trong ĐÚNG zone — qua API), ingress (hostname có trong file tunnel và trỏ
 đúng cổng web của hub), tunnel có connector, HTTPS trả trang (mã 200/30x, không phải lỗi Cloudflare 52x/530/1033), chứng chỉ còn > 14 ngày.
 Lệch → cảnh báo `domain_*` (subject = id tên miền); hết lệch → hồi phục.
+Chỉ cho hub standalone/SAC: Studio của hệ không có hàng `domains` (không bao giờ bị kiểm ở đây, không tính `hub_without_domain`).
 """
 
 from __future__ import annotations
@@ -122,8 +123,9 @@ def reconcile(state: "State", ing: Any) -> list[dict[str, Any]]:
         for host, svc in ing.hosts().items():
             if host not in known:
                 issues.append({"kind": "orphan_ingress", "host": host, "service": svc})
-    for u in state.db.all("SELECT u.id, u.os_user FROM hub_users u WHERE u.state='active' AND NOT EXISTS (SELECT 1 FROM domains d WHERE "
-                          "d.hub_user_id=u.id AND d.kind='hub' AND d.state!='revoked')"):
+    # Studio của hệ không có tên miền riêng (origin st-<id> qua wildcard + router của hệ — plan-studio-id-routing) → không phải lệch
+    for u in state.db.all("SELECT u.id, u.os_user FROM hub_users u WHERE u.state='active' AND u.realm IS NULL AND NOT EXISTS (SELECT 1 "
+                          "FROM domains d WHERE d.hub_user_id=u.id AND d.kind='hub' AND d.state!='revoked')"):
         issues.append({"kind": "hub_without_domain", "user": u["os_user"], "user_id": u["id"]})
     ports: dict[int, list[str]] = {}
     for h in state.db.all("SELECT h.web_port, h.mcp_port, u.os_user FROM hubs h JOIN hub_users u ON u.id=h.user_id WHERE u.state!='deleted'"):

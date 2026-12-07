@@ -299,6 +299,31 @@ PR1 và PR3 làm song song được. PR2 cần PR1. PR4 cần PR1 và PR3. Nghi�
 - Còn lại / lệch: bước domain vẫn trong job (PR2 gỡ) nhưng nhãn = `st-<id>`; hub nhập giữ host cũ trong khi cổng trỏ `st-<id>` (cần PR3/PR5,
   ghi ở `studio-runbook.md` §8); hub suy Studio ID từ nhãn `public_origin` tới khi PR4 thêm claim `sid`; landing/apex chưa đổi.
 
+## Đã làm — PR2 (Gỡ domain khỏi vòng đời Studio, nhánh `feat/studio-no-domain`)
+
+- `admind/studio_jobs.py`: `studio.create` = os_user → realm_group → shared_install → **`StudioConfigStep`** → portal_config → launchd →
+  manager → shared_dirs → **`StudioDoctorStep`** → finish (bỏ `DomainStep`/`HttpsCheck`); `studio.delete` bỏ `RevokeDomains`; `on_cancel`
+  riêng (`_on_studio_cancel`, không đụng `domains`). `StudioConfigStep` (lớp con `ConfigStep`, `lifecycle.ConfigStep.sets()` tách ra để
+  ghi đè) đặt `web.public_origin = RealmConfig.studio_origin(studio_id)` (TÍNH từ ID, không nhận từ tham số) + `web.portal.studio_id`.
+  `StudioDoctorStep` chỉ `doctor` + `local_probe(web_port, st-<id>.<zone>)` — không dò HTTPS từ ngoài.
+- `admind/ops_realm.studio_create`: bỏ yêu cầu `zones.cf_zone_id`, `check_sub`, insert `domains`, params `fqdn|domain_id`. Xung đột chỉ còn
+  theo Studio ID / user macOS. `import_existing` vẫn ĐỌC `domains` (hub cũ có hostname riêng).
+- `web.portal.studio_id`: mặc định `None` trong `config.DEFAULTS`, kiểm dạng ở `studio/service.validate_setting`, có trong `portal_cfg`,
+  thêm vào allowlist `admind/ops_lifecycle.ADMIN_KEYS` (pattern `RI.STUDIO_ID_PATTERN`). Kiểm "nhãn đầu `public_origin` = `host_label(sid)`"
+  để PR4 (cần đọc khoá khác của config).
+- Health: `reconcile` không báo `hub_without_domain` cho hub thuộc hệ (`u.realm IS NULL`); `check_domains` vốn chỉ duyệt hàng `domains`.
+  `realm.infra` chỉ còn liệt kê hostname CŨ của hub nhập (trang Admin › Hạ tầng đổi chữ tương ứng). Portal: bước tiến độ "Mở địa chỉ trên
+  Internet" → "Khởi động Studio" (launchd + shared_dirs).
+- `admind/cloudflare.cname_upsert(…, record_id=)`: CNAME khác đích chỉ được sửa khi là bản ghi admind đã tạo (`record_id` = `domains.dns_record_id`
+  đã lưu, hoặc comment `cfharness SAC`); CNAME của người/app khác hay loại khác → `CloudflareError`, không ghi. `DnsCreate` truyền
+  `dns_record_id`. Module `cloudflare`/`domain_steps`/`tunnel` giữ cho hub standalone.
+- Test `tests/test_studio_no_domain.py`: quét mã nguồn `studio_jobs.py`/`ops_realm.py` + mọi lớp (cả lớp cha) của bước trong job `studio.*`/
+  `user.suspend|resume` (không import `cloudflare|domain_steps|tunnel|ops_domains`, không ghi bảng `domains`); chạy vòng đời tạo → ngủ →
+  thức → khoá → mở → xoá + huỷ với Cloudflare giả nổ ở mọi lời gọi và import module tên miền bị chặn; `cname_upsert` với transport giả.
+- Còn lại / lệch: Studio mới tạo chưa vào được từ Internet cho tới PR3 (wildcard + router); xoá Studio NHẬP để lại hostname cũ (dọn bằng
+  `domain.revoke` của SAC hoặc PR5); gợi ý `--overwrite-dns` trong `realm.infra` (hub nhập) để PR5; `DnsDelete` (hub standalone) vẫn khớp
+  theo tên + đích `*.cfargotunnel.com` — PR5 thêm khớp theo record id cho `decommission-hostnames`.
+
 ## Rủi ro & câu hỏi cần chủ repo chốt
 
 1. **`studio_suffix`: dùng `*.<zone>` hay một domain đăng ký riêng?**

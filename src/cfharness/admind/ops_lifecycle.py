@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from ..realm.ids import STUDIO_ID_PATTERN
 from ..redact import redact_str
 from . import lifecycle  # noqa: F401 — đăng ký loại job user.*
 from .db import new_id
@@ -396,7 +397,8 @@ def hub_pin(ctx, p: PinP) -> dict[str, Any]:
 
 
 ADMIN_KEYS = {"hub.max_concurrent_runs": r"^\d{1,2}$", "workspace.confine.root": r"^/Users/[A-Za-z0-9_.-]+(/[^\0]{0,200})?$",
-              "web.public_origin": r"^https://[a-z0-9.-]+$", "admin_export.enabled": r"^(true|false)$", "admin_export.interval_s": r"^\d{2,4}$"}
+              "web.public_origin": r"^https://[a-z0-9.-]+$", "web.portal.studio_id": STUDIO_ID_PATTERN,
+              "admin_export.enabled": r"^(true|false)$", "admin_export.interval_s": r"^\d{2,4}$"}
 
 
 class HubConfigP(UserRefP):

@@ -71,7 +71,8 @@ def test_realm_infra_read_only_plan(env):
     n = len(r.calls)
     out = env.rok("tt", "realm.infra")
     assert out["zone"] == "example.com" and out["ingress_ok"] is True
-    assert out["hosts"] and all(h["fqdn"].endswith(".example.com") for h in out["hosts"])
+    # Studio mới không có tên miền riêng → không nằm trong danh sách hostname cần chuyển; phiên bản vẫn đếm
+    assert out["hosts"] == [] and out["to_move"] == 0 and sum(out["versions"].values()) == 1
     assert len(r.calls) == n  # chỉ đọc — không chạy lệnh nào
     assert "cchc.vn" not in json.dumps(out)
 

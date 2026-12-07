@@ -80,7 +80,12 @@ cloudflared tunnel route dns <UUID> trungtamdhs.com        # trang giới thiệ
 cloudflared tunnel route dns <UUID> hub.trungtamdhs.com    # cổng đăng nhập
 ```
 
-File ingress `/etc/cfharness/tunnels/tt.yml` (do bước 3 tạo) đã trỏ `hub.trungtamdhs.com` về cổng loopback. Studio mới do admind tự thêm vào.
+File ingress `/etc/cfharness/tunnels/tt.yml` (do bước 3 tạo) đã trỏ `hub.trungtamdhs.com` về cổng loopback.
+
+> **Studio không có tên miền riêng (plan-studio-id-routing PR2).** Tạo/xoá Studio KHÔNG ghi DNS, KHÔNG sửa ingress, KHÔNG kickstart
+> tunnel, không cần zone trong SAC. Hub của Studio được đặt `web.public_origin = https://st-<ID>.<zone>` + `web.portal.studio_id`; địa
+> chỉ đó chỉ truy cập được khi hệ đã có wildcard `*.<zone>` + router (PR3 — chưa có: tới lúc đó Studio mới tạo chưa vào được từ
+> Internet, chỉ kiểm được trên loopback).
 
 Kiểm tra:
 
@@ -138,6 +143,9 @@ Một hub có tên miền thuộc zone của hệ (ví dụ `lanh.trungtamdhs.co
 3. Giữ ô "Giữ AI Claude sẵn có của hub". Ô này cấp `ai.claude = hub` cho chủ, nên hub vẫn dùng token Claude cũ. Nếu bỏ chọn, Studio chỉ còn AI local.
 4. Bấm **Nhập thành Studio**. Hub chưa đổi cách đăng nhập (vẫn `login_mode=local`).
 
+> **Xoá Studio nhập** (PR2): job `studio.delete` không còn thu hồi tên miền. Hostname cũ (`lanh.<zone>`) + ingress của nó ở lại → gỡ bằng
+> SAC (Tên miền › Thu hồi, job `domain.revoke`) hoặc `cfharness realm decommission-hostnames` (PR5) sau khi xoá.
+>
 > **Giới hạn hiện tại (plan-studio-id-routing PR1):** Studio nhập được cấp Studio ID mới (`st_…`) nhưng vẫn chạy ở địa chỉ cũ (`lanh.<zone>`).
 > Nút "Vào Studio" trên cổng trỏ tới `https://st-<ID>.<zone>`, nên CHƯA bật "đăng nhập qua cổng" cho hub nhập cho tới khi có router
 > (PR3) + `decommission-hostnames` (PR5) — dùng tiếp đăng nhập cũ của hub (`login_mode=local`).
