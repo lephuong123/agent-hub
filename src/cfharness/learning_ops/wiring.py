@@ -116,7 +116,7 @@ class LearningOps:
             except Exception:  # pragma: no cover
                 log.exception("graph mirror tick lỗi")
         if self._golden_suggest_due(loop_t):
-            out["golden_suggest"] = self.hub.evals.golden.auto_suggest()
+            out["golden_suggest"] = await self.hub.evals.golden.auto_suggest_async()
         return out
 
     def _golden_suggest_due(self, loop_t: float) -> bool:

@@ -318,9 +318,30 @@ class GoldenStore:
         sql = "SELECT * FROM golden_suggestions" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY created_at DESC LIMIT ?"
         return [_srow(r) for r in self.conn.execute(sql, (*args, int(limit)))]  # type: ignore[misc]
 
-    def _human_touched(self, task_id: str | None, run_ids: list[str]) -> bool:
+    def _touch_index(self) -> tuple[set[str], set[str]]:
+        """(run, task) người đã chạm — gom MỘT lần cho cả lượt quét (trước: 3 truy vấn × mỗi task done; `events` theo run đọc hàng
+        nghìn dòng/run → `auto_suggest` chặn event loop ~15 s/giờ trên hub 800k event, 2026-12-07). Cùng điều kiện với `_human_touched`."""
+        kinds = ",".join("?" * len(HUMAN_TOUCH_SIGNALS))
+        runs: set[str] = set()
+        tasks: set[str] = set()
+        for tid, rid in self.conn.execute(f"SELECT task_id, run_id FROM signals WHERE kind IN ({kinds})", HUMAN_TOUCH_SIGNALS):
+            if tid:
+                tasks.add(tid)
+            if rid:
+                runs.add(rid)
+        tasks |= {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT task_id FROM task_comments WHERE kind='comment' AND author NOT LIKE 'agent%' AND task_id IS NOT NULL")}
+        runs |= {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT run_id FROM events WHERE type IN ('run.reverted','run.takeover','user.message') AND run_id IS NOT NULL "
+            "AND (type!='user.message' OR (json_extract(payload,'$.steer') AND COALESCE(json_extract(payload,'$.by'),'user') NOT IN ('hub') "
+            "AND COALESCE(json_extract(payload,'$.by'),'user') NOT LIKE 'agent%'))")}
+        return runs, tasks
+
+    def _human_touched(self, task_id: str | None, run_ids: list[str], idx: tuple[set[str], set[str]] | None = None) -> bool:
         """Người đã sửa (Signal correction/edit_output/reject/cancel), hoàn tác (`undo`, `run.reverted`), tiếp quản, steer run
-        (mọi tin steer của người, kể cả không khớp regex correction) hay bình luận vào task."""
+        (mọi tin steer của người, kể cả không khớp regex correction) hay bình luận vào task. `idx` = `_touch_index()` của lượt quét."""
+        if idx is not None:
+            return bool(task_id and task_id in idx[1]) or any(r in idx[0] for r in run_ids)
         kinds = ",".join("?" * len(HUMAN_TOUCH_SIGNALS))
         marks = ",".join("?" * len(run_ids)) or "''"
         if self.conn.execute(f"SELECT 1 FROM signals WHERE kind IN ({kinds}) AND (task_id=? OR run_id IN ({marks})) LIMIT 1",
@@ -334,10 +355,10 @@ class GoldenStore:
             "AND json_extract(payload,'$.steer') AND COALESCE(json_extract(payload,'$.by'),'user') NOT IN ('hub') "
             "AND COALESCE(json_extract(payload,'$.by'),'user') NOT LIKE 'agent%')) LIMIT 1", tuple(run_ids)).fetchone() is not None
 
-    def _suggestion_touched(self, s: dict[str, Any]) -> bool:
+    def _suggestion_touched(self, s: dict[str, Any], idx: tuple[set[str], set[str]] | None = None) -> bool:
         task_id = s.get("task_id") or (self.hub.store.get_run(s["run_id"]) or {}).get("task_id")
         run_ids = [r[0] for r in self.conn.execute("SELECT id FROM runs WHERE task_id=?", (task_id,))] if task_id else []
-        return self._human_touched(task_id, list(dict.fromkeys([s["run_id"], *run_ids])))
+        return self._human_touched(task_id, list(dict.fromkeys([s["run_id"], *run_ids])), idx)
 
     def _auto_dismiss(self, s: dict[str, Any], why: str) -> None:
         """Người chạm vào task/run SAU khi đề xuất mở (edit_output/undo tới muộn) → tự bỏ, không cần người bấm."""
@@ -348,7 +369,7 @@ class GoldenStore:
                                     {"suggestion_id": s["id"], "decision": "reject", "by": f"auto:{why}", "channel": None, "golden_task_id": None},
                                     run_id=s["run_id"]))
 
-    def _draft(self, t: dict[str, Any], c: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    def _draft(self, t: dict[str, Any], c: dict[str, Any], idx: tuple[set[str], set[str]] | None = None) -> tuple[dict[str, Any] | None, str]:
         """Task done → (bản nháp, "ok") hoặc (None, lý do bỏ). Chỉ đọc."""
         title = str(t.get("title") or "").strip()
         body = str(t.get("body") or "").strip()
@@ -369,40 +390,53 @@ class GoldenStore:
         if task_label(self.conn, t["id"]) or any(run_label(self.hub.store, r["id"]) for r in work):
             # PR5: đề xuất mang tiêu đề/prompt/kết quả → digest, Telegram/Slack — task local_only không bao giờ thành đề xuất
             return None, "private"
-        if self._human_touched(t["id"], [r["id"] for r in runs]):
+        if self._human_touched(t["id"], [r["id"] for r in runs], idx):
             return None, "human_touched"
         checker = validate_checker({"kind": "llm_judge", "rubric": RUBRIC.format(ref=result[:1500])})
         return {"run_id": work[-1]["id"], "task_id": t["id"], "agent_id": t["assignee_agent_id"], "title": title[:120], "prompt": prompt,
                 "checker": checker, "prompt_hash": prompt_hash(prompt)}, "ok"
 
     def auto_suggest(self, *, now: datetime | None = None) -> dict[str, Any]:
-        """Quét task `done` (đủ `min_age_h` để người kịp sửa/hoàn tác) → đề xuất. Hub (daemon) gọi; KHÔNG tạo golden task."""
+        """Quét task `done` (đủ `min_age_h` để người kịp sửa/hoàn tác) → đề xuất. KHÔNG tạo golden task. Đồng bộ (RPC/test);
+        vòng nền daemon dùng `auto_suggest_async` (phần đọc chạy ở luồng đọc)."""
+        return self._apply_suggest(self._plan_suggest(now))
+
+    async def auto_suggest_async(self, *, now: datetime | None = None) -> dict[str, Any]:
+        """Như `auto_suggest` nhưng phần quét (chỉ đọc) chạy trên luồng đọc của store — event loop chỉ làm phần ghi ngắn."""
+        return self._apply_suggest(await self.hub.store.read(self._plan_suggest, now))
+
+    def _plan_suggest(self, now: datetime | None = None) -> dict[str, Any]:
+        """CHỈ ĐỌC: đề xuất mở cần tự bỏ + bản nháp mới + đếm lý do bỏ. Không ghi, không publish (chạy được ở luồng đọc)."""
         c = self.suggest_cfg()
-        out: dict[str, Any] = {"suggested": [], "skipped": {}}
+        plan: dict[str, Any] = {"dismiss": [], "drafts": [], "skipped": {}}
         if not c.get("enabled", True):
-            return out
+            return plan
         now = now or datetime.now(timezone.utc)
         upto = iso(now - timedelta(hours=float(c["min_age_h"])))
         since = iso(now - timedelta(days=float(c["lookback_days"])))
+        idx = self._touch_index()
+        sk = plan["skipped"]
         for o in self.suggestions(status="open", limit=500):
-            if self._suggestion_touched(o):
-                self._auto_dismiss(o, "human_touched")
-                out["skipped"]["human_touched_after_open"] = out["skipped"].get("human_touched_after_open", 0) + 1
+            if self._suggestion_touched(o, idx):
+                plan["dismiss"].append(o)
+                sk["human_touched_after_open"] = sk.get("human_touched_after_open", 0) + 1
         seen_tasks = {r[0] for r in self.conn.execute("SELECT task_id FROM golden_suggestions WHERE task_id IS NOT NULL")}
         hashes = {r[0] for r in self.conn.execute("SELECT prompt_hash FROM golden_suggestions WHERE prompt_hash IS NOT NULL")}
         hashes |= {prompt_hash(r[0]) for r in self.conn.execute("SELECT prompt FROM golden_tasks")}
         used_runs = {r[0] for r in self.conn.execute("SELECT run_id FROM golden_suggestions")}
         used_runs |= {r[0] for r in self.conn.execute("SELECT source_run_id FROM golden_tasks WHERE source_run_id IS NOT NULL")}
         open_n = {r[0]: r[1] for r in self.conn.execute("SELECT agent_id, COUNT(*) FROM golden_suggestions WHERE status='open' GROUP BY agent_id")}
+        for o in plan["dismiss"]:  # sẽ bị tự bỏ ở bước ghi → không còn tính vào trần đề xuất mở của agent
+            open_n[o["agent_id"]] = max(0, open_n.get(o["agent_id"], 0) - 1)
         rows = self.conn.execute("SELECT * FROM tasks WHERE status='done' AND deleted_at IS NULL AND done_at IS NOT NULL AND done_at<=? AND done_at>=? "
                                  "ORDER BY done_at DESC", (upto, since)).fetchall()
         for r in rows:
-            if len(out["suggested"]) >= int(c["max_per_scan"]):
+            if len(plan["drafts"]) >= int(c["max_per_scan"]):
                 break
             t = dict(r)
             if t["id"] in seen_tasks:
                 continue
-            d, why = self._draft(t, c)
+            d, why = self._draft(t, c, idx)
             if d is not None and (d["prompt_hash"] in hashes or d["run_id"] in used_runs):
                 d, why = None, "duplicate"
             if d is not None and open_n.get(d["agent_id"], 0) >= int(c["max_open_per_agent"]):
@@ -410,15 +444,28 @@ class GoldenStore:
             if d is not None and self.conn.execute("SELECT 1 FROM agents WHERE id=? AND deleted_at IS NULL", (d["agent_id"],)).fetchone() is None:
                 d, why = None, "agent_gone"
             if d is None:
-                out["skipped"][why] = out["skipped"].get(why, 0) + 1
+                sk[why] = sk.get(why, 0) + 1
+                continue
+            hashes.add(d["prompt_hash"])
+            open_n[d["agent_id"]] = open_n.get(d["agent_id"], 0) + 1
+            plan["drafts"].append(d)
+        return plan
+
+    def _apply_suggest(self, plan: dict[str, Any]) -> dict[str, Any]:
+        """Phần GHI (trên event loop, ngắn): tự bỏ đề xuất người đã chạm + chèn đề xuất mới + publish."""
+        out: dict[str, Any] = {"suggested": [], "skipped": dict(plan["skipped"])}
+        for o in plan["dismiss"]:
+            self._auto_dismiss(o, "human_touched")
+        for d in plan["drafts"]:
+            # giữa lượt đọc (luồng khác) và lượt ghi, task/run có thể vừa được đề xuất (RPC `golden.suggest_scan`) — không chèn trùng
+            if self.conn.execute("SELECT 1 FROM golden_suggestions WHERE task_id=? OR run_id=? LIMIT 1", (d["task_id"], d["run_id"])).fetchone():
+                out["skipped"]["duplicate"] = out["skipped"].get("duplicate", 0) + 1
                 continue
             sid, ts = _sid(), now_iso()
             self.conn.execute(
                 "INSERT INTO golden_suggestions (id, run_id, agent_id, reason, status, task_id, title, prompt, checker, prompt_hash, created_at, updated_at) "
                 "VALUES (?,?,?, 'task_done', 'open', ?,?,?,?,?,?,?)",
                 (sid, d["run_id"], d["agent_id"], d["task_id"], d["title"], d["prompt"], json.dumps(d["checker"], ensure_ascii=False), d["prompt_hash"], ts, ts))
-            hashes.add(d["prompt_hash"])
-            open_n[d["agent_id"]] = open_n.get(d["agent_id"], 0) + 1
             out["suggested"].append(sid)
             ev = make_event("golden.suggestion_opened", d["agent_id"], {"suggestion_id": sid, "task_id": d["task_id"], "title": d["title"],
                                                                         "golden_count": len(self.active_for(d["agent_id"]))}, run_id=d["run_id"])
