@@ -134,7 +134,7 @@ wheels = [
 
 [[package]]
 name = "cfharness"
-version = "0.2.46"
+version = "0.2.47"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
