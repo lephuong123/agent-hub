@@ -179,8 +179,7 @@ class PortalWeb:
         from .admin_web import AdminWeb
 
         self.admin_web = AdminWeb(self)
-        logo = HERE / "static" / f"realm-{self.realm}.svg"
-        self.logo = f"/static/realm-{self.realm}.svg" if logo.exists() else None
+        self.logo = "/static/cfharness-logo.svg"  # nhận diện chung cfharness ở mọi hệ; màu nhấn riêng mỗi hệ vẫn ở tokens.css
 
     # ------------------------------------------------------------------ dựng app
     def build(self) -> Any:

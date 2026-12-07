@@ -4,7 +4,7 @@
 {% block main %}
 <div class="p-card p-card--raised">
   <div class="p-auth__brand">
-    {% if logo %}<img class="p-auth__logo" src="{{ logo }}" alt="">{% endif %}
+    <div class="p-brandmark"><img class="p-auth__logo" src="{{ logo }}" alt=""><span class="p-wordmark">cfharness</span></div>
     <h1 class="p-h1">Đăng nhập {{ realm.display_name }}</h1>
     <p class="p-auth__host">{{ realm.portal_host }}</p>
   </div>
