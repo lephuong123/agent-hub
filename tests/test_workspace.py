@@ -252,3 +252,19 @@ async def test_interrupted_run_not_resumed_when_human_edited_files(make_hub, rep
     hub.dispatcher.on_run_terminal(rid)
     row = hub.tasks.row(t["id"])
     assert row["status"] == "blocked" and "b.txt" in row["block_reason"]
+
+
+def test_lock_key_git_root_is_cached_briefly(repo, monkeypatch):
+    """Khoá workspace: `git rev-parse` chạy đồng bộ trên event loop mỗi lượt dispatch → cache ngắn; hết hạn thì hỏi lại git."""
+    from cfharness import workspace as W
+
+    W._lock_roots.clear()
+    calls = []
+    orig = W.git_root
+    monkeypatch.setattr(W, "git_root", lambda p: calls.append(p) or orig(p))
+    for _ in range(5):
+        assert WorkspaceLocks.key_for(str(repo / "sub"), "dir") == str(repo.resolve())
+    assert len(calls) == 1
+    monkeypatch.setattr(W, "LOCK_ROOT_TTL_S", 0.0)
+    assert WorkspaceLocks.key_for(str(repo / "sub"), "dir") == str(repo.resolve())
+    assert len(calls) == 2
