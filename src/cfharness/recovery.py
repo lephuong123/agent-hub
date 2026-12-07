@@ -263,29 +263,27 @@ def _due(ts: str | None, now: datetime) -> bool:
         return False
 
 
-def purge_retention(hub: "Hub", now: datetime | None = None) -> dict[str, Any]:
-    """Retention 30 ngày (H-09): event/transcript, stdout thô, xoá mềm skill/team quá hạn. Trả số mục đã xoá."""
-    import shutil
+EVENT_DELETE_BATCH = 1000  # dòng event xoá mỗi lô (xoá theo rowid — PK, nhanh); giữa hai lô bản async nhường event loop
 
-    from .approvals import audit_record
 
-    now = now or datetime.now(timezone.utc)
+def _retention_plan(hub: "Hub", now: datetime, active: set[str]) -> dict[str, Any]:
+    """CHỈ ĐỌC (DB + hệ tệp), chạy được ở luồng đọc của store: những gì retention sẽ xoá. Không ghi gì.
+
+    Trước 2026-12-07 toàn bộ retention chạy ngay trên event loop: `DELETE FROM events WHERE ts < ?` (ts không có index → quét
+    cả bảng 800k dòng trong MỘT giao dịch), `get_run` cho từng thư mục checkpoint, `iterdir`/`stat`/`rmtree` hàng nghìn tệp →
+    daemon đứng hàng chục giây mỗi giờ (faults.log: ~100 lần). Giờ: quét ở đây, phần ghi/xoá đi theo lô (`_retention_steps`)."""
     cfg = hub.config.get
     conn = hub.store.conn
-    out: dict[str, Any] = {"events": 0, "raw_files": 0, "checkpoints": 0, "skills": 0, "teams": 0}
+    plan: dict[str, Any] = {"events_cutoff": None, "event_rowids": [], "raw_files": [], "checkpoints": [], "skills": [], "teams": []}
     days = cfg("retention.events_days")
     if days:
         cutoff = _iso(now - timedelta(days=float(days)))
-        with hub.store.tx():
-            conn.execute("INSERT INTO retention_cutoff (name, cutoff, updated_at) VALUES ('events', ?, ?) "
-                         "ON CONFLICT(name) DO UPDATE SET cutoff=excluded.cutoff, updated_at=excluded.updated_at", (cutoff, now_iso()))
-            out["events"] = conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,)).rowcount
-        out["events_cutoff"] = cutoff
+        plan["events_cutoff"] = cutoff
+        plan["event_rowids"] = [r[0] for r in conn.execute("SELECT rowid FROM events WHERE ts < ? ORDER BY rowid", (cutoff,))]
     raw_days = cfg("retention.raw_days")
     runs_dir = hub.paths.runs_dir
     if raw_days and runs_dir.is_dir():
         limit = (now - timedelta(days=float(raw_days))).timestamp()
-        active = set(getattr(hub.runs, "active", {}) or {})
         for p in runs_dir.iterdir():
             if not p.is_file() or not p.name.endswith((".jsonl", ".jsonl.gz", ".stderr.log")):
                 continue
@@ -293,8 +291,7 @@ def purge_retention(hub: "Hub", now: datetime | None = None) -> dict[str, Any]:
                 continue
             try:
                 if p.stat().st_mtime < limit:
-                    p.unlink()
-                    out["raw_files"] += 1
+                    plan["raw_files"].append(p)
             except OSError:
                 continue
     cp_days = cfg("retention.checkpoints_days")
@@ -302,11 +299,15 @@ def purge_retention(hub: "Hub", now: datetime | None = None) -> dict[str, Any]:
     if cp_days and cp_dir.is_dir():
         limit_dt = now - timedelta(days=float(cp_days))
         keep_status = ("queued", "running", "waiting_human", "interrupted")
-        active = set(getattr(hub.runs, "active", {}) or {})
-        for d in cp_dir.iterdir():
-            if not d.is_dir() or d.name in active:
-                continue
-            run = hub.store.get_run(d.name)
+        dirs = [d for d in cp_dir.iterdir() if d.is_dir() and d.name not in active]
+        runs: dict[str, dict[str, Any]] = {}
+        names = [d.name for d in dirs]
+        for i in range(0, len(names), 500):  # một truy vấn cho mỗi 500 thư mục thay vì `get_run` từng cái
+            chunk = names[i:i + 500]
+            for r in conn.execute(f"SELECT id, status, ended_at, queued_at, diff FROM runs WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+                runs[r[0]] = {"id": r[0], "status": r[1], "ended_at": r[2], "queued_at": r[3], "diff": r[4]}
+        for d in dirs:
+            run = runs.get(d.name)
             if run is not None and run.get("status") in keep_status:
                 continue  # run còn có thể resume — resume_conflicts cần checkpoint
             ended = (run or {}).get("ended_at") or (run or {}).get("queued_at")
@@ -314,44 +315,139 @@ def purge_retention(hub: "Hub", now: datetime | None = None) -> dict[str, Any]:
                 old = datetime.fromisoformat(ended.replace("Z", "+00:00")) < limit_dt if ended else d.stat().st_mtime < limit_dt.timestamp()
             except (ValueError, OSError):
                 continue
-            if not old:
-                continue
-            shutil.rmtree(d, ignore_errors=True)
-            out["checkpoints"] += 1
-            if run is not None and isinstance(run.get("diff"), dict):
-                hub.store.update_run(run["id"], {"diff": {**run["diff"], "revertible": False, "checkpoint_purged_at": now_iso()}})
+            if old:
+                plan["checkpoints"].append((d, run["id"] if run is not None and run.get("diff") else None))
     if cfg("retention.auto_purge"):
         for r in conn.execute("SELECT scope, owner_id, name, archived_path, purge_after FROM skills WHERE state='archived' AND pinned=0 "
                               "AND purge_after IS NOT NULL").fetchall():
-            if not _due(r["purge_after"], now):
-                continue
-            if r["archived_path"]:
-                shutil.rmtree(r["archived_path"], ignore_errors=True)
-            conn.execute("UPDATE skills SET state='deleted', archived_path=NULL, purge_after=NULL, updated_at=? WHERE scope=? AND owner_id=? AND name=?",
-                         (now_iso(), r["scope"], r["owner_id"], r["name"]))
-            out["skills"] += 1
+            if _due(r["purge_after"], now):
+                plan["skills"].append(dict(r))
         for r in conn.execute("SELECT id, trash_path, purge_after FROM teams WHERE deleted_at IS NOT NULL AND trash_path IS NOT NULL").fetchall():
-            if not _due(r["purge_after"], now):
+            if _due(r["purge_after"], now):
+                plan["teams"].append(dict(r))
+    return plan
+
+
+def _retention_steps(hub: "Hub", plan: dict[str, Any], now: datetime, out: dict[str, Any]):
+    """Phần GHI/XOÁ theo kế hoạch, dạng generator: `yield None` = điểm nhường event loop; `yield fn` = việc chỉ đụng hệ tệp
+    (unlink/rmtree) — bản async chạy nó ở luồng riêng, bản đồng bộ gọi tại chỗ. Mọi ghi DB nằm trong thân generator (luồng loop)."""
+    import shutil
+
+    conn = hub.store.conn
+    if plan["events_cutoff"]:
+        # mốc trước, rồi xoá theo lô: trigger `events_no_delete` chỉ cho xoá hàng cũ hơn mốc
+        conn.execute("INSERT INTO retention_cutoff (name, cutoff, updated_at) VALUES ('events', ?, ?) "
+                     "ON CONFLICT(name) DO UPDATE SET cutoff=excluded.cutoff, updated_at=excluded.updated_at", (plan["events_cutoff"], now_iso()))
+        out["events_cutoff"] = plan["events_cutoff"]
+        ids = plan["event_rowids"]
+        for i in range(0, len(ids), EVENT_DELETE_BATCH):
+            chunk = ids[i:i + EVENT_DELETE_BATCH]
+            with hub.store.tx():
+                out["events"] += conn.execute(f"DELETE FROM events WHERE rowid IN ({','.join('?' * len(chunk))}) AND ts < ?",
+                                              (*chunk, plan["events_cutoff"])).rowcount
+            yield None
+
+    def unlink_all(paths: list[Path]) -> int:
+        n = 0
+        for p in paths:
+            try:
+                p.unlink()
+                n += 1
+            except OSError:
                 continue
-            shutil.rmtree(r["trash_path"], ignore_errors=True)
-            conn.execute("UPDATE teams SET trash_path=NULL, purge_after=NULL, updated_at=? WHERE id=?", (now_iso(), r["id"]))
-            out["teams"] += 1
+        return n
+
+    if plan["raw_files"]:
+        res: list[int] = []
+        yield lambda: res.append(unlink_all(plan["raw_files"]))
+        out["raw_files"] += res[0] if res else 0
+    for d, run_id in plan["checkpoints"]:
+        yield lambda d=d: shutil.rmtree(d, ignore_errors=True)
+        out["checkpoints"] += 1
+        run = hub.store.get_run(run_id) if run_id else None  # đọc lại trên loop: diff có thể vừa đổi
+        if run is not None and isinstance(run.get("diff"), dict):
+            hub.store.update_run(run["id"], {"diff": {**run["diff"], "revertible": False, "checkpoint_purged_at": now_iso()}})
+    for r in plan["skills"]:
+        if r["archived_path"]:
+            yield lambda r=r: shutil.rmtree(r["archived_path"], ignore_errors=True)
+        conn.execute("UPDATE skills SET state='deleted', archived_path=NULL, purge_after=NULL, updated_at=? WHERE scope=? AND owner_id=? AND name=?",
+                     (now_iso(), r["scope"], r["owner_id"], r["name"]))
+        out["skills"] += 1
+    for r in plan["teams"]:
+        yield lambda r=r: shutil.rmtree(r["trash_path"], ignore_errors=True)
+        conn.execute("UPDATE teams SET trash_path=NULL, purge_after=NULL, updated_at=? WHERE id=?", (now_iso(), r["id"]))
+        out["teams"] += 1
+
+
+def _retention_out() -> dict[str, Any]:
+    return {"events": 0, "raw_files": 0, "checkpoints": 0, "skills": 0, "teams": 0}
+
+
+def _retention_done(out: dict[str, Any]) -> dict[str, Any]:
+    from .approvals import audit_record
+
     if any(out[k] for k in ("events", "raw_files", "checkpoints", "skills", "teams")):
         audit_record("retention.purged", None, None, {**out, "actor": "retention", "channel": "hub"})
         log.info("retention: %s", out)
     return out
 
 
+def purge_retention(hub: "Hub", now: datetime | None = None) -> dict[str, Any]:
+    """Retention 30 ngày (H-09): event/transcript, stdout thô, xoá mềm skill/team quá hạn. Trả số mục đã xoá.
+    Đồng bộ (CLI/test); vòng nền daemon dùng `purge_retention_async` (không chặn event loop)."""
+    now = now or datetime.now(timezone.utc)
+    out = _retention_out()
+    plan = _retention_plan(hub, now, set(getattr(hub.runs, "active", {}) or {}))
+    for step in _retention_steps(hub, plan, now, out):
+        if step is not None:
+            step()
+    return _retention_done(out)
+
+
+async def purge_retention_async(hub: "Hub", now: datetime | None = None) -> dict[str, Any]:
+    """Như `purge_retention`: quét ở luồng đọc của store, xoá tệp ở luồng riêng, xoá event theo lô và nhường event loop giữa các lô."""
+    now = now or datetime.now(timezone.utc)
+    out = _retention_out()
+    active = set(getattr(hub.runs, "active", {}) or {})  # trạng thái RAM: chụp trên loop, không đọc từ luồng khác
+    plan = await hub.store.read(_retention_plan, hub, now, active)
+    for step in _retention_steps(hub, plan, now, out):
+        if step is None:
+            await asyncio.sleep(0)
+        else:
+            await asyncio.to_thread(step)
+    return _retention_done(out)
+
+
+def _retention_due(hub: "Hub") -> bool:
+    last = float(hub.store.state_get("retention_last_run", 0) or 0)
+    if time.time() - last >= float(hub.config.get("retention.interval_s") or 3600):
+        hub.store.state_set("retention_last_run", time.time())
+        return True
+    return False
+
+
 def purge_expired(hub: "Hub", now: datetime | None = None) -> list[str]:
     """Purge tự động agent đã xoá mềm quá `retention.soft_delete_days` (chính sách do NGƯỜI đặt; có audit).
     Kèm retention 30 ngày (H-09) tối đa 1 lần / `retention.interval_s`."""
     try:
-        last = float(hub.store.state_get("retention_last_run", 0) or 0)
-        if time.time() - last >= float(hub.config.get("retention.interval_s") or 3600):
-            hub.store.state_set("retention_last_run", time.time())
+        if _retention_due(hub):
             purge_retention(hub)
     except Exception:  # pragma: no cover - retention lỗi không chặn purge agent
         log.exception("retention lỗi")
+    return _purge_expired_agents(hub, now)
+
+
+async def purge_expired_async(hub: "Hub", now: datetime | None = None) -> list[str]:
+    """Như `purge_expired` cho vòng nền daemon: retention chạy bằng `purge_retention_async`."""
+    try:
+        if _retention_due(hub):
+            await purge_retention_async(hub)
+    except Exception:  # pragma: no cover - retention lỗi không chặn purge agent
+        log.exception("retention lỗi")
+    return _purge_expired_agents(hub, now)
+
+
+def _purge_expired_agents(hub: "Hub", now: datetime | None = None) -> list[str]:
     if not hub.config.get("retention.auto_purge"):
         return []
     now = now or datetime.now(timezone.utc)
