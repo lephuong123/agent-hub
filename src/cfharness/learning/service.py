@@ -132,11 +132,17 @@ class LearningService:
                 self.signals.on_run_terminal(run, gathered)
         except Exception:
             log.exception("bộ phát hiện Signal lỗi run %s", run_id)
-        self._after_run_rest(run)
+        tools = None
+        if run.get("status") == "completed":
+            try:
+                tools = await self.hub.store.read(self.reviews.tool_count, run_id)
+            except Exception:  # đọc ngoài loop lỗi → để review tự đếm tại chỗ
+                log.exception("đếm tool của run %s lỗi", run_id)
+        self._after_run_rest(run, tools)
 
-    def _after_run_rest(self, run: dict[str, Any]) -> None:
+    def _after_run_rest(self, run: dict[str, Any], tools: int | None = None) -> None:
         run_id = run["id"]
-        self.reviews.on_run_terminal(run)
+        self.reviews.on_run_terminal(run, tools)
         try:
             self.graph_extract.on_run_terminal(run)
         except Exception:

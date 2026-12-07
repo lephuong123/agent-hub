@@ -143,7 +143,13 @@ class ReviewScheduler:
         c[agent_id] = {"turns": 0, "tools": 0, "reset_at": now_iso()}
         self.hub.store.state_set("learning.counters", c)
 
-    def on_run_terminal(self, run: dict[str, Any]) -> None:
+    def tool_count(self, run_id: str) -> int:
+        """Số `tool.start` của run. CHỈ ĐỌC (chạy được ở luồng đọc). `+type`: không cho planner chọn `events_type_ts` — với
+        `type=` nó quét MỌI tool.start của mọi run (0,7 s trên hub 800k event, 2026-12-07); theo `events_run` chỉ đọc event của run."""
+        return int(self.conn.execute("SELECT COUNT(*) FROM events WHERE run_id=? AND +type='tool.start'", (run_id,)).fetchone()[0])
+
+    def on_run_terminal(self, run: dict[str, Any], tools: int | None = None) -> None:
+        """`tools` = `tool_count(run)` đã đọc sẵn ngoài event loop; không truyền → đọc tại chỗ."""
         if run.get("kind") == "review":
             self.finalize(run)
             return
@@ -151,7 +157,8 @@ class ReviewScheduler:
             return
         agent_id = run["agent_id"]
         if run.get("status") == "completed":
-            tools = int(self.conn.execute("SELECT COUNT(*) FROM events WHERE run_id=? AND type='tool.start'", (run["id"],)).fetchone()[0])
+            if tools is None:
+                tools = self.tool_count(run["id"])
             c = self._counters()
             a = c.get(agent_id) or {"turns": 0, "tools": 0}
             a["turns"] = int(a.get("turns", 0)) + 1 + int(run.get("steer_count") or 0)

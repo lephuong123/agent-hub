@@ -676,7 +676,7 @@ class Qualifier:
                 durations.append(max(0.0, (b - a).total_seconds()))
             elif run.get("duration_ms"):
                 durations.append(float(run["duration_ms"]) / 1000.0)
-            for (payload,) in conn.execute("SELECT payload FROM events WHERE run_id=? AND type='tool.complete'", (rid,)):
+            for (payload,) in conn.execute("SELECT payload FROM events WHERE run_id=? AND +type='tool.complete'", (rid,)):
                 calls += 1
                 try:
                     errs += 1 if json.loads(payload or "{}").get("is_error") else 0
