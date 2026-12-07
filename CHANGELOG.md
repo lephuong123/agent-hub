@@ -8,6 +8,13 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## v0.2.48 — 2026-12-07
+
+- **Hub không còn "đứng" khi giao việc cho điều phối viên** (chat terminal `cfharness chat`, web, Telegram không trả lời, tin gửi kẹt ở trạng thái chờ). Bộ theo dõi hồi quy sau mỗi thay đổi học được giữ danh sách "đang theo dõi" không bao giờ hết hạn; điều phối viên (run loại `manager`) không bao giờ đủ số run để đóng mục theo dõi, nên danh sách phình tới hàng nghìn mục và mỗi lượt kiểm chặn vòng xử lý chính hàng phút. Giờ: mục quá `eval.regression.track_days` (mặc định 14 ngày) tự hết hạn (`expired`); agent không có run làm việc nào thì bỏ qua bằng một truy vấn; vòng kiểm nhường chỗ cho RPC giữa các mục; thêm chỉ mục `signals(run_id, kind)`. (#283)
+
+### Lưu ý khi cập nhật
+- Migration DB v42 (thêm một chỉ mục, nhanh). Lần kiểm đầu tiên sau cập nhật sẽ chuyển các mục theo dõi cũ hơn 14 ngày sang `expired` — không rollback gì.
+
 ## v0.2.47 — 2026-12-07
 
 - **Hub không còn "đứng" nhiều phút sau một run đổi hàng nghìn file** (vd. agent đổi branch rồi bị timeout). Trước đây, khi run kế tiếp ở cùng repo bắt đầu, hub so từng file của run trước để phát hiện người sửa output — chạy ngay trong vòng xử lý chính, nên web, CLI và `cfharness chat` không trả lời (chat báo `TimeoutError` ở `hub.ping`). Giờ run trước đụng hơn 200 file thì bỏ qua bước này; diff ghi vào tín hiệu dừng ở 8000 ký tự và bỏ qua file lớn hơn 256 KB. (#277)
