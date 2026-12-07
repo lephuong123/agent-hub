@@ -90,23 +90,18 @@ class StudioCreateP(Params):
 
 @op("realm.studio_create", group="realm", risk="high", params=StudioCreateP, target=lambda p: p.studio_id, realm=True)
 def studio_create(ctx, p: StudioCreateP) -> dict[str, Any]:
-    """Tạo Studio: user macOS theo Studio ID, nhóm của hệ, cổng trong dải của hệ, địa chỉ `st-<id>.<zone>` trên tunnel của hệ, đăng nhập
-    qua cổng. Không nhận địa chỉ từ người dùng — nhãn host suy ra từ ID (plan-studio-id-routing). Trả {job_id, studio_id, os_user,
-    web_port, hub_id}."""
+    """Tạo Studio: user macOS theo Studio ID, nhóm của hệ, cổng trong dải của hệ, đăng nhập qua cổng. KHÔNG có tên miền riêng: origin
+    `https://st-<id>.<zone>` suy từ ID và đi qua wildcard + router của hệ (plan-studio-id-routing) — không ghi `domains`, không đòi zone
+    trong SAC, không gọi Cloudflare. Trả {job_id, studio_id, os_user, web_port, hub_id}."""
     from ..realm.keys import key_id, read_public
     from ..realm.paths import RealmPaths
     from .machine import machine
-    from .ops_domains import check_sub
     from .ops_system import setting
 
     cfg = ctx.realm
     os_user = RI.os_user_for(p.studio_id, cfg.os_user_prefix)
     if os_user in RESERVED_USERS:
         raise OpError("invalid", "Studio ID trùng tên dành riêng")
-    label = RI.host_label(p.studio_id)
-    z = ctx.db.one("SELECT id, name, cf_zone_id FROM zones WHERE name=?", (cfg.zone,))
-    if not z or not z["cf_zone_id"]:
-        raise OpError("conflict", f"zone {cfg.zone} chưa khai/xác minh trong SAC (Tên miền → Zone)")
     n_realm = ctx.db.one("SELECT COUNT(*) n FROM hub_users WHERE realm=? AND state!='deleted'", (cfg.id,))["n"]
     if n_realm >= cfg.limits.max_studios:
         raise OpError("conflict", "hệ đã đủ số Studio tối đa", {"reason": "realm_full"})
@@ -118,17 +113,12 @@ def studio_create(ctx, p: StudioCreateP) -> dict[str, Any]:
         raise OpError("conflict", "Studio ID đã dùng")
     if machine(ctx.state).os_user_exists(os_user):
         raise OpError("conflict", "Studio ID đã dùng")
-    try:
-        check_sub(ctx.db, label, z["id"])
-    except OpError:
-        raise OpError("conflict", "Studio ID đã dùng") from None
     pub = read_public(RealmPaths.of(cfg.id))
     if not pub:
         raise OpError("conflict", "hệ chưa có khoá ký handoff — chạy `cfharness realm init <hệ> --write`")
     web, mcp = _free_ports(ctx, *cfg.port_range)
-    now, uid, did = ctx.state.clock(), new_id("u"), new_id("d")
+    now, uid = ctx.state.clock(), new_id("u")
     name = clean_text(p.name)
-    fqdn = f"{label}.{cfg.zone}"
     hid = _hub_id(os_user)
     with ctx.db.tx() as c:
         c.execute("INSERT INTO hub_users(id, host_id, os_user, full_name, email, state, created_at, created_by, realm, studio_id) "
@@ -136,10 +126,8 @@ def studio_create(ctx, p: StudioCreateP) -> dict[str, Any]:
         c.execute("INSERT INTO hubs(id, host_id, user_id, hub_id, web_port, mcp_port, version, install_kind, realm) "
                   "VALUES (?,?,?,?,?,?,?,'system',?)",
                   (f"hub_{uid[-16:]}", ctx.db.host_id, uid, hid, web, mcp, str(setting(ctx.db, "defaults.version")).lstrip("v"), cfg.id))
-        c.execute("INSERT INTO domains(id, host_id, hub_user_id, zone_id, sub, kind, ingress_service, state, created_at) "
-                  "VALUES (?,?,?,?,?,'hub',?,'creating',?)", (did, ctx.db.host_id, uid, z["id"], label, f"http://127.0.0.1:{web}", now))
     params = {"user_id": uid, "os_user": os_user, "full_name": f"cfharness Studio {p.studio_id}", "web_port": web, "mcp_port": mcp,
-              "fqdn": fqdn, "domain_id": did, "realm": cfg.id, "studio_id": p.studio_id, "shared_install": True,
+              "realm": cfg.id, "studio_id": p.studio_id, "shared_install": True,
               "create_manager": False, "workspace": setting(ctx.db, "defaults.workspace_root"), "portal_pubkey": pub,
               "portal_kid": key_id(pub), "teams": []}
     jid = ctx.state.jobs.submit("studio.create", target=os_user, params=params, created_by=ctx.actor_id)
@@ -205,7 +193,7 @@ def studio_retry(ctx, p: StudioP) -> dict[str, Any]:
 
 @op("realm.studio_cancel", group="realm", risk="high", params=StudioP, target=lambda p: p.studio_id, realm=True)
 def studio_cancel(ctx, p: StudioP) -> dict[str, Any]:
-    """Huỷ Studio tạo lỗi (chưa có dữ liệu người dùng): huỷ job + dọn các bước đã làm (undo) → trả lại địa chỉ."""
+    """Huỷ Studio tạo lỗi (chưa có dữ liệu người dùng): huỷ job + dọn các bước đã làm (undo) → trả lại Studio ID."""
     u = realm_hub(ctx, p.studio_id)
     j = _create_job(ctx, u)
     if u["state"] != "create_failed" or not j or j["state"] != "failed":
@@ -249,7 +237,7 @@ def studio_wake(ctx, p: StudioP) -> dict[str, Any]:
 
 @op("realm.studio_delete", group="realm", risk="high", params=StudioP, target=lambda p: p.studio_id, realm=True)
 def studio_delete(ctx, p: StudioP) -> dict[str, Any]:
-    """Xoá Studio: thu hồi địa chỉ + bootout → sao lưu (mã hoá) → xoá user macOS. Portal giữ thời gian chờ 7 ngày + xác nhận bằng TÊN
+    """Xoá Studio: bootout → sao lưu (mã hoá) → xoá user macOS (không có tên miền riêng để thu hồi). Portal giữ thời gian chờ 7 ngày + xác nhận bằng TÊN
     Studio trước khi gọi (admind không biết tên hiển thị — khoá là studio_id)."""
     return _transition(ctx, realm_hub(ctx, p.studio_id), "delete")
 

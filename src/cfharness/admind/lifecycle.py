@@ -144,16 +144,21 @@ class ClaudeTokenStep(Step):
 class ConfigStep(Step):
     name, title = "config", "Cấu hình hub: cổng MCP, giam workspace, địa chỉ public, bật xuất trạng thái"
 
-    def apply(self, jc: JobCtx) -> None:
+    def sets(self, jc: JobCtx) -> list[tuple[str, str]]:
+        """Cặp `config set` của hub — lớp con (Studio của hệ) thêm khoá riêng."""
         u, p = _u(jc), jc.params
         ws = f"{home(u)}/{p.get('workspace', 'Workspace')}"
         sets = [("mcp_server.http_port", str(p["mcp_port"])), ("workspace.allowed_roots", f'["{ws}"]'), ("workspace.confine.root", ws),
                 ("systems.roots", f'["{ws}"]'), ("web.client_ip_header", "cf-connecting-ip"), ("admin_export.enabled", "true")]
         if p.get("fqdn"):
             sets.append(("web.public_origin", f"https://{p['fqdn']}"))
-        for k, v in sets:
+        return sets
+
+    def apply(self, jc: JobCtx) -> None:
+        u, p = _u(jc), jc.params
+        for k, v in self.sets(jc):
             _ok(jc.runner.cfh(u, "config", "set", k, v, timeout=60), f"config set {k}")
-        jc.log(f"cổng MCP {p['mcp_port']} · agent chỉ làm trong {ws}")
+        jc.log(f"cổng MCP {p['mcp_port']} · agent chỉ làm trong {home(u)}/{p.get('workspace', 'Workspace')}")
 
 
 class LaunchdStep(Step):

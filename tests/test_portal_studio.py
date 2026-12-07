@@ -74,7 +74,7 @@ def test_create_studio_flow_to_handoff(P):
     assert P.admind.ops("realm.studio_create") == [{"studio_id": st["id"], "name": "Phòng Kế hoạch"}]
     assert P.store.one("SELECT role FROM memberships WHERE account_id=?", (a["id"],))["role"] == "owner"
     assert P.store.one("SELECT terms_at FROM accounts WHERE id=?", (a["id"],))["terms_at"] is not None
-    # trang tiến độ: 6 bước người hiểu, đang ở bước "Mở địa chỉ trên Internet"
+    # trang tiến độ: 6 bước người hiểu (không còn bước tên miền)
     page = P.c.get(f"/studios/{st['id']}/progress").text
     assert "Đang tạo Studio" in page and page.count('<li class="p-step') == 6 and 'aria-current="step"' in page
     j = P.c.get(f"/studios/{st['id']}/progress.json").json()

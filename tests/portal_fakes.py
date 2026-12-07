@@ -32,8 +32,8 @@ CLIENT_ID = "cid.apps.googleusercontent.com"
 TT_YAML = ("id: tt\nzone: example.com\ndisplay_name: Hệ Thử\ntunnel_id: 11111111-1111-4111-8111-111111111111\n"
            "port_range: [8800, 8899]\nportal_port: 8702\nservice_uid: 413\nlimits: {max_studios: 3, max_active_studios: 2, "
            "signups_per_ip_day: 5, sleep_after_days: 7}\n")
-STEP_NAMES = ("os_user", "realm_group", "shared_install", "config", "launchd", "manager", "shared_dirs", "domain", "portal_config",
-              "doctor", "finish")
+STEP_NAMES = ("os_user", "realm_group", "shared_install", "config", "portal_config", "launchd", "manager", "shared_dirs", "doctor",
+              "finish")  # = admind studio_jobs.k_studio_create (không có bước tên miền)
 
 
 def b64u(b: bytes) -> str:
@@ -132,7 +132,7 @@ class FakeAdmind:
         h = self.hubs[ref]
         h["state"] = "create_failed"
         steps = [{"name": n, "state": "done" if i < 7 else ("failed" if i == 7 else "pending")} for i, n in enumerate(STEP_NAMES)]
-        h["job"] = {**h["job"], "state": "failed", "error": "dns", "steps": steps}
+        h["job"] = {**h["job"], "state": "failed", "error": "web", "steps": steps}
 
     def _studio_retry(self, p: dict[str, Any]) -> dict[str, Any]:
         h = self.hubs[p["studio_id"]]

@@ -52,14 +52,15 @@ REASON_TEXT = {
 
 
 def portal_cfg(hub: "Hub") -> dict[str, Any]:
-    """`{mode, pubkey, origin, realm, public_origin}` từ nhánh `web` của config (đọc mới mỗi lần)."""
+    """`{mode, pubkey, origin, realm, studio_id, public_origin}` từ nhánh `web` của config (đọc mới mỗi lần)."""
     try:
         web = hub.config.get("web") or {}
     except (KeyError, TypeError, ValueError):
         web = {}
     p = web.get("portal") if isinstance(web.get("portal"), dict) else {}
     mode = web.get("login_mode") if web.get("login_mode") in MODES else "local"
-    return {"mode": mode, "pubkey": p.get("pubkey"), "origin": p.get("origin"), "realm": p.get("realm"), "public_origin": web.get("public_origin")}
+    return {"mode": mode, "pubkey": p.get("pubkey"), "origin": p.get("origin"), "realm": p.get("realm"), "studio_id": p.get("studio_id"),
+            "public_origin": web.get("public_origin")}
 
 
 def require_machine_admin(what: str) -> None:
@@ -409,8 +410,13 @@ def validate_setting(key: str, value: Any) -> None:
     elif key == "web.portal.realm":
         if value is not None and (not isinstance(value, str) or not H.REALM_RE.fullmatch(value)):
             raise ValueError("web.portal.realm phải là mã hệ 1..8 ký tự [a-z0-9_-], bắt đầu bằng chữ (vd tt, cc)")
+    elif key == "web.portal.studio_id":
+        from ..realm.ids import valid_studio_id
+
+        if value is not None and not valid_studio_id(value):
+            raise ValueError("web.portal.studio_id phải là Studio ID dạng st_<10 ký tự a-z2-7>")
     else:
-        raise ValueError(f"khoá lạ {key} (web.portal.pubkey | origin | realm)")
+        raise ValueError(f"khoá lạ {key} (web.portal.pubkey | origin | realm | studio_id)")
 
 
 def attach(hub: "Hub") -> StudioService:

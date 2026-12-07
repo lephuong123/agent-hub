@@ -2,8 +2,11 @@
 
 - KHÔNG có bước TOTP, token Claude, cài uv/claude/cfharness theo user: Studio chạy bản cài DÙNG CHUNG `/opt/cfharness` (root, chỉ đọc) —
   LaunchDaemon gọi thẳng `/opt/cfharness/bin/cfharness`; `~/.local/bin/{cfharness,claude}` chỉ là liên kết tới bản dùng chung.
-- User macOS sinh từ Studio ID (`s` + 10 ký tự), vào nhóm của hệ `cfh-realm-<id>`; cổng trong dải của hệ; CNAME + ingress trên tunnel RIÊNG
-  của hệ (`domain_steps` đọc `params.realm`); đặt `web.login_mode=portal` + khoá công khai handoff của hệ + AI local mặc định (Q6).
+- User macOS sinh từ Studio ID (`s` + 10 ký tự), vào nhóm của hệ `cfh-realm-<id>`; cổng trong dải của hệ; đặt `web.login_mode=portal` +
+  khoá công khai handoff của hệ + AI local mặc định (Q6).
+- KHÔNG có bước tên miền nào (plan-studio-id-routing PR2): Studio không bao giờ ghi DNS, sửa ingress hay kickstart tunnel. Origin
+  `https://st-<id>.<zone>` suy từ Studio ID (`realm.ids.studio_origin`) và đi qua wildcard + router của hệ (đặt MỘT lần lúc cài hệ).
+  Module `cloudflare`/`domain_steps`/`tunnel` chỉ còn cho hub standalone — `tests/test_studio_no_domain.py` quét mã nguồn để chặn.
 """
 
 from __future__ import annotations
@@ -12,8 +15,8 @@ import os
 from typing import Any
 
 from .jobs import JobCtx, Step, StepError, kind
-from .lifecycle import (BackupHome, ConfigStep, DeleteOsUser, DoctorStep, DomainStep, FinishCreate, LaunchdStep, ManagerStep, OsUserStep,
-                        RevokeDomains, RevokeOs, SetUserState, SharedDirsStep, _ok, _on_create_cancel, _on_create_fail, _u, home)
+from .lifecycle import (BackupHome, ConfigStep, DeleteOsUser, FinishCreate, LaunchdStep, ManagerStep, OsUserStep, RevokeOs, SetUserState,
+                        SharedDirsStep, _ok, _on_create_fail, _u, home)
 
 SHARED_BIN = "/opt/cfharness/bin"
 SHARED_PROGRAM = f"{SHARED_BIN}/cfharness"
@@ -102,17 +105,54 @@ class PortalConfigStep(Step):
         jc.log(f"đăng nhập qua {cfg.portal_origin} · khoá kid {p['portal_kid']} · AI mặc định: model local, việc học nền tắt")
 
 
+def studio_origin(jc: JobCtx) -> str:
+    """Origin công khai của Studio — TÍNH từ Studio ID + cấu hình hệ, không nhận từ tham số tự do."""
+    try:
+        return _realm(jc).studio_origin(jc.params["studio_id"])
+    except (KeyError, ValueError) as e:
+        raise StepError(f"không tính được địa chỉ Studio: {e}") from None
+
+
+class StudioConfigStep(ConfigStep):
+    name, title = "config", "Cấu hình hub: cổng MCP, giam workspace, địa chỉ https://st-<id>.<zone> + Studio ID, bật xuất trạng thái"
+
+    def sets(self, jc: JobCtx) -> list[tuple[str, str]]:
+        base = [kv for kv in super().sets(jc) if kv[0] != "web.public_origin"]
+        return [*base, ("web.public_origin", studio_origin(jc)), ("web.portal.studio_id", jc.params["studio_id"])]
+
+
+class StudioDoctorStep(Step):
+    name, title = "doctor", "Chẩn đoán hub + kiểm web cục bộ (Host = địa chỉ Studio)"
+
+    def apply(self, jc: JobCtx) -> None:
+        from urllib.parse import urlsplit
+
+        u = _u(jc)
+        r = jc.runner.cfh(u, "doctor", timeout=180)
+        jc.log((r.out or "").strip()[-1500:])
+        if not r.ok:
+            jc.log("doctor có mục chưa xanh (xem log trên) — không chặn")
+        probe = jc.state.extra.get("local_probe")
+        host = urlsplit(studio_origin(jc)).hostname or "localhost"
+        if probe is not None and not probe(int(jc.params["web_port"]), host):
+            raise StepError(f"web :{jc.params['web_port']} chưa lên — xem {home(u)}/.cfharness/logs/web.out")
+
+
 class FinishStudio(FinishCreate):
     name, title = "finish", "Kích hoạt Studio trong SAC"
 
 
 def k_studio_create(params: dict[str, Any]) -> list[Step]:
-    return [OsUserStep(), RealmGroupStep(), SharedInstallStep(), ConfigStep(), PortalConfigStep(), LaunchdStep(), ManagerStep(),
-            SharedDirsStep(), DomainStep(), DoctorStep(), FinishStudio()]
+    return [OsUserStep(), RealmGroupStep(), SharedInstallStep(), StudioConfigStep(), PortalConfigStep(), LaunchdStep(), ManagerStep(),
+            SharedDirsStep(), StudioDoctorStep(), FinishStudio()]
+
+
+def _on_studio_cancel(jc: JobCtx) -> None:
+    jc.state.db.exec("UPDATE hub_users SET state='deleted' WHERE id=? AND state IN ('creating','create_failed')", (jc.params["user_id"],))
 
 
 k_studio_create.on_failure = _on_create_fail  # type: ignore[attr-defined]
-k_studio_create.on_cancel = _on_create_cancel  # type: ignore[attr-defined]
+k_studio_create.on_cancel = _on_studio_cancel  # type: ignore[attr-defined]
 kind("studio.create")(k_studio_create)
 
 
@@ -154,9 +194,11 @@ def k_studio_wake(params: dict[str, Any]) -> list[Step]:
 
 
 # ============================================================================ xoá Studio (§5.2): thu hồi → sao lưu → xoá user OS
+# Không có bước tên miền: Studio không có bản ghi DNS/ingress riêng (wildcard của hệ). Hub NHẬP từ trước còn hostname cũ → dọn bằng
+# `domain.revoke` của SAC hoặc `cfharness realm decommission-hostnames` (studio-runbook §8).
 @kind("studio.delete")
 def k_studio_delete(params: dict[str, Any]) -> list[Step]:
-    return [SetUserState("deleting"), RevokeOs(), RevokeDomains(), BackupHome(), _VerifyBackup(), DeleteOsUser(), SetUserState("deleted")]
+    return [SetUserState("deleting"), RevokeOs(), BackupHome(), _VerifyBackup(), DeleteOsUser(), SetUserState("deleted")]
 
 
 class _VerifyBackup(Step):

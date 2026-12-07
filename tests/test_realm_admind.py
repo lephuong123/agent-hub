@@ -167,11 +167,16 @@ def test_studio_create_full_job(env, realm_root):
     assert u["os_user"] == os_user and u["realm"] == "tt" and u["studio_id"] == SID and u["state"] == "active"
     assert h["realm"] == "tt" and 8800 <= h["web_port"] <= 8899 and 8800 <= h["mcp_port"] <= 8899
     assert out["os_user"] == os_user and out["web_port"] == h["web_port"] and out["hub_id"] == h["hub_id"]
-    assert env.state.db.one("SELECT sub FROM domains WHERE hub_user_id=?", (u["id"],))["sub"] == HOST
+    # không có tên miền riêng (plan-studio-id-routing PR2): không hàng `domains`, không gọi Cloudflare, không sửa ingress/tunnel
+    assert env.state.db.one("SELECT COUNT(*) n FROM domains")["n"] == 0
+    assert cf.calls == []
     j = env.state.jobs.get(out["job_id"])
     names = [s["name"] for s in j["steps"]]
     assert "totp" not in names and "claude_token" not in names and "install" not in names
     assert names[:3] == ["os_user", "realm_group", "shared_install"]
+    assert names == ["os_user", "realm_group", "shared_install", "config", "portal_config", "launchd", "manager", "shared_dirs", "doctor",
+                     "finish"]
+    assert not any(n in names for n in ("domain", "dns", "ingress", "https_check"))
     calls = [" ".join(a) for a, _ in r.calls]
     # không cài theo user (uv/claude) — bản cài chung /opt/cfharness
     assert not any("uv tool install" in c or "claude.ai/install" in c or "astral.sh" in c for c in calls)
@@ -190,14 +195,13 @@ def test_studio_create_full_job(env, realm_root):
     assert r.ran("config set runtime.default_provider ollama") and r.ran("config set runtime.ollama.enabled true")
     assert r.ran("config set runtime.ollama.quota_invert false") and r.ran("config set learning.graph_extract false")
     assert r.ran("config set curation.enabled false")
-    assert r.ran(f"config set web.public_origin https://{HOST}.example.com")
-    # tunnel RIÊNG của hệ: CNAME → tunnel tt, ingress của hệ tt, kickstart nhãn của hệ; tunnel chung không đổi
-    assert ("cname", ("zid1", f"{HOST}.example.com", f"{TT_TUN}.cfargotunnel.com")) in cf.calls
-    tt_ing = Path(env.realms["tt"].ingress_path).read_text()
-    assert f"{HOST}.example.com" in tt_ing and f"http://127.0.0.1:{h['web_port']}" in tt_ing
-    assert Path(env.state.db.get_setting("cf.ingress_path")).read_text() == INGRESS  # tunnel chung không bị đụng
-    assert HOST not in Path(env.realms["cc"].ingress_path).read_text()
-    assert r.ran("launchctl kickstart -k system/com.cfharness.tunnel.tt")
+    # địa chỉ TÍNH từ Studio ID + Studio ID của hub (khoá web.portal.studio_id)
+    assert r.ran(f"config set web.public_origin https://{HOST}.example.com") and r.ran(f"config set web.portal.studio_id {SID}")
+    assert sum(1 for c in calls if "config set web.public_origin" in c) == 1
+    # ingress của hệ + tunnel chung KHÔNG đổi, không kickstart tunnel nào
+    assert Path(env.realms["tt"].ingress_path).read_text() == RI.ingress_template(env.realms["tt"])
+    assert Path(env.state.db.get_setting("cf.ingress_path")).read_text() == INGRESS
+    assert not any("tunnel" in c for c in calls)
     # LaunchDaemon chạy bản cài chung
     ld = Path(env.state.extra["launchd_dir"])
     import plistlib
@@ -229,22 +233,17 @@ def test_studio_create_conflicts(env, realm_root):
     assert env.rerr("tt", "realm.studio_create", {"studio_id": SID, "name": "Khác"}) == "conflict"  # Studio ID trùng
     # tên trùng KHÔNG phải xung đột (tên không phải khoá)
     assert env.rok("tt", "realm.studio_create", {"studio_id": SID2, "name": "Studio của Lâm Linh"})["studio_id"] == SID2
-    # nhãn host đã có chủ khác trong zone (bản ghi tên miền cũ) → xung đột
-    db = env.state.db
-    zid = db.one("SELECT id FROM zones WHERE name='example.com'")["id"]
-    db.exec("INSERT INTO hub_users(id, host_id, os_user, state, created_at) VALUES ('u_00000000000000b1', ?, 'khac', 'active', 0)", (db.host_id,))
-    db.exec("INSERT INTO domains(id, host_id, hub_user_id, zone_id, sub, kind, state, created_at) VALUES "
-            "('d_00000000000000b1', ?, 'u_00000000000000b1', ?, 'st-2222222222', 'hub', 'healthy', 0)", (db.host_id, zid))
+    # user macOS (suy từ ID) đã có trên máy → xung đột
+    env.fakes[0].existing.add(os_user_for("st_2222222222"))
     r = env.rcall("tt", "realm.studio_create", {"studio_id": "st_2222222222", "name": "X"})
     assert r["error"]["code"] == "conflict" and "Studio ID" in r["error"]["message"]
-    # zone của hệ chưa khai trong SAC
+    # zone của hệ KHÔNG cần khai/xác minh trong SAC nữa (Studio không ghi DNS — PR2)
     SID3 = "st_cccccccccc"
-    env.state.db.exec("UPDATE zones SET cf_zone_id=NULL WHERE name='cchc.vn'")
-    assert env.rerr("cc", "realm.studio_create", {"studio_id": SID3, "name": "X"}) == "conflict"
-    env.state.db.exec("UPDATE zones SET cf_zone_id='zid2' WHERE name='cchc.vn'")
+    env.state.db.exec("DELETE FROM zones WHERE name='cchc.vn'")
+    _studio(env, "cc", SID3)
     # hệ chưa có khoá ký
     (realm_root / "data" / "cc" / "handoff.pub").unlink()
-    assert env.rerr("cc", "realm.studio_create", {"studio_id": SID3, "name": "X"}) == "conflict"
+    assert env.rerr("cc", "realm.studio_create", {"studio_id": "st_dddddddddd", "name": "X"}) == "conflict"
 
 
 def test_studio_limits(env, realm_root):
@@ -264,9 +263,8 @@ def test_ports_stay_in_realm_range(env):
     pa = env.state.db.one("SELECT web_port, mcp_port FROM hubs WHERE user_id=?", (_uid(env, SID),))
     pb = env.state.db.one("SELECT web_port, mcp_port FROM hubs WHERE user_id=?", (_uid(env, SID2),))
     assert 8800 <= pa["web_port"] < 8900 and 8900 <= pb["web_port"] <= 8999
-    assert ("cname", ("zid2", f"{HOST2}.cchc.vn", f"{CC_TUN}.cfargotunnel.com")) in env.fakes[1].calls
-    assert f"{HOST2}.cchc.vn" in Path(env.realms["cc"].ingress_path).read_text()
-    assert HOST2 not in Path(env.realms["tt"].ingress_path).read_text()
+    assert env.fakes[2].ran(f"config set web.public_origin https://{HOST2}.cchc.vn")
+    assert env.fakes[1].calls == []
 
 
 # ============================================================================ CA ĐỎ: hệ A gọi op trên hub của hệ B
@@ -334,8 +332,9 @@ def test_sleep_wake_suspend_resume_delete(env):
     assert j["state"] == "succeeded", j
     assert state() == "deleted"
     assert r.ran(f"sysadminctl -deleteUser {u}") and r.ran(f"tar -czf")
-    assert HOST not in Path(env.realms["tt"].ingress_path).read_text()
-    assert env.state.db.one("SELECT state FROM domains WHERE hub_user_id=?", (ref,))["state"] == "revoked"
+    # xoá cũng không đụng DNS/ingress/tunnel
+    assert cf.calls == [] and not r.ran("tunnel")
+    assert Path(env.realms["tt"].ingress_path).read_text() == RI.ingress_template(env.realms["tt"])
     # Studio đã xoá: vẫn đọc được trạng thái (cổng chờ xoá xong), thao tác khác bị từ chối
     assert env.rok("tt", "realm.studio_get", {"studio_id": SID})["state"] == "deleted"
     _studio(env, sid=SID2)

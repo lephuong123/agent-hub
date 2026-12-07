@@ -1,6 +1,8 @@
 # S1 — Hạ tầng hệ (realm) cho Cổng đăng nhập + Studio
 
 > **Cập nhật — plan-studio-id-routing PR1:** Studio không còn `slug`. Mọi chỗ `<slug>` dưới đây nay là Studio ID: link cổng `/s/<studio_id>`, `/studios/<studio_id>/…`; địa chỉ Studio `https://st-<10 ký tự của ID>.<zone>` (`realm.ids.host_label`/`studio_origin`); op `realm.*` khoá theo `studio_id` (bỏ `hub_ref`); xác nhận xoá/rời = gõ lại TÊN Studio. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR1".
+>
+> **Cập nhật — plan-studio-id-routing PR2:** Studio KHÔNG còn tên miền riêng: job `studio.create|delete` không có bước DNS/ingress/tunnel/HTTPS, không ghi bảng `domains`, không cần zone trong SAC; hub được đặt `web.public_origin = https://st-<ID>.<zone>` + `web.portal.studio_id`. Mọi chỗ "CNAME + ingress trên tunnel của hệ" / "thu hồi tên miền" của Studio dưới đây đã bỏ (chỉ còn cho hub standalone). Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR2".
 
 Kế hoạch: `docs/dev-notes/plan-studio-portal.md` (v3, Q1–Q13 đã chốt). S1 chỉ làm hạ tầng: chưa có portal web (S3), handoff (S2),
 thành viên/quyền trong hub (S5/S6b). Không có template web nào trong S1, nên chưa chép CSS từ `design/studio-portal/`.

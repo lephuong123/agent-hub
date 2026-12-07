@@ -105,7 +105,7 @@ class DnsCreate(Step):
         if not d["cf_zone_id"]:
             raise StepError(f"zone {d['zone']} chưa xác minh với Cloudflare (Tên miền → Zone → Kiểm)")
         try:
-            r = _cf(jc).cname_upsert(d["cf_zone_id"], fqdn(d), f"{tunnel_id(jc)}.cfargotunnel.com")
+            r = _cf(jc).cname_upsert(d["cf_zone_id"], fqdn(d), f"{tunnel_id(jc)}.cfargotunnel.com", record_id=d.get("dns_record_id"))
         except Exception as e:  # noqa: BLE001
             raise StepError(str(e)) from None
         jc.state.db.exec("UPDATE domains SET dns_record_id=? WHERE id=?", (r.get("id"), d["id"]))

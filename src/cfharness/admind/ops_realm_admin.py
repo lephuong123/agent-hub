@@ -200,7 +200,8 @@ def _ingress_hosts(path: str | None) -> dict[str, str] | None:
 
 @op("realm.infra", group="realm", risk="read", realm=True)
 def infra(ctx, p) -> dict[str, Any]:
-    """Tên miền/tunnel của hệ + phiên bản hub + kế hoạch chuyển hostname từ tunnel chung sang tunnel của hệ (lệnh để NGƯỜI chạy)."""
+    """Tên miền/tunnel của hệ + phiên bản hub + kế hoạch chuyển hostname từ tunnel chung sang tunnel của hệ (lệnh để NGƯỜI chạy).
+    `hosts` chỉ còn hostname CŨ của hub nhập từ trước — Studio tạo mới không có tên miền riêng (plan-studio-id-routing PR2)."""
     from .tunnel import cloudflared_bin, service_for
 
     cfg = ctx.realm
