@@ -34,6 +34,14 @@ if TYPE_CHECKING:
 _NUM = re.compile(r"\b\d+\b|0x[0-9a-f]+|[0-9a-f]{8,}|/[^\s'\"]+", re.I)
 
 
+# edit_output chạy ĐỒNG BỘ trên event loop (listener bus, lúc run mới chụp checkpoint) → phải rẻ, có trần.
+# Run trước đụng quá nhiều file (đổi branch, rebase, format hàng loạt) không phải "người sửa output": bỏ qua.
+# Sự cố 2026-12-07: run timed_out có diff 3565 file ở lighthousewebapp → đọc + difflib từng file, daemon treo > 8 phút.
+EDIT_DETECT_MAX_FILES = 200
+EDIT_DIFF_MAX_CHARS = 8000
+EDIT_DIFF_MAX_FILE_BYTES = 256 * 1024
+
+
 def normalize_error(msg: str) -> str:
     return _NUM.sub("#", (msg or "").strip().lower())[:200]
 
@@ -156,20 +164,36 @@ class SignalCollector:
         fp = f"edit:{p['id']}"
         if self._open_fp(p["agent_id"], "edit_output", fp) or self.conn.execute("SELECT 1 FROM signals WHERE fingerprint=?", (fp,)).fetchone():
             return []
+        if len(diff.get("files") or []) > EDIT_DETECT_MAX_FILES:
+            return []
         changed = modified_since(diff)
         if not changed:
             return []
         store_dir = self.hub.runs.checkpoint_dir(p["id"])
-        parts = []
+        parts: list[str] = []
+        size = 0
         for f in diff.get("files") or []:
+            if size >= EDIT_DIFF_MAX_CHARS:
+                break
             if f["path"] not in changed:
                 continue
             ab = f.get("after_blob")
-            agent_out = (store_dir / "blobs" / ab).read_bytes().decode("utf-8", "replace") if ab and (store_dir / "blobs" / ab).exists() else ""
+            blob = store_dir / "blobs" / ab if ab else None
             cur_p = Path(diff["root"]) / f["path"]
-            human = cur_p.read_text(encoding="utf-8", errors="replace") if cur_p.exists() else ""
-            parts.append("".join(difflib.unified_diff(agent_out.splitlines(True), human.splitlines(True), f"agent/{f['path']}", f"human/{f['path']}")))
-        sid = self.record(p["agent_id"], "edit_output", {"files": changed, "diff": "".join(parts)[:8000], "detected_at_run": new_run_id},
+            try:
+                big = (blob is not None and blob.exists() and blob.stat().st_size > EDIT_DIFF_MAX_FILE_BYTES) or (
+                    cur_p.is_file() and cur_p.stat().st_size > EDIT_DIFF_MAX_FILE_BYTES)
+                if big:
+                    part = f"(file lớn, bỏ qua diff) {f['path']}\n"
+                else:
+                    agent_out = blob.read_bytes().decode("utf-8", "replace") if blob is not None and blob.exists() else ""
+                    human = cur_p.read_text(encoding="utf-8", errors="replace") if cur_p.is_file() else ""
+                    part = "".join(difflib.unified_diff(agent_out.splitlines(True), human.splitlines(True), f"agent/{f['path']}", f"human/{f['path']}"))
+            except OSError:
+                continue
+            parts.append(part)
+            size += len(part)
+        sid = self.record(p["agent_id"], "edit_output", {"files": changed, "diff": "".join(parts)[:EDIT_DIFF_MAX_CHARS], "detected_at_run": new_run_id},
                           run_id=p["id"], source="detector", fingerprint=fp)
         return [sid]
 
