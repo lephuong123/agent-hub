@@ -7,7 +7,7 @@
   {% if reason == "locked" %}{{ alert("danger", "Studio này đang tạm khoá. Chủ Studio hoặc quản trị hệ mở khoá thì bạn vào lại được.", role="alert") }}
   {% elif reason == "not_ready" %}{{ alert("warn", "Studio đang được tạo hoặc bảo trì. Thử lại sau ít phút.") }}
   {% elif reason == "wake_failed" %}{{ alert("warn", "Chưa đánh thức được Studio — máy chủ đang bận. Thử lại sau ít phút; Studio và dữ liệu vẫn nguyên.") }}
-  {% elif reason == "no_hub_id" %}{{ alert("warn", "Studio chưa sẵn sàng nhận đăng nhập. Thử lại sau ít phút; nếu vẫn vậy, báo quản trị hệ.") }}
+  {% elif reason in ("no_hub_id", "no_web_port") %}{{ alert("warn", "Studio chưa sẵn sàng nhận đăng nhập. Thử lại sau ít phút; nếu vẫn vậy, báo quản trị hệ.") }}
   {% else %}{{ alert("warn", "Không có Studio này, hoặc bạn không phải thành viên. Nhờ Chủ Studio mời bạn nếu cần.") }}{% endif %}
   <div class="p-actions"><a class="p-btn p-btn--primary" href="/start?choose=1">Về danh sách Studio</a></div>
 </div>

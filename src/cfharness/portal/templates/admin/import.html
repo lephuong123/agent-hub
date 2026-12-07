@@ -2,13 +2,21 @@
 {% from "_alert.html" import alert %}
 {% block title %}Nhập hub cũ{% endblock %}
 {% block admin %}
-<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Nhập hub cũ</h1><p class="p-muted">Hub đang chạy có tên miền thuộc <span class="p-mono">{{ realm.zone }}</span> → thành Studio của hệ: giữ nguyên dữ liệu và tài khoản máy, địa chỉ Studio = tên miền cũ, chủ tìm theo email của hub.</p></div></div>
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Nhập hub cũ</h1><p class="p-muted">Hub đang chạy có tên miền thuộc <span class="p-mono">{{ realm.zone }}</span> → thành Studio của hệ: giữ nguyên dữ liệu và tài khoản máy, chủ tìm theo email của hub. Hệ cấp Studio ID; khi bật đăng nhập qua cổng, Studio chuyển sang địa chỉ <span class="p-mono">st-&lt;ID&gt;</span> (tên miền cũ thôi được phục vụ — dọn bằng <span class="p-mono">decommission-hostnames</span>).</p></div></div>
 {% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
 {% if not d.scan_ok %}{{ alert("warn", "Chưa đọc được danh sách hub từ admind.") }}{% endif %}
 <section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Chờ nhập ({{ d.candidates | length }})</h2></div>
 {% for c in d.candidates %}
+{% if c.relink and c.relink_studio %}
 <form class="p-card" action="/admin/import" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="os_user" value="{{ c.os_user }}">
-  <h3 class="p-h3"><span class="p-mono">{{ c.host }}</span>{% if c.state == "suspended" %} <span class="p-tag p-tag--warn">đang khoá</span>{% endif %}</h3>
+  <h3 class="p-h3">{{ c.relink_studio.name }} <span class="p-mono">{{ c.relink_studio.id }}</span> <span class="p-tag p-tag--warn">cần nối lại</span></h3>
+  <p class="p-muted">Hub <span class="p-mono">{{ c.os_user }}</span> nhập trước khi Studio định danh bằng ID — máy chủ chưa có Studio ID nên Studio chưa mở được. Nối lại giữ nguyên Studio ID, chủ và thành viên.</p>
+  <label class="p-check"><input type="checkbox" name="portal" value="1" checked><span>Bật lại đăng nhập qua cổng (chuyển sang địa chỉ <span class="p-mono">st-&lt;ID&gt;</span>)</span></label>
+  <div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Nối lại Studio</button></div>
+</form>
+{% else %}
+<form class="p-card" action="/admin/import" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="os_user" value="{{ c.os_user }}">
+  <h3 class="p-h3"><span class="p-mono">{{ c.host or c.os_user }}</span>{% if c.state == "suspended" %} <span class="p-tag p-tag--warn">đang khoá</span>{% endif %}</h3>
   <p class="p-muted">{{ c.full_name or "—" }} · email hub: {{ c.email or "chưa có" }}</p>
   {% if c.owner %}{{ alert("ok", "Khớp chủ: " ~ c.owner.name ~ " (" ~ (c.owner.email or c.owner.username) ~ ").") }}
   {% else %}{{ alert("warn", "Chưa khớp chủ theo email — nhập email hoặc tên đăng nhập của tài khoản sẽ làm Chủ Studio (cấp tài khoản trước nếu chưa có).") }}{% endif %}
@@ -20,6 +28,7 @@
   <label class="p-check"><input type="checkbox" name="portal" value="1"><span>Bật đăng nhập qua cổng ngay (có thể bật sau ở trang Studio)</span></label>
   <div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Nhập thành Studio</button></div>
 </form>
+{% endif %}
 {% else %}<p class="p-muted">Không còn hub nào chờ nhập.</p>{% endfor %}
 </section>
 <section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Đã nhập</h2></div>

@@ -355,13 +355,16 @@ class ImportP(Params):
 def import_existing(ctx, p: ImportP) -> dict[str, Any]:
     """Gắn hub có sẵn (tên miền thuộc zone của hệ, chưa thuộc hệ nào) vào hệ — giữ user macOS + tên miền cũ, không đổi zone.
     Chuyển hostname sang tunnel của hệ: `realm.infra` in kế hoạch lệnh (S7); bật đăng nhập qua cổng: `realm.portal_enable`.
-    `studio_id` do portal sinh — từ đây là khoá của hub trong mọi op `realm.*`."""
+    `studio_id` do portal sinh — từ đây là khoá của hub trong mọi op `realm.*`. Hub đã thuộc hệ này mà thiếu `studio_id` (nhập trước
+    định tuyến theo ID) → NỐI LẠI: portal gửi Studio ID sẵn có của nó (`import_scan` trả `relink: true`)."""
     u = ctx.db.one("SELECT * FROM hub_users WHERE host_id=? AND os_user=? AND state NOT IN ('deleted')", (ctx.db.host_id, p.os_user))
     if not u or (u.get("realm") and u["realm"] != ctx.realm.id):
         raise OpError("forbidden", NOT_HERE)
     d = ctx.db.one("SELECT d.sub FROM domains d JOIN zones z ON z.id=d.zone_id WHERE d.hub_user_id=? AND d.kind='hub' "
                    "AND d.state!='revoked' AND z.name=? ORDER BY d.created_at LIMIT 1", (u["id"], ctx.realm.zone))
-    if not d:
+    # nối lại: hub ĐÃ thuộc hệ này nhưng thiếu studio_id (nhập trước định tuyến theo ID) — tên miền cũ có thể đã dọn, không bắt buộc
+    relink = u.get("realm") == ctx.realm.id and not u.get("studio_id")
+    if not d and not relink:
         raise OpError("forbidden", NOT_HERE)
     if u["state"] not in ("active", "suspended"):
         raise OpError("conflict", f"hub đang ở trạng thái '{u['state']}'")
@@ -370,7 +373,7 @@ def import_existing(ctx, p: ImportP) -> dict[str, Any]:
     with ctx.db.tx() as c:
         c.execute("UPDATE hub_users SET realm=?, studio_id=? WHERE id=?", (ctx.realm.id, p.studio_id, u["id"]))
         c.execute("UPDATE hubs SET realm=? WHERE user_id=?", (ctx.realm.id, u["id"]))
-    return {"studio_id": p.studio_id, "host": f"{d['sub']}.{ctx.realm.zone}", "email": u.get("email") or "", "full_name": u.get("full_name") or "", "state": u["state"],
+    return {"studio_id": p.studio_id, "host": f"{d['sub']}.{ctx.realm.zone}" if d else "", "email": u.get("email") or "", "full_name": u.get("full_name") or "", "state": u["state"],
             "hub_id": _hub_id(u["os_user"])}
 
 

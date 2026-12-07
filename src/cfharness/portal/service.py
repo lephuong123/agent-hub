@@ -510,7 +510,7 @@ class PortalService:
             self.audit("studio.drop", actor=actor, ip=ip, target=sid, conn=c, why=why[:40])
 
     def refresh(self, st: dict[str, Any], *, ip: str = "") -> dict[str, Any]:
-        """Đối chiếu trạng thái với admind (`realm.studio_get`) → cập nhật `studios.state`/`hub_id`. Trả tiến độ để hiển thị."""
+        """Đối chiếu trạng thái với admind (`realm.studio_get`) → cập nhật `studios.state`/`hub_id`/`web_port`. Trả tiến độ để hiển thị."""
         try:
             info = self.admind.call("realm.studio_get", {"studio_id": st["id"]}, ip=ip)
         except (AdmindError, AdmindUnavailable) as e:
@@ -528,6 +528,9 @@ class PortalService:
             upd["state"] = new
         if info.get("hub_id") and info.get("hub_id") != st.get("hub_id"):
             upd["hub_id"] = info["hub_id"]
+        port = info.get("web_port")
+        if isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535 and port != st.get("web_port"):
+            upd["web_port"] = port  # bù cổng web cho router (Studio trước v6 / portal chết giữa lời gọi admind và UPDATE / hub nhập chưa bật cổng)
         if job and job.get("error"):
             upd["error_code"] = str(job.get("id") or "")[-8:]
         if upd:
@@ -651,11 +654,13 @@ class PortalService:
             return self._wake(st, acct, ip=ip)
         if st["state"] != "ready":
             return "unavailable", {"reason": "not_ready", "studio": st}
-        if not st.get("hub_id"):
+        if not st.get("hub_id") or not st.get("web_port"):
             self.refresh(st, ip=ip)
             st = self.studio(st["id"]) or st
             if not st.get("hub_id"):
                 return "unavailable", {"reason": "no_hub_id", "studio": st}
+            if not st.get("web_port"):  # router không biết chuyển st-<id> tới đâu → 502 chắc chắn; báo rõ thay vì handoff hỏng
+                return "unavailable", {"reason": "no_web_port", "studio": st}
         token = self.mint_handoff(acct, st, role)
         self.store.exec("UPDATE studios SET last_active_at=? WHERE id=?", (self.now(), st["id"]))
         self.audit("studio.handoff", actor=acct["id"], ip=ip, target=st["id"], role=role)

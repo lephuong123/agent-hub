@@ -627,7 +627,8 @@ class AdminOps:
                 if c.get("email") else None
             if acct and acct["state"] in ("pending", "disabled"):
                 acct = None
-            items.append({**c, "owner": acct})
+            rl = self._relink_target(c) if c.get("relink") else None
+            items.append({**c, "owner": acct, "relink_studio": {"id": rl["id"], "name": rl["name"]} if rl else None})
         imported = self.store.all("SELECT s.id, s.name, s.state, s.hub_id, a.name AS owner_name, a.email AS owner_email "
                                   "FROM studios s JOIN accounts a ON a.id=s.owner_account_id WHERE s.imported=1 AND s.state!='deleted' "
                                   "ORDER BY s.created_at DESC")
@@ -641,6 +642,10 @@ class AdminOps:
         cand = next((c for c in (self._try("realm.import_scan") or []) if c.get("os_user") == ou), None)
         if cand is None:
             raise AdminError("not_found", "Hub này không còn trong danh sách chờ nhập.")
+        if cand.get("relink"):
+            st = self._relink_target(cand)
+            if st is not None:
+                return self._relink(admin, ou, st, portal=portal, ip=ip)
         acct = self._owner_for(owner, cand.get("email"))
         if acct is None:
             raise AdminError("owner", "Chưa khớp chủ theo email — chọn tài khoản làm Chủ Studio (email hoặc tên đăng nhập).")
@@ -663,6 +668,25 @@ class AdminOps:
                            owner=acct["id"], matched=bool(cand.get("email") and acct.get("email") == cand.get("email")), keep_claude=keep_claude)
         self.svc.push_roster(sid)
         self.push(sid)
+        if portal:
+            self.portal_switch(admin, sid, on=True, ip=ip)
+        return self.svc.studio(sid) or {}
+
+    def _relink_target(self, cand: dict[str, Any]) -> dict[str, Any] | None:
+        """Studio nhập sẵn có trong portal.db cho hub kẹt (nhập trước định tuyến theo ID: sac.db thiếu `studio_id`) — khớp theo `hub_id`."""
+        hid = str(cand.get("hub_id") or "")
+        if not hid:
+            return None
+        return self.store.one("SELECT * FROM studios WHERE hub_id=? AND imported=1 AND state NOT IN ('deleting','deleted') "
+                              "ORDER BY created_at DESC LIMIT 1", (hid,))
+
+    def _relink(self, admin: dict[str, Any], os_user: str, st: dict[str, Any], *, portal: bool, ip: str) -> dict[str, Any]:
+        """Nối lại hub kẹt vào ĐÚNG Studio sẵn có (giữ Studio ID, chủ, thành viên) — admind ghi `studio_id` vào sac.db."""
+        sid = st["id"]
+        self._call("realm.import_existing", {"os_user": os_user, "studio_id": sid}, ip=ip)
+        self.svc.audit("admin.studio_relink", actor=admin["id"], ip=ip, target=sid, os_user=os_user)
+        self.svc.push_roster(sid)
+        self.push(sid, force=True)
         if portal:
             self.portal_switch(admin, sid, on=True, ip=ip)
         return self.svc.studio(sid) or {}

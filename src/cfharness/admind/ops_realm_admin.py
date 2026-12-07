@@ -24,7 +24,7 @@ from pydantic import Field
 
 from .db import new_id
 from .ops import OpError, op
-from .ops_realm import StudioP, realm_hub
+from .ops_realm import StudioP, _hub_id, realm_hub
 from .ptypes import Name, ObjId, Params, clean_text
 
 ESTOP_REASON = Literal["maintenance", "budget", "security", "policy", "incident", "other"]
@@ -236,7 +236,9 @@ def infra(ctx, p) -> dict[str, Any]:
 # ============================================================================ nhập hub cũ (§5.3, S7)
 @op("realm.import_scan", group="realm", risk="read", realm=True)
 def import_scan(ctx, p) -> list[dict[str, Any]]:
-    """Hub có sẵn (ngoài mọi hệ) có tên miền thuộc zone của hệ → ứng viên nhập: user OS, tên miền, email (portal tìm chủ theo email)."""
+    """Hub có sẵn (ngoài mọi hệ) có tên miền thuộc zone của hệ → ứng viên nhập: user OS, tên miền, email (portal tìm chủ theo email).
+    Thêm hub ĐÃ thuộc hệ này nhưng thiếu `studio_id` (nhập trước plan-studio-id-routing, trigger v7 không đụng hàng cũ) → `relink: true`
+    + `hub_id` để portal nối lại đúng Studio sẵn có (giữ Studio ID của portal.db) thay vì để hub kẹt: mọi op `realm.*` khoá theo studio_id."""
     rows = ctx.db.all("SELECT u.id AS uid, u.os_user, u.email, u.full_name, u.state, d.sub FROM hub_users u JOIN domains d "
                       "ON d.hub_user_id=u.id AND d.kind='hub' AND d.state!='revoked' JOIN zones z ON z.id=d.zone_id "
                       "WHERE u.host_id=? AND u.realm IS NULL AND u.state IN ('active','suspended') AND z.name=? ORDER BY d.sub",
@@ -248,6 +250,11 @@ def import_scan(ctx, p) -> list[dict[str, Any]]:
         seen.add(r["uid"])
         out.append({"os_user": r["os_user"], "host": f"{r['sub']}.{ctx.realm.zone}", "email": (r["email"] or "").strip().lower(),
                     "full_name": clean_text(r["full_name"] or ""), "state": r["state"]})
+    stranded = ctx.db.all("SELECT os_user, email, full_name, state FROM hub_users WHERE host_id=? AND realm=? AND studio_id IS NULL "
+                          "AND state IN ('active','suspended') ORDER BY os_user", (ctx.db.host_id, ctx.realm.id))
+    for r in stranded:
+        out.append({"os_user": r["os_user"], "host": "", "email": (r["email"] or "").strip().lower(),
+                    "full_name": clean_text(r["full_name"] or ""), "state": r["state"], "relink": True, "hub_id": _hub_id(r["os_user"])})
     return out
 
 
@@ -266,7 +273,6 @@ def portal_enable(ctx, p: StudioP) -> dict[str, Any]:
     web.portal.{realm, origin, pubkey}, cuối cùng web.login_mode=portal. AI giữ nguyên. Trả cả `web_port` để cổng ghi cho router."""
     from ..realm.keys import key_id, read_public
     from ..realm.paths import RealmPaths
-    from .ops_realm import _hub_id
 
     u = realm_hub(ctx, p.studio_id)
     if u["state"] not in ("active", "suspended"):

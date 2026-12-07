@@ -225,6 +225,10 @@ Một hub có tên miền thuộc zone của hệ (ví dụ `lanh.trungtamdhs.co
 2. Chủ Studio được khớp theo email của hub. Nếu chưa khớp: cấp tài khoản cho người đó trước (Tài khoản › Cấp tài khoản), rồi nhập email hoặc tên đăng nhập vào ô "Chủ Studio".
 3. Giữ ô "Giữ AI Claude sẵn có của hub". Ô này cấp `ai.claude = hub` cho chủ, nên hub vẫn dùng token Claude cũ. Nếu bỏ chọn, Studio chỉ còn AI local.
 4. Bấm **Nhập thành Studio**. Hub chưa đổi cách đăng nhập (vẫn `login_mode=local`) và vẫn chạy ở địa chỉ cũ.
+5. Hub nhập TRƯỚC định tuyến theo ID (sac.db có `realm` mà thiếu `studio_id` — mọi op `realm.*` báo `forbidden`): `import_scan` trả thêm hàng
+   `relink: true` + `hub_id`; trang hiện thẻ **"cần nối lại"** khi portal.db còn Studio nhập có cùng `hub_id`. **Nối lại Studio** gọi
+   `realm.import_existing{os_user, studio_id=<ID sẵn có>}` (không cần tên miền cũ còn trong sac.db) — giữ Studio ID, chủ, thành viên; ô
+   "Bật lại đăng nhập qua cổng" chạy luôn `realm.portal_enable` (chuyển sang `st-<ID>`). Không còn Studio tương ứng → thẻ nhập như hub mới.
 
 Nhập KHÔNG đổi đường đi mạng. Hub nhập rời địa chỉ cũ ở bước 9 (bật đăng nhập qua cổng → `https://st-<ID>.<studio_suffix>`, qua wildcard +
 router của mục 4); hostname cũ dọn ở 8b. **Không** chuyển hostname cũ sang tunnel của hệ (cách làm trước PR5 với `route dns` ghi đè đã bỏ).

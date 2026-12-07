@@ -427,6 +427,21 @@ PR1 và PR3 làm song song được. PR2 cần PR1. PR4 cần PR1 và PR3. Nghi�
   `portal/app.HostRouter` vẫn còn trong code nhưng không tới được (ingress không có luật apex); `DnsDelete` của hub standalone vẫn khớp theo tên +
   đích `*.cfargotunnel.com` (ngoài phạm vi hệ).
 
+## Sửa sau rà soát cả chồng (trên nhánh `feat/studio-ops-tools`)
+
+Nhánh dưới không rebase được → mọi sửa nằm ở nhánh trên cùng:
+- **Hub nhập trước chồng bị kẹt** (sac.db `realm` có mà `studio_id` NULL — trigger v7 không đụng hàng cũ, mọi op `realm.*` khoá theo studio_id
+  → `forbidden`; `import_scan` cũ chỉ liệt kê `realm IS NULL`): `realm.import_scan` trả thêm hàng `relink: true` + `hub_id` cho hub cùng hệ
+  thiếu studio_id; `realm.import_existing` nối lại không cần tên miền cũ trong sac.db; portal `import_hub` khớp Studio nhập sẵn có theo `hub_id`
+  → dùng lại Studio ID (không tạo Studio mới, giữ chủ/thành viên), audit `admin.studio_relink`, tuỳ chọn bật lại đăng nhập qua cổng.
+- `PortalService.refresh` bù `studios.web_port` từ `realm.studio_get`; `enter` từ chối handoff (`unavailable/no_web_port`) khi Studio `ready`
+  vẫn thiếu cổng (router chắc chắn 502).
+- Trang đánh thức giữ `next` (qua `safe_next`) cho `data-next` + nút thử lại — link sâu router gửi về cổng không bị mất.
+- Chữ `admin/import.html`, `progress.html` không còn nói "địa chỉ = tên miền cũ" / "trả lại địa chỉ"; bỏ hằng chết `REALM_CLI_REASON`
+  (`cfharness realm …` đã chặn qua `HUB_HUMAN_ONLY_CLI["realm"]`).
+- Test: `tests/test_realm_admin_ops.py::test_realm_import_relink_stranded_hub`, `tests/test_admin_console.py::test_import_relink_stranded_hub_keeps_studio`,
+  `tests/test_portal_studio.py::test_waking_keeps_deep_link_next|test_refresh_backfills_web_port_and_enter_refuses_without_it`.
+
 ## Rủi ro & câu hỏi cần chủ repo chốt
 
 1. **`studio_suffix`: dùng `*.<zone>` hay một domain đăng ký riêng?**

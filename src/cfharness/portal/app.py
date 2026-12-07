@@ -687,7 +687,10 @@ class PortalWeb:
         if decision == "progress":
             return RedirectResponse(f"/studios/{st['id']}/progress", status_code=303)
         if decision in ("waking", "queue"):
-            return self.render(request, "waking.html", status=202, acct=acct, studio=st, queue=decision == "queue")
+            # giữ đích sâu mà router gửi tới (`/s/<id>?next=<đường dẫn>`) — thức xong vào đúng trang đó, không về trang mặc định
+            nxt = S.safe_next(request.query_params.get("next"), None)
+            again = f"/s/{st['id']}" + ("?" + urlencode({"next": nxt}) if nxt else "")
+            return self.render(request, "waking.html", status=202, acct=acct, studio=st, queue=decision == "queue", again=again)
         if data.get("reason") == "not_member" and await asyncio.to_thread(self.svc.members.removed_from, acct, sid):
             return RedirectResponse("/notice?" + urlencode({"code": "removed", "studio": sid}), status_code=303)
         return self.render(request, "unavailable.html", status=403 if data.get("reason") in ("not_member", "locked") else 503, acct=acct,
