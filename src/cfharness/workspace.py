@@ -146,6 +146,31 @@ def _git(cwd: str | Path, *args: str, check: bool = False, binary: bool = False)
                           encoding=None if binary else "utf-8", errors=None if binary else "replace", **no_window_kwargs())  # git xuất UTF-8; Windows mặc định cp1252
 
 
+LOCK_ROOT_TTL_S = 30.0
+_lock_roots: dict[str, tuple[float, str | None]] = {}
+
+
+def lock_git_root(path: str | Path) -> str | None:
+    """`git_root` có cache ngắn (`LOCK_ROOT_TTL_S`) — CHỈ cho khoá workspace (`WorkspaceLocks.key_for`), không cho guard/chính sách.
+
+    `key_for` chạy đồng bộ trên event loop ở mỗi lượt dispatch/khởi động run; mỗi lần là một tiến trình `git rev-parse` (Windows:
+    ~0,1 s lúc rảnh, hàng giây lúc máy bận) → đứng loop (faults.log 2026-12-07: ~50 lần). Gốc repo của một thư mục gần như không đổi;
+    thư mục đã biến mất không vào cache (`git_root` trả None trước khi gọi git)."""
+    key = str(Path(path).expanduser())
+    now = time.monotonic()
+    hit = _lock_roots.get(key)
+    if hit is not None and now - hit[0] < LOCK_ROOT_TTL_S and (hit[1] is None or os.path.isdir(hit[1])):
+        return hit[1]
+    if not os.path.isdir(key):
+        _lock_roots.pop(key, None)
+        return None
+    r = git_root(key)
+    if len(_lock_roots) > 4096:
+        _lock_roots.clear()
+    _lock_roots[key] = (now, r)
+    return r
+
+
 def git_root(path: str | Path) -> str | None:
     p = Path(path).expanduser()
     if not p.is_dir():
@@ -823,7 +848,7 @@ class WorkspaceLocks(RepoLocks):
     def key_for(cwd: str | None, workspace_kind: str) -> str | None:
         if not cwd or workspace_kind != "dir":
             return None
-        return git_root(cwd) or os.path.realpath(os.path.expanduser(cwd))
+        return lock_git_root(cwd) or os.path.realpath(os.path.expanduser(cwd))
 
     def keys_for(self, cwd: str | None, kind: str, *, worktree: str | None = None,
                  extra_write_roots: list[str] | tuple[str, ...] | None = None) -> list[str]:
