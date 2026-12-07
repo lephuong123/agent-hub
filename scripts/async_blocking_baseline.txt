@@ -1,0 +1,17 @@
+# scripts/check_async_blocking.py — số lời gọi chặn loop viết thẳng trong hàm async, theo file::hàm. CHỈ được GIẢM.
+# Sửa một chỗ → chạy `python3 scripts/check_async_blocking.py --update`.
+src/cfharness/accounts/service.py::check:1
+src/cfharness/admin_rpc.py::alerts:1
+src/cfharness/curation/overhead.py::_wait_idle:2
+src/cfharness/dispatch/rpc.py::_lane_revert:1
+src/cfharness/dispatch/rpc.py::task_events:2
+src/cfharness/evals/gate.py::run_batch_l1:1
+src/cfharness/learning_ops/regression.py::_rollback:2
+src/cfharness/learning_ops/regression.py::check_all:1
+src/cfharness/manager/service.py::_chat_turn:1
+src/cfharness/manager/service.py::_direct_turn:1
+src/cfharness/manager/service.py::chat:2
+src/cfharness/mcp_server/surface_rpc.py::cancel_task:1
+src/cfharness/teams.py::archive:2
+src/cfharness/teams.py::stop_team_runs:1
+src/cfharness/tui/app.py::takeover:1

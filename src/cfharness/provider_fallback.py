@@ -448,7 +448,7 @@ class ProviderFallback:
     # -- tool_use
     def had_tool_use(self, run_id: str) -> bool:
         """Run đã gọi tool (có thể có tác dụng phụ) — `tool.start` trong bảng events."""
-        return self.hub.store.conn.execute("SELECT 1 FROM events WHERE run_id=? AND type='tool.start' LIMIT 1", (run_id,)).fetchone() is not None
+        return self.hub.store.conn.execute("SELECT 1 FROM events WHERE run_id=? AND +type='tool.start' LIMIT 1", (run_id,)).fetchone() is not None
 
     def handoff_due(self, run: dict[str, Any]) -> bool:
         """Đã chờ Ollama quá `fallback_after_s` kể từ lúc run hỏng."""
