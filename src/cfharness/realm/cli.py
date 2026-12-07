@@ -1,9 +1,12 @@
-"""CLI `cfharness realm init|show|admin-create|router` (plan-studio-portal §2.1, Q13; router: plan-studio-id-routing PR3).
+"""CLI `cfharness realm init|show|admin-create|router|dns-wildcard|decommission-hostnames` (plan-studio-portal §2.1, Q13; router:
+plan-studio-id-routing PR3; công cụ DNS: PR5).
 
 Lệnh chỉ người (∈ `guard.classifier.HUB_HUMAN_ONLY_CLI` — agent gõ đều bị chặn) và chỉ hiện với root (sudo trên máy) hoặc user dịch vụ
 của hệ (`_cfh_p<id>`) — user thường không thấy (VIS). `init` mặc định CHỈ in kế hoạch; `--write` (root) mới cài. `admin-create` in link
 kích hoạt MỘT lần cho quản trị hệ đầu tiên (token chỉ hiện ở đây, DB giữ sha256). `router` chạy router Studio của hệ (LaunchDaemon
 `com.cfharness.router.<hệ>`, user dịch vụ, CHỈ loopback, đọc portal.db `mode=ro`) — không bao giờ chạy bằng root.
+`dns-wildcard --check` (CHỈ ĐỌC) và `decommission-hostnames` (chạy thử mặc định, `--write` mới ghi) chạy bằng root, gọi admind (op
+`realmops.*`, root_only — token Cloudflare chỉ nằm trong vault của admind); CLI không tự gọi Cloudflare.
 """
 
 from __future__ import annotations
@@ -59,6 +62,13 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ro.add_argument("--host", default="127.0.0.1", help="chỉ địa chỉ loopback")
     ro.add_argument("--max-conns", type=int, default=None, help="trần kết nối đồng thời mỗi Studio (mặc định 64)")
     ro.add_argument("--max-body-mb", type=int, default=None, help="trần thân request (MB, mặc định 4096 = transfer.max_upload_mb)")
+    dw = rs.add_parser("dns-wildcard", help="kiểm zone trước khi đặt wildcard *.<studio_suffix> (chỉ đọc, qua admind)", parents=[common])
+    dw.add_argument("realm")
+    dw.add_argument("--check", action="store_true", required=True, help="chỉ kiểm (lệnh không bao giờ ghi DNS)")
+    dc = rs.add_parser("decommission-hostnames", help="dọn hostname cũ của hub thuộc hệ (chạy thử; --write mới xoá — qua admind)",
+                       parents=[common])
+    dc.add_argument("--realm", required=True)
+    dc.add_argument("--write", action="store_true", help="xoá thật: một lần sửa ingress + một kickstart, rồi xoá CNAME theo record id")
     r.set_defaults(fn=cmd_realm)
 
 
@@ -130,7 +140,98 @@ def cmd_realm(ctx: Any) -> int:
         return _admin_create(ctx, cfg, paths)
     if act == "router":
         return _router(cfg, paths, a)
+    if act == "dns-wildcard":
+        return _dns_wildcard(ctx, cfg)
+    if act == "decommission-hostnames":
+        return _decommission(ctx, cfg)
     return 2
+
+
+def _admind() -> Any:
+    """Client admind (socket root) — test thay bằng client có transport giả."""
+    from ..admind.client import AdmindClient
+
+    return AdmindClient(timeout=120)
+
+
+def _admind_call(op: str, params: dict[str, Any]) -> tuple[Any, int]:
+    from ..admind.client import AdmindError
+
+    if not _is_root():
+        print("lỗi: cần root (sudo) — admind chỉ nhận thao tác này từ root trên máy", file=sys.stderr)
+        return None, 2
+    try:
+        return _admind().call(op, params), 0
+    except AdmindError as e:
+        print(f"lỗi: {e.message}", file=sys.stderr)
+        return None, 1
+
+
+VERDICT_VI = {"ok": "CÓ THỂ thêm wildcard", "present": "wildcard ĐÃ đặt đúng", "stop": "DỪNG — không thêm wildcard"}
+
+
+def _dns_wildcard(ctx: Any, cfg: Any) -> int:
+    r, rc = _admind_call("realmops.dns_wildcard_check", {"realm": cfg.id})
+    if rc:
+        return rc
+    lines = [f"Hệ {r['realm']} · zone {r['zone']} · Studio ở *.{r['studio_suffix']} → {r['tunnel_target']}",
+             f"Kết luận: {VERDICT_VI.get(r['verdict'], r['verdict'])} ({r['records_total']} bản ghi trong zone, chỉ đọc)"]
+    for w in r["wildcard"]:
+        lines.append(f"  wildcard hiện có: {w['name']} {w['type']} → {w['content']}{'' if w['proxied'] else ' (chưa proxy)'}")
+    for w in r["st_records"]:
+        lines.append(f"  bản ghi st-*: {w['name']} {w['type']} → {w['content']}")
+    lines.append(f"  bản ghi tường minh dưới {r['studio_suffix']} (luôn thắng wildcard): {len(r['explicit'])}")
+    for e in r["explicit"][:200]:
+        lines.append(f"    {e['name']} {e['type']}")
+    m = r["mail"]
+    lines.append(f"  thư: MX {'có' if m['mx'] else 'THIẾU'} · SPF {'có' if m['spf'] else 'THIẾU'} · _dmarc {'có' if m['dmarc'] else 'THIẾU'}")
+    for x in r["reasons"]:
+        lines.append(f"  ! {x}")
+    if r.get("command"):
+        lines.append("Thêm wildcard (dashboard Cloudflare, hoặc lệnh dưới — đúng nguyên văn, không thêm cờ ghi đè):")
+        lines.append(f"  {r['command']}")
+    _out(ctx, r, "\n".join(lines))
+    return 0 if r["verdict"] != "stop" else 3
+
+
+def _decommission(ctx: Any, cfg: Any) -> int:
+    write = bool(ctx.args.write)
+    r, rc = _admind_call("realmops.decommission_apply" if write else "realmops.decommission_plan", {"realm": cfg.id})
+    if rc:
+        return rc
+    act_vi = {"delete": "XOÁ", "gone": "đã không còn", "skip": "bỏ qua"}
+    lines = [f"Hệ {r['realm']} — dọn hostname cũ ({'ĐÃ GHI' if write else 'CHẠY THỬ, chưa ghi gì'}) · đích hợp lệ {r['tunnel_target']}"]
+    if not r["ingress_ok"]:
+        lines.append(f"  ! không đọc được ingress {r['ingress_path']}")
+    for it in r["items"]:
+        lines.append(f"- {it['fqdn']}  (Studio {it['studio_id']}, user {it['os_user']}, hub {it['hub_state']}, "
+                     f"public_origin {it['public_origin'] or '—'})")
+        if not it["eligible"]:
+            lines.append(f"    bỏ qua: {it['reason']}")
+            continue
+        d = it["dns"]
+        dline = f"    DNS: {act_vi.get(d['action'], d['action'])} record {d.get('record_id') or '—'}"
+        if d.get("why"):
+            dline += f" — {d['why']}"
+        if write and d["action"] == "delete":
+            dline += " ✓" if d.get("done") else f" — LỖI: {d.get('error')}"
+        lines.append(dline)
+        ing = it["ingress"]
+        lines.append(f"    ingress: {'gỡ (' + ing['service'] + ')' if ing['action'] == 'remove' else 'không có trong ingress của hệ'}")
+        for n in it["notes"]:
+            lines.append(f"    lưu ý: {n}")
+        if it.get("revoked"):
+            lines.append("    → đã đánh dấu thu hồi trong SAC")
+    if not r["items"]:
+        lines.append("  (không có hostname cũ nào của hệ)")
+    lines.append(f"Tổng: xoá {r['dns_deletes']} CNAME · gỡ {r['ingress_removes']} luật ingress trong MỘT lần sửa"
+                 + (f" + MỘT lần kickstart {r['tunnel_label']}" if r["kickstart"] else ""))
+    if not write and (r["dns_deletes"] or r["ingress_removes"]):
+        lines.append(f"Đọc kỹ kế hoạch rồi chạy: sudo cfharness realm decommission-hostnames --realm {r['realm']} --write")
+    _out(ctx, r, "\n".join(lines))
+    if write and any(i["dns"]["action"] == "delete" and not i["dns"].get("done") for i in r["items"]):
+        return 1
+    return 0
 
 
 def _router(cfg: Any, paths: Any, a: Any) -> int:

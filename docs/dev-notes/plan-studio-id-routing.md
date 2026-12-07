@@ -397,6 +397,36 @@ PR1 và PR3 làm song song được. PR2 cần PR1. PR4 cần PR1 và PR3. Nghi�
   "không GET nào ghi" mới phủ web hub; nâng cấp phải đồng bộ cổng + hub (hub mới từ chối token thiếu `sid`); mọi phiên web public đăng nhập lại
   một lần (cookie đổi tên).
 
+## Đã làm — PR5 (Công cụ vận hành + docs, nhánh `feat/studio-ops-tools`)
+
+- `admind/ops_realm_dns.py` (thêm vào `OP_MODULES`), op `root_only` (chỉ root trên máy — token Cloudflare chỉ ở vault admind; user dịch vụ hệ,
+  SAC đều `forbidden`):
+  - `realmops.dns_wildcard_check{realm}` — CHỈ ĐỌC (`CloudflareAPI.dns_list`, GET phân trang, trần 5.000 bản ghi): `verdict` `ok` | `present` |
+    `stop` (zone có `*.<suffix>` hoặc `st-*` không trỏ tunnel hệ → không ghi đè, dùng domain riêng), bản ghi tường minh dưới suffix, wildcard
+    khác, MX/SPF/`_dmarc` tường minh, câu lệnh `cloudflared tunnel route dns <tunnel> '*.<suffix>'` (không cờ ghi đè) khi `ok`.
+  - `realmops.decommission_plan{realm}` (đọc, audit) / `realmops.decommission_apply{realm}` (ghi, risk high — TỰ tính lại kế hoạch, không nhận
+    danh sách từ người gọi). Hàng `domains` (chưa `revoked`) của hub thuộc hệ, mỗi mục ghi Studio ID, user macOS, `web.public_origin` (đọc bằng
+    `cfharness config get` dưới user hub). Xoá DNS chỉ khi: có `dns_record_id` đã lưu, `CloudflareAPI.dns_get` theo ID trả đúng ID + đúng tên +
+    CNAME + đích `<tunnel_id hệ>.cfargotunnel.com`. Không id → bỏ qua (không bao giờ tìm theo tên). Hub còn dùng hostname / không đọc được
+    origin → bỏ qua. Apex/host cổng/wildcard → không bao giờ. Ingress: MỘT `TunnelConfig.apply` (validate → thay file + `.bak` → MỘT kickstart)
+    TRƯỚC khi xoá DNS — lỗi ingress → dừng, không xoá gì; xoá xong → `domains.state='revoked'`.
+  - Thêm (ngoài plan): bản ghi `st-<id>` tường minh (Studio tạo giữa PR1 và PR2, hub dùng đúng địa chỉ đó) dọn được, nhưng CHỈ khi luật ingress
+    `*.<suffix>` → router và CNAME wildcard → tunnel hệ đều đã có (kiểm wildcard đọc theo tên — chỉ để kiểm, xoá vẫn theo ID).
+- CLI `cfharness realm dns-wildcard <hệ> --check` (mã thoát 3 khi `stop`) và `cfharness realm decommission-hostnames --realm <hệ> [--write]` —
+  chỉ root, gọi admind qua socket (CLI không tự gọi Cloudflare); `--json` in nguyên kết quả.
+- `realm.infra` (Admin › Hạ tầng): bỏ gợi ý `cloudflared tunnel route dns --overwrite-dns …` cho hub nhập; thay bằng 3 bước (bật đăng nhập qua
+  cổng → `decommission-hostnames` chạy thử → `--write`).
+- Docs: `studio-runbook.md` viết lại §4 (hai bản ghi DNS một lần: `hub.` + `*.<suffix>`; không bao giờ apex; `dns-wildcard --check` trước),
+  §8/§8b (nhập hub → chuyển sang `st-<ID>` → dọn hostname cũ), §10 (rollback không còn `--overwrite-dns`); ghi chú PR5 + sơ đồ trong
+  `plan-studio-portal.md`; AGENTS.md mục S1.
+- Test: `tests/test_realm_dns_ops.py` (CF + runner giả): kiểm chỉ đọc (không ghi DNS/lệnh), `*` lạ → `stop`, `present` + `st-*`; decommission chạy
+  thử không ghi gì; `--write` chỉ xoá đúng record id + đích tunnel hệ (cùng tên khác đích / không id / record đổi tên → còn nguyên; app khác +
+  apex không đụng), một validate + một kickstart, idempotent; ingress lỗi → không xoá DNS; apex/host cổng không bao giờ; `st-<id>` cần wildcard;
+  root only; CLI chạy thử → `--write`, cần root; `realm.infra` không còn `--overwrite-dns`.
+- Còn lại / lệch: kiểm sức khoẻ router/wildcard trong admind health (giám sát §Vận hành) chưa làm; nhánh trang giới thiệu apex trong
+  `portal/app.HostRouter` vẫn còn trong code nhưng không tới được (ingress không có luật apex); `DnsDelete` của hub standalone vẫn khớp theo tên +
+  đích `*.cfargotunnel.com` (ngoài phạm vi hệ).
+
 ## Rủi ro & câu hỏi cần chủ repo chốt
 
 1. **`studio_suffix`: dùng `*.<zone>` hay một domain đăng ký riêng?**

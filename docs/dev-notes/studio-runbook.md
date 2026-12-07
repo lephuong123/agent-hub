@@ -75,44 +75,96 @@ Mở link, đặt mật khẩu và quét mã TOTP. Không có link nào khác th
 - Nếu chưa có `ADMIN_EMAIL`: thêm biến rồi chạy lại.
 - Nếu admin-create báo portal đang chạy: `sudo launchctl bootout system/com.cfharness.portal.tt`, chạy lại, rồi `sudo launchctl bootstrap system /Library/LaunchDaemons/com.cfharness.portal.tt.plist`.
 
-## 4. DNS: trang gốc + `hub.<zone>`
+## 4. DNS + ingress của hệ: `hub.<zone>` + wildcard Studio + router (một lần mỗi hệ)
 
-Trỏ hai tên vào tunnel của hệ:
+Cả hệ chỉ có **hai** bản ghi DNS do người đặt, mỗi bản ghi đặt **một lần**: `hub.<zone>` (cổng) và `*.<studio_suffix>` (mọi Studio).
+Tạo/ngủ/đánh thức/xoá Studio KHÔNG BAO GIỜ ghi DNS, sửa ingress hay kickstart tunnel (plan-studio-id-routing PR2). admind không tự đặt
+bản ghi nào ở bước này — người làm, có kiểm tra trước.
+
+> **Không bao giờ trỏ apex (tên gốc) vào hệ.** `trungtamdhs.com` và `cchchn.com` (tên gốc) giữ nguyên bản ghi hiện có — đặc biệt
+> **apex `cchchn.com` đang là website khác, không đụng tới**. Ingress của hệ không có luật apex, nên kể cả khi cấu hình DNS sai thì apex
+> cũng không bao giờ tới cổng hay Studio. Không dùng `--overwrite-dns` ở bất kỳ lệnh nào trong sổ tay.
+
+### 4.1 Cổng `hub.<zone>`
 
 ```bash
-cloudflared tunnel route dns <UUID> trungtamdhs.com        # trang giới thiệu (apex)
-cloudflared tunnel route dns <UUID> hub.trungtamdhs.com    # cổng đăng nhập
+cloudflared tunnel route dns <UUID> hub.trungtamdhs.com    # cổng đăng nhập — KHÔNG có cờ ghi đè
 ```
 
-File ingress `/etc/cfharness/tunnels/tt.yml` (do bước 3 tạo) đã trỏ `hub.trungtamdhs.com` về cổng loopback.
+Lệnh từ chối nếu tên đã có bản ghi: khi đó kiểm bản ghi trên dashboard (của ai, trỏ đâu) rồi mới quyết định — không ghi đè.
 
-> **Studio không có tên miền riêng (plan-studio-id-routing PR2).** Tạo/xoá Studio KHÔNG ghi DNS, KHÔNG sửa ingress, KHÔNG kickstart
-> tunnel, không cần zone trong SAC. Hub của Studio được đặt `web.public_origin = https://st-<ID>.<studio_suffix>` + `web.portal.studio_id`;
-> mọi Studio đi qua MỘT wildcard + router của hệ (mục 4b).
+### 4.2 Kiểm zone trước khi đặt wildcard (chỉ đọc)
 
-### 4b. Wildcard Studio + router (một lần mỗi hệ — plan-studio-id-routing PR3)
+```bash
+sudo /opt/cfharness/bin/cfharness realm dns-wildcard tt --check          # thêm --json để lấy bản máy đọc
+```
 
-1. Kiểm zone chưa có bản ghi `*` (dashboard Cloudflare › DNS; PR5 thêm `cfharness realm dns-wildcard --check`). Có `*` sẵn → **dừng**,
-   dùng một domain riêng làm `studio_suffix`. Kiểm `_dmarc`, SPF, MX là bản ghi tường minh (tên lạ trong zone sẽ trả 404 của router thay vì NXDOMAIN).
-2. Thêm CNAME proxied `*.<studio_suffix>` → `<UUID>.cfargotunnel.com` (dashboard, hoặc `cloudflared tunnel route dns <UUID> '*.trungtamdhs.com'`
-   **không** `--overwrite-dns`). Bản ghi tường minh (`hub.`, `tools.`, …) luôn thắng wildcard.
-3. File ingress `/etc/cfharness/tunnels/tt.yml` phải có ba luật theo thứ tự — `realm init tt` in đúng nội dung; file đã có thì `--write`
-   KHÔNG ghi đè mà in "CẦN SỬA TAY":
-   ```yaml
-   ingress:
-     - hostname: hub.trungtamdhs.com
-       service: http://127.0.0.1:8702
-     - hostname: "*.trungtamdhs.com"
-       service: http://127.0.0.1:8703
-     - service: http_status:404
-   ```
-   Sửa xong: `cloudflared tunnel --config /etc/cfharness/tunnels/tt.yml ingress validate`, rồi kickstart tunnel **một lần**
-   (`sudo launchctl kickstart -k system/com.cfharness.tunnel.tt`).
-4. Nạp router: `sudo launchctl bootstrap system /Library/LaunchDaemons/com.cfharness.router.tt.plist`. Router đọc `portal.db` chỉ đọc,
-   ghi `router.db` (gợi ý cho cổng), log metadata ở `/var/db/cfharness-portal/tt/logs/router.jsonl`.
+Lệnh hỏi admind (token Cloudflare chỉ nằm trong vault của admind; lệnh chỉ đọc DNS, không ghi gì) và in:
 
-Kiểm tra: `curl -sI https://st-aaaaaaaaaa.trungtamdhs.com/` (ID không có) trả `404`; Studio đang ngủ trả `303` về
-`https://hub.trungtamdhs.com/s/<ID>`; Studio `ready` trả trang của hub.
+- zone đã có bản ghi `*.<studio_suffix>` chưa, và nếu có thì trỏ đâu, đã bật proxy chưa;
+- mọi bản ghi tường minh dưới `<studio_suffix>` (luôn thắng wildcard — `hub.`, `tools.`, `viecnhom.`, `bbvilla.`, `vb.`, `anh.`, `lamlinh.`, `tat.` …
+  không đổi);
+- bản ghi `st-*` còn sót (Studio tạo trước PR2) — phải trỏ đúng tunnel của hệ, ngược lại **dừng**;
+- MX, SPF, `_dmarc` của zone có phải bản ghi tường minh không (sau khi có wildcard, tên lạ trong zone trả 404 của router thay vì NXDOMAIN).
+
+Kết luận và mã thoát:
+
+| Kết luận | Mã thoát | Làm gì |
+|---|---|---|
+| `CÓ THỂ thêm wildcard` | 0 | Sang 4.3. Lệnh in sẵn câu `cloudflared tunnel route dns <UUID> '*.<suffix>'` |
+| `wildcard ĐÃ đặt đúng` | 0 | Bỏ qua 4.3 (nếu báo "chưa bật proxy": bật đám mây cam trên dashboard) |
+| `DỪNG — không thêm wildcard` | 3 | Zone đã có `*` (hoặc `st-*`) trỏ chỗ khác. **Không ghi đè.** Dùng một domain đăng ký riêng làm `studio_suffix` (đặt trong `/etc/cfharness/realms/<hệ>.yml`, khởi động lại admind/cổng/router) rồi chạy lại 4.2 |
+
+- Hệ `tt`: dùng `*.trungtamdhs.com` (`studio_suffix` mặc định = zone).
+- Hệ `cc`: chạy 4.2 cho `cchchn.com` trước. Có `*` sẵn → domain riêng cho Studio của `cc`. Apex `cchchn.com` không đổi trong mọi trường hợp.
+
+### 4.3 Thêm wildcard
+
+Thêm CNAME **proxied** `*.<studio_suffix>` → `<UUID>.cfargotunnel.com` trên dashboard, hoặc chạy đúng câu lệnh 4.2 in ra:
+
+```bash
+cloudflared tunnel route dns <UUID> '*.trungtamdhs.com'    # nháy đơn để shell không mở rộng *; KHÔNG thêm cờ ghi đè
+```
+
+Chạy lại `realm dns-wildcard tt --check` → phải báo `wildcard ĐÃ đặt đúng`.
+
+### 4.4 Ingress của hệ: ba luật
+
+File `/etc/cfharness/tunnels/tt.yml` (bước 3 tạo khi chưa có) phải có đúng ba luật theo thứ tự. `realm init tt` in đúng nội dung; file
+đã có thì `--write` KHÔNG ghi đè mà in "CẦN SỬA TAY":
+
+```yaml
+ingress:
+  - hostname: hub.trungtamdhs.com
+    service: http://127.0.0.1:8702      # portal_port
+  - hostname: "*.trungtamdhs.com"
+    service: http://127.0.0.1:8703      # router_port
+  - service: http_status:404
+```
+
+Không thêm luật apex, không thêm luật riêng cho từng Studio. Sửa xong:
+
+```bash
+cloudflared tunnel --config /etc/cfharness/tunnels/tt.yml ingress validate
+sudo launchctl kickstart -k system/com.cfharness.tunnel.tt          # MỘT lần
+```
+
+### 4.5 Router
+
+```bash
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.cfharness.router.tt.plist   # hoặc realm init tt --write --bootstrap-router
+```
+
+Router (`cfharness realm router tt`, user dịch vụ, chỉ loopback, `KeepAlive`) đọc `portal.db` chỉ đọc, chuyển `st-<ID>.<suffix>` tới cổng
+web của Studio đó, ghi gợi ý vào `router.db`, log metadata ở `/var/db/cfharness-portal/tt/logs/router.jsonl`.
+
+### 4.6 Kiểm tra
+
+- `curl -sI https://hub.trungtamdhs.com/` trả `200`, có header `content-security-policy`.
+- `curl -sI https://st-aaaaaaaaaa.trungtamdhs.com/` (ID không có) trả `404`.
+- Studio đang ngủ trả `303` về `https://hub.trungtamdhs.com/s/<ID>`; Studio `ready` trả trang của hub.
+- `dig +short trungtamdhs.com` / `dig +short cchchn.com` không đổi so với trước khi làm bước 4.
+- Trong `/admin` › **Hạ tầng**, mục "Cổng trên tunnel của hệ" hiện **có**.
 
 > **Cần hub ≥ bản có PR4:** router chỉ chuyển cookie tên `__Host-ahub_web_*`; hub đặt cookie phiên tên đó trên địa chỉ công khai từ
 > PR4 (plan-studio-id-routing). Cổng và hub của mọi Studio phải cùng lên bản PR4 trước khi mở wildcard cho người dùng: token vào Studio
@@ -121,11 +173,6 @@ Kiểm tra: `curl -sI https://st-aaaaaaaaaa.trungtamdhs.com/` (ID không có) tr
 > **Studio trên tên miền riêng** (`studio_suffix` khác site với `hub.<zone>`): đặt thêm `web.portal.handoff_page: true` cho hub của Studio
 > (admind `hub.config_set`, hoặc `sudo -u <user> cfharness config set web.portal.handoff_page true`) — lượt 303 sau khi vào từ cổng là
 > cross-site nên cookie SameSite=Strict không đi kèm; biến thể này trả trang trung gian + `handoff.js` gửi POST cùng origin.
-
-Kiểm tra:
-
-- `curl -sI https://hub.trungtamdhs.com/` trả `200`, có header `content-security-policy`.
-- Trong `/admin` › **Hạ tầng**, mục "Cổng trên tunnel của hệ" hiện **có**.
 
 ## 5. Google OAuth client (mỗi hệ một client)
 
@@ -167,41 +214,53 @@ Tuỳ chọn chống đăng ký tự động: Turnstile, đặt `turnstile.site_
 - **Tổng quan**: số tài khoản/Studio, tải máy (CPU, RAM, swap, đĩa), cảnh báo đang mở, hàng đợi AI.
 - **Addon**: đặt mặc định hệ. Studio mới dùng AI local; cấp `ai.claude` cho từng người cần AI cloud.
 - **AI**: thêm tài khoản Claude của hệ. Token chỉ nhập ở bước 2 và đi qua stdin tới admind.
-- **Hạ tầng**: tunnel, phiên bản hub, hostname cần chuyển.
+- **Hạ tầng**: tunnel, phiên bản hub, hostname CŨ của hub nhập còn cần dọn (mục 8b). Trang chỉ đọc, chỉ in lệnh.
 
 ## 8. Nhập hub đang chạy thành Studio
 
-Một hub có tên miền thuộc zone của hệ (ví dụ `lanh.trungtamdhs.com`) được nhập thành Studio. Dữ liệu, user macOS và địa chỉ giữ nguyên.
+Một hub có tên miền thuộc zone của hệ (ví dụ `lanh.trungtamdhs.com`) được nhập thành Studio. Dữ liệu và user macOS giữ nguyên; Studio
+được cấp Studio ID mới (`st_…`).
 
 1. `/admin` › **Nhập hub cũ** liệt kê các hub chờ nhập (op `realm.import_scan`, chỉ đọc).
 2. Chủ Studio được khớp theo email của hub. Nếu chưa khớp: cấp tài khoản cho người đó trước (Tài khoản › Cấp tài khoản), rồi nhập email hoặc tên đăng nhập vào ô "Chủ Studio".
 3. Giữ ô "Giữ AI Claude sẵn có của hub". Ô này cấp `ai.claude = hub` cho chủ, nên hub vẫn dùng token Claude cũ. Nếu bỏ chọn, Studio chỉ còn AI local.
-4. Bấm **Nhập thành Studio**. Hub chưa đổi cách đăng nhập (vẫn `login_mode=local`).
+4. Bấm **Nhập thành Studio**. Hub chưa đổi cách đăng nhập (vẫn `login_mode=local`) và vẫn chạy ở địa chỉ cũ.
 
-> **Xoá Studio nhập** (PR2): job `studio.delete` không còn thu hồi tên miền. Hostname cũ (`lanh.<zone>`) + ingress của nó ở lại → gỡ bằng
-> SAC (Tên miền › Thu hồi, job `domain.revoke`) hoặc `cfharness realm decommission-hostnames` (PR5) sau khi xoá.
->
-> **Địa chỉ của hub nhập (plan-studio-id-routing PR4):** Studio nhập được cấp Studio ID mới (`st_…`) nhưng vẫn chạy ở địa chỉ cũ
-> (`lanh.<zone>`) cho tới khi **bật đăng nhập qua cổng** (bước 9): lúc đó admind chuyển hub sang `https://st-<ID>.<zone>` (đặt
-> `web.public_origin` + `web.portal.studio_id`) và cổng ghi cổng web của hub vào `portal.db` cho router. Chỉ bật khi wildcard + router
-> (§4b) đã chạy; địa chỉ cũ thôi được hub phục vụ — dọn hostname cũ bằng `decommission-hostnames` (PR5).
+Nhập KHÔNG đổi đường đi mạng. Hub nhập rời địa chỉ cũ ở bước 9 (bật đăng nhập qua cổng → `https://st-<ID>.<studio_suffix>`, qua wildcard +
+router của mục 4); hostname cũ dọn ở 8b. **Không** chuyển hostname cũ sang tunnel của hệ (cách làm trước PR5 với `route dns` ghi đè đã bỏ).
 
-Nhập hub chưa đổi đường đi mạng. Muốn chuyển hostname từ tunnel chung sang tunnel của hệ: mở **Hạ tầng**, trang in sẵn lệnh cho từng hostname. Hub KHÔNG tự chạy lệnh nào. Thứ tự:
+## 8b. Dọn hostname cũ (`decommission-hostnames`)
+
+Sau khi hub nhập đã chuyển sang `st-<ID>` (bước 9), hoặc đã xoá Studio nhập, hostname cũ (`lanh.<zone>`) còn bản ghi DNS + luật ingress.
+Dọn bằng:
 
 ```bash
-cloudflared tunnel route dns --overwrite-dns <UUID hệ> lanh.trungtamdhs.com
-# thêm "- hostname: lanh.trungtamdhs.com / service: http://127.0.0.1:<cổng web>" vào /etc/cfharness/tunnels/tt.yml (trước dòng http_status:404)
-sudo launchctl kickstart -k system/com.cfharness.tunnel.tt
-# gỡ hostname khỏi ingress của tunnel chung rồi kickstart tunnel chung
+sudo /opt/cfharness/bin/cfharness realm decommission-hostnames --realm tt            # CHẠY THỬ: chỉ in kế hoạch, không ghi gì
+sudo /opt/cfharness/bin/cfharness realm decommission-hostnames --realm tt --write    # sau khi đọc kỹ kế hoạch
 ```
 
-Kiểm tra: tải lại trang Hạ tầng, hostname hiện "trên tunnel của hệ".
+Kế hoạch liệt kê từng hostname cũ của hệ kèm Studio ID, user macOS, `web.public_origin` hiện tại của hub, và việc sẽ làm. Bất biến:
+
+- **Chỉ xoá CNAME theo `dns_record_id` admind đã lưu**, và chỉ khi bản ghi đó (đọc lại theo ID) vẫn đúng tên, là CNAME và trỏ ĐÚNG
+  `<UUID hệ>.cfargotunnel.com`. **Không bao giờ khớp theo tên.** Bản ghi đã đổi tên/đổi đích/trỏ tunnel khác → "bỏ qua"; không có ID đã lưu →
+  "bỏ qua" (gỡ tay trên dashboard nếu chắc chắn).
+- Hub VẪN dùng hostname đó (`web.public_origin`) → bỏ qua (bật đăng nhập qua cổng trước). Không đọc được cấu hình hub → bỏ qua.
+- Không bao giờ đụng apex, `hub.<zone>`, wildcard, hay hostname của app khác.
+- Bản ghi `st-<ID>` tường minh (Studio tạo giữa PR1 và PR2) chỉ được dọn khi wildcard DNS + luật ingress → router đã có — Studio vẫn
+  cùng địa chỉ, chỉ đi qua router.
+- `--write`: sửa ingress của hệ **một lần** (validate → thay file, giữ bản `.bak-…` → **một** lần kickstart tunnel của hệ), RỒI mới xoá DNS.
+  Ingress lỗi → dừng, không xoá DNS nào. Hostname đã dọn được đánh dấu "thu hồi" trong SAC. Chạy lại an toàn (không còn gì để xoá).
+- Hostname còn trong ingress của tunnel CHUNG (`cfharness`) hoặc còn ứng dụng Cloudflare Access → kế hoạch ghi "lưu ý": gỡ tay ở tunnel chung
+  (rồi kickstart tunnel chung) / ở SAC › Tên miền.
+
+Mã thoát: 0 = xong (hoặc chạy thử), 1 = có bản ghi xoá lỗi (xem dòng "LỖI"), 2 = không phải root / admind không trả lời.
 
 ## 9. Chuyển từng hub sang đăng nhập qua cổng (`login_mode=portal`)
 
 Ở trang Studio (`/admin/studios/<id>/view`), mục "Đăng nhập qua cổng" › **Bật** (xác nhận). admind (op `realm.portal_enable`) đặt `web.public_origin = https://st-<ID>.<studio_suffix>` (tính từ Studio ID), `web.portal.studio_id`, `web.portal.realm`, `web.portal.origin`, `web.portal.pubkey`, rồi đặt `web.login_mode=portal` (PR4 — hub chỉ nhận token có `sid` = Studio ID của mình, và từ chối địa chỉ công khai không khớp `st-<ID>`).
 
 - Từ đó người dùng vào Studio qua `https://hub.trungtamdhs.com` → "Vào Studio". Link đăng nhập riêng của hub không còn dùng được.
+- Chỉ bật khi wildcard + router (mục 4) đã chạy. Với hub nhập, địa chỉ cũ thôi được phục vụ — dọn bằng mục 8b.
 - Quyền trong Studio theo vai trò ở cổng (Chủ / Quản trị / Thành viên / Người xem).
 - Addon được đẩy xuống hub (`policy/entitlements.json`). Thiếu `ai.claude` thì run cloud bị chặn kèm lý do. Hub đã nhập giữ `ai.claude = hub`.
 
@@ -212,11 +271,12 @@ Kiểm tra: đăng nhập cổng bằng tài khoản chủ, vào Studio, chạy 
 | Muốn quay lại | Làm |
 |---|---|
 | Một hub về đăng nhập riêng | Trang Studio › "Đăng nhập qua cổng" › **Tắt** (op `realm.portal_disable` → `web.login_mode=local`), rồi đăng nhập hub bằng `cfharness web --url` như trước. Dữ liệu không đổi |
-| Hostname về tunnel chung | Làm ngược bước 8: `route dns --overwrite-dns <UUID tunnel chung> <host>`, trả hostname về ingress chung, kickstart cả hai tunnel |
+| Hub nhập về địa chỉ cũ (trước khi chạy 8b `--write`) | Tắt đăng nhập qua cổng, rồi `sudo -u <user> cfharness config set web.public_origin https://<host cũ>` (bản ghi DNS + ingress cũ còn nguyên vì 8b chưa ghi). Sau 8b `--write`: tạo lại CNAME + luật ingress bằng tay (bản `.bak-…` của file ingress) |
+| Bỏ wildcard | Xoá CNAME `*.<studio_suffix>` trên dashboard (chỉ bản ghi này). Studio tạm không vào được, cổng vẫn chạy |
 | Bỏ addon đã cấp nhầm | `/admin` › Tài khoản › Addon › **Gỡ**. Hub nhận bản mới ở lần đẩy kế tiếp (≤ 1 nhịp) hoặc bấm "Đẩy lại vào Studio" ở trang Studio |
 | Dừng khẩn cấp | `/admin` › **Dừng khẩn cấp** (cả hệ hoặc cả máy). Chỉ hệ đã bật mới tắt được |
 | Router Studio lỗi | Sửa ingress về chỉ luật cổng (bỏ dòng `*.<studio_suffix>`), kickstart tunnel; `sudo launchctl bootout system/com.cfharness.router.tt`. Studio tạm không vào được, cổng vẫn chạy |
-| Gỡ cả hệ | `sudo launchctl bootout system/com.cfharness.router.tt`, `sudo launchctl bootout system/com.cfharness.portal.tt`, `sudo launchctl bootout system/com.cfharness.tunnel.tt`, gỡ DNS `hub.` + apex. Studio đã tạo vẫn là hub bình thường: Tắt đăng nhập qua cổng cho từng Studio TRƯỚC khi gỡ |
+| Gỡ cả hệ | `sudo launchctl bootout system/com.cfharness.router.tt`, `sudo launchctl bootout system/com.cfharness.portal.tt`, `sudo launchctl bootout system/com.cfharness.tunnel.tt`, gỡ DNS `hub.` + `*.<studio_suffix>` (không có bản ghi apex nào của hệ để gỡ). Studio đã tạo vẫn là hub bình thường: Tắt đăng nhập qua cổng cho từng Studio TRƯỚC khi gỡ |
 
 ## Sự cố thường gặp
 
@@ -225,5 +285,8 @@ Kiểm tra: đăng nhập cổng bằng tài khoản chủ, vào Studio, chạy 
 - **Vào Studio thấy "Studio chưa sẵn sàng" (502)**: router không kết nối được hub của Studio (hub dừng/đang khởi động lại). Router ghi
   gợi ý vào `router.db`; vòng nền của cổng đối chiếu lại Studio đó với admind. Kiểm `launchctl print system/com.cfharness.hub.<user>`.
 - **503 "quá nhiều kết nối"**: một Studio vượt trần kết nối đồng thời của router (64, `--max-conns`). Thường do nhiều tab SSE mở cùng lúc.
+- **`dns-wildcard --check` báo DỪNG**: zone đã có `*` hoặc `st-*` trỏ chỗ khác. Không ghi đè — dùng domain riêng làm `studio_suffix`.
+- **`decommission-hostnames` "bỏ qua" một hostname**: đọc lý do trên dòng đó (hub còn dùng / không có record id / đích không phải tunnel của hệ).
+  Không có lệnh "ép" — gỡ tay trên dashboard nếu chắc chắn bản ghi là của hub.
 - **Cảnh báo `admind_down`**: admind không trả lời. Chạy `sudo launchctl kickstart -k system/com.cfharness.admind`.
 - **Cảnh báo `tamper`**: chuỗi băm nhật ký của hệ bị gãy. Mở Nhật ký › "Kiểm chuỗi", rồi đối chiếu với bản sao lưu.

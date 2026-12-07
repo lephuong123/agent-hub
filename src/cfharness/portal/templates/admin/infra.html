@@ -2,7 +2,7 @@
 {% from "_alert.html" import alert %}
 {% block title %}Hạ tầng{% endblock %}
 {% block admin %}
-<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Hạ tầng</h1><p class="p-muted">Chỉ đọc. Lệnh chuyển tên miền sang tunnel của hệ là để người trực máy chạy — trang này không tự chạy lệnh nào.</p></div></div>
+<div class="p-phead"><div class="p-phead__main"><h1 class="p-h1">Hạ tầng</h1><p class="p-muted">Chỉ đọc. Lệnh dọn tên miền cũ là để người trực máy chạy (sudo) — trang này không tự chạy lệnh nào, không ghi DNS.</p></div></div>
 {% if not infra %}{{ alert("warn", "Chưa đọc được thông tin hạ tầng từ admind.") }}{% else %}
 <dl class="p-kv">
   <dt>Tên miền gốc</dt><dd class="p-mono">{{ infra.zone }}</dd>
@@ -11,7 +11,7 @@
   <dt>Tệp ingress</dt><dd class="p-mono">{{ infra.ingress_path }}{% if not infra.ingress_ok %} <span class="p-tag p-tag--danger">không đọc được</span>{% endif %}</dd>
   <dt>Phiên bản hub</dt><dd>{% for v, n in infra.versions.items() %}<span class="p-mono">{{ v }}</span> × {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
 </dl>
-<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Tên miền cũ của hub đã nhập</h2><span class="p-section__meta">{{ infra.to_move }} cần chuyển sang tunnel của hệ</span></div>
+<section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Tên miền cũ của hub đã nhập</h2><span class="p-section__meta">{{ infra.to_move }} cần dọn sau khi hub chuyển sang địa chỉ st-…</span></div>
 <div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Tên miền</th><th scope="col">Tunnel của hệ</th><th scope="col">Tunnel chung cũ</th><th scope="col">Phiên bản</th></tr></thead><tbody>
 {% for h in infra.hosts %}<tr><td class="p-mono">{{ h.fqdn }}</td><td>{{ "Có" if h.on_realm_tunnel else "Chưa" }}</td><td>{{ "Còn" if h.in_shared_tunnel else "—" }}</td><td class="p-mono">{{ h.version or "—" }}</td></tr>
 {% if h.commands %}<tr><td colspan="4"><pre class="p-code">{% for c in h.commands %}{{ c }}

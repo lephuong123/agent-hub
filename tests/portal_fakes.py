@@ -205,7 +205,7 @@ class FakeAdmind:
         return {"zone": "example.com", "portal_host": "hub.example.com", "tunnel_id": "t", "tunnel_label": "com.cfharness.tunnel.tt",
                 "ingress_path": "/x/ingress.yml", "ingress_ok": True, "portal_on_tunnel": True, "versions": {"0.2.45": 1}, "to_move": 1,
                 "hosts": [{"studio_id": "st_aaaaaaaaaa", "fqdn": "cu.example.com", "on_realm_tunnel": False, "in_shared_tunnel": True, "version": "0.2.45",
-                           "commands": ["cloudflared tunnel route dns --overwrite-dns t cu.example.com"]}]}
+                           "commands": ["sudo cfharness realm decommission-hostnames --realm tt"]}]}
 
     scan: list[dict[str, Any]] = []
 

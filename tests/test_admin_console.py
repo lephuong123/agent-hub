@@ -328,7 +328,8 @@ def test_ai_page_queue_and_claude_store(P):
 def test_infra_and_audit_pages(P):
     c, _a, _ = admin_setup(P)
     r = c.get("/admin/infra")
-    assert r.status_code == 200 and "cloudflared tunnel route dns" in r.text and "cu.example.com" in r.text
+    assert r.status_code == 200 and "decommission-hostnames" in r.text and "cu.example.com" in r.text
+    assert "--overwrite-dns" not in r.text
     r = c.get("/admin/audit?verify=1")
     assert r.status_code == 200 and "Chuỗi băm nhật ký khớp" in r.text and "admin.login" in r.text
     assert "admin.login" in c.get("/admin/audit?q=login").text

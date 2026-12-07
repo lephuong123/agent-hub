@@ -8,6 +8,8 @@
 
 > **Cập nhật — plan-studio-id-routing PR4:** token handoff có claim `sid` (Studio ID) BẮT BUỘC, hub so với `web.portal.studio_id` (ba lớp ràng token vào một Studio: `aud`, `sid`, Host); nhãn host của `web.public_origin` phải là `st-<ID>`; cookie phiên hub trên host public `__Host-ahub_web_<hash>`, cookie quản trị cổng `__Host-cfh_<hệ>_admin` (Path=/, phạm vi `/admin` kiểm ở server); PDF inline có CSP `sandbox`; agent không gọi được cổng/router (`127.0.0.1:<portal_port|router_port>`) và không đọc `router.db`/log `/var/log/cfharness-{portal,tunnel,router}-<hệ>.log`. `realm.portal_enable` (hub nhập) chuyển hub sang `st-<ID>`. Chi tiết: `plan-studio-id-routing.md` § "Đã làm — PR4".
 
+> **Cập nhật — plan-studio-id-routing PR5 (URL + tên miền hiện hành, thay mọi chỗ `<slug>.<zone>` / landing apex bên dưới):** cổng ở `https://hub.<zone>` (mọi trang người dùng + `/admin`); Studio ở `https://st-<ID>.<studio_suffix>` (mặc định suffix = zone; hệ `tt` dùng `*.trungtamdhs.com`); cổng vào Studio là `hub.<zone>/s/<studio_id>`. **Không trỏ apex** của zone vào hệ — ingress của hệ chỉ có ba luật (cổng → `*.<studio_suffix>` → router → 404), apex `cchchn.com` giữ nguyên website hiện có (Q1 "landing ở tên gốc" coi như bỏ). Mỗi hệ đúng hai bản ghi DNS do người đặt một lần: `hub.<zone>` và `*.<studio_suffix>` — kiểm trước bằng `cfharness realm dns-wildcard <hệ> --check` (chỉ đọc; zone có `*` sẵn → domain riêng làm `studio_suffix`). Hub nhập không chuyển hostname sang tunnel của hệ nữa: bật đăng nhập qua cổng chuyển hub sang `st-<ID>`, rồi hostname cũ dọn bằng `cfharness realm decommission-hostnames --realm <hệ>` (chạy thử mặc định; `--write` chỉ xoá CNAME theo record id đã lưu + đích đúng tunnel hệ, một lần sửa ingress + một kickstart). Không còn gợi ý `--overwrite-dns` ở đâu. Sổ tay: `studio-runbook.md` §4, §8, §8b.
+
 Trạng thái: **v3 — đã chốt Q1–Q13 với chủ repo (2026-12-06)**. Chưa có code.
 
 ## 0. Quyết định đã chốt
@@ -54,11 +56,11 @@ không lấy cell Docker/billing.**
                  ├─ hub.trungtamdhs.com  → Portal-tt (_cfh_ptt, 127.0.0.1:8702)│   │ ├─ hub.cchchn.com → Portal-cc (_cfh_pcc, :8703) │
                  │      portal.db (riêng) · khoá ký handoff (riêng) · Google   │   │ │    portal.db · khoá · Google client · SMTP    │
                  │      client · SMTP                                          │   │ │                                               │
-                 └─ <slug>.trungtamdhs.com → hub web của Studio (loopback)     │   │ └─ <slug>.cchchn.com → hub web của Studio       │
+                 └─ *.trungtamdhs.com → router → st-<ID> → hub web của Studio │   │ └─ *.<suffix cc> → router → hub web của Studio  │
                  └───────────────────────────────┬────────────────────────────┘   └──────────────────┬──────────────────────────────┘
                                                  │ Unix socket, op realm.* chỉ trên hub CỦA HỆ MÌNH    │
                                                  └──────────────► admind (root, dùng chung) ◄──────────┘
-                                                      tạo user macOS, LaunchDaemon, cổng, DNS/ingress, cập nhật, ESTOP
+                                                      tạo user macOS, LaunchDaemon, cổng, cập nhật, ESTOP (không DNS/ingress cho Studio)
 ```
 
 ### 2.1 "Hệ" (realm) — đơn vị độc lập
@@ -76,7 +78,7 @@ không lấy cell Docker/billing.**
 ### 2.2 Portal (mỗi hệ một tiến trình)
 - Web mỏng, loopback. **Portal là writer DUY NHẤT của `portal.db` của hệ mình**; thao tác máy (tạo user, LaunchDaemon, DNS, khởi động lại,
   huỷ phiên hub) gửi admind.
-- Trang: `/` đăng nhập · `/start` sau đăng nhập · `/s/<slug>` vào Studio · `/studios` (Studio của tôi + Studio được mời) · `/invites/<id>` ·
+- Trang: `/` đăng nhập · `/start` sau đăng nhập · `/s/<studio_id>` vào Studio · `/studios` (Studio của tôi + Studio được mời) · `/invites/<id>` ·
   `/account` (hồ sơ, đổi mật khẩu, phiên, đăng xuất mọi nơi) · `/admin/*` (quản trị hệ: cấp tài khoản, danh sách Studio, khoá/mở, chặn email).
 - Cookie `__Host-cfh_<realm>` Secure/HttpOnly/SameSite=Lax, CSRF HMAC + Origin + Sec-Fetch-Site, CSP `'self'` không inline, rate limit
   theo IP + theo tài khoản (lưu trong `portal.db` để sống qua khởi động lại).
@@ -109,10 +111,10 @@ không lấy cell Docker/billing.**
 
 1. `/s/<slug>`: portal kiểm tài khoản là thành viên Studio (vai trò hiện tại), Studio `ready`, không bị khoá.
 2. Portal ký token Ed25519 `{iss: realm, aud: hub_id, sub: account_id, name, email, role, roster_seq, jti, iat, exp ≤ 60 s}`.
-3. Trình duyệt POST (form tự gửi — không để token trong URL/lịch sử/Referer) tới `https://<slug>.<zone>/login/portal`.
+3. Trình duyệt POST (form tự gửi — không để token trong URL/lịch sử/Referer) tới `https://st-<ID>.<studio_suffix>/login/portal` (PR5: địa chỉ tính từ Studio ID).
 4. Hub kiểm chữ ký bằng `web.portal.pubkey` (do admind đặt lúc tạo Studio; nhánh `web` ∈ `SECURITY_KEYS`), `iss`, `aud`, hạn, `jti`
    (RAM + `hub_state` để sống qua khởi động lại) → phiên hub như `_login_ok` hiện tại (cookie + `k` + CSRF) + `account_id/role` trong phiên.
-5. Hub ở `web.login_mode: portal`: host public không còn TOTP/`/enroll`/thiết bị tin cậy; chưa đăng nhập → về `https://hub.<zone>/s/<slug>?next=…`;
+5. Hub ở `web.login_mode: portal`: host public không còn TOTP/`/enroll`/thiết bị tin cậy; chưa đăng nhập → về `https://hub.<zone>/s/<studio_id>?next=…`;
    `/logout` xoá phiên hub rồi về portal (portal có "Đăng xuất mọi nơi" = huỷ phiên portal + phiên hub của mình qua admind).
 6. Giữ: `cfharness.localhost` + link một lần CLI (quản trị/khẩn cấp; phiên này = vai trò `owner` cục bộ).
 
@@ -136,13 +138,13 @@ origin (cookie, localStorage `k`, CSP). Người dùng chỉ nhớ địa chỉ 
   Tài khoản bị gỡ khỏi Studio cuối cùng → về `/start` (Q12).
 
 ### 5.2 Vòng đời
-Khoá (ESTOP + huỷ phiên), mở khoá, chuyển quyền sở hữu (người nhận chưa sở hữu Studio nào), xoá (sao lưu → thu hồi tên miền → xoá user OS;
+Khoá (ESTOP + huỷ phiên), mở khoá, chuyển quyền sở hữu (người nhận chưa sở hữu Studio nào), xoá (sao lưu → xoá user OS — Studio không có tên miền riêng để thu hồi;
 chờ 7 ngày, chủ Studio hoặc quản trị hệ) — dùng lại job `user.suspend|resume|revoke|delete` của admind.
 
 ### 5.3 Studio cũ
 `realm.import_existing` (quản trị chạy một lần mỗi hệ): hub có tên miền thuộc zone của hệ → Studio (slug = sub hiện có, giữ user OS cũ),
 chủ = tài khoản theo `hub_users.email` (thiếu → quản trị gán tay; chưa có tài khoản → tạo tài khoản mật khẩu do quản trị cấp hoặc chờ
-người đó đăng nhập Google bằng đúng email). Chuyển hostname từ tunnel `cfharness` sang tunnel của hệ. **Không đổi zone** của Studio nào
+người đó đăng nhập Google bằng đúng email). Hostname cũ KHÔNG chuyển sang tunnel của hệ (PR5): bật đăng nhập qua cổng chuyển hub sang `st-<ID>`, rồi `realm decommission-hostnames` dọn hostname cũ. **Không đổi zone** của Studio nào
 (vanha/tienhoang/admin.cchchn.com ở lại hệ `cc`).
 
 ### 5.4 Giới hạn tài nguyên (vì mở cho mọi người trên một Mac mini)
