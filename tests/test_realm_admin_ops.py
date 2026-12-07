@@ -16,7 +16,7 @@ TOKEN = "sk-ant-oat01-" + "a" * 60
 
 def test_realm_estop_own_flags_only(env):
     _studio(env, "tt")
-    _studio(env, "cc", SID2, "vanha")
+    _studio(env, "cc", SID2)
     tt_user, cc_user = os_user_for(SID), os_user_for(SID2)
     assert env.rok("tt", "realm.estop_on", {"scope": "realm", "reason_code": "maintenance"})["studios"] == 1
     users = {f["user"] for f in AC.list_flags()}
@@ -45,22 +45,23 @@ def test_realm_estop_own_flags_only(env):
 
 def test_realm_claude_store_isolated(env):
     m, cf, r = env.fakes
-    ref_tt = _studio(env, "tt")["hub_ref"]
-    ref_cc = _studio(env, "cc", SID2, "vanha")["hub_ref"]
+    _studio(env, "tt")
+    _studio(env, "cc", SID2)
+    ref_tt, ref_cc = SID, SID2
     a = env.rok("tt", "realm.claude_add", {"name": "acc-tt", "token": TOKEN})["id"]
     lst = env.rok("tt", "realm.claude_list")
     assert [x["id"] for x in lst] == [a] and TOKEN not in json.dumps(lst)
     assert env.rok("cc", "realm.claude_list") == []
-    assert env.rerr("cc", "realm.claude_assign", {"hub_ref": ref_cc, "account_id": a}) == "not_found"
-    assert env.rerr("tt", "realm.claude_assign", {"hub_ref": ref_cc, "account_id": a}) == "forbidden"
-    assert env.rok("tt", "realm.claude_assign", {"hub_ref": ref_tt, "account_id": a}) == {"hub_ref": ref_tt, "account_id": a}
+    assert env.rerr("cc", "realm.claude_assign", {"studio_id": ref_cc, "account_id": a}) == "not_found"
+    assert env.rerr("tt", "realm.claude_assign", {"studio_id": ref_cc, "account_id": a}) == "forbidden"
+    assert env.rok("tt", "realm.claude_assign", {"studio_id": ref_tt, "account_id": a}) == {"studio_id": ref_tt, "account_id": a}
     assert all(TOKEN not in " ".join(a) for a, _ in r.calls)  # token không bao giờ ở argv (chỉ stdin)
     assert any(s and TOKEN in s for _, s in r.calls)
-    assert env.rok("tt", "realm.claude_list")[0]["hub_refs"] == [ref_tt]
-    assert env.rerr("cc", "realm.claude_unassign", {"hub_ref": ref_tt}) == "forbidden"
-    assert env.rok("tt", "realm.claude_unassign", {"hub_ref": ref_tt})["hub_ref"] == ref_tt
+    assert env.rok("tt", "realm.claude_list")[0]["studio_ids"] == [ref_tt]
+    assert env.rerr("cc", "realm.claude_unassign", {"studio_id": ref_tt}) == "forbidden"
+    assert env.rok("tt", "realm.claude_unassign", {"studio_id": ref_tt})["studio_id"] == ref_tt
     assert r.ran("secret rm CLAUDE_CODE_OAUTH_TOKEN")
-    assert env.rok("tt", "realm.claude_list")[0]["hub_refs"] == []
+    assert env.rok("tt", "realm.claude_list")[0]["studio_ids"] == []
     assert env.rerr("tt", "realm.claude_add", {"name": "bad", "token": "short"}) == "invalid"
 
 
@@ -87,13 +88,14 @@ def test_realm_import_scan_and_portal_enable(env, realm_root):  # noqa: F811
     scan = env.rok("tt", "realm.import_scan")
     assert [s["os_user"] for s in scan] == ["cuhub"] and scan[0]["email"] == "old@ex.com"
     assert env.rok("cc", "realm.import_scan") == []
-    assert env.rerr("tt", "realm.portal_enable", {"hub_ref": "u_00000000000000b1"}) == "forbidden"
-    env.rok("tt", "realm.import_existing", {"os_user": "cuhub"})
+    assert scan[0]["host"] == "cuhub.example.com"
+    assert env.rerr("tt", "realm.portal_enable", {"studio_id": SID}) == "forbidden"  # chưa nhập → chưa có Studio ID
+    env.rok("tt", "realm.import_existing", {"os_user": "cuhub", "studio_id": SID})
     assert env.rok("tt", "realm.import_scan") == []
-    out = env.rok("tt", "realm.portal_enable", {"hub_ref": "u_00000000000000b1"})
+    out = env.rok("tt", "realm.portal_enable", {"studio_id": SID})
     pub = (realm_root / "data" / "tt" / "handoff.pub").read_text().strip()
     assert out["kid"] == key_id(pub)
     assert r.ran("config set web.login_mode portal") and r.ran(f"config set web.portal.pubkey {pub}")
-    assert env.rerr("cc", "realm.portal_disable", {"hub_ref": "u_00000000000000b1"}) == "forbidden"
-    assert env.rok("tt", "realm.portal_disable", {"hub_ref": "u_00000000000000b1"})["login_mode"] == "local"
+    assert env.rerr("cc", "realm.portal_disable", {"studio_id": SID}) == "forbidden"
+    assert env.rok("tt", "realm.portal_disable", {"studio_id": SID})["login_mode"] == "local"
     assert r.ran("config set web.login_mode local")

@@ -1,5 +1,5 @@
-"""S4 plan-studio-portal: /start (A4: mọi tài khoản phải thuộc ≥ 1 Studio), tạo Studio (slug, tên dành riêng, 1 Studio/tài khoản, Turnstile
-giả, điều khoản), trang tiến độ (admind giả), thử lại/huỷ, vào Studio = token handoff Ed25519 (aud = hub_id, iss = mã hệ, ≤ 60 s) trong
+"""S4 plan-studio-portal: /start (A4: mọi tài khoản phải thuộc ≥ 1 Studio), tạo Studio (chỉ hỏi tên — Studio ID là khoá, địa chỉ
+`st-<id>.<zone>` suy từ ID; 1 Studio/tài khoản, Turnstile giả, điều khoản), trang tiến độ (admind giả), thử lại/huỷ, vào Studio = token handoff Ed25519 (aud = hub_id, iss = mã hệ, ≤ 60 s) trong
 form POST tự gửi, đánh thức Studio ngủ, hết chỗ, lời mời, quản trị hệ (kích hoạt TOTP, cấp tài khoản, khoá, chặn, tải máy)."""
 
 from __future__ import annotations
@@ -36,8 +36,12 @@ def logged_in(P, username="lan.anh", email="lan@example.org", c=None):
     return a
 
 
-def create(P, name="Phòng Kế hoạch", slug="phong-ke-hoach", **extra):
-    return P.post("/studios/new", {"name": name, "slug": slug, "terms": "1", **extra}, csrf_from="/studios/new")
+def create(P, name="Phòng Kế hoạch", **extra):
+    return P.post("/studios/new", {"name": name, "terms": "1", **extra}, csrf_from="/studios/new")
+
+
+def host(st):
+    return "st-" + st["id"][3:] + ".example.com"
 
 
 def b64d(s):
@@ -65,8 +69,9 @@ def test_create_studio_flow_to_handoff(P):
     assert r.status_code == 303, r.text
     st = P.store.one("SELECT * FROM studios")
     assert r.headers["location"] == f"/studios/{st['id']}/progress"
-    assert st["state"] == "provisioning" and st["hub_ref"] == "h1" and st["slug"] == "phong-ke-hoach"
-    assert P.admind.ops("realm.studio_create") == [{"studio_id": st["id"], "slug": "phong-ke-hoach", "name": "Phòng Kế hoạch"}]
+    assert st["state"] == "provisioning" and re.fullmatch(r"st_[a-z2-7]{10}", st["id"]) and st["name"] == "Phòng Kế hoạch"
+    assert "slug" not in st and "hub_ref" not in st and st["web_port"] == 21002
+    assert P.admind.ops("realm.studio_create") == [{"studio_id": st["id"], "name": "Phòng Kế hoạch"}]
     assert P.store.one("SELECT role FROM memberships WHERE account_id=?", (a["id"],))["role"] == "owner"
     assert P.store.one("SELECT terms_at FROM accounts WHERE id=?", (a["id"],))["terms_at"] is not None
     # trang tiến độ: 6 bước người hiểu, đang ở bước "Mở địa chỉ trên Internet"
@@ -79,17 +84,18 @@ def test_create_studio_flow_to_handoff(P):
     # admind xong → ready + hub_id, thư báo, đẩy sổ thành viên
     P.admind.finish("h1")
     j = P.c.get(f"/studios/{st['id']}/progress.json").json()
-    assert j["state"] == "ready" and j["next"] == "/s/phong-ke-hoach"
+    assert j["state"] == "ready" and j["next"] == f"/s/{st['id']}"
     st = P.store.one("SELECT * FROM studios")
     assert st["state"] == "ready" and st["hub_id"] == HUB_ID
     assert any("sẵn sàng" in m["subject"] for m in P.mailer.sent)
     assert P.admind.ops("realm.members_push")[-1]["members"][0]["role"] == "owner"
-    # vào Studio → trang tự gửi form POST tới https://<slug>.<zone>/login/portal (token KHÔNG trong URL)
-    assert P.c.get("/start").headers["location"] == "/s/phong-ke-hoach"
-    r = P.c.get("/s/phong-ke-hoach")
+    assert f"/s/{st['id']}" in P.mailer.sent[-1]["body"] or any(f"/s/{st['id']}" in m["body"] for m in P.mailer.sent)
+    # vào Studio → trang tự gửi form POST tới https://st-<id>.<zone>/login/portal (token KHÔNG trong URL)
+    assert P.c.get("/start").headers["location"] == f"/s/{st['id']}"
+    r = P.c.get(f"/s/{st['id']}")
     assert r.status_code == 200
-    assert 'action="https://phong-ke-hoach.example.com/login/portal"' in r.text and 'method="post"' in r.text
-    assert "form-action 'self' https://phong-ke-hoach.example.com" in r.headers["content-security-policy"]
+    assert f'action="https://{host(st)}/login/portal"' in r.text and 'method="post"' in r.text
+    assert f"form-action 'self' https://{host(st)}" in r.headers["content-security-policy"]
     assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"  # hub kiểm Origin của POST
     token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
     h64, p64, s64 = token.split(".")
@@ -104,47 +110,43 @@ def test_create_studio_flow_to_handoff(P):
 
 def test_create_studio_validation(P):
     logged_in(P)
-    r = create(P, slug="hub")  # tên dành riêng (nhãn của portal_host)
-    assert r.status_code == 400 and "dành riêng" in r.text
-    r = create(P, slug="www")
-    assert r.status_code == 400 and "dành riêng" in r.text
-    r = create(P, slug="Có Dấu")
-    assert r.status_code == 400
-    r = create(P, slug="a--b")
-    assert r.status_code == 400
-    r = P.post("/studios/new", {"name": "X", "slug": "hop-le-1"}, csrf_from="/studios/new")
+    r = create(P, name="   ")
+    assert r.status_code == 400 and "Cần tên Studio" in r.text
+    r = P.post("/studios/new", {"name": "X"}, csrf_from="/studios/new")
     assert r.status_code == 400 and "Điều khoản" in r.text
     assert P.store.one("SELECT COUNT(*) n FROM studios")["n"] == 0
     assert not P.admind.ops("realm.studio_create")
+    # form tạo chỉ hỏi tên: không còn ô địa chỉ, không còn API kiểm địa chỉ
+    page = P.c.get("/studios/new").text
+    assert 'name="name"' in page and 'name="slug"' not in page and "/studios/check" not in page
+    assert P.c.get("/studios/check?slug=abc").status_code == 404
 
 
-def test_slug_check_json_and_taken_suggestions(P):
+def test_create_ignores_client_address_and_names_not_unique(P):
+    """Người dùng không chọn được địa chỉ (trường `slug` gửi kèm bị bỏ qua); hai Studio trùng TÊN vẫn là hai Studio khác ID."""
     logged_in(P)
-    assert P.client().get("/studios/check?slug=abc").status_code == 401
-    j = P.c.get("/studios/check", params={"slug": "phong-ke-hoach"}).json()
-    assert j["ok"] and "https://phong-ke-hoach.example.com" in j["message"]
-    create(P)
-    j = P.c.get("/studios/check", params={"slug": "phong-ke-hoach"}).json()
-    assert not j["ok"] and j["code"] == "taken" and j["suggestions"] and all(s.startswith("phong-ke-hoach-") for s in j["suggestions"])
-    # tài khoản khác lấy trùng địa chỉ → 409 + gợi ý
+    assert create(P, slug="hub").status_code == 303
     c2 = P.client()
     logged_in(P, "binh", "binh@example.org", c=c2)
-    r = P.post("/studios/new", {"name": "B", "slug": "phong-ke-hoach", "terms": "1"}, csrf_from="/studios/new", c=c2)
-    assert r.status_code == 400 and "đã có Studio khác dùng" in r.text
+    r = P.post("/studios/new", {"name": "Phòng Kế hoạch", "terms": "1"}, csrf_from="/studios/new", c=c2)
+    assert r.status_code == 303
+    rows = P.store.all("SELECT id, name FROM studios ORDER BY created_at")
+    assert len(rows) == 2 and rows[0]["name"] == rows[1]["name"] and rows[0]["id"] != rows[1]["id"]
+    assert all(set(c) == {"studio_id", "name"} for c in P.admind.ops("realm.studio_create"))
 
 
 def test_one_owned_studio_per_account(P):
     a = logged_in(P)
     create(P)
-    r = P.post("/studios/new", {"name": "Thứ hai", "slug": "thu-hai", "terms": "1"}, csrf_from="/account")
+    r = P.post("/studios/new", {"name": "Thứ hai", "terms": "1"}, csrf_from="/account")
     assert r.status_code == 409 and "Bạn đã có Studio" in r.text
     assert P.store.one("SELECT COUNT(*) n FROM studios WHERE owner_account_id=?", (a["id"],))["n"] == 1
     with pytest.raises(PortalError) as e:
-        P.svc.create_studio(a, name="Y", slug="thu-ba")
+        P.svc.create_studio(a, name="Y")
     assert e.value.code == "owned"
 
 
-def test_admind_error_drops_studio_and_frees_slug(P):
+def test_admind_error_drops_studio(P):
     logged_in(P)
     P.admind.fail["realm.studio_create"] = AdmindError("conflict", "đầy", {"reason": "machine_full"})
     r = create(P)
@@ -157,7 +159,7 @@ def test_admind_error_drops_studio_and_frees_slug(P):
 def test_realm_full_capacity_page_and_waitlist(P):
     for i in range(3):
         acct = P.password_account(f"user{i}", email=f"u{i}@example.org")
-        P.svc.create_studio(acct, name=f"S{i}", slug=f"studio-{i}")
+        P.svc.create_studio(acct, name=f"S{i}")
     logged_in(P)
     r = P.c.get("/studios/new")
     assert "tạm hết chỗ" in r.text
@@ -202,16 +204,15 @@ def test_failed_create_retry_and_cancel(P):
     assert "Chưa tạo xong Studio" in page and "Thử lại" in page and "p-step--failed" in page
     assert P.store.one("SELECT state FROM studios")["state"] == "failed"
     r = P.post(f"/studios/{st['id']}/retry", {}, csrf_from=f"/studios/{st['id']}/progress")
-    assert r.status_code == 303 and P.admind.ops("realm.studio_retry") == [{"hub_ref": "h1"}]
+    assert r.status_code == 303 and P.admind.ops("realm.studio_retry") == [{"studio_id": st["id"]}]
     st2 = P.store.one("SELECT * FROM studios")
     assert st2["state"] == "provisioning" and st2["create_attempts"] == 2
     P.admind.break_("h1")
     P.c.get(f"/studios/{st['id']}/progress")
     r = P.post(f"/studios/{st['id']}/cancel", {}, csrf_from=f"/studios/{st['id']}/progress")
     assert r.headers["location"] == "/start"
-    assert P.admind.ops("realm.studio_cancel") == [{"hub_ref": "h1"}]
+    assert P.admind.ops("realm.studio_cancel") == [{"studio_id": st["id"]}]
     assert P.store.one("SELECT COUNT(*) n FROM studios")["n"] == 0
-    assert P.svc.slug_check("phong-ke-hoach")["ok"]  # địa chỉ được trả lại
 
 
 def test_progress_of_other_owner_hidden(P):
@@ -222,8 +223,11 @@ def test_progress_of_other_owner_hidden(P):
     logged_in(P, "binh", "binh@example.org", c=c2)
     assert c2.get(f"/studios/{st['id']}/progress").status_code == 404
     assert c2.get(f"/studios/{st['id']}/progress.json").status_code == 404
-    r = c2.get("/s/phong-ke-hoach")
+    r = c2.get(f"/s/{st['id']}")
     assert r.status_code == 403 and "không phải thành viên" in r.text
+    # ID sai dạng → 404 ở bộ định tuyến (không tới handler); ID đúng dạng nhưng không có → cùng 403 với "không phải thành viên"
+    assert c2.get("/s/phong-ke-hoach").status_code == 404 and c2.get("/s/ST_AAAAAAAAAA").status_code == 404
+    assert c2.get("/s/st_aaaaaaaaaa").status_code == 403
 
 
 # ============================================================================ vào Studio: ngủ / khoá / không phải thành viên
@@ -242,30 +246,31 @@ def test_sleeping_studio_wakes_then_handoff(P):
     assert P.svc.sleep_idle() == 1
     assert P.store.one("SELECT state FROM studios")["state"] == "sleeping"
     P.admind.hubs["h1"]["state"] = "sleeping"
-    r = P.c.get("/s/phong-ke-hoach")
-    assert r.status_code == 202 and "Đang đánh thức Studio" in r.text and 'data-poll="/s/phong-ke-hoach/status.json"' in r.text
-    assert P.admind.ops("realm.studio_wake") == [{"hub_ref": "h1"}]
+    u = f"/s/{st['id']}"
+    r = P.c.get(u)
+    assert r.status_code == 202 and "Đang đánh thức Studio" in r.text and f'data-poll="{u}/status.json"' in r.text
+    assert P.admind.ops("realm.studio_wake") == [{"studio_id": st["id"]}]
     # tab thứ hai không tạo job đánh thức mới
-    P.c.get("/s/phong-ke-hoach")
+    P.c.get(u)
     assert len(P.admind.ops("realm.studio_wake")) == 1
-    assert P.c.get("/s/phong-ke-hoach/status.json").json()["state"] == "sleeping"
+    assert P.c.get(f"{u}/status.json").json()["state"] == "sleeping"
     P.admind.wake_done("h1")
-    assert P.c.get("/s/phong-ke-hoach/status.json").json()["state"] == "ready"
-    r = P.c.get("/s/phong-ke-hoach")
+    assert P.c.get(f"{u}/status.json").json()["state"] == "ready"
+    r = P.c.get(u)
     assert r.status_code == 200 and 'name="token"' in r.text
     assert st["id"]
 
 
 def test_wake_queue_when_active_full(P):
-    _ready(P)
+    st = _ready(P)
     P.store.exec("UPDATE studios SET state='sleeping'")
     P.admind.hubs["h1"]["state"] = "sleeping"
     P.admind.hubs["h1"]["job"] = {"id": "j1", "kind": "studio.create", "state": "succeeded", "steps": []}
     for i in range(2):
         acct = P.password_account(f"busy{i}", email=f"b{i}@example.org")
-        P.svc.create_studio(acct, name=f"B{i}", slug=f"busy-{i}")
-    P.store.exec("UPDATE studios SET state='ready' WHERE slug LIKE 'busy-%'")
-    r = P.c.get("/s/phong-ke-hoach")
+        P.svc.create_studio(acct, name=f"B{i}")
+    P.store.exec("UPDATE studios SET state='ready' WHERE name LIKE 'B_'")
+    r = P.c.get(f"/s/{st['id']}")
     assert r.status_code == 202 and "Đang chờ tới lượt" in r.text
     assert not P.admind.ops("realm.studio_wake")
 
@@ -273,7 +278,7 @@ def test_wake_queue_when_active_full(P):
 def test_locked_studio_and_no_sleep_addon(P):
     st = _ready(P)
     P.store.exec("UPDATE studios SET state='locked'")
-    r = P.c.get("/s/phong-ke-hoach")
+    r = P.c.get(f"/s/{st['id']}")
     assert r.status_code == 403 and "tạm khoá" in r.text
     P.store.exec("UPDATE studios SET state='ready'")
     P.store.exec("INSERT INTO account_addons(account_id, addon_id, value, granted_at) VALUES (?,?,?,?)",
@@ -307,10 +312,10 @@ def test_accept_invite_from_start(P):
     assert r.status_code == 200 and "Nhận lời mời và vào" in r.text and "Phòng Kế hoạch" in r.text
     tok = P.csrf_of(r.text)
     r = c2.post("/invites/iv_1/accept", data={"csrf": tok, "terms": "1"}, headers={"origin": ORIGIN})
-    assert r.headers["location"] == "/s/phong-ke-hoach"
+    assert r.headers["location"] == f"/s/{st['id']}"
     assert P.svc.role_in(b["id"], st["id"]) == "member"
     assert P.store.one("SELECT roster_seq FROM studios")["roster_seq"] == 2
-    claims = handoff.decode_unverified(re.search(r'name="token" value="([^"]+)"', c2.get("/s/phong-ke-hoach").text).group(1))[1]
+    claims = handoff.decode_unverified(re.search(r'name="token" value="([^"]+)"', c2.get(f"/s/{st['id']}").text).group(1))[1]
     assert claims["role"] == "member" and claims["roster_seq"] == 2
 
 
@@ -318,7 +323,7 @@ def test_logout_everywhere_revokes_hub_sessions(P):
     st = _ready(P)
     r = P.post("/account/logout-all", {}, csrf_from="/account")
     assert "n=" in r.headers["location"]
-    assert P.admind.ops("realm.sessions_revoke")[-1]["hub_ref"] == st["hub_ref"]
+    assert P.admind.ops("realm.sessions_revoke")[-1]["studio_id"] == st["id"]
 
 
 # ============================================================================ quản trị hệ
@@ -401,13 +406,13 @@ def test_admin_home_machine_stats(P):
 def test_admin_issue_account_new_studio_and_forced_change(P):
     c, admin, _ = admin_setup(P)
     r = admin_post(P, c, "/admin/accounts/new", {"name": "Trần Bình", "username": "tran.binh", "email": "binh@example.org",
-                                                  "mode": "new", "studio_name": "Tổ Một cửa", "studio_slug": "to-mot-cua"},
+                                                  "mode": "new", "studio_name": "Tổ Một cửa"},
                    "/admin/accounts/new")
     assert r.status_code == 200 and "chỉ hiện một lần" in r.text
     temp = re.search(r'id="tmp-pw" readonly value="([^"]+)"', r.text).group(1)
     acct = P.store.one("SELECT * FROM accounts WHERE username='tran.binh'")
     assert acct["must_change_pw"] == 1 and acct["created_by"] == admin["id"]
-    st = P.store.one("SELECT * FROM studios WHERE slug='to-mot-cua'")
+    st = P.store.one("SELECT * FROM studios WHERE name='Tổ Một cửa'")
     assert st["owner_account_id"] == acct["id"]
     assert temp not in str(P.store.all("SELECT * FROM audit"))
     assert any(temp in m["body"] for m in P.mailer.sent if m["to"] == "binh@example.org")
@@ -422,8 +427,8 @@ def test_admin_issue_requires_studio_choice_and_rolls_back(P):
     assert r.status_code == 400 and "Chọn tạo Studio mới" in r.text
     assert P.store.one("SELECT COUNT(*) n FROM accounts WHERE username='nguoi.a'")["n"] == 0
     P.admind.fail["realm.studio_create"] = AdmindError("failed", "x")
-    r = admin_post(P, c, "/admin/accounts/new", {"name": "A", "username": "nguoi.a", "mode": "new", "studio_name": "S",
-                                                  "studio_slug": "studio-a"}, "/admin/accounts/new")
+    r = admin_post(P, c, "/admin/accounts/new", {"name": "A", "username": "nguoi.a", "mode": "new", "studio_name": "S"},
+                   "/admin/accounts/new")
     assert r.status_code == 400
     assert P.store.one("SELECT state FROM accounts WHERE username='nguoi.a'")["state"] == "disabled"
 
@@ -449,7 +454,7 @@ def test_admin_lock_reset_and_block(P):
     assert r.status_code == 303
     assert P.store.one("SELECT state FROM accounts WHERE id=?", (lan["id"],))["state"] == "locked"
     assert P.c.get("/account").status_code == 303  # phiên của người bị khoá chết ngay
-    assert P.admind.ops("realm.sessions_revoke")[-1]["hub_ref"] == st["hub_ref"]
+    assert P.admind.ops("realm.sessions_revoke")[-1]["studio_id"] == st["id"]
     r = admin_post(P, c, f"/admin/accounts/{admin['id']}/state", {"state": "locked"}, "/admin/accounts")
     assert r.status_code == 400  # không tự khoá
     admin_post(P, c, f"/admin/accounts/{lan['id']}/state", {"state": "active"}, "/admin/accounts")
@@ -489,19 +494,20 @@ def test_portal_with_real_admind_dispatcher(env, tmp_path):  # noqa: F811
         if not acct:
             store.exec("INSERT INTO accounts(id, username, name, kind, state, created_at) VALUES ('ac_t','chu','Chủ','password','active',0)")
             acct = store.one("SELECT * FROM accounts")
-        st = svc.create_studio(acct, name="Lâm Linh", slug="lamlinh")
-        assert st["hub_ref"] and st["state"] == "provisioning"
+        st = svc.create_studio(acct, name="Lâm Linh")
+        assert st["state"] == "provisioning" and st["web_port"] and re.fullmatch(r"[0-9a-f]{16}", st["hub_id"] or "")
         info = svc.refresh(st)
         assert info["state"] == "ready", info
         st = svc.studio(st["id"])
         assert st["hub_id"] and re.fullmatch(r"[0-9a-f]{16}", st["hub_id"])
-        dec, data = svc.enter(acct, "lamlinh")
+        dec, data = svc.enter(acct, st["id"])
         assert dec == "handoff" and handoff.decode_unverified(data["token"])[1]["aud"] == st["hub_id"]
+        assert data["action"] == f"https://st-{st['id'][3:]}.{env.realms['tt'].zone}/login/portal"
         # retry/cancel chỉ khi tạo lỗi
         with pytest.raises(AdmindError):
-            client.call("realm.studio_retry", {"hub_ref": st["hub_ref"]})
+            client.call("realm.studio_retry", {"studio_id": st["id"]})
         with pytest.raises(AdmindError):
-            client.call("realm.studio_cancel", {"hub_ref": st["hub_ref"]})
+            client.call("realm.studio_cancel", {"studio_id": st["id"]})
     finally:
         store.close()
 

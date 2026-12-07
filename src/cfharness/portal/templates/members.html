@@ -10,7 +10,7 @@
 <div class="p-row p-row--between">
   <h1 class="p-h1">Thành viên</h1>
   {% if v.invite_lock %}{{ S.locked_btn("Mời thành viên", v.invite_lock, "why-invite", "p-btn p-btn--primary") }}
-  {% else %}<a class="p-btn p-btn--primary" href="/studios/{{ st.slug }}/members/invite">Mời thành viên</a>{% endif %}
+  {% else %}<a class="p-btn p-btn--primary" href="/studios/{{ st.id }}/members/invite">Mời thành viên</a>{% endif %}
 </div>
 <p class="p-lead">Người trong danh sách vào được Studio bằng tài khoản của chính họ. Mọi thành viên đều xem được toàn bộ agent, lượt chạy và hội thoại với điều phối viên.</p>
 {% if toast %}{{ alert("ok", toast) }}{% endif %}
@@ -42,13 +42,13 @@
         <td data-label="Đăng nhập gần nhất">{% if m.last_login_at %}<time>{{ m.last_login_at | date }}</time>{% else %}—{% endif %}</td>
         <td class="p-table__act">
         {% if m.account_id == acct.id %}
-          {% if m.role == "owner" %}<a class="p-btn p-btn--sm p-btn--ghost" href="/studios/{{ st.slug }}/transfer">Chuyển quyền sở hữu</a>
-          {% else %}{% if v.manage %}<a class="p-btn p-btn--sm" href="/studios/{{ st.slug }}/members/{{ m.account_id }}/role" aria-label="Hạ vai trò của tôi">Hạ vai trò của tôi</a> {% endif %}<a class="p-btn p-btn--sm p-btn--ghost" href="/studios/{{ st.slug }}/leave">Rời Studio</a>{% endif %}
+          {% if m.role == "owner" %}<a class="p-btn p-btn--sm p-btn--ghost" href="/studios/{{ st.id }}/transfer">Chuyển quyền sở hữu</a>
+          {% else %}{% if v.manage %}<a class="p-btn p-btn--sm" href="/studios/{{ st.id }}/members/{{ m.account_id }}/role" aria-label="Hạ vai trò của tôi">Hạ vai trò của tôi</a> {% endif %}<a class="p-btn p-btn--sm p-btn--ghost" href="/studios/{{ st.id }}/leave">Rời Studio</a>{% endif %}
         {% elif m.role == "owner" %}
           {% if v.manage %}{{ S.locked_btn("Đổi vai trò", "Chỉ Chủ Studio đổi hoặc gỡ được Chủ Studio.", "why-own-" ~ loop.index, "p-btn p-btn--sm") }}{% endif %}
         {% elif v.manage %}
-          <a class="p-btn p-btn--sm" href="/studios/{{ st.slug }}/members/{{ m.account_id }}/role" aria-label="Đổi vai trò của {{ name }}">Đổi vai trò</a>
-          <a class="p-btn p-btn--sm p-btn--danger" href="/studios/{{ st.slug }}/members/{{ m.account_id }}/remove" aria-label="Gỡ {{ name }} khỏi Studio">Gỡ</a>
+          <a class="p-btn p-btn--sm" href="/studios/{{ st.id }}/members/{{ m.account_id }}/role" aria-label="Đổi vai trò của {{ name }}">Đổi vai trò</a>
+          <a class="p-btn p-btn--sm p-btn--danger" href="/studios/{{ st.id }}/members/{{ m.account_id }}/remove" aria-label="Gỡ {{ name }} khỏi Studio">Gỡ</a>
         {% endif %}
         </td>
       </tr>
@@ -73,8 +73,8 @@
         <td data-label="Người mời">{{ i.inviter_name or "—" }}</td>
         <td data-label="Hết hạn"><time>{{ i.exp | date }}</time></td>
         <td class="p-table__act">
-          <form class="p-inline" action="/studios/{{ st.slug }}/invites/{{ i.id }}/resend" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--sm" type="submit" aria-label="Gửi lại lời mời tới {{ to }}">Gửi lại</button></form>
-          <form class="p-inline" action="/studios/{{ st.slug }}/invites/{{ i.id }}/revoke" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--sm p-btn--ghost" type="submit" aria-label="Thu hồi lời mời gửi {{ to }}">Thu hồi</button></form>
+          <form class="p-inline" action="/studios/{{ st.id }}/invites/{{ i.id }}/resend" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--sm" type="submit" aria-label="Gửi lại lời mời tới {{ to }}">Gửi lại</button></form>
+          <form class="p-inline" action="/studios/{{ st.id }}/invites/{{ i.id }}/revoke" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--sm p-btn--ghost" type="submit" aria-label="Thu hồi lời mời gửi {{ to }}">Thu hồi</button></form>
         </td>
       </tr>
     {% endfor %}
@@ -90,8 +90,8 @@
   <p class="p-small">Studio luôn có một Chủ Studio. Muốn rời Studio, bạn cần chuyển quyền sở hữu cho một thành viên chưa sở hữu Studio nào.</p>
   <div class="p-card__foot">
   {% if v.transfer %}
-    <form class="p-inline" action="/studios/{{ st.slug }}/transfer/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn" type="submit">Huỷ đề nghị chuyển quyền</button></form>
-  {% else %}<a class="p-btn p-btn--danger" href="/studios/{{ st.slug }}/transfer">Chuyển quyền sở hữu</a>{% endif %}
+    <form class="p-inline" action="/studios/{{ st.id }}/transfer/cancel" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn" type="submit">Huỷ đề nghị chuyển quyền</button></form>
+  {% else %}<a class="p-btn p-btn--danger" href="/studios/{{ st.id }}/transfer">Chuyển quyền sở hữu</a>{% endif %}
   </div>
 </section>
 {% endif %}

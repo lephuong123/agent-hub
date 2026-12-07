@@ -8,24 +8,23 @@
 <section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Chờ nhập ({{ d.candidates | length }})</h2></div>
 {% for c in d.candidates %}
 <form class="p-card" action="/admin/import" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="os_user" value="{{ c.os_user }}">
-  <h3 class="p-h3"><span class="p-mono">{{ c.slug }}.{{ realm.zone }}</span>{% if c.state == "suspended" %} <span class="p-tag p-tag--warn">đang khoá</span>{% endif %}</h3>
+  <h3 class="p-h3"><span class="p-mono">{{ c.host }}</span>{% if c.state == "suspended" %} <span class="p-tag p-tag--warn">đang khoá</span>{% endif %}</h3>
   <p class="p-muted">{{ c.full_name or "—" }} · email hub: {{ c.email or "chưa có" }}</p>
-  {% if c.slug_taken %}{{ alert("danger", "Địa chỉ này đã có Studio khác trong hệ — không nhập được.") }}{% endif %}
   {% if c.owner %}{{ alert("ok", "Khớp chủ: " ~ c.owner.name ~ " (" ~ (c.owner.email or c.owner.username) ~ ").") }}
   {% else %}{{ alert("warn", "Chưa khớp chủ theo email — nhập email hoặc tên đăng nhập của tài khoản sẽ làm Chủ Studio (cấp tài khoản trước nếu chưa có).") }}{% endif %}
   <div class="p-grid p-grid--2">
     <div class="p-field"><label class="p-label" for="o-{{ loop.index }}">Chủ Studio {% if c.owner %}<span class="p-label__opt">(để trống = người khớp ở trên)</span>{% endif %}</label><input class="p-input" id="o-{{ loop.index }}" name="owner" autocapitalize="none" spellcheck="false"></div>
-    <div class="p-field"><label class="p-label" for="n-{{ loop.index }}">Tên Studio</label><input class="p-input" id="n-{{ loop.index }}" name="name" value="{{ c.full_name or c.slug }}"></div>
+    <div class="p-field"><label class="p-label" for="n-{{ loop.index }}">Tên Studio</label><input class="p-input" id="n-{{ loop.index }}" name="name" value="{{ c.full_name or c.host }}"></div>
   </div>
   <label class="p-check"><input type="checkbox" name="keep_claude" value="1" checked><span>Giữ AI Claude sẵn có của hub (cấp <span class="p-mono">ai.claude = hub</span> cho chủ)</span></label>
   <label class="p-check"><input type="checkbox" name="portal" value="1"><span>Bật đăng nhập qua cổng ngay (có thể bật sau ở trang Studio)</span></label>
-  <div class="p-actions"><button class="p-btn p-btn--primary" type="submit"{% if c.slug_taken %} disabled{% endif %}>Nhập thành Studio</button></div>
+  <div class="p-actions"><button class="p-btn p-btn--primary" type="submit">Nhập thành Studio</button></div>
 </form>
 {% else %}<p class="p-muted">Không còn hub nào chờ nhập.</p>{% endfor %}
 </section>
 <section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Đã nhập</h2></div>
 <div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Studio</th><th scope="col">Chủ</th><th scope="col">Trạng thái</th></tr></thead><tbody>
-{% for s in d.imported %}<tr><td><a href="/admin/studios/{{ s.id }}/view"><b>{{ s.name }}</b></a><div class="p-table__sub p-mono">{{ s.slug }}.{{ realm.zone }}</div></td><td>{{ s.owner_name }}<div class="p-table__sub">{{ s.owner_email or "" }}</div></td><td>{{ s.state }}</td></tr>
+{% for s in d.imported %}<tr><td><a href="/admin/studios/{{ s.id }}/view"><b>{{ s.name }}</b></a><div class="p-table__sub p-mono">{{ s.id | studio_host }}</div></td><td>{{ s.owner_name }}<div class="p-table__sub">{{ s.owner_email or "" }}</div></td><td>{{ s.state }}</td></tr>
 {% else %}<tr><td colspan="3" class="p-muted">Chưa nhập hub nào.</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% endblock %}

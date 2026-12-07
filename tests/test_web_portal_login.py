@@ -24,7 +24,8 @@ from cfharness.web.security import WebAuth
 
 ISOLATED = Path(__file__).parent / "fixtures" / "claude-hub-isolated-run.jsonl"
 PORT = 8765
-STUDIO = "https://lamlinh.example.com"
+STUDIO = "https://st-abcdefgh23.example.com"  # nhãn host = st-<10 ký tự của Studio ID>
+SID = "st_abcdefgh23"
 PORTAL = "https://hub.example.com"
 LOCAL = f"http://cfharness.localhost:{PORT}"
 REALM = "tt"
@@ -219,7 +220,7 @@ async def test_portal_login_red_tokens(env, case):
            "bad_role": lambda: env.token(role="root")}[case]()
     r = await _enter(env, c, tok)
     assert r.status_code == 401 and "set-cookie" not in r.headers
-    assert "Về cổng đăng nhập" in r.text and f"{PORTAL}/s/lamlinh" in r.text
+    assert "Về cổng đăng nhập" in r.text and f"{PORTAL}/s/{SID}" in r.text
     assert env.audit("studio.portal_login")[-1]["outcome"] == "denied"
     assert (await c.get("/agents")).status_code == 303
 
@@ -259,14 +260,14 @@ async def test_portal_login_host_origin_query_method(env):
 async def test_daemon_rejects_bad_host_and_non_web_caller(env):
     env.portal_mode()
     with pytest.raises(RpcError) as ei:  # CLI người (không phải tiến trình web) → không gọi được portal_login
-        await env.human("studio.portal_login", {"token": env.token(), "host": "lamlinh.example.com"})
+        await env.human("studio.portal_login", {"token": env.token(), "host": "st-abcdefgh23.example.com"})
     assert (ei.value.data or {}).get("reason") == "not_web"
     from cfharness.errors import Blocked
 
     with pytest.raises(Blocked) as eb:  # nội bộ: Host sai
         env.hub.studio.portal_login({"token": env.token(), "host": "cfharness.localhost:8765"})
     assert eb.value.data["reason"] == "bad_host"
-    claims = env.hub.studio.portal_login({"token": env.token(), "host": "lamlinh.example.com"})
+    claims = env.hub.studio.portal_login({"token": env.token(), "host": "st-abcdefgh23.example.com"})
     assert claims["account_id"] == ACC and claims["role"] == "admin"
 
 
@@ -275,16 +276,16 @@ async def test_portal_mode_redirects_and_disables_totp_devices(env):
     app = env.app()
     c = env.client(app)
     r = await c.get("/runs?x=1")
-    assert r.status_code == 303 and r.headers["location"] == f"{PORTAL}/s/lamlinh?next=/runs%3Fx%3D1"
+    assert r.status_code == 303 and r.headers["location"] == f"{PORTAL}/s/{SID}?next=/runs%3Fx%3D1"
     r = await c.get("/login")
-    assert r.status_code == 303 and r.headers["location"] == f"{PORTAL}/s/lamlinh"
+    assert r.status_code == 303 and r.headers["location"] == f"{PORTAL}/s/{SID}"
     r = await c.get("/login?t=whatever")  # link một lần KHÔNG dùng được trên host public ở chế độ portal
     assert r.status_code == 303 and r.headers["location"].startswith(PORTAL)
     for data in ({"code": "123456"}, {"device": "1"}, {"link": "x"}):
         assert (await c.post("/login", data=data, headers={"origin": STUDIO})).status_code == 403
     assert (await c.get("/enroll?t=x")).status_code == 404
     st = app.state.web
-    assert st.devices_on("lamlinh.example.com") is False
+    assert st.devices_on("st-abcdefgh23.example.com") is False
     # máy chạy hub: cfharness.localhost + link một lần CLI vẫn chạy (chủ máy); không có ô mã TOTP
     lc = env.client(app, LOCAL)
     page = await lc.get("/login")
@@ -325,7 +326,7 @@ async def test_members_sync_seq_roles_and_revocation(env):
     with pytest.raises(RpcError):  # không có owner
         await env.human("studio.members_sync", {"seq": 3, "members": [{"account_id": ACC, "role": "member"}]})
     # vai trò trong sổ thắng vai trò trong token khi thấp hơn
-    claims = env.hub.studio.portal_login({"token": env.token(roster_seq=2), "host": "lamlinh.example.com"})
+    claims = env.hub.studio.portal_login({"token": env.token(roster_seq=2), "host": "st-abcdefgh23.example.com"})
     assert claims["role"] == "member" and claims["token_role"] == "admin"
     # tài khoản không có trong sổ (token cũ hơn sổ) → từ chối; token MỚI hơn sổ → tin token
     c2 = env.client(app)
@@ -443,3 +444,13 @@ def test_cli_studio_admind_path(hub_home, capsys, tmp_path):
         assert st["login_mode"] == "local" and len(st["hub_id"]) == 16
     finally:
         main(["daemon", "stop"])
+
+
+def test_studio_id_of_public_origin():
+    """Hub suy Studio ID từ nhãn host `st-<id>` (hai chiều với `realm.ids.host_label`); host cũ kiểu địa chỉ tự chọn → None (link về trang chủ cổng)."""
+    from cfharness.web.portal import studio_id_of
+
+    assert studio_id_of(STUDIO) == SID
+    assert studio_id_of("https://ST-ABCDEFGH23.example.com") == SID  # host không phân biệt hoa/thường
+    for bad in ("https://lamlinh.example.com", "https://st-x.example.com", "https://example.com", "", None, "st-abcdefgh23"):
+        assert studio_id_of(bad) is None, bad

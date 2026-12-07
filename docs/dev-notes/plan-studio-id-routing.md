@@ -274,6 +274,31 @@ Khoá duy nhất là `studio_id` (`st_` + 10 ký tự base32, realm/ids.py:13,23
 
 PR1 và PR3 làm song song được. PR2 cần PR1. PR4 cần PR1 và PR3. Nghiệm thu thật (mỗi realm một lần): đặt wildcard, chạy decommission ở chế độ thử, đọc kế hoạch bằng mắt, rồi mới `--write`.
 
+## Đã làm — PR1 (Định danh StudioId, nhánh `feat/studio-id`)
+
+- `realm/ids.py`: `HOST_LABEL_RE` `^st-[a-z2-7]{10}$`, `host_label(id)` ↔ `studio_id_of_label(label)` (song ánh), `studio_origin(id, suffix)`
+  (suffix = `zone` cho tới PR3 có `studio_suffix`); bỏ `valid_slug`. `RealmConfig.studio_origin(id)`.
+- `portal.db` migration **v6**: dựng lại `studios` (SQLite không `DROP COLUMN` được cột UNIQUE) — bỏ `slug`/`hub_ref` + index `studios_hub`,
+  thêm `web_port`; drop/tạo lại trigger "ít nhất một chủ" + index ô chủ. `PortalStore.migrate` tắt `foreign_keys` trong lúc chạy rồi
+  `PRAGMA foreign_key_check` (lỗi → `StoreError`).
+- CSDL admind migration **v7**: trigger `hub_users_realm_sid_ins|upd` — hub có `realm` BẮT BUỘC có `studio_id` (index UNIQUE đã có từ v5).
+  Lệch plan: không đặt `studio_id NOT NULL` cho cả bảng — hub SAC/standalone không có Studio ID. `admind/db._split` tách câu bằng
+  `sqlite3.complete_statement` (khối `BEGIN…END;` của trigger).
+- admind: mọi op `realm.*` nhận `studio_id` (`StudioP`, pattern `RI.STUDIO_ID_PATTERN`); `realm_hub` tra `hub_users.studio_id` (hàng đã xoá
+  vẫn đọc được — cổng chờ xoá xong), hệ khác/ID lạ = cùng `forbidden`. `studio_create{studio_id, name}` (không slug, không kiểm tên dành
+  riêng — `st-…` không đụng tên của hệ), nhãn DNS = `host_label(id)`, trả `{job_id, studio_id, os_user, web_port, hub_id}`;
+  `studio_delete{studio_id}` (bỏ `confirm_slug` — xác nhận bằng tên ở cổng); `import_existing{os_user, studio_id}` (cổng sinh ID);
+  `import_scan` trả `host`; `claude_list` trả `studio_ids`.
+- Cổng: bộ chuyển URL `{sid:studio_id}` (ID sai dạng → 404 trước handler); `/s/<id>`, `/studios/<id>/…`, `/admin/studios/<id>/…`; form tạo
+  chỉ hỏi tên (bỏ `/studios/check`, `slugify` trong `portal.js`); thư "Studio đã sẵn sàng" link `/s/<id>`; filter Jinja `studio_host`.
+  Xác nhận rời / gỡ Quản trị / chuyển chủ / xoá (Admin) = `security.name_matches` (NFC, gộp khoảng trắng, casefold, so hằng thời gian;
+  tên rỗng không bao giờ khớp).
+- Hub: `web/portal.studio_id_of(public_origin)` thay `slug_of` — `portal_url` = `<cổng>/s/<id>` (host không `st-…` → trang chủ cổng).
+- Test: `tests/test_realm_config.py` (song ánh + regex + migration v6), `test_realm_admind.py` (v7, ID sai dạng/khoá cũ `hub_ref` → invalid),
+  `test_portal_studio.py`, `test_portal_members.py` (xác nhận bằng tên), `test_admin_console.py`, `test_web_portal_login.py`.
+- Còn lại / lệch: bước domain vẫn trong job (PR2 gỡ) nhưng nhãn = `st-<id>`; hub nhập giữ host cũ trong khi cổng trỏ `st-<id>` (cần PR3/PR5,
+  ghi ở `studio-runbook.md` §8); hub suy Studio ID từ nhãn `public_origin` tới khi PR4 thêm claim `sid`; landing/apex chưa đổi.
+
 ## Rủi ro & câu hỏi cần chủ repo chốt
 
 1. **`studio_suffix`: dùng `*.<zone>` hay một domain đăng ký riêng?**

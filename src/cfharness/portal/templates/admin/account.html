@@ -14,7 +14,7 @@
 <div class="p-vis"><span class="p-vis__ic" aria-hidden="true">i</span><p class="p-vis__body">Bạn chỉ thấy thông tin quản trị. Hội thoại, run, tệp, memory và cấu hình agent của Studio không hiển thị ở đây.</p></div>
 <section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Studio</h2></div>
 <div class="p-tablewrap"><table class="p-table"><thead><tr><th scope="col">Studio</th><th scope="col">Vai trò</th><th scope="col">Trạng thái</th></tr></thead><tbody>
-{% for s in d.studios %}<tr><td><a href="/admin/studios/{{ s.id }}/view"><b>{{ s.name }}</b></a><div class="p-table__sub p-mono">{{ s.slug }}.{{ realm.zone }}</div></td><td><span class="p-chip p-chip--{{ s.role }}">{{ s.role | role_vi }}</span></td><td>{{ s.state }}</td></tr>
+{% for s in d.studios %}<tr><td><a href="/admin/studios/{{ s.id }}/view"><b>{{ s.name }}</b></a><div class="p-table__sub p-mono">{{ s.id | studio_host }}</div></td><td><span class="p-chip p-chip--{{ s.role }}">{{ s.role | role_vi }}</span></td><td>{{ s.state }}</td></tr>
 {% else %}<tr><td colspan="3" class="p-muted">Chưa thuộc Studio nào — chưa cấp addon được.</td></tr>{% endfor %}
 </tbody></table></div></section>
 <section class="p-section"><div class="p-section__head"><h2 class="p-section__title">Addon</h2>{% if d.studios %}<a class="p-btn p-btn--primary p-btn--sm" href="/admin/accounts/{{ a.id }}/addons">Gán addon</a>{% endif %}</div>

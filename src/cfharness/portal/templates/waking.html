@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Đang đánh thức Studio{% endblock %}
 {% block main %}
-<div class="p-card p-card--raised p-wait" data-poll="/s/{{ studio.slug }}/status.json" data-next="/s/{{ studio.slug }}">
+<div class="p-card p-card--raised p-wait" data-poll="/s/{{ studio.id }}/status.json" data-next="/s/{{ studio.id }}">
   <span class="p-avatar p-avatar--studio p-avatar--lg" aria-hidden="true">{{ studio.name | initials }}</span>
   {% if queue %}
   <h1 class="p-h1">Đang chờ tới lượt mở Studio</h1>
@@ -15,6 +15,6 @@
   <progress class="p-progress" aria-label="Đang mở Studio"></progress>
   <p class="p-sr" role="status" aria-live="polite">Đang mở Studio {{ studio.name }}.</p>
   <p class="p-hint">Xong là tự vào Studio. Bạn có thể để trang này chạy nền.</p>
-  <div class="p-actions"><a class="p-btn p-btn--secondary" href="/start?choose=1">Về danh sách Studio</a><a class="p-btn p-btn--primary" href="/s/{{ studio.slug }}">Thử mở lại</a></div>
+  <div class="p-actions"><a class="p-btn p-btn--secondary" href="/start?choose=1">Về danh sách Studio</a><a class="p-btn p-btn--primary" href="/s/{{ studio.id }}">Thử mở lại</a></div>
 </div>
 {% endblock %}

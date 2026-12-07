@@ -107,11 +107,12 @@ def test_account_detail_and_revoke_sessions(P):
     assert r.status_code == 200 and "Phòng Kế hoạch" in r.text and "ai.claude" in r.text
     assert "Hội thoại, run, tệp" in r.text  # VIS
     # tìm theo Studio
-    assert "lan.anh" in c.get("/admin/accounts?q=phong-ke-hoach").text
+    assert "lan.anh" in c.get("/admin/accounts?q=kế hoạch").text and "lan.anh" in c.get(f"/admin/accounts?q={st['id']}").text
+    assert "lan.anh" not in c.get("/admin/accounts?q=phong-ke-hoach").text  # không còn địa chỉ kiểu slug
     r = admin_post(P, c, f"/admin/accounts/{owner['id']}/sessions/revoke", {}, f"/admin/accounts/{owner['id']}/view")
     assert r.status_code == 303
     assert P.store.one("SELECT COUNT(*) n FROM sessions WHERE account_id=? AND revoked_at IS NULL AND kind='portal'", (owner["id"],))["n"] == 0
-    assert P.admind.ops("realm.sessions_revoke")[-1] == {"hub_ref": st["hub_ref"], "account_id": owner["id"]}
+    assert P.admind.ops("realm.sessions_revoke")[-1] == {"studio_id": st["id"], "account_id": owner["id"]}
     # không tự huỷ phiên quản trị đang dùng
     r = admin_post(P, c, f"/admin/accounts/{admin['id']}/sessions/revoke", {}, "/admin")
     assert r.status_code == 400
@@ -141,7 +142,7 @@ def test_grant_preview_then_save_and_push(P):
     g = P.store.one("SELECT * FROM account_addons WHERE account_id=?", (owner["id"],))
     assert json.loads(g["value"]) == 12 and g["expires_at"] == pytest.approx(P.clock() + 30 * 86400)
     p = pushes(P)[-1]
-    assert len(pushes(P)) == n0 + 1 and p["hub_ref"] == st["hub_ref"] and p["studio"]["studio.members_max"] == 12
+    assert len(pushes(P)) == n0 + 1 and p["studio_id"] == st["id"] and p["studio"]["studio.members_max"] == 12
     assert set(p["people"]) == {owner["id"]} and set(p["people"][owner["id"]]) == {"ai.priority", "ai.runs_per_day", "studio.max_owned"}
     seq1 = p["seq"]
     # không đổi gì → tick không đẩy lại
@@ -181,7 +182,7 @@ def test_revoke_heavy_addon_two_steps_and_claude_assign(P):
     with pytest.raises(AdminError):
         P.svc.admin.grant(admin, owner["id"], "ai.claude", "khong-phai-ma")
     P.svc.admin.grant(admin, owner["id"], "ai.claude", aid)
-    assert P.admind.ops("realm.claude_assign")[-1] == {"hub_ref": st["hub_ref"], "account_id": aid}
+    assert P.admind.ops("realm.claude_assign")[-1] == {"studio_id": st["id"], "account_id": aid}
     assert pushes(P)[-1]["studio"]["ai.claude"] == aid
     path = f"/admin/accounts/{owner['id']}/addons/ai.claude/revoke"
     r = admin_post(P, c, path, {}, f"/admin/accounts/{owner['id']}/view")
@@ -190,7 +191,7 @@ def test_revoke_heavy_addon_two_steps_and_claude_assign(P):
     r = admin_post(P, c, path, {"confirm": "1"}, f"/admin/accounts/{owner['id']}/view")
     assert r.status_code == 303
     assert P.store.one("SELECT 1 FROM account_addons WHERE account_id=? AND addon_id='ai.claude'", (owner["id"],)) is None
-    assert P.admind.ops("realm.claude_unassign")[-1] == {"hub_ref": st["hub_ref"]}
+    assert P.admind.ops("realm.claude_unassign")[-1] == {"studio_id": st["id"]}
     assert pushes(P)[-1]["studio"]["ai.claude"] is None
     # token không bao giờ vào audit
     assert "x" * 40 not in json.dumps(P.store.all("SELECT * FROM audit"))
@@ -249,19 +250,21 @@ def test_studio_transfer_two_steps(P):
         P.svc.admin.studio_transfer({"id": "a"}, st["id"], x["id"])
 
 
-def test_studio_delete_two_steps_typed_slug(P):
+def test_studio_delete_two_steps_typed_name(P):
     st = _ready(P)
     c, _a, _ = admin_setup(P)
     path, page = f"/admin/studios/{st['id']}/delete", f"/admin/studios/{st['id']}/view"
     r = admin_post(P, c, path, {}, page)
-    assert r.status_code == 200 and "Gõ phong-ke-hoach" in r.text and studio(P)["state"] == "ready"
-    r = admin_post(P, c, path, {"confirm": "1", "confirm_slug": "sai-ten"}, page)
-    assert r.status_code == 400 and studio(P)["state"] == "ready" and not P.admind.ops("realm.studio_delete")
-    r = admin_post(P, c, path, {"confirm": "1", "confirm_slug": "phong-ke-hoach"}, page)
+    assert r.status_code == 200 and "Gõ tên Studio “Phòng Kế hoạch”" in r.text and studio(P)["state"] == "ready"
+    assert f"st-{st['id'][3:]}.example.com" in r.text
+    for wrong in ("sai-ten", "phong-ke-hoach", st["id"], ""):
+        r = admin_post(P, c, path, {"confirm": "1", "confirm_name": wrong}, page)
+        assert r.status_code == 400 and studio(P)["state"] == "ready" and not P.admind.ops("realm.studio_delete"), wrong
+    r = admin_post(P, c, path, {"confirm": "1", "confirm_name": " phòng kế HOẠCH "}, page)
     assert r.status_code == 303 and studio(P)["state"] == "deleting"
-    assert P.admind.ops("realm.studio_delete")[-1] == {"hub_ref": st["hub_ref"], "confirm_slug": "phong-ke-hoach"}
+    assert P.admind.ops("realm.studio_delete")[-1] == {"studio_id": st["id"]}
     # admind xoá xong → tick chuyển deleted, trả chỗ sở hữu
-    P.admind.hubs[st["hub_ref"]]["state"] = "deleted"
+    P.admind.hubs[st["id"]]["state"] = "deleted"
     P.svc.admin.tick()
     assert P.store.one("SELECT state FROM studios WHERE id=?", (st["id"],))["state"] == "deleted"
     assert not P.store.all("SELECT * FROM memberships WHERE studio_id=?", (st["id"],))
@@ -336,31 +339,32 @@ def test_import_existing_hub_owner_by_email_and_manual(P):
     c, _a, _ = admin_setup(P)
     owner = P.password_account("chu.cu", email="old@example.org", name="Chủ Cũ")
     P.admind.scan = [
-        {"hub_ref": "u1", "os_user": "cuhub", "slug": "cuhub", "email": "old@example.org", "full_name": "Hub Cũ", "state": "active"},
-        {"hub_ref": "u2", "os_user": "lahub", "slug": "lahub", "email": "khong-ai@example.org", "full_name": "Hub Lạ", "state": "active"},
+        {"os_user": "cuhub", "host": "cuhub.example.com", "email": "old@example.org", "full_name": "Hub Cũ", "state": "active"},
+        {"os_user": "lahub", "host": "lahub.example.com", "email": "khong-ai@example.org", "full_name": "Hub Lạ", "state": "active"},
     ]
     r = c.get("/admin/import")
     assert r.status_code == 200 and "Khớp chủ: Chủ Cũ" in r.text and "Chưa khớp chủ" in r.text
     r = admin_post(P, c, "/admin/import", {"os_user": "cuhub", "keep_claude": "1", "portal": "1"}, "/admin/import")
     assert r.status_code == 303
-    st = P.store.one("SELECT * FROM studios WHERE slug='cuhub'")
+    st = P.store.one("SELECT * FROM studios WHERE name='Hub Cũ'")
+    sid = st["id"]
+    assert P.admind.ops("realm.import_existing")[-1] == {"os_user": "cuhub", "studio_id": sid}
     assert st["owner_account_id"] == owner["id"] and st["imported"] == 1 and st["state"] == "ready" and st["hub_id"] == "fedcba9876543210"
     assert P.store.one("SELECT value FROM account_addons WHERE account_id=? AND addon_id='ai.claude'", (owner["id"],))["value"] == '"hub"'
-    assert P.admind.ops("realm.portal_enable")[-1] == {"hub_ref": "u1"}
+    assert P.admind.ops("realm.portal_enable")[-1] == {"studio_id": sid}
     assert pushes(P)[-1]["studio"]["ai.claude"] == "hub" and P.admind.ops("realm.members_push")
     # không khớp email → bắt chọn chủ
     r = admin_post(P, c, "/admin/import", {"os_user": "lahub"}, "/admin/import")
     assert r.status_code == 400 and "Chưa khớp chủ" in r.text
     other = P.password_account("nguoi.nhan", email="nn@example.org", name="Người Nhận")
     r = admin_post(P, c, "/admin/import", {"os_user": "lahub", "owner": "nguoi.nhan"}, "/admin/import")
-    assert r.status_code == 303 and P.store.one("SELECT owner_account_id FROM studios WHERE slug='lahub'")["owner_account_id"] == other["id"]
+    assert r.status_code == 303 and P.store.one("SELECT owner_account_id FROM studios WHERE name='Hub Lạ'")["owner_account_id"] == other["id"]
     assert not P.admind.ops("realm.import_scan") or P.admind.scan == []
     # tắt đăng nhập qua cổng (rollback) = bước 2
-    sid = P.store.one("SELECT id FROM studios WHERE slug='cuhub'")["id"]
     r = admin_post(P, c, f"/admin/studios/{sid}/portal", {"on": "0"}, f"/admin/studios/{sid}/view")
     assert r.status_code == 200 and not P.admind.ops("realm.portal_disable")
     r = admin_post(P, c, f"/admin/studios/{sid}/portal", {"on": "0", "confirm": "1"}, f"/admin/studios/{sid}/view")
-    assert r.status_code == 303 and P.admind.ops("realm.portal_disable")[-1] == {"hub_ref": "u1"}
+    assert r.status_code == 303 and P.admind.ops("realm.portal_disable")[-1] == {"studio_id": sid}
 
 
 def test_admin_actions_audited_hash_chain(P):

@@ -238,15 +238,15 @@ class AdminOps:
             like = "%" + raw.replace("%", "").replace("_", "") + "%"
             return self.store.all(base + " WHERE a.email LIKE ? OR a.username LIKE ? OR lower(a.name) LIKE ? OR a.id=? OR EXISTS "
                                   "(SELECT 1 FROM memberships m JOIN studios s ON s.id=m.studio_id WHERE m.account_id=a.id "
-                                  "AND s.state!='deleted' AND (s.slug LIKE ? OR lower(s.name) LIKE ? OR s.id=?)) "
-                                  "ORDER BY a.created_at DESC LIMIT ?", (like, like, like, raw, like, like, raw, limit))
+                                  "AND s.state!='deleted' AND (lower(s.name) LIKE ? OR s.id=?)) "
+                                  "ORDER BY a.created_at DESC LIMIT ?", (like, like, like, raw, like, raw, limit))
         return self.store.all(base + " ORDER BY a.created_at DESC LIMIT ?", (limit,))
 
     def account_detail(self, aid: str) -> dict[str, Any] | None:
         acct = self.svc.account(aid)
         if not acct:
             return None
-        studios = self.store.all("SELECT s.id, s.slug, s.name, s.state, m.role, (s.owner_account_id = ?) AS owner FROM memberships m "
+        studios = self.store.all("SELECT s.id, s.name, s.state, m.role, (s.owner_account_id = ?) AS owner FROM memberships m "
                                  "JOIN studios s ON s.id=m.studio_id WHERE m.account_id=? AND s.state!='deleted' ORDER BY owner DESC, s.name",
                                  (aid, aid))
         grants = self.store.all("SELECT addon_id, value, granted_by, granted_at, expires_at, note FROM account_addons WHERE account_id=? "
@@ -274,14 +274,14 @@ class AdminOps:
 
     # ================================================================== Studio
     def studios(self, q: Any = None) -> list[dict[str, Any]]:
-        sql = ("SELECT s.id, s.slug, s.name, s.state, s.hub_ref, s.created_at, s.last_active_at, s.ent_seq, s.ent_pushed_at, "
+        sql = ("SELECT s.id, s.name, s.state, s.web_port, s.created_at, s.last_active_at, s.ent_seq, s.ent_pushed_at, "
                "a.id AS owner_id, a.name AS owner_name, a.email AS owner_email, "
                "(SELECT COUNT(*) FROM memberships m WHERE m.studio_id=s.id) AS members FROM studios s JOIN accounts a "
                "ON a.id=s.owner_account_id WHERE s.state!='deleted'")
         if isinstance(q, str) and q.strip():
             like = "%" + q.strip().lower()[:80].replace("%", "").replace("_", "") + "%"
-            return self.store.all(sql + " AND (s.slug LIKE ? OR lower(s.name) LIKE ? OR s.id=? OR a.email LIKE ?) ORDER BY s.created_at DESC",
-                                  (like, like, q.strip(), like))
+            return self.store.all(sql + " AND (lower(s.name) LIKE ? OR s.id=? OR a.email LIKE ?) ORDER BY s.created_at DESC",
+                                  (like, q.strip(), like))
         return self.store.all(sql + " ORDER BY s.created_at DESC")
 
     def studio_detail(self, sid: str) -> dict[str, Any] | None:
@@ -305,15 +305,13 @@ class AdminOps:
 
     def studio_action(self, admin: dict[str, Any], sid: str, action: str, *, ip: str = "") -> dict[str, Any]:
         st = self._studio(sid)
-        if not st.get("hub_ref"):
-            raise AdminError("state", "Studio chưa có trên máy.")
         allowed = {"wake": ("sleeping",), "sleep": ("ready",), "lock": ("ready", "sleeping"), "unlock": ("locked",)}
         if action not in allowed:
             raise AdminError("action", "Thao tác không hợp lệ.")
         if st["state"] not in allowed[action]:
             raise AdminError("state", "Studio đang ở trạng thái không làm được thao tác này.")
         op = {"wake": "realm.studio_wake", "sleep": "realm.studio_sleep", "lock": "realm.studio_suspend", "unlock": "realm.studio_resume"}[action]
-        params: dict[str, Any] = {"hub_ref": st["hub_ref"]}
+        params: dict[str, Any] = {"studio_id": st["id"]}
         if action == "lock":
             params["reason_code"] = "policy"
         res = self._call(op, params, ip=ip) or {}
@@ -361,23 +359,21 @@ class AdminOps:
             raise AdminError("own_limit", "Người nhận đang sở hữu Studio khác.") from None
         self.svc.push_roster(sid)
         self.push(sid)
-        if st.get("hub_ref") and st["state"] in ("ready", "locked"):
-            self._try("realm.sessions_revoke", {"hub_ref": st["hub_ref"], "account_id": old})
+        if st["state"] in ("ready", "locked"):
+            self._try("realm.sessions_revoke", {"studio_id": st["id"], "account_id": old})
         return self.svc.studio(sid) or {}
 
     def studio_delete(self, admin: dict[str, Any], sid: str, confirm: Any, *, ip: str = "") -> dict[str, Any]:
-        """Xoá Studio trực tiếp (A1): gõ lại đúng địa chỉ Studio. admind: thu hồi tên miền → sao lưu → xoá user macOS."""
+        """Xoá Studio trực tiếp (A1): gõ lại đúng TÊN Studio. admind: thu hồi địa chỉ → sao lưu → xoá user macOS."""
         st = self._studio(sid)
-        if str(confirm or "").strip().lower() != st["slug"]:
-            raise AdminError("confirm", "Gõ đúng địa chỉ Studio để xác nhận.")
+        if not S.name_matches(confirm, st["name"]):
+            raise AdminError("confirm", "Gõ đúng tên Studio để xác nhận.")
         if st["state"] in ("provisioning", "deleting"):
             raise AdminError("state", "Studio đang tạo hoặc đang xoá.")
-        if st.get("hub_ref") and st["state"] != "failed":
-            res = self._call("realm.studio_delete", {"hub_ref": st["hub_ref"], "confirm_slug": st["slug"]}, ip=ip) or {}
-        elif st.get("hub_ref"):
-            res = self._call("realm.studio_cancel", {"hub_ref": st["hub_ref"]}, ip=ip) or {}
+        if st["state"] != "failed":
+            res = self._call("realm.studio_delete", {"studio_id": st["id"]}, ip=ip) or {}
         else:
-            res = {}
+            res = self._call("realm.studio_cancel", {"studio_id": st["id"]}, ip=ip) or {}
         now = self.now()
         with self.store.tx() as c:
             c.execute("UPDATE studios SET state='deleting', job_id=?, updated_at=? WHERE id=?", (res.get("job_id"), now, sid))
@@ -385,18 +381,18 @@ class AdminOps:
             for m in c.execute("SELECT account_id FROM memberships WHERE studio_id=? AND role!='owner'", (sid,)).fetchall():
                 c.execute("INSERT INTO notices(account_id, studio_id, code, by_account, created_at) VALUES (?,?, 'removed', ?, ?)",
                           (m["account_id"], sid, admin["id"], now))
-            self.svc.audit("admin.studio_delete", actor=admin["id"], ip=ip, target=sid, conn=c, slug=st["slug"])
+            self.svc.audit("admin.studio_delete", actor=admin["id"], ip=ip, target=sid, conn=c)
         return res
 
     def finish_deleting(self) -> int:
-        """Studio `deleting` mà admind báo đã xoá xong → `deleted` + gỡ thành viên (trả địa chỉ, chỗ sở hữu)."""
+        """Studio `deleting` mà admind báo đã xoá xong → `deleted` + gỡ thành viên (trả chỗ sở hữu)."""
         n = 0
-        for st in self.store.all("SELECT * FROM studios WHERE state='deleting' AND hub_ref IS NOT NULL"):
-            info = self._try("realm.studio_get", {"hub_ref": st["hub_ref"]})
+        for st in self.store.all("SELECT * FROM studios WHERE state='deleting'"):
+            info = self._try("realm.studio_get", {"studio_id": st["id"]})
             if not info or info.get("state") not in ("deleted", "revoked"):
                 continue
             with self.store.tx() as c:
-                c.execute("UPDATE studios SET state='deleted', deleted_at=?, hub_ref=NULL WHERE id=?", (self.now(), st["id"]))
+                c.execute("UPDATE studios SET state='deleted', deleted_at=? WHERE id=?", (self.now(), st["id"]))
                 c.execute("DELETE FROM memberships WHERE studio_id=?", (st["id"],))
                 self.svc.audit("studio.deleted", actor="portal", target=st["id"], conn=c)
             n += 1
@@ -469,7 +465,7 @@ class AdminOps:
         if a["scope"] == "studio" and not owned:
             warn = "Không có tác dụng — người này chưa sở hữu Studio; chỉ có hiệu lực khi họ làm chủ một Studio."
         return {"account": acct, "addon": a, "value": value, "expires_at": exp, "before": before, "after": after, "remove": remove,
-                "studios": [{"id": s["id"], "slug": s["slug"], "name": s["name"], "state": s["state"]} for s in affected],
+                "studios": [{"id": s["id"], "name": s["name"], "state": s["state"]} for s in affected],
                 "warn": warn, "heavy": remove and addon_id in HEAVY_ADDONS}
 
     def grant(self, admin: dict[str, Any], aid: str, addon_id: str, raw: Any, expires_days: Any = None, *, note: Any = "",
@@ -497,8 +493,8 @@ class AdminOps:
             self.svc.audit("admin.addon_revoke", actor=admin["id"], ip=ip, target=aid, conn=c, addon=addon_id)
         if addon_id == "ai.claude" and ids_ok(loads(cur["value"])):
             for s in self._member_studios(aid):
-                if s["owner_account_id"] == aid and s.get("hub_ref") and s["state"] in ("ready", "locked", "sleeping"):
-                    self._try("realm.claude_unassign", {"hub_ref": s["hub_ref"]})
+                if s["owner_account_id"] == aid and s["state"] in ("ready", "locked", "sleeping"):
+                    self._try("realm.claude_unassign", {"studio_id": s["id"]})
         self.push_account(aid)
         return {"account_id": aid, "addon": addon_id}
 
@@ -517,8 +513,8 @@ class AdminOps:
         if addon_id != "ai.claude" or not ids_ok(value):
             return
         for s in self._member_studios(aid):
-            if s["owner_account_id"] == aid and s.get("hub_ref") and s["state"] in ("ready", "locked", "sleeping"):
-                self._call("realm.claude_assign", {"hub_ref": s["hub_ref"], "account_id": value}, ip=ip)
+            if s["owner_account_id"] == aid and s["state"] in ("ready", "locked", "sleeping"):
+                self._call("realm.claude_assign", {"studio_id": s["id"], "account_id": value}, ip=ip)
 
     # ------------------------------------------------------------------ đẩy quyền hiệu lực vào hub
     def entitlements_for(self, st: dict[str, Any]) -> dict[str, Any]:
@@ -533,7 +529,7 @@ class AdminOps:
 
     def push(self, sid: str, *, force: bool = False) -> bool:
         st = self.svc.studio(sid)
-        if not st or st["state"] not in ("ready", "locked") or not st.get("hub_ref"):
+        if not st or st["state"] not in ("ready", "locked"):
             return False
         ent = self.entitlements_for(st)
         h = _hash(ent)
@@ -541,7 +537,7 @@ class AdminOps:
             return True
         seq = int(st.get("ent_seq") or 0) + 1
         try:
-            self.svc.admind.call("realm.entitlements_push", {"hub_ref": st["hub_ref"], "seq": seq, **ent})
+            self.svc.admind.call("realm.entitlements_push", {"studio_id": st["id"], "seq": seq, **ent})
         except (AdmindError, AdmindUnavailable) as e:
             log.info("đẩy addon %s chưa được: %s", sid, getattr(e, "code", e.__class__.__name__))
             self.store.exec("UPDATE studios SET ent_seq=? WHERE id=?", (seq, sid))  # seq đã dùng — lần sau tăng tiếp
@@ -631,16 +627,15 @@ class AdminOps:
                 if c.get("email") else None
             if acct and acct["state"] in ("pending", "disabled"):
                 acct = None
-            taken = self.store.one("SELECT id FROM studios WHERE slug=? AND state!='deleted'", (c["slug"],))
-            items.append({**c, "owner": acct, "slug_taken": bool(taken)})
-        imported = self.store.all("SELECT s.id, s.slug, s.name, s.state, s.hub_id, a.name AS owner_name, a.email AS owner_email "
+            items.append({**c, "owner": acct})
+        imported = self.store.all("SELECT s.id, s.name, s.state, s.hub_id, a.name AS owner_name, a.email AS owner_email "
                                   "FROM studios s JOIN accounts a ON a.id=s.owner_account_id WHERE s.imported=1 AND s.state!='deleted' "
                                   "ORDER BY s.created_at DESC")
         return {"scan_ok": scan is not None, "candidates": items, "imported": imported}
 
     def import_hub(self, admin: dict[str, Any], os_user: Any, *, owner: Any = None, name: Any = None, keep_claude: bool = True,
                    portal: bool = False, ip: str = "") -> dict[str, Any]:
-        """Nhận MỘT hub cũ: admind gắn vào hệ → dòng Studio (slug = tên miền cũ) → chủ (email khớp, hoặc admin chọn tay) → đẩy sổ +
+        """Nhận MỘT hub cũ: Studio ID mới (portal sinh) → admind gắn hub vào hệ với ID đó → dòng Studio → chủ (email khớp, hoặc admin chọn tay) → đẩy sổ +
         addon; `keep_claude` = cấp `ai.claude="hub"` cho chủ (giữ token Claude sẵn có của hub); `portal` = bật đăng nhập qua cổng ngay."""
         ou = str(os_user or "").strip()
         cand = next((c for c in (self._try("realm.import_scan") or []) if c.get("os_user") == ou), None)
@@ -649,23 +644,22 @@ class AdminOps:
         acct = self._owner_for(owner, cand.get("email"))
         if acct is None:
             raise AdminError("owner", "Chưa khớp chủ theo email — chọn tài khoản làm Chủ Studio (email hoặc tên đăng nhập).")
-        if self.store.one("SELECT id FROM studios WHERE slug=? AND state!='deleted'", (cand["slug"],)):
-            raise AdminError("slug", "Địa chỉ Studio này đã có trong hệ.")
-        res = self._call("realm.import_existing", {"os_user": ou}, ip=ip) or {}
-        sid, now = ids.new_studio_id(), self.now()
+        sid = ids.new_studio_id()
+        res = self._call("realm.import_existing", {"os_user": ou, "studio_id": sid}, ip=ip) or {}
+        now = self.now()
         slot = len(self.svc.owned(acct["id"]))
-        nm = S.clean_name(name, 60) or S.clean_name(cand.get("full_name"), 60) or cand["slug"]
+        nm = S.clean_name(name, 60) or S.clean_name(cand.get("full_name"), 60) or S.clean_name(cand.get("host"), 60) or ou
         state = "locked" if res.get("state") == "suspended" else "ready"
         with self.store.tx() as c:
-            c.execute("INSERT INTO studios(id, slug, name, owner_account_id, owner_slot, hub_ref, hub_id, state, roster_seq, created_at, "
-                      "updated_at, last_active_at, imported) VALUES (?,?,?,?,?,?,?,?,1,?,?,?,1)",
-                      (sid, cand["slug"], nm, acct["id"], slot, res.get("hub_ref") or cand["hub_ref"], res.get("hub_id"), state, now, now, now))
+            c.execute("INSERT INTO studios(id, name, owner_account_id, owner_slot, hub_id, state, roster_seq, created_at, "
+                      "updated_at, last_active_at, imported) VALUES (?,?,?,?,?,?,1,?,?,?,1)",
+                      (sid, nm, acct["id"], slot, res.get("hub_id"), state, now, now, now))
             c.execute("INSERT INTO memberships(studio_id, account_id, role, added_by, created_at) VALUES (?,?, 'owner', ?, ?)",
                       (sid, acct["id"], admin["id"], now))
             if keep_claude and not self.store.one("SELECT 1 FROM account_addons WHERE account_id=? AND addon_id='ai.claude'", (acct["id"],)):
                 c.execute("INSERT INTO account_addons(account_id, addon_id, value, granted_by, granted_at, note) VALUES (?, 'ai.claude', ?, ?, ?, ?)",
                           (acct["id"], dumps("hub"), admin["id"], now, "nhập hub cũ — giữ AI Claude sẵn có"))
-            self.svc.audit("admin.studio_import", actor=admin["id"], ip=ip, target=sid, conn=c, os_user=ou, slug=cand["slug"],
+            self.svc.audit("admin.studio_import", actor=admin["id"], ip=ip, target=sid, conn=c, os_user=ou,
                            owner=acct["id"], matched=bool(cand.get("email") and acct.get("email") == cand.get("email")), keep_claude=keep_claude)
         self.svc.push_roster(sid)
         self.push(sid)
@@ -686,9 +680,7 @@ class AdminOps:
 
     def portal_switch(self, admin: dict[str, Any], sid: str, *, on: bool, ip: str = "") -> dict[str, Any]:
         st = self._studio(sid)
-        if not st.get("hub_ref"):
-            raise AdminError("state", "Studio chưa có trên máy.")
-        res = self._call("realm.portal_enable" if on else "realm.portal_disable", {"hub_ref": st["hub_ref"]}, ip=ip) or {}
+        res = self._call("realm.portal_enable" if on else "realm.portal_disable", {"studio_id": st["id"]}, ip=ip) or {}
         if on and res.get("hub_id") and res["hub_id"] != st.get("hub_id"):
             self.store.exec("UPDATE studios SET hub_id=? WHERE id=?", (res["hub_id"], sid))
         self.svc.audit("admin.portal_enable" if on else "admin.portal_disable", actor=admin["id"], ip=ip, target=sid)

@@ -15,7 +15,7 @@
   <form action="/invite/{{ token }}/decline" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><div class="p-actions"><button class="p-btn p-btn--ghost" type="submit">Từ chối lời mời</button></div></form>
 {% elif state == "member" %}
   <h1 class="p-h1">Bạn đã ở trong Studio này</h1>
-  <div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ inv.slug }}">Mở Studio</a></div>
+  <div class="p-actions"><a class="p-btn p-btn--primary" href="/s/{{ inv.studio_id }}">Mở Studio</a></div>
 {% elif state == "wrong" %}
   <h1 class="p-h1">Lời mời này dành cho tài khoản khác</h1>
   <p class="p-muted">Bạn chưa vào Studio — chưa có gì thay đổi. Bạn đang đăng nhập là <b>{{ acct.email or acct.username }}</b>{% if masked %}; lời mời gửi tới {{ masked }}{% endif %}. Đăng xuất rồi đăng nhập bằng đúng tài khoản đó.</p>

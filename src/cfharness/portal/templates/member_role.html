@@ -12,16 +12,16 @@
 {% if err %}{{ alert("danger", err, role="alert") }}{% endif %}
 {% if lock %}
 {{ alert("warn", lock, title="Không đổi được vai trò này") }}
-<div class="p-actions"><a class="p-btn" href="/studios/{{ st.slug }}/members">Về trang Thành viên</a></div>
+<div class="p-actions"><a class="p-btn" href="/studios/{{ st.id }}/members">Về trang Thành viên</a></div>
 {% else %}
-<form class="p-card" action="/studios/{{ st.slug }}/members/{{ m.account_id }}/role" method="post">
+<form class="p-card" action="/studios/{{ st.id }}/members/{{ m.account_id }}/role" method="post">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="expect" value="{{ m.role }}">
   {% if self_ %}<p class="p-confirm__step">Bước 2/2 — thao tác lên chính bạn</p>{% endif %}
   {{ S.rolepick(m.role, m.role, legend="Vai trò mới") }}
   <p class="p-small">Thay đổi có hiệu lực ngay. Nếu hạ quyền, phiên đang mở của {% if self_ %}bạn{% else %}{{ name }}{% endif %} trong Studio sẽ kết thúc{% if not self_ %} và {{ name }} nhận thông báo{% endif %}. Quản trị bị hạ xuống Thành viên/Người xem thì lời mời họ đã gửi bị huỷ.</p>
   {% if self_ %}{{ S.confirm_field(st) }}{% endif %}
-  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.slug }}/members">{% if self_ %}Giữ vai trò {{ m.role | role_vi }}{% else %}Huỷ{% endif %}</a><button class="p-btn p-btn--primary" type="submit">{% if self_ %}Hạ vai trò của tôi{% else %}Đổi vai trò{% endif %}</button></div>
+  <div class="p-actions"><a class="p-btn" href="/studios/{{ st.id }}/members">{% if self_ %}Giữ vai trò {{ m.role | role_vi }}{% else %}Huỷ{% endif %}</a><button class="p-btn p-btn--primary" type="submit">{% if self_ %}Hạ vai trò của tôi{% else %}Đổi vai trò{% endif %}</button></div>
 </form>
 {% endif %}
 {% endblock %}
