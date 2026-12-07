@@ -209,3 +209,38 @@ async def test_cost_only_on_knowledge_change_warns_once_no_rollback(hub):
     assert w["entry_id"] == e["id"] and w["status"] == "watching"
     det = [x for x in evs if x.type == "regression.detected"]
     assert len(det) == 1 and det[0].payload["cost_only"] is True and det[0].payload["rolled_back"] is False
+
+
+async def test_stale_watch_expires_after_track_days(hub):
+    """Watch quá track_days mà chưa đủ cửa sổ → `expired` (không tồn đọng mãi — daemon đứng vì 2519 watch, 2026-12-07)."""
+    lg = attach_fake_ledger(hub)
+    now = datetime.now(timezone.utc)
+    old = lg.apply_config("a", {"model": "haiku"}, applied_at=iso(now - timedelta(days=2)))
+    new = lg.apply_config("a", {"effort": "low"}, applied_at=iso(now - timedelta(hours=1)))
+    mon = hub.learning_ops.regression
+    await mon.sync_watches()
+    assert {w["status"] for w in mon.list("a")} == {"watching"}
+    # thời gian trôi: entry cũ giờ đã quá track_days (thêm vào khi còn mới, chưa từng đủ watch_runs run)
+    hub.store.conn.execute("UPDATE regression_watch SET applied_at=? WHERE entry_id=?", (iso(now - timedelta(days=20)), old["id"]))
+    assert await mon.check_agent("a") == []
+    st = {w["entry_id"]: w["status"] for w in mon.list("a")}
+    assert st == {old["id"]: "expired", new["id"]: "watching"}
+    await mon.sync_watches()  # entry đã biết → không quay lại watching
+    assert {w["entry_id"]: w["status"] for w in mon.list("a")}[old["id"]] == "expired"
+
+
+async def test_agent_without_work_runs_is_skipped_cheaply(hub):
+    """Agent chỉ có run `manager` (điều phối viên): cửa sổ luôn rỗng → bỏ qua, không truy vấn từng entry."""
+    lg = attach_fake_ledger(hub)
+    now = datetime.now(timezone.utc)
+    for i in range(50):
+        lg.apply_config("a", {"effort": "low"}, applied_at=iso(now - timedelta(hours=2, minutes=i)))
+    for i in range(5):
+        add_run(hub, f"r_m{i}", now - timedelta(minutes=30 - i), status="cancelled", kind="manager")
+    mon = hub.learning_ops.regression
+    calls = []
+    orig = mon._runs
+    mon._runs = lambda *a, **k: calls.append(a) or orig(*a, **k)
+    assert await mon.check_agent("a") == []
+    assert calls == []
+    assert all(w["status"] == "watching" for w in mon.list("a"))

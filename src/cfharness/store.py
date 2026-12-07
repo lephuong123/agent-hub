@@ -1049,6 +1049,11 @@ MIGRATIONS: list[str] = [
     # v41 — Studio nhiều người (plan-studio-portal S6, studio/permissions.py): `manager_conversations.created_by` = principal người tạo
     # hội thoại (`portal:<realm>:<account>`; NULL = hội thoại cũ/nhịp/lịch/local). Python để chạy lại an toàn.
     "store.migrate_v41_conv_creator",
+    # v42 — hiệu năng: `learning_ops/regression.metrics` hỏi `signals WHERE run_id IN (…) AND kind IN (…)` cho MỖI entry đang theo dõi —
+    # trước là SCAN signals (chạy trên event loop daemon; cùng watch tồn đọng làm daemon đứng hàng phút, 2026-12-07).
+    """
+    CREATE INDEX IF NOT EXISTS signals_run ON signals(run_id, kind);
+    """,
 ]
 
 

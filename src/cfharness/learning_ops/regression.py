@@ -16,13 +16,17 @@ Phát hiện hồi quy → rollback thay đổi GẦN NHẤT còn hiệu lực c
 gian) qua `learning.ledger.rollback(entry_id, actor="regression_monitor", reason)`; A phát `learning.rolled_back`.
 Một đợt hồi quy chỉ rollback MỘT entry: sau rollback, cửa sổ của các entry còn lại chỉ tính run SAU thời điểm rollback
 (không dùng lại chính những run vừa gây rollback để gỡ dây chuyền mọi thay đổi trước đó).
-Trạng thái theo dõi lưu ở bảng `regression_watch` (watching → passed | rolled_back | warned | gone).
+Trạng thái theo dõi lưu ở bảng `regression_watch` (watching → passed | rolled_back | warned | gone | expired).
+Entry quá `track_days` mà chưa đủ `watch_runs` run làm việc → `expired` (agent chỉ có run `manager`/`review`, như điều phối viên,
+không bao giờ đủ cửa sổ — không hết hạn thì watch tồn đọng hàng nghìn và mỗi lượt kiểm chặn event loop daemon hàng phút, 2026-12-07).
+Vòng kiểm nhường event loop giữa các entry; agent không có run làm việc nào sau entry cũ nhất → bỏ qua bằng một truy vấn.
 CHỈ tự rollback entry do vòng học/agent tạo (actor learning/review/agent/curator — `ports.AUTO_ROLLBACK_ACTORS`);
 thay đổi của NGƯỜI (actor user…) chỉ được cảnh báo (`regression.detected{human_change: true}` → digest + Slack).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import statistics
 from datetime import datetime, timedelta, timezone
@@ -153,6 +157,21 @@ class RegressionMonitor:
                 (eid, e["agent_id"], e.get("applied_at") or now_iso(), e.get("target"), e.get("target_ref"), e.get("risk_class"),
                  1 if "unevaluated" in flags else 0, now_iso(), now_iso(), e.get("actor")),
             )
+        self.expire(since, agent_id)
+
+    def expire(self, since: str, agent_id: str | None = None) -> int:
+        """Entry đang theo dõi áp dụng trước `since` (quá `track_days`) → `expired`. Trả số entry đổi trạng thái."""
+        sql = "UPDATE regression_watch SET status='expired', reason=?, updated_at=? WHERE status='watching' AND applied_at<?"
+        args: list[Any] = ["hết hạn theo dõi (quá track_days, chưa đủ watch_runs run làm việc)", now_iso(), since]
+        if agent_id:
+            sql += " AND agent_id=?"
+            args.append(agent_id)
+        return int(self.hub.store.conn.execute(sql, args).rowcount or 0)
+
+    def _has_work_since(self, agent_id: str, after: str) -> bool:
+        q = (f"SELECT 1 FROM runs WHERE agent_id=? AND queued_at>? AND kind IN ({','.join('?' for _ in WORK_KINDS)}) "
+             f"AND status IN ({','.join('?' for _ in DONE_STATUSES)}) LIMIT 1")
+        return self.hub.store.conn.execute(q, (agent_id, after, *WORK_KINDS, *DONE_STATUSES)).fetchone() is not None
 
     async def check_agent(self, agent_id: str) -> list[dict[str, Any]]:
         """Kiểm mọi entry đang theo dõi của agent. Trả danh sách hành động (rollback/passed)."""
@@ -165,7 +184,10 @@ class RegressionMonitor:
             "SELECT * FROM regression_watch WHERE agent_id=? AND status='watching' ORDER BY applied_at DESC", (agent_id,))]
         last_rb = conn.execute("SELECT MAX(updated_at) FROM regression_watch WHERE agent_id=? AND status='rolled_back'", (agent_id,)).fetchone()[0]
         actions: list[dict[str, Any]] = []
+        if not watches or not self._has_work_since(agent_id, max(min(w["applied_at"] for w in watches), last_rb or "")):
+            return actions  # cửa sổ mọi entry đều rỗng (vd. điều phối viên: chỉ run `manager`) → không có gì để đo
         for w in watches:
+            await asyncio.sleep(0)  # nhường event loop: RPC/chat không phải chờ cả lượt kiểm
             applied = w["applied_at"]
             window_runs = self._runs(agent_id, after=max(applied, last_rb or ""), limit=watch_runs)
             ad = _parse(applied) or datetime.now(timezone.utc)
