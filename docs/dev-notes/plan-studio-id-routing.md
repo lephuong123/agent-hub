@@ -324,6 +324,41 @@ PR1 và PR3 làm song song được. PR2 cần PR1. PR4 cần PR1 và PR3. Nghi�
   `domain.revoke` của SAC hoặc PR5); gợi ý `--overwrite-dns` trong `realm.infra` (hub nhập) để PR5; `DnsDelete` (hub standalone) vẫn khớp
   theo tên + đích `*.cfargotunnel.com` — PR5 thêm khớp theo record id cho `decommission-hostnames`.
 
+## Đã làm — PR3 (Router, nhánh `feat/studio-router`)
+
+- `realm/config.py`: `studio_suffix` (mặc định = `zone`, cùng pattern zone; không được là host portal hay con của nó) + `router_port`
+  (mặc định 0 = chưa cài router). `RealmConfig.studio_origin` dùng `studio_suffix` (StudioConfigStep/StudioDoctorStep/cổng/mail đi theo);
+  `router_label` = `com.cfharness.router.<hệ>`. `check_disjoint`: `router_port`/`studio_suffix` không trùng, router không rơi vào dải
+  cổng/cổng portal của hệ khác, suffix không lồng zone/suffix hệ khác. **Lệch plan:** `router_port` nằm NGOÀI `port_range` (như
+  `portal_port`) — trong dải thì admind `_free_ports` có thể cấp trùng cho Studio; tuỳ chọn (0) để file cấu hình hệ cũ vẫn nạp được.
+- `realm/router.py` (+ CLI `cfharness realm router <hệ> [--port --host --max-conns --max-body-mb]`, từ chối root/host không loopback/
+  thiếu `router_port`/thiếu portal.db): ASGI thuần + `httpx2.AsyncClient` (fallback `httpx`). `PortalLookup` đọc `portal.db` `mode=ro`,
+  cache 2 s chỉ cho `ready`. Host khớp chính xác `st-[a-z2-7]{10}.<suffix>` (chữ thường, không cổng), đường dẫn origin-form sạch (không
+  `//`, `\`, ký tự điều khiển, đoạn `.`/`..` kể cả `%2e`) — sai/không có/`deleted|deleting|locked|failed` → CÙNG một 404 (từng byte);
+  `sleeping|provisioning` → 303 `https://<portal>/s/<id>?next=` (next chỉ cho GET/HEAD + đường dẫn an toàn như `portal.security.safe_next`);
+  `ready` mà `web_port` ngoài `port_range` → 502. Proxy: giữ Host, bỏ hop-by-hop (cả tên khai trong `Connection`), `X-Forwarded-*`,
+  `Forwarded`, `X-Real-IP`/`True-Client-IP`/`Via`/`Expect`, header mặc định của httpx; đặt `X-Forwarded-Proto: https`; giữ `CF-Connecting-IP`;
+  Cookie chỉ `__Host-ahub_web_*` (≤ 8 KB sau lọc, vượt → bỏ hết); `Service-Worker` → 403. Response: `aiter_raw` (không giải nén, không
+  buffer), bỏ `Set-Cookie` có `Domain=`, `Service-Worker-Allowed`, `Server`/`X-Powered-By`; ép HSTS (`max-age=31536000`, không
+  includeSubDomains), `X-Frame-Options: DENY`, COOP same-origin, `nosniff`; SSE thêm `X-Accel-Buffering: no`. SSE: `Accept-Encoding: identity`,
+  không timeout đọc (request thường 300 s → 504). Thân request stream từ ASGI, trần `max_body_mb` (mặc định 4096 = `transfer.max_upload_mb`):
+  Content-Length vượt → 413 trước khi đọc; chunked vượt → huỷ upstream + 413. Client ngắt → huỷ pump → `resp.aclose()` đóng kết nối upstream.
+  Trần kết nối đồng thời theo Studio (64) → 503 + `Retry-After: 5`. Log chỉ `studio_id`/method/status/bytes/ms.
+- `realm/router_db.py`: `router.db` (0600, `MIGRATIONS` v1 `router_hints(studio_id PK, stale_at)`), `RouterHints.mark_stale` (≤ 1 lần/30 s
+  mỗi Studio) khi upstream từ chối kết nối, `clear` khi trả lời lại; `read_hints` (`mode=ro`) cho cổng. `PortalService.refresh_router_hints`
+  (gọi trong `tick`) đối chiếu lại Studio `ready` có gợi ý mới với admind (`realm.studio_get`).
+- `realm/install.py`: `router_plist` (user dịch vụ, `KeepAlive`, `NumberOfFiles` 8192, `Umask` 077), `ingress_template` = portal →
+  `*.<studio_suffix>` → router → 404 (luật wildcard chỉ khi có `router_port`; không luật apex), `plan` thêm plist + lệnh nạp router,
+  `apply(bootstrap_router=)` (CLI `realm init --bootstrap-router`); ingress đã có thiếu luật router → in "CẦN SỬA TAY", không ghi đè.
+- Test `tests/test_realm_router.py`: router + upstream giả chạy thật trên loopback (uvicorn) — SSE không buffer/không timeout đọc/không gzip,
+  ngắt kết nối lan sang upstream, upload lớn stream (upstream nhận mảnh đầu trước khi client gửi tiếp), 413, `Set-Cookie Domain=` hiểm,
+  `Service-Worker`, header giả, Host sai/hoa/có cổng/`st-x`/`%2e`, đường dẫn `%2e%2e`, 404 đồng nhất, ngủ/đang tạo → 303, từ chối kết nối →
+  502 + gợi ý, trần kết nối; `PortalLookup` chỉ đọc + cache; `router.db`; tick cổng đọc gợi ý; cấu hình/ingress/plist/CLI.
+- Còn lại / lệch: router chỉ chuyển cookie `__Host-ahub_web_*` → hub phải đổi tên cookie phiên ở PR4 trước khi bật wildcard cho người dùng
+  (ghi ở runbook §4b); WebSocket bị đóng (hub web dùng SSE); deny sandbox/classifier cho `router_port`/`router.db`/log router để PR4
+  (`router.db`/log nằm trong `/var/db/cfharness-portal` — đã ∈ `realm.paths.PROTECTED_ROOTS`; `cfharness realm …` đã ∈ `HUB_HUMAN_ONLY_CLI`);
+  kiểm sức khoẻ router/wildcard trong admind health + `dns-wildcard --check` để PR5.
+
 ## Rủi ro & câu hỏi cần chủ repo chốt
 
 1. **`studio_suffix`: dùng `*.<zone>` hay một domain đăng ký riêng?**

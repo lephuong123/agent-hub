@@ -5,6 +5,7 @@ Bố cục thật:
 /etc/cfharness/realms/<id>.yml               root:wheel 0644 — cấu hình hệ (config.py)
 /var/db/cfharness-portal/<id>/               <user dịch vụ> 0700
     portal.db (0600) · portal.lock · handoff.pub (khoá công khai, cho admind đặt vào hub)
+    router.db (0600) — gợi ý của router (`router_hints`): router GHI, portal chỉ ĐỌC (realm/router_db.py)
     vault/ (0700) — handoff.ed25519 (khoá ký riêng), google.client_secret, smtp.password …
 ```
 Test: `<CFHARNESS_TEST_REALM_ROOT>/etc/realms/<id>.yml`, `<…>/data/<id>/`.
@@ -61,6 +62,14 @@ class RealmPaths:
     @property
     def db(self) -> Path:
         return self.root / "portal.db"
+
+    @property
+    def router_db(self) -> Path:
+        return self.root / "router.db"
+
+    @property
+    def logs(self) -> Path:
+        return self.root / "logs"
 
     @property
     def lock(self) -> Path:

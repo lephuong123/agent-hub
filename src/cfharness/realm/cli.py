@@ -1,8 +1,9 @@
-"""CLI `cfharness realm init|show|admin-create` (plan-studio-portal §2.1, Q13).
+"""CLI `cfharness realm init|show|admin-create|router` (plan-studio-portal §2.1, Q13; router: plan-studio-id-routing PR3).
 
 Lệnh chỉ người (∈ `guard.classifier.HUB_HUMAN_ONLY_CLI` — agent gõ đều bị chặn) và chỉ hiện với root (sudo trên máy) hoặc user dịch vụ
 của hệ (`_cfh_p<id>`) — user thường không thấy (VIS). `init` mặc định CHỈ in kế hoạch; `--write` (root) mới cài. `admin-create` in link
-kích hoạt MỘT lần cho quản trị hệ đầu tiên (token chỉ hiện ở đây, DB giữ sha256).
+kích hoạt MỘT lần cho quản trị hệ đầu tiên (token chỉ hiện ở đây, DB giữ sha256). `router` chạy router Studio của hệ (LaunchDaemon
+`com.cfharness.router.<hệ>`, user dịch vụ, CHỈ loopback, đọc portal.db `mode=ro`) — không bao giờ chạy bằng root.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ini.add_argument("realm")
     ini.add_argument("--write", action="store_true", help="cài thật (cần root)")
     ini.add_argument("--bootstrap-portal", action="store_true", help="nạp luôn LaunchDaemon portal (cần bản có `portal serve`)")
+    ini.add_argument("--bootstrap-router", action="store_true", help="nạp luôn LaunchDaemon router Studio (cần router_port)")
     ini.add_argument("--keys-only", action="store_true", help="chỉ tạo/kiểm portal.db + khoá ký (user dịch vụ hoặc root)")
     sh = rs.add_parser("show", help="cấu hình + trạng thái dữ liệu của hệ (không có secret)", parents=[common])
     sh.add_argument("realm", nargs="?")
@@ -51,6 +53,12 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ac.add_argument("--email")
     ac.add_argument("--username")
     ac.add_argument("--name", required=True)
+    ro = rs.add_parser("router", help="chạy router Studio của hệ (Host st-<id>.<hậu tố> → hub của Studio; chỉ loopback)", parents=[common])
+    ro.add_argument("realm")
+    ro.add_argument("--port", type=int, default=None, help="mặc định router_port của hệ")
+    ro.add_argument("--host", default="127.0.0.1", help="chỉ địa chỉ loopback")
+    ro.add_argument("--max-conns", type=int, default=None, help="trần kết nối đồng thời mỗi Studio (mặc định 64)")
+    ro.add_argument("--max-body-mb", type=int, default=None, help="trần thân request (MB, mặc định 4096 = transfer.max_upload_mb)")
     r.set_defaults(fn=cmd_realm)
 
 
@@ -120,7 +128,33 @@ def cmd_realm(ctx: Any) -> int:
         return _show(ctx, cfg, paths)
     if act == "admin-create":
         return _admin_create(ctx, cfg, paths)
+    if act == "router":
+        return _router(cfg, paths, a)
     return 2
+
+
+def _router(cfg: Any, paths: Any, a: Any) -> int:
+    from ..portal.cli import LOOPBACK_HOSTS
+
+    if a.host not in LOOPBACK_HOSTS:
+        print("router chỉ nghe trên loopback (tunnel của hệ đưa traffic vào)", file=sys.stderr)
+        return 2
+    if _is_root():
+        print(f"lỗi: router không chạy bằng root — LaunchDaemon {cfg.router_label} chạy bằng user {cfg.service_user}", file=sys.stderr)
+        return 2
+    port = a.port or cfg.router_port
+    if not port:
+        print(f"lỗi: hệ {cfg.id} chưa đặt router_port trong {paths.config_file}", file=sys.stderr)
+        return 2
+    if not paths.db.exists():
+        print(f"lỗi: chưa có portal.db của hệ {cfg.id} — chạy `realm init {cfg.id} --write` trước", file=sys.stderr)
+        return 1
+    from ..logs import setup_process_logging
+    from .router import DEFAULT_MAX_BODY_MB, DEFAULT_MAX_CONNS, serve
+
+    setup_process_logging(paths.logs, "router", "router.jsonl")
+    return serve(cfg, paths, host=a.host, port=port, max_conns_per_studio=a.max_conns or DEFAULT_MAX_CONNS,
+                 max_body_mb=a.max_body_mb or DEFAULT_MAX_BODY_MB)
 
 
 def _keys(cfg: Any, paths: Any) -> dict[str, Any]:
@@ -156,6 +190,10 @@ def _init(ctx: Any, cfg: Any, paths: Any) -> int:
         print(f"# Hệ {cfg.id} — {cfg.display_name} ({cfg.portal_host})")
         print(f"# {cfg.ingress_path}\n{p['ingress']}")
         print(f"# {p['tunnel_plist']}\n{p['tunnel'].decode()}\n# {p['portal_plist']}\n{p['portal'].decode()}")  # type: ignore[union-attr]
+        if p["router_plist"] is not None:
+            print(f"# {p['router_plist']}\n{p['router'].decode()}")  # type: ignore[union-attr]
+        else:
+            print(f"# (chưa đặt router_port — chưa có router Studio; Studio chưa vào được qua *.{cfg.studio_suffix})")
         print("# lệnh (chạy bằng sudo, hoặc `sudo cfharness realm init " + cfg.id + " --write`):")
         for c in p["commands"]:  # type: ignore[attr-defined]
             print("sudo " + " ".join(c) if c[0] != "sudo" else " ".join(c))
@@ -165,7 +203,8 @@ def _init(ctx: Any, cfg: Any, paths: Any) -> int:
         return 2
     from ..admin_users import _default_runner
 
-    for line in install.apply(cfg, _default_runner, bootstrap_portal=a.bootstrap_portal):
+    for line in install.apply(cfg, _default_runner, bootstrap_portal=a.bootstrap_portal,
+                              bootstrap_router=a.bootstrap_router):
         print(line)
     try:
         r = _keys(cfg, paths)
@@ -198,6 +237,8 @@ def _show(ctx: Any, cfg: Any, paths: Any) -> int:
     lines = [f"Hệ {cfg.id}: {cfg.display_name}", f"  cổng: {cfg.portal_origin} (loopback :{cfg.portal_port}) · zone {cfg.zone}",
              f"  tunnel {cfg.tunnel_name} ({cfg.tunnel_id}) · ingress {cfg.ingress_path}",
              f"  cổng Studio {cfg.port_range[0]}..{cfg.port_range[1]} · nhóm {cfg.group} · user dịch vụ {cfg.service_user}",
+             f"  Studio: https://st-<id>.{cfg.studio_suffix} · router " +
+             (f"loopback :{cfg.router_port} ({cfg.router_label})" if cfg.router_port else "chưa đặt router_port"),
              f"  khoá ký: {'kid ' + info['kid'] if pub else 'chưa có (realm init --write)'}"]
     if "error" in db:
         lines.append(f"  portal.db: không đọc được ({db['error']})")

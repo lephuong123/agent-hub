@@ -710,10 +710,27 @@ class PortalService:
             n += 1
         return n
 
+    def refresh_router_hints(self) -> int:
+        """Gợi ý của router (`router.db`, plan-studio-id-routing PR3): upstream của Studio `ready` từ chối kết nối → đối chiếu lại Studio đó với
+        admind (hub chết / đã ngủ mà cổng chưa biết). Chỉ đọc gợi ý mới hơn lần trước; router là writer duy nhất của `router.db`."""
+        from ..realm.router_db import read_hints
+
+        n = 0
+        since = float(getattr(self, "_router_hints_seen", 0.0))
+        for sid, at in read_hints(self.store.paths.router_db, since=since):
+            since = max(since, at)
+            st = self.studio(sid)
+            if st and st["state"] == "ready":
+                self.refresh(st)
+                n += 1
+        self._router_hints_seen = since
+        return n
+
     def tick(self) -> None:
-        """Vòng nền: đối chiếu Studio đang tạo/đánh thức, cho ngủ Studio rảnh, dọn bảng."""
+        """Vòng nền: đối chiếu Studio đang tạo/đánh thức (+ Studio router báo không trả lời), cho ngủ Studio rảnh, dọn bảng."""
         for st in self.store.all("SELECT * FROM studios WHERE state='provisioning' OR (state='sleeping' AND job_id IS NOT NULL)"):
             self.refresh(st)
+        self.refresh_router_hints()
         self.push_stale_rosters()  # lần đẩy trước lỗi / thay đổi lúc Studio ngủ (review S6b)
         self.sleep_idle()
         self.admin.tick()
