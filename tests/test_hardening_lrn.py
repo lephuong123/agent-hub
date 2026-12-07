@@ -541,3 +541,34 @@ def test_checkpoints_retention_keeps_live_and_recent(hub):
     with pytest.raises(HubError) as ex:
         OrchestrationRpc(dd).run_revert({"id": "r_done"})  # type: ignore[arg-type]
     assert "retention" in ex.value.message
+
+
+async def test_h09_retention_async_batches_events_off_loop(hub, monkeypatch):
+    """Vòng nền: quét ở luồng đọc, xoá tệp ở luồng riêng, xoá event theo lô và nhường event loop giữa các lô — cùng kết quả như bản
+    đồng bộ (trước 2026-12-07 cả retention chạy trên loop, daemon đứng hàng chục giây mỗi giờ)."""
+    import threading
+
+    from cfharness import recovery
+    from cfharness.events import make_event
+
+    for i in range(7):
+        hub.publish(make_event("text", "r1", {"text": f"t{i}"}))
+    runs_dir = hub.paths.runs_dir
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    raw = runs_dir / "r_x.jsonl"
+    raw.write_text("x")
+    cp = hub.paths.home / "checkpoints" / "r_gone"
+    cp.mkdir(parents=True)
+    n_events = hub.store.conn.execute("SELECT count(*) FROM events").fetchone()[0]
+    monkeypatch.setattr(recovery, "EVENT_DELETE_BATCH", 2)
+    threads, sleeps = [], []
+    orig_plan = recovery._retention_plan
+    monkeypatch.setattr(recovery, "_retention_plan", lambda *a: threads.append(threading.current_thread().name) or orig_plan(*a))
+    orig_sleep = asyncio.sleep
+    monkeypatch.setattr(recovery.asyncio, "sleep", lambda d, *a: sleeps.append(d) or orig_sleep(d, *a))
+    future = datetime.now(timezone.utc) + timedelta(days=31)
+    out = await recovery.purge_retention_async(hub, now=future)
+    assert threads and threads[0].startswith("cfh-db-read")
+    assert out["events"] >= n_events and len(sleeps) >= n_events // 2
+    assert hub.store.conn.execute("SELECT count(*) FROM events WHERE ts < ?", (out["events_cutoff"],)).fetchone()[0] == 0
+    assert out["raw_files"] == 1 and not raw.exists() and out["checkpoints"] == 1 and not cp.exists()

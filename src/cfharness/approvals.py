@@ -630,9 +630,9 @@ class ApprovalService:
                 await asyncio.sleep(float(self.hub.config.get("approval.reminder_check_s")))
                 self.check_delegations()
                 self.remind_due()
-                from .recovery import purge_expired
+                from .recovery import purge_expired_async
 
-                purge_expired(self.hub)
+                await purge_expired_async(self.hub)
             except asyncio.CancelledError:
                 raise
             except Exception:  # pragma: no cover
