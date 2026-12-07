@@ -8,6 +8,15 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## v0.2.50 — 2026-12-07
+
+Tiếp đợt sửa "hub đứng, chat với điều phối viên không trả lời": ba việc nền còn chặn vòng xử lý chính của daemon được đưa ra ngoài.
+
+- **Dọn dữ liệu hết hạn (retention, mỗi giờ) không còn làm hub đứng.** Trước đây việc xoá event cũ hơn 30 ngày quét toàn bảng trong một lượt, kiểm từng thư mục checkpoint một, và xoá tệp ngay trên vòng xử lý chính. Giờ phần quét chạy trên luồng đọc, event xoá theo lô nhỏ, tệp xoá ở luồng riêng. Kết quả dọn không đổi. (#288)
+- **Bắt đầu run nhanh hơn khi máy bận:** khoá workspace nhớ gốc git của thư mục trong 30 giây thay vì gọi `git` mỗi lượt giao việc. (#287)
+- **Sau mỗi run, việc đếm tool cho bộ học không còn quét event của mọi run** (dùng đúng chỉ mục theo run, nhanh ~10 lần, và chạy trên luồng đọc). Cùng sửa cho kiểm tra fallback/đánh giá nhà cung cấp model. (#289)
+- Cho người phát triển: `scripts/check_async_blocking.py` + test chặn việc thêm truy vấn DB/tiến trình đồng bộ mới vào hàm async. (#289)
+
 ## v0.2.49 — 2026-12-07
 
 - **Hub không còn "đứng" khoảng 15 giây mỗi giờ** (chat với điều phối viên, web, CLI không trả lời trong lúc đó). Lượt quét đề xuất golden task từ task đã xong chạy ngay trên vòng xử lý chính và hỏi DB ba lần cho từng task (hub nhiều task/event: ~14 giây mỗi lượt). Giờ phần quét chạy trên luồng đọc riêng, và việc dò "người đã sửa/hoàn tác/bình luận" gom thành ba truy vấn cho cả lượt. Kết quả đề xuất không đổi. (#285)
