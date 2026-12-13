@@ -27,6 +27,7 @@
 - `manager.archive {conversation_id}` / `manager.unarchive {conversation_id}` (HUMAN_ONLY, audit) → Conv — xoá mềm qua `archived_at`;
   tin/run/audit giữ nguyên; hội thoại đang có run chạy → Conflict; `manager.chat` vào hội thoại đã lưu trữ tự khôi phục nó.
 - `manager.history {conversation_id, limit?}` → `[{id, role: user|manager|notify|tick, text, run_id, ts}]` (cũ → mới)
+- `manager.message_get {message_id}` → `{id, conversation_id, role, text, run_id, ts}` (đọc, HUMAN_ONLY, luồng đọc — "Xem đầy đủ" tin dài trên web)
 - `manager.tick {force?}` (HUMAN_ONLY) → `{run_id|null, skipped?, reason?, events?, conversation_id?}`
 - `managerself.call {run_id, op, args}` — tool hub-self của run manager (daemon ràng run ↔ người gọi).
 - Lệnh trực tiếp (manager/direct.py, docs/dev-notes/plan-mention-direct.md §8b): tin bắt đầu bằng `@<agent>` / `@team:<team>` → hub giao thẳng
@@ -110,6 +111,7 @@ def register_rpc(daemon: "Daemon") -> None:
         "manager.archive": lambda p: m.archive(str(_req(p, "conversation_id")), on=True),
         "manager.unarchive": lambda p: m.archive(str(_req(p, "conversation_id")), on=False),
         "manager.history": lambda p: m.history(str(_req(p, "conversation_id")), int(p.get("limit") or 100)),
+        "manager.message_get": lambda p: m.message_get(_req(p, "message_id")),  # đọc, HUMAN_ONLY, ∈ daemon.OFFLOAD_READS
         "manager.tick": lambda p: m.maybe_tick(force=bool(p.get("force", True))),
         "managerself.call": lambda p: m.self_call(str(_req(p, "run_id")), str(_req(p, "op")), p.get("args") or {}),
         "manager.capabilities": lambda p: m.capabilities_info(),  # đọc; ghi = config.set manager.capabilities (HUMAN_ONLY, audit)

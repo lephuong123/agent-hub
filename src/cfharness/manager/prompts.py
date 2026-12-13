@@ -116,8 +116,16 @@ _DELIVERABLES_NOTE = (
     "The hub sends each as {what}. Files outside your working directory, symlinks and files over the size limit are "
     "refused; never put secrets in deliverables.)"
 )
-TELEGRAM_FILES_NOTE = _DELIVERABLES_NOTE.format(what="a Telegram document")
-SLACK_FILES_NOTE = _DELIVERABLES_NOTE.format(what="a Slack file in the same conversation")
+# B3 plan-reply-ux: nội dung dài → tài liệu `reports/*.md` + MỘT dòng đánh dấu; chữ chat chỉ còn kết quả (web vẽ thẻ tài liệu, Telegram/Slack
+# gửi tệp). Áp cho web, Telegram, Slack.
+LONG_CONTENT_NOTE = (
+    "\n(Long content: for reports, plans or tables longer than about 30 lines, write a Markdown file under reports/ in your working "
+    "directory (for example reports/plan-x.md) and add a line exactly like `[[file: reports/plan-x.md]]` to your final message; keep the "
+    "chat text to the outcome in 2-5 lines. Never put secrets in that file.)"
+)
+TELEGRAM_FILES_NOTE = _DELIVERABLES_NOTE.format(what="a Telegram document") + LONG_CONTENT_NOTE
+SLACK_FILES_NOTE = _DELIVERABLES_NOTE.format(what="a Slack file in the same conversation") + LONG_CONTENT_NOTE
+WEB_FILES_NOTE = LONG_CONTENT_NOTE[:-1] + " The web page shows it as a document card the owner opens with one click.)"
 
 
 # Ghi chú định dạng theo kênh (nằm trong tin user → KHÔNG đổi system_prompt_hash, áp ngay cả với session đang resume).
@@ -143,12 +151,15 @@ def format_note(channel: str) -> str:
 
 
 def deliverables_note(channel: str) -> str:
-    """Ghi chú `[[file: …]]` cho kênh gửi tệp được (Telegram, Slack); kênh khác (cli, web…) → rỗng."""
+    """Ghi chú `[[file: …]]`: Telegram/Slack (gửi tệp + nội dung dài thành tài liệu), web (nội dung dài thành tài liệu `reports/` → thẻ
+    tài liệu); kênh khác (cli, heartbeat…) → rỗng."""
     ch = str(channel)
     if ch.startswith("telegram:"):
         return TELEGRAM_FILES_NOTE
     if ch.startswith("slack:"):
         return SLACK_FILES_NOTE
+    if ch == "web" or ch.startswith("web:"):
+        return WEB_FILES_NOTE
     return ""
 
 

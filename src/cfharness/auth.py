@@ -95,6 +95,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "manager.set", "manager.chat", "manager.tick",
         # lệnh trực tiếp `@agent`/`@team` (manager/direct.py): gợi ý đích — đọc, nhưng nhất quán với manager.chat (chỉ người dùng ô chat)
         "manager.mentions",
+        # B2 plan-reply-ux: đọc toàn văn MỘT tin của hội thoại điều phối viên ("Xem đầy đủ" trên web) — chỉ người, như trang Điều phối
+        "manager.message_get",
         # lưu trữ/khôi phục hội thoại điều phối viên (xoá mềm `archived_at`) — dọn lịch sử của người, agent/điều phối viên không được
         "manager.archive", "manager.unarchive",
         # luồng việc + sửa hội thoại (đổi tên/gắn luồng/lưu trữ): người; điều phối viên dùng tool hub-self workstream_* (managerself.call)

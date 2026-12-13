@@ -735,6 +735,11 @@ DEFAULTS: dict[str, Any] = {
         "cloud_download": True,  # cho tải file về khi dùng web qua link public (xem trong trình duyệt luôn được)
         "max_download_mb": 10,  # trần tải về / ảnh / PDF (1–50 MB)
     },
+    # Trả lời dài của điều phối viên trên Telegram/Slack (plan-reply-ux B4, chat/manager_chat.py): `document` = MỘT tin (khối đầu) + bản đầy đủ
+    # thành tệp `.md`; `split` = hành vi cũ (tới `MAX_CHUNKS` tin "i/n", quá nữa mới kèm tệp). Chỉ hình thức hiển thị (không thuộc SECURITY_KEYS).
+    "chat": {
+        "long_reply": "document",
+    },
     # Tệp đính kèm gửi điều phối viên (web/Telegram/Slack) — docs/dev-notes/pdf-attachments.md. Hub luôn trích bản chữ `.txt` của PDF
     # (pypdf, tiến trình con có hạn giờ); PDF dài hơn `split_pages` trang còn được tách thành các phần `<tên>.p001-050.pdf`.
     "attachments": {
@@ -1178,8 +1183,17 @@ RUNTIME_CHOICES: dict[str, tuple[Any, ...]] = {
 }
 
 
+LONG_REPLY_MODES = ("document", "split")
+
+
 def validate_setting(key: str, value: Any) -> None:
     """Kiểm tối thiểu các khoá quan trọng; khoá lạ vẫn cho ghi (mở rộng sau)."""
+    if key in ("chat", "chat.long_reply"):  # plan-reply-ux B4
+        v = value.get("long_reply", "document") if key == "chat" and isinstance(value, dict) else value
+        if key == "chat" and not isinstance(value, dict):
+            raise ValueError("chat phải là một nhánh cấu hình (dict)")
+        if v not in LONG_REPLY_MODES:
+            raise ValueError("chat.long_reply phải là " + " hoặc ".join(LONG_REPLY_MODES))
     if key in ("perf.slow_ms", "perf.window_min", "perf.loop_lag_warn_ms", "perf.loop_stall_dump_s"):  # đo hiệu năng (perf.py)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             raise ValueError(f"{key} phải là số ≥ 0")

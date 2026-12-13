@@ -96,6 +96,8 @@ def _seed(d: Daemon) -> dict:
     for i in range(20):
         h.publish(make_event("tool.start" if i % 2 else "learning.applied", "w1", {"tool": "Read", "i": i}, run_id="r_1"))
     h.audit.record("agent.update", "w1", None, {"x": 1}, actor="user", channel="cli", principal="os:boss", outcome="ok")
+    conv = h.manager._new_conv("web", "w1", "thử")  # manager.message_get (plan-reply-ux B2): tin đầu tiên của DB mới = id 1
+    h.manager._add_msg(conv["id"], "notify", "Báo cáo **dài**\n[[file: reports/x.md]]", None)
     return {"agent": "w1", "run": "r_1"}
 
 
@@ -113,6 +115,7 @@ PARAMS = {
     "approval.stats": [{}, {"days": 365}],
     "audit.list": [{}, {"principal": "os:boss"}],
     "audit.activity": [{}],
+    "manager.message_get": [{"message_id": 1}],
 }
 
 

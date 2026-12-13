@@ -57,7 +57,7 @@ Cùng tham số và cùng dữ liệu với `GET /manager` (`manager.page_ctx`),
 |---|---|
 | `day` | `id: "d<YYYY-MM-DD>"`, `key`, `text` |
 | `user` | `id: "m<id>"`, `text`, `ts`, `run_id` |
-| `manager` | `id: "m<id>"` (đã lưu) hoặc `"e<seq>"` (tới qua SSE), `text` (chữ gốc cho Sao chép/Sửa), `html` (`present.md` đã cứng hoá, cache theo id), `notify`, `tick`, `cut`, `agent`, `files: [{path, name}]` (chip Xem/Mở), `ts`, `run_id` |
+| `manager` | `id: "m<id>"` (đã lưu) hoặc `"e<seq>"` (tới qua SSE), `text` (chữ gốc cho Sao chép/Sửa), `html` (`present.md` đã cứng hoá, cache theo id), `notify`, `tick`, `cut`, `agent`, `files: [{path, name}]` (chip Xem/Mở), `docs?: [{path, name, words, run?}]` (thẻ tài liệu từ dòng `[[file: …]]` — plan-reply-ux B2; dòng đánh dấu + dòng "📄 Báo cáo đầy đủ" đã gỡ khỏi `text`/`html`), `full?: "/manager/message/<id>"` (tin > 4.000 ký tự → thu gọn + "Xem đầy đủ" mở panel), `ts`, `run_id` |
 | `actions` | `id: "g<audit_id|run>"`, `ok`, `items: [ActionItem]`, `ts`, `run_id` |
 | `question` | `id: "q-<id>"`, `q: Question` |
 | `note` | `text`, `tone`, `run_id` |
@@ -342,3 +342,13 @@ Mã mới: `static/coord/scroll.js` (cuộn dính đáy — THUẦN), `static/co
   động, vẽ tới tin (kể cả tin cũ chưa vẽ), cuộn tới và tô (`.mm.hl`). Lượt chạy `kind=manager` → hội thoại qua `run_opts.manager_conversation`.
 - Ngân sách JS phục vụ sau thay đổi: ~44.7 KB / 45 KB (gộp vào `views.js` thay vì tệp riêng để tiết kiệm ~0.9 KB gzip theo tệp). Cỡ nguồn chặn
   ở 62.5 KB. Test: `tests/test_web_flow_in_chat.py`.
+
+## Thẻ tài liệu + thu gọn tin dài (plan-reply-ux P4 / B2, 2026-12-13)
+- `manager_feed.doc_cards` tách `[[file: …]]` bằng CHÍNH `chat.media.extract_file_markers` (bộ tách của Telegram/Slack); đường dẫn tương đối an
+  toàn (`_safe_rel`: không tuyệt đối/`~`/`..`/`\`/`:`/điều khiển) ghép thành `conv-<cid>/<rel>` → `/files/view?agent=<điều phối viên>&path=` (gốc
+  `<home>/workspaces`); không biết hội thoại → `?run=<id>&path=<rel>`. Số từ lấy từ dòng "📄 Báo cáo đầy đủ (N từ)" hub viết ngay trên dòng
+  đánh dấu (`manager/reports.attach_line`) — island không đọc tệp. Daemon (`file.read`) vẫn kiểm gốc/symlink/bí mật như mọi chip.
+- `views.js` `DocCard`: "Mở" = `a.fchip-view` (files.js mở panel trượt) + "Tải .md" (`/files/raw?…&dl=1`). Chữ chỉ qua thuộc tính/text node.
+- Tin `manager` > `LONG_CHARS` (4.000) có id đã lưu → `full`; CSS `.mm-long` giới hạn ~18 dòng, mờ dần; "Xem đầy đủ" = `a[data-xpanel]` →
+  `GET /manager/message/<id>?panel=1` (RPC chỉ đọc `manager.message_get`, HUMAN_ONLY, ∈ `daemon.OFFLOAD_READS`; `present.md()`).
+- Ngân sách JS: +~240 B gzip phục vụ (47,8/48 KB), +~360 B nguồn (65,3/66 KB) — KHÔNG nâng ngân sách, không tách module.

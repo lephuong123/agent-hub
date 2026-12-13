@@ -38,7 +38,7 @@ METHOD_CAPS: Mapping[str, C] = {
     "learn.graph_fact": C.READ, "learn.graph_stats": C.READ, "learn.graph_view": C.READ, "learn.journey": C.READ, "learn.ledger": C.READ,
     "learn.policy_get": C.READ, "learn.proposal_get": C.READ, "learn.proposals": C.READ, "learn.review_get": C.READ,
     "learn.reviews": C.READ, "learn.show": C.READ, "learn.signals": C.READ, "learn.status": C.READ, "manager.capabilities": C.READ,
-    "manager.conversations": C.READ, "manager.get": C.READ, "manager.history": C.READ, "manager.mentions": C.READ, "mcp.events": C.READ,
+    "manager.conversations": C.READ, "manager.get": C.READ, "manager.history": C.READ, "manager.message_get": C.READ, "manager.mentions": C.READ, "mcp.events": C.READ,
     "mcp.list": C.READ, "mcp.open_requests": C.READ, "mcp.run_status": C.READ, "mcp.task_events": C.READ, "memory.recall": C.READ,
     "memory.search": C.READ, "office.status": C.READ, "perf.report": C.READ, "privacy.knowledge": C.READ, "privacy.status": C.READ,
     "provider.qualify_results": C.READ, "provider.qualify_status": C.READ, "provider.status": C.READ, "provider.waits": C.READ,

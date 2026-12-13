@@ -495,6 +495,21 @@ class ManagerService:
             out.append(row)
         return out
 
+    def message_get(self, mid: Any) -> dict[str, Any]:
+        """MỘT tin của hội thoại (B2 plan-reply-ux: "Xem đầy đủ" tin dài trên web) → `{id, conversation_id, role, text, run_id, ts}`.
+        Chỉ đọc — chạy trên luồng đọc (`daemon.OFFLOAD_READS`). Id không phải số nguyên dương / không có → NotFound."""
+        try:
+            n = int(str(mid).removeprefix("m"))
+        except (TypeError, ValueError):
+            raise NotFound(f"không có tin '{mid}'") from None
+        if n <= 0:
+            raise NotFound(f"không có tin '{mid}'")
+        r = self.conn.execute("SELECT id, conversation_id, role, text, run_id, ts FROM manager_messages WHERE id=?", (n,)).fetchone()
+        if r is None:
+            raise NotFound(f"không có tin '{mid}'")
+        self._conv_row(r["conversation_id"])  # cùng kiểm như manager.history
+        return dict(r)
+
     def _new_conv(self, channel: str, agent_id: str, title: str | None, *, workstream_id: str | None = None) -> dict[str, Any]:
         cid = "mc_" + secrets.token_hex(5)
         now = now_iso()

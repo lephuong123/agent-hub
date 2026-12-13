@@ -228,6 +228,13 @@ function FileChip({ f, agent }) {
   </span></span>`;
 }
 
+// Thẻ tài liệu (B2 plan-reply-ux): dòng `[[file: …]]` của tin → "📄 tên · N từ — Mở (panel /files/view) · Tải .md"; server dựng `path` an toàn.
+function DocCard({ d, agent }) {
+  const q = (d.run ? "run=" + encodeURIComponent(d.run) : "agent=" + encodeURIComponent(agent)) + "&path=" + encodeURIComponent(d.path);
+  return html`<div class="mm-doc" data-path=${d.path}><${Icon} n="log" /><b>${d.name}</b>${d.words ? html`<span class="muted small">${d.words.toLocaleString("vi")} từ</span>` : null}
+    <a class="fchip-view btn sm" href=${"/files/view?" + q} target="_blank" rel="noopener">Mở</a><a class="btn ghost sm" href=${"/files/raw?" + q + "&dl=1"}><${Icon} n="download" c="sm" />Tải ${/\.md$/i.test(d.name) ? ".md" : "về"}</a></div>`;
+}
+
 function ActionRow({ a }) {
   const t = a.target || {};
   return html`<div class=${"mm-act" + (a.ok === false ? " err" : "")}><span class="mm-act-ic"><${Icon} n=${a.ok === false ? "x" : "check"} c="sm" /></span>
@@ -349,8 +356,10 @@ function Item({ it, p, run, last, cont }) {
       return html`<div class=${"mm mgr" + C + (it.notify ? " notify" : "") + (last ? " last" : "") + (cont ? " cont" : "")} data-run=${it.run_id || undefined} data-id=${it.id}>
         <div class="mm-who"><span class="mm-mark" aria-hidden="true"><${Icon} n="logo" /></span>${it.notify
           ? html`<${Icon} n="alert" c="sm" />Điều phối viên báo` : it.tick ? "Điều phối viên · kiểm tra định kỳ" : "Điều phối viên"}</div>
-        <div class="ti msg tx-msg mm-md"><${Md} it=${it} />
+        <div class=${"ti msg tx-msg mm-md" + (it.full ? " mm-long" : "")}><${Md} it=${it} />
+          ${it.full ? html`<a class="mm-more" href=${it.full} data-xpanel data-ptitle="Tin của điều phối viên">Xem đầy đủ</a>` : null}
           ${it.cut ? html`<p class="tx-cutnote"><${Icon} n="info" c="sm" /><span>${it.cut}${it.run_id ? html` <code>cfharness runs logs ${it.run_id}</code>` : null}</span></p>` : null}</div>
+        ${(it.docs || []).map((d) => html`<${DocCard} key=${d.path} d=${d} agent=${fa} />`)}
         ${files.length && fa ? html`<div class="mm-files" aria-label="Tệp được nhắc tới">${files.map((f) => html`<${FileChip} key=${f.path} f=${f} agent=${fa} />`)}</div>` : null}
         <div class="mm-foot"><${CopyBtn} text=${it.text} label="Sao chép câu trả lời" />
           ${it.notify ? null : html`<button type="button" class="mm-btn mm-retry" title="Thử lại — gửi lại tin cuối của bạn" aria-label="Thử lại" onClick=${() => ui.retry(p)}><${Icon} n="refresh" c="sm" /></button>`}

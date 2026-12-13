@@ -16,6 +16,8 @@ luồng v2 `/sse/manager/v2` (`web/manager_feed.py`).
   Đính kèm (multipart, trường `attach`, chọn bằng nút 📎 / kéo–thả / dán ảnh): ảnh PNG/JPEG/GIF/WebP (nhận theo magic bytes) → `images`,
   tệp văn bản UTF-8 hoặc tài liệu PDF/Office (nhận theo nội dung, `manager/doc_extract.py`) → `files`; nhị phân khác → báo lỗi,
   KHÔNG gửi gì. Giới hạn = của daemon (`manager/service.py`), daemon kiểm lại.
+- `GET /manager/message/<id>[?panel=1]` (B2 plan-reply-ux): toàn văn MỘT tin của điều phối viên ("Xem đầy đủ" của tin dài đã thu gọn)
+  qua RPC chỉ đọc `manager.message_get` (HUMAN_ONLY, luồng đọc); `panel=1` → chỉ thân cho panel trượt (static/files.js). Chữ qua `present.md()`.
 - `POST /manager/stop` (P0-6): dừng lượt trả lời đang chạy (chỉ run của điều phối viên thuộc hội thoại điều phối) — `run.stop`, audit kênh `web`.
 - `GET /partials/manager[?compact=1]`: khung trạng thái điều phối viên (htmx làm mới — thẻ ở trang Hoạt động).
 - `GET /partials/manager/side`: vùng HỘI THOẠI ở thanh bên của mọi trang (trừ `/manager` — island tự vẽ): luồng đang mở + hội thoại web
@@ -30,6 +32,7 @@ import asyncio
 import base64
 import json
 from typing import Any
+from urllib.parse import urlencode
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
@@ -206,6 +209,35 @@ async def manager_read(request: Request) -> Response:
     if feed is not None and feed.tabs is not None:  # số chưa đọc của tab đổi → `ws.status` mới cho mọi trang island (không chờ event khác)
         feed.kick_tabs()
     return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+ROLE_LABELS = {"manager": "trả lời", "notify": "tin báo", "tick": "kiểm tra định kỳ", "user": "tin của bạn"}
+
+
+async def manager_message(request: Request) -> Response:
+    """GET /manager/message/<id>[?panel=1]: toàn văn một tin (B2 plan-reply-ux). Id lấy từ đường dẫn (số nguyên — Starlette `:int`),
+    daemon kiểm tin + hội thoại (NotFound → 404 qua `rpc_error`). Tin của điều phối viên → `present.md()` đã cứng hoá; tin người → chữ
+    thô trong khối mã (autoescape) — không bao giờ HTML từ chữ."""
+    from markupsafe import Markup, escape
+
+    mid = int(request.path_params["mid"])
+    msg = await rpc(request, "manager.message_get", {"message_id": mid}) or {}
+    text = str(msg.get("text") or "")
+    role = str(msg.get("role") or "")
+    docs: list[dict[str, Any]] = []
+    if role != "user":
+        from .manager_feed import doc_cards
+
+        text, docs = doc_cards(text, msg.get("conversation_id"), msg.get("run_id"))
+    md_html = Markup(P.md(text, cache=False)) if role != "user" else Markup("<pre>") + escape(text) + Markup("</pre>")
+    agent = ((await rpc(request, "manager.get")) or {}).get("agent_id") if docs else None
+    for d in docs:  # link xem tài liệu — cùng tham số với thẻ tài liệu của island (file.read kiểm gốc/symlink/bí mật)
+        d["q"] = urlencode({"run": d["run"]} if d.get("run") else {"agent": agent or ""}) + "&" + urlencode({"path": d["path"]})
+    ctx = {"msg": msg, "md_html": md_html, "chars": len(text), "docs": docs, "role_label": ROLE_LABELS.get(role, role or "tin"),
+           "title": "Tin của điều phối viên" if role != "user" else "Tin của bạn", "nav": "manager"}
+    if request.query_params.get("panel") == "1":
+        return ws(request).templates.TemplateResponse(request, "_mgr_message_body.html", ctx, headers={"cache-control": "no-store"})
+    return await render(request, "mgr_message.html", ctx)
 
 
 def tab_state(tasks: dict[str, Any], needs_human: int, busy: int, has_convs: bool) -> tuple[str, str]:
@@ -793,6 +825,7 @@ def routes() -> list[Any]:
         Route("/manager/send", manager_send, methods=["POST"]),
         Route("/manager/stop", manager_stop, methods=["POST"]),
         Route("/manager/read", manager_read, methods=["POST"]),
+        Route("/manager/message/{mid:int}", manager_message),
         Route("/partials/manager", partial_status),
         Route("/partials/manager/side", partial_side),
     ]

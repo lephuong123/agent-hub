@@ -22,6 +22,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from collections import OrderedDict, deque
@@ -104,18 +105,80 @@ def _files(text: str, agent: str | None) -> list[dict[str, str]]:
     return [{"path": p, "name": P.path_name(p)} for p in P.mentioned_paths(text)]
 
 
-def item_json(it: dict[str, Any], agent: str | None = None) -> dict[str, Any] | None:
-    """Mục của `manager._timeline` → JSON cho island. Chỉ `html` của mục `manager` là HTML (đã cứng hoá); còn lại là chữ thô."""
+# B2 plan-reply-ux: tài liệu `[[file: …]]` → thẻ tài liệu; tin dài không tệp → thu gọn + "Xem đầy đủ" (`/manager/message/<id>`)
+LONG_CHARS = 4000
+DOCS_MAX = 5  # = số dòng `[[file:]]` tối đa prompt cho phép (manager/prompts._DELIVERABLES_NOTE)
+CONV_ID_RE = re.compile(r"^mc_[0-9a-f]{4,32}$")
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,79}$")
+# dòng "📄 Báo cáo đầy đủ (N từ)" hub viết ngay trước `[[file: …]]` (manager/reports.attach_line) → số từ của thẻ, dòng bị gỡ khỏi chữ
+_WORDS_LINE = re.compile(r"^[ \t]*📄[ \t]*Báo cáo đầy đủ[ \t]*\(([\d.,]{1,12})[ \t]*từ\)[ \t]*\n(?=[ \t>*-]*\[\[\s*file\s*:\s*([^\]\n]{1,512}?)\s*\]\])",
+                         re.I | re.M)
+
+
+def _safe_rel(path: str) -> str | None:
+    """Đường dẫn trong `[[file:]]` → dạng POSIX tương đối an toàn để ghép vào gốc hội thoại, hoặc None (tuyệt đối, `~`, `..`, `\\`, ký
+    tự điều khiển, quá dài). Daemon (`file.read`) kiểm lại gốc/symlink/bí mật — đây chỉ để không dựng link sai/ra ngoài hội thoại."""
+    p = str(path or "").strip()
+    if not p or len(p) > 512 or p.startswith(("/", "~")) or "\\" in p or ":" in p or any(ord(c) < 32 or ord(c) == 127 for c in p):
+        return None
+    parts = [x for x in p.split("/") if x not in ("", ".")]
+    if not parts or ".." in parts:
+        return None
+    return "/".join(parts)
+
+
+def doc_cards(text: str, conv: str | None, run_id: str | None) -> tuple[str, list[dict[str, Any]]]:
+    """Chữ tin điều phối viên → (chữ đã gỡ dòng `[[file: …]]` + dòng "📄 Báo cáo đầy đủ", [thẻ tài liệu]). Thẻ = `{path, name, words}`
+    (+ `run` khi không biết hội thoại): `path` mở được bằng `/files/view?agent=<điều phối viên>&path=` (gốc `<home>/workspaces`,
+    `conv-<cid>/<tương đối>`) hoặc `?run=<id>&path=` (cwd của run = thư mục hội thoại). Dùng CHUNG bộ tách với Telegram/Slack
+    (`chat.media.extract_file_markers`) → dòng đánh dấu không bao giờ lộ thô. Tin không có dòng đánh dấu → giữ nguyên chữ."""
+    from ..chat.media import extract_file_markers
+
+    if "[[" not in text:
+        return text, []
+    words: dict[str, int] = {}
+
+    def _w(m: re.Match[str]) -> str:
+        n = re.sub(r"[.,]", "", m.group(1))
+        if n.isdigit():
+            words.setdefault(m.group(2).strip().strip("`'\"").strip(), int(n))
+        return ""
+
+    clean, found = extract_file_markers(_WORDS_LINE.sub(_w, text))
+    if not found:
+        return text, []
+    cid = conv if isinstance(conv, str) and CONV_ID_RE.match(conv) else None
+    rid = run_id if not cid and isinstance(run_id, str) and RUN_ID_RE.match(run_id) else None
+    docs: list[dict[str, Any]] = []
+    for raw in found[:DOCS_MAX]:
+        rel = _safe_rel(raw)
+        if rel is None or not (cid or rid):
+            continue
+        d: dict[str, Any] = {"path": f"conv-{cid}/{rel}" if cid else rel, "name": P.path_name(rel), "words": words.get(raw)}
+        if rid:
+            d["run"] = rid
+        docs.append(d)
+    return clean, docs
+
+
+def item_json(it: dict[str, Any], agent: str | None = None, conv: str | None = None) -> dict[str, Any] | None:
+    """Mục của `manager._timeline` → JSON cho island. Chỉ `html` của mục `manager` là HTML (đã cứng hoá); còn lại là chữ thô.
+    `conv` = hội thoại của mục (dựng đường dẫn thẻ tài liệu — `doc_cards`)."""
     k = it.get("kind")
     base = {"kind": k, "ts": it.get("ts"), "run_id": it.get("run_id")}
     if k == "user":
         return base | {"id": f"m{it['id']}" if it.get("id") is not None else None, "text": it.get("text") or ""}
     if k == "manager":
         mid = f"m{it['id']}" if it.get("id") is not None else it.get("_id")
-        text = str(it.get("text") or "")
+        raw = str(it.get("text") or "")
+        text, docs = doc_cards(raw, conv, it.get("run_id"))
         ag = it.get("agent") or agent
         out = base | {"id": mid, "text": text, "html": md_cached(mid, text), "notify": bool(it.get("notify")), "tick": bool(it.get("tick")),
                       "cut": it.get("cut") or "", "agent": ag, "files": _files(text, ag)}
+        if docs:
+            out["docs"] = docs
+        if len(text) > LONG_CHARS and isinstance(it.get("id"), int) and it["id"] > 0:  # thu gọn; toàn văn ở panel (manager.message_get)
+            out["full"] = f"/manager/message/{it['id']}"
         if isinstance(it.get("direct"), dict):  # tin hub "giao trực tiếp" (present.direct_meta đã lọc) → island vẽ thẻ gọn
             out["direct"] = it["direct"]
         return out
@@ -266,7 +329,7 @@ class Converter:
                                 # lệnh trực tiếp @agent/@team: present.direct_meta lọc theo danh sách trắng
                                 **{k: p.get(k) for k in ("notify_kind", "agent_id", "team_id", "task_id") if p.get(k) is not None}}) or {}
             it |= {"_id": f"e{ev.get('seq')}", "agent": ev.get("agent_id")}
-            return [({"t": "msg.done", "run": run, "conv": conv, "ws": ws, "item": item_json(it)}, Scope(conv=conv, ws=ws))]
+            return [({"t": "msg.done", "run": run, "conv": conv, "ws": ws, "item": item_json(it, conv=conv)}, Scope(conv=conv, ws=ws))]
         if t == "manager.message":
             # tin NGƯỜI (gửi từ tab/thiết bị/kênh khác) → khung đang mở hội thoại thêm ngay; khung đã gửi thay tin lạc quan bằng bản đã lưu
             conv = p.get("conversation_id") or sc.conv
@@ -976,7 +1039,7 @@ def snapshot_json(ctx: dict[str, Any], cursor: str | None, feed: Feed | None = N
     aid = m.get("agent_id")
     ws_id = ctx.get("ws_id")
     convs = ctx.get("ws_web_convs") if ws_id else (wsd.get("lobby") if wsd.get("enabled") else ctx.get("convs"))
-    items = [j for j in (item_json(it, aid) for it in ctx.get("items") or []) if j]
+    items = [j for j in (item_json(it, aid, ctx.get("conv")) for it in ctx.get("items") or []) if j]
     pend_actions = [{"kind": "question", **question_json(q)} for q in ctx.get("conv_qs") or [] if q.get("status") in ("open", "with_manager", "pending")]
     pend_actions += [approval_json(a) for a in approvals or []]
     wsx = ctx.get("wsx")

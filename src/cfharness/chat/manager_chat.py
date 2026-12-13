@@ -11,7 +11,8 @@
   `telegram:<chat_id>` (theo `payload.channel`) gửi trong
   KHUNG KẾT QUẢ AGENT (WT-8): dòng hệ thống in đậm do hub sinh, tiền tố cố định, rồi nội dung agent (markdown → HTML whitelist qua
   `chat/mdconv.py`, đã escape; `agent_render: pre` → TRỌN trong `<pre>` như cũ), KHÔNG BAO GIỜ kèm nút. Dài → chia theo khối
-  markdown (`split_md`) thành nhiều tin "i/n" (tối đa `MAX_CHUNKS`), quá nữa → cắt + gửi kèm bản đầy đủ thành tệp `.md`.
+  markdown (`split_md`): `chat.long_reply: document` (mặc định, plan-reply-ux B4) → MỘT tin = khối đầu + gửi kèm bản đầy đủ thành tệp
+  `.md`; `split` (cũ) → nhiều tin "i/n" (tối đa `MAX_CHUNKS`), quá nữa → cắt + tệp `.md`.
   Trước khi gửi: `sanitize_reply` gỡ dòng `[cfharness…`, dòng `NO_ACTION`, thẻ `<untrusted-data>` sót lại (P1-10).
 - Tệp/ảnh người gửi (chat/media.py) → `manager.chat{images, files}`; dòng `[[file: <đường dẫn tương đối>]]` trong trả lời → gỡ khỏi
   chữ và gửi tệp thành document (chỉ tệp thường trong cwd hội thoại, không symlink, trong trần kích thước, không chứa secret).
@@ -346,10 +347,19 @@ class ManagerChat:
         """Khung kết quả agent (WT-8): dòng hệ thống (chữ của hub) + nội dung agent trong khung của kênh (`bot.agent_frame`). Không nút."""
         return self.render_reply(text, agent=agent, notify=notify, failed=failed, chat=chat, truncated=truncated)[0]
 
+    def long_reply_mode(self) -> str:
+        """`chat.long_reply` (plan-reply-ux B4): `document` (mặc định) | `split` (hành vi cũ). Giá trị lạ / cấu hình hỏng → `document`."""
+        try:
+            v = self.hub.config.get("chat.long_reply")
+        except Exception:  # best-effort: cấu hình hỏng/thiếu nhánh → mặc định (chỉ là hình thức hiển thị)
+            v = None
+        return "split" if v == "split" else "document"
+
     def render_reply(self, text: str, *, agent: str | None, notify: bool = False, failed: bool = False, chat: Any = None,
                      truncated: bool = False, direct: str | None = None) -> tuple[list[str], bool]:
-        """→ (các tin, có bị cắt bớt vì quá `MAX_CHUNKS` không). Markdown (mặc định): chia theo khối (`mdconv.split_md`, đo SAU khi
-        render) — không cắt giữa từ/khối mã; `agent_render: pre` → cắt cứng `CHUNK` ký tự trong `<pre>` như cũ."""
+        """→ (các tin, có bị cắt bớt không — bên gọi gửi kèm bản đầy đủ thành tệp `.md`). Markdown (mặc định): chia theo khối
+        (`mdconv.split_md`, đo SAU khi render) — không cắt giữa từ/khối mã; `agent_render: pre` → cắt cứng `CHUNK` ký tự trong `<pre>` như cũ.
+        `chat.long_reply: document` (mặc định, B4 plan-reply-ux) → chỉ khối đầu (MỘT tin) + tệp; `split` → tối đa `MAX_CHUNKS` tin "i/n"."""
         from ..notify.telegram import visible
         from ..redact import redact_str
         body = visible(redact_str(text or "")) or "(không có nội dung)"
@@ -359,8 +369,9 @@ class ManagerChat:
             chunks = split_md(body, CHUNK, self.bot.agent_measure)
         else:
             chunks = split_chunks(body, CHUNK)
-        cut = len(chunks) > MAX_CHUNKS
-        chunks = chunks[:MAX_CHUNKS]
+        limit = 1 if self.long_reply_mode() == "document" else MAX_CHUNKS  # B4: document = MỘT tin + tệp .md đầy đủ
+        cut = len(chunks) > limit
+        chunks = chunks[:limit]
         title = "📣 Điều phối viên báo" if notify else ("⚠️ Điều phối viên chưa trả lời được (lỗi)" if failed else "💬 Điều phối viên")
         if direct:  # tin hub của lệnh @agent (id đã kiểm ID_RE)
             title = f"📣 Lệnh trực tiếp → {direct}"
@@ -432,7 +443,7 @@ class ManagerChat:
         await finish(True)
         if conv:
             self._put(self.CONVCHAT, conv, str(chat))
-        if overflow:  # quá MAX_CHUNKS tin → kèm bản đầy đủ thành tệp .md (đã che secret)
+        if overflow:  # dài hơn MỘT tin (document) / MAX_CHUNKS tin (split) → kèm bản đầy đủ thành tệp .md (đã che secret)
             from ..notify.telegram import visible
             from ..redact import redact_str
 
