@@ -9,13 +9,16 @@
 - `classify`/`root_outcome`/`FAIL_MARKERS`: kết quả TẤT ĐỊNH ok / partial / failed (biểu tượng ✅ ⚠️ ❌; 🙋 khi cần người).
 - `compose_root(subs)`: kết quả task gốc đã tách — gộp tất định các task con thành một báo cáo cùng khung (không id nội bộ).
 - `owner_report(task)`: (thẻ kết quả ngắn, toàn văn) hub tự gửi về hội thoại người đã giao việc khi task gốc xong
-  (manager/service.py) — thẻ vào tin, toàn văn vào tài liệu `reports/` (manager/reports.py).
+  (manager/service.py) — thẻ vào tin, toàn văn vào tài liệu `reports/` (manager/reports.py); task gốc: toàn văn kèm chi tiết từng
+  task con (`root_full_text`).
+- `HUB_KEYS`: khoá hub tự ghi trong `tasks.result_json` (tài liệu bản đầy đủ, bản gộp nguyên văn) — gỡ khỏi kết quả agent
+  (`strip_hub_keys`) nên agent không giả được.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Callable
 
 DONE, OPEN, NEED = "done", "open", "need"
 LABELS = {DONE: "Đã làm", OPEN: "Còn mở", NEED: "Cần bạn"}
@@ -114,12 +117,14 @@ def _cut_lines(text: str, limit: int) -> str:
 
 def cap_summary(text: str | None, limit: int, pointer: str = "") -> str:
     """`tasks.result_summary` ≤ `limit` ký tự (+ dòng trỏ bản đầy đủ). Có khung → rút phần "Đã làm" trước, giữ câu kết quả +
-    "Còn mở" + "Cần bạn" (thẻ kết quả của hub đọc ba thứ này); không đủ chỗ → cắt theo dòng. `limit` ≤ 0 = không cắt."""
+    "Còn mở" + "Cần bạn" (thẻ kết quả của hub đọc ba thứ này); không đủ chỗ → cắt theo dòng. `limit` ≤ 0 = không cắt. Kết quả ≤
+    `limit` (kể cả dòng trỏ) trừ khi `limit` quá nhỏ để chứa dòng trỏ — khi đó ≤ `limit` + dòng trỏ."""
     s = (text or "").strip()
     if limit <= 0 or len(s) <= limit:
         return s
     note = pointer.strip() or f"_(Đã rút gọn từ {len(s)} ký tự.)_"
-    budget = max(200, limit - len(note) - 2)
+    # Phần thân ≤ limit − dòng trỏ; trần quá nhỏ (< 80 ký tự thân) → thân ≤ limit, dòng trỏ nằm NGOÀI trần (kết quả ≤ limit + dòng trỏ).
+    budget = limit - len(note) - 2 if limit - len(note) - 2 >= 80 else limit
     p = parse(s)
     out = ""
     if p["structured"]:
@@ -134,23 +139,46 @@ def cap_summary(text: str | None, limit: int, pointer: str = "") -> str:
     return out + "\n\n" + note
 
 
-_DOC_REF = re.compile(r"^_\(Đã rút gọn từ \d+ ký tự — bản đầy đủ: `(reports/\d{8}-\d{6}-[a-z0-9-]{1,40}(?:-\d{1,3})?\.md)`[^\n]*\)_$")
+DOC_PATH_RE = re.compile(r"^reports/\d{8}-\d{6}-[a-z0-9-]{1,40}(?:-\d{1,3})?\.md$")
+# Khoá DO HUB ghi vào `tasks.result_json` (dispatcher) — agent không đặt được: `strip_hub_keys` gỡ chúng khỏi kết quả agent trả.
+HUB_DOC_KEY = "_hub_report_doc"  # tài liệu `reports/…` giữ bản đầy đủ khi `result_summary` bị rút gọn (A3)
+HUB_COMPOSED_KEY = "_hub_composed"  # task gốc: bản gộp `compose_root` nguyên văn khi `result_summary` của nó bị rút gọn
+HUB_KEYS = (HUB_DOC_KEY, HUB_COMPOSED_KEY)
 
 
 def cap_pointer(n_chars: int, doc: str | None = None, run_id: str | None = None) -> str:
     """Dòng trỏ bản đầy đủ đặt cuối `result_summary` đã rút gọn: tài liệu `reports/…` của hội thoại giao việc (nếu ghi được) và/hoặc
-    run giữ nguyên văn. `full_doc_ref` đọc lại đúng định dạng này (chỉ dòng CUỐI)."""
+    run giữ nguyên văn. Chỉ để NGƯỜI đọc — hub không tin dòng này (agent viết được), đường dẫn tài liệu lấy từ `hub_doc`."""
     where = [f"`{doc}`"] if doc else []
     if run_id:
         where.append(f"kết quả run {run_id}")
     return f"_(Đã rút gọn từ {int(n_chars)} ký tự — bản đầy đủ: {' · '.join(where) or 'không lưu'})_"
 
 
-def full_doc_ref(text: str | None) -> str | None:
-    """Tài liệu bản đầy đủ mà `cap_summary` ghi ở dòng cuối (None nếu không có / sai định dạng)."""
-    last = (text or "").rstrip().rpartition("\n")[2].strip()
-    m = _DOC_REF.match(last)
-    return m.group(1) if m else None
+def strip_hub_keys(result: Any) -> Any:
+    """Kết quả agent trả (`task_complete(result)` / `result_json` của run) → bỏ khoá của hub (`HUB_KEYS`) để agent không giả được
+    tài liệu bản đầy đủ. Không phải dict → giữ nguyên."""
+    if isinstance(result, dict) and any(k in result for k in HUB_KEYS):
+        return {k: v for k, v in result.items() if k not in HUB_KEYS}
+    return result
+
+
+def with_hub_doc(result: Any, doc: str | None) -> Any:
+    """Ghi `HUB_DOC_KEY` vào `result_json` (dict hoặc None). Kết quả agent kiểu khác (list/chuỗi) → giữ nguyên, không ghi khoá
+    (thẻ kết quả khi đó ghi tài liệu mới từ bản đã rút gọn)."""
+    if not doc or not DOC_PATH_RE.match(doc):
+        return result
+    if result is None:
+        return {HUB_DOC_KEY: doc}
+    if isinstance(result, dict):
+        return {**result, HUB_DOC_KEY: doc}
+    return result
+
+
+def hub_doc(result_json: Any) -> str | None:
+    """Tài liệu bản đầy đủ hub đã ghi cho task (None nếu không có / sai định dạng)."""
+    v = result_json.get(HUB_DOC_KEY) if isinstance(result_json, dict) else None
+    return v if isinstance(v, str) and DOC_PATH_RE.match(v) else None
 
 
 # ---------------------------------------------------------------------------------------------- kết quả tất định (A2)
@@ -275,6 +303,8 @@ _SINGLE = {OK: "Đã xong", PARTIAL: "Xong, còn phần chưa xong", FAILED: "Ch
 
 
 def _root_level(task: dict[str, Any]) -> str | None:
+    if not task.get("decomposed"):  # chỉ task gốc đã tách — `result_json` của task đơn là chữ của agent, không tin `outcome_level`
+        return None
     rj = task.get("result_json")
     if isinstance(rj, dict) and rj.get("outcome_level") in (OK, PARTIAL, FAILED):
         return str(rj["outcome_level"])
@@ -287,49 +317,129 @@ def owner_level(task: dict[str, Any]) -> str:
     return _root_level(task) or classify(task)
 
 
-def _clip(items: list[str], n: int, each: int) -> tuple[list[str], int]:
-    return [_short(i, each) for i in items[:n]], max(0, len(items) - n)
+def _flat_len(s: str) -> int:
+    return len(re.sub(r"\s+", " ", s).strip())
 
 
-def owner_report(task: dict[str, Any], *, card_max: int = 900) -> tuple[str, str | None]:
+def _bullet_block(label: str, items: list[str], each: int, more: int) -> str:
+    lines = [f"- {_short(i, each)}" for i in items]
+    if more:
+        lines.append(f"- … (+{more} mục trong báo cáo)")
+    return f"{label}:\n" + "\n".join(lines)
+
+
+def _fit_need(items: list[str], room: int) -> tuple[str, bool]:
+    """"Cần bạn" ≤ 5 gạch — LUÔN đủ số gạch trong thẻ; thiếu chỗ thì rút độ dài từng gạch (200 → 40), không bỏ gạch nào."""
+    shown, more = items[:5], max(0, len(items) - 5)
+    each = 200
+    block = _bullet_block("Cần bạn", shown, each, more)
+    while len(block) > room and each > 40:
+        each -= 20
+        block = _bullet_block("Cần bạn", shown, each, more)
+    return block, bool(more) or any(_flat_len(i) > each for i in shown)
+
+
+def _fit_open(items: list[str], room: int) -> tuple[str, bool]:
+    """"Chưa xong" ≤ 3 gạch trong chỗ CÒN LẠI sau "Cần bạn": nhiều gạch nhất vừa chỗ (mỗi gạch ≤ 200, rút tới 60 nếu chật); phần không
+    vừa → "+n mục trong báo cáo". Không gạch nào vừa → một dòng đếm."""
+    if not items:
+        return "", False
+    for each in (200, 120, 60):
+        for k in range(min(3, len(items)), 0, -1):
+            block = _bullet_block("Chưa xong", items[:k], each, len(items) - k)
+            if len(block) <= room:
+                return block, k < len(items) or any(_flat_len(i) > each for i in items[:k])
+    line = f"Chưa xong: {len(items)} mục — xem báo cáo đầy đủ."
+    return (line if len(line) <= room else ""), True
+
+
+def owner_report(task: dict[str, Any], *, card_max: int = 900,
+                 read_doc: Callable[[str], str | None] | None = None) -> tuple[str, str | None]:
     """Báo cáo hub gửi người khi task (gốc) xong → (thẻ kết quả ngắn, toàn văn cho tài liệu — None khi thẻ đã đủ).
 
     Thẻ: dòng 1 = biểu tượng theo kết quả THẬT (✅ ⚠️ ❌; 🙋 khi có "Cần bạn") + câu kết quả do hub tính + tên việc (≤ 80);
     task đơn thêm câu kết quả của agent (≤ 200); "Chưa xong" ≤ 3 gạch, "Cần bạn" ≤ 5 gạch (mỗi gạch ≤ 200); KHÔNG có "Đã làm".
-    Trần `card_max` ký tự (≤ 0 = không trần). Thiếu phần nào thì nói rõ agent không ghi (không bịa "không cần gì")."""
+    Trần `card_max` ký tự (≤ 0 = không trần). Chỗ trong thẻ chia theo thứ tự ưu tiên: dòng 1 → "Cần bạn" (đủ số gạch, rút độ dài
+    nếu chật) → "Chưa xong" (phần không vừa thành "+n mục") → câu của agent. Thiếu phần nào thì nói rõ agent không ghi.
+
+    Toàn văn: task gốc đã tách → bản gộp + chi tiết TỪNG task con (`root_full_text`; tài liệu bản đầy đủ của task con đọc qua
+    `read_doc(rel)` nếu có); task đơn → câu kết quả của hub + báo cáo của agent."""
     title = _short(str(task.get("title") or ""), 80)
     summary = str(task.get("result_summary") or "").strip()
     root = _root_level(task)
     level = root or classify(task)
     p = parse(summary)
     need_items = [] if is_empty(p[NEED]) else _bullets(p[NEED])
+    open_items = [] if is_empty(p[OPEN]) else _bullets(p[OPEN])
     icon = ICONS[NEED] if need_items else ICONS[level]
     sentence = _short(p["outcome"], 200) if root and p["outcome"] else _SINGLE[level]
     head = f"{icon} {sentence.rstrip('.')}" + (f" — {title}" if title else "")
     if not summary:
         return head + "\n(Agent không để lại báo cáo kết quả — mở task để xem chi tiết.)", None
-    omitted = bool(p[DONE].strip())
-    lines = [head]
-    if not root and p["outcome"]:
-        lines.append(_short(p["outcome"], 200))
-        omitted = omitted or len(p["outcome"]) > 200
-    open_c, more_o = _clip([] if is_empty(p[OPEN]) else _bullets(p[OPEN]), 3, 200)
-    need_c, more_n = _clip(need_items, 5, 200)
-    omitted = omitted or bool(more_o or more_n) or any(i.endswith("…") for i in open_c + need_c)
-    if open_c:
-        lines.append("Chưa xong:\n" + "\n".join(f"- {i}" for i in open_c) + (f"\n- … (+{more_o} mục trong báo cáo)" if more_o else ""))
-    if need_c:
-        lines.append("Cần bạn:\n" + "\n".join(f"- {i}" for i in need_c) + (f"\n- … (+{more_n} mục trong báo cáo)" if more_n else ""))
+    note = ""
     if not p["structured"]:
-        lines.append("_(Agent không ghi rõ phần còn mở / cần bạn — hỏi lại nếu cần.)_")
+        note = "_(Agent không ghi rõ phần còn mở / cần bạn — hỏi lại nếu cần.)_"
     elif not p[OPEN] and not p[NEED]:
-        lines.append("_(Agent không ghi phần còn mở / cần bạn.)_")
-    card = "\n".join(lines)
-    if card_max > 0 and len(card) > card_max:
-        card = _cut_lines(card, card_max)
+        note = "_(Agent không ghi phần còn mở / cần bạn.)_"
+    cap = card_max if card_max > 0 else 10 ** 9
+    left = cap - len(head) - (len(note) + 1 if note else 0)
+    omitted = bool(p[DONE].strip()) or bool(root)  # task gốc: chi tiết từng task con không bao giờ nằm trong thẻ
+    need_block = ""
+    if need_items:
+        need_block, cut = _fit_need(need_items, left - 1)
+        omitted |= cut
+        left -= len(need_block) + 1
+    open_block, cut = _fit_open(open_items, left - 1)
+    omitted |= cut
+    if open_block:
+        left -= len(open_block) + 1
+    agent_line = ""
+    if not root and p["outcome"]:
+        n = min(200, left - 1)
+        agent_line = _short(p["outcome"], n) if n >= 40 else ""
+        omitted |= not agent_line or _flat_len(p["outcome"]) > n
+    card = "\n".join(x for x in (head, agent_line, open_block, need_block, note) if x)
+    if len(card) > cap:  # an toàn cuối: dòng 1 + phần cố định đã vượt trần
+        card = _cut_lines(card, cap)
         omitted = True
-    full = f"{icon} {sentence}\n\n{summary}" if omitted else None
-    return card, full
+    if not omitted:
+        return card, None
+    if root:
+        return card, root_full_text(task, icon, read_doc)
+    return card, f"{icon} {sentence}\n\n{summary}"
+
+
+def _doc_body(doc: str) -> str:
+    """Tài liệu `reports/…` → bỏ dòng tiêu đề `# …` do `store_report` thêm."""
+    d = doc.strip()
+    return d.partition("\n")[2].strip() if d.startswith("# ") else d
+
+
+def root_full_text(task: dict[str, Any], icon: str, read_doc: Callable[[str], str | None] | None = None) -> str:
+    """Toàn văn báo cáo task gốc đã tách: bản gộp (`compose_root`, nguyên văn nếu đã bị rút gọn khi lưu) + mục "Chi tiết từng phần"
+    với báo cáo của từng task con — bản đầy đủ từ tài liệu `reports/…` của task con khi có (đường dẫn do hub ghi), không thì
+    `result_summary` đã lưu."""
+    rj = task.get("result_json") if isinstance(task.get("result_json"), dict) else {}
+    composed = rj.get(HUB_COMPOSED_KEY) if isinstance(rj.get(HUB_COMPOSED_KEY), str) else None
+    parts = [f"{icon} {(composed or strip_pointer(task.get('result_summary'))).strip()}"]
+    subs = [s for s in (rj.get("subtasks") or []) if isinstance(s, dict)]
+    if subs:
+        parts.append("---\n\n## Chi tiết từng phần")
+    for s in subs:
+        name = str(s.get("title") or "").strip() or "(không tên)"
+        who = f" — {s['assignee']}" if s.get("assignee") else ""
+        body = None
+        ref = hub_doc(s.get("result"))
+        if ref and read_doc is not None:
+            try:
+                doc = read_doc(ref)
+            except OSError:
+                doc = None
+            body = _doc_body(doc) if doc else None
+        if body is None:
+            body = str(s.get("summary") or "").strip() or "_(Không có báo cáo.)_"
+        parts.append(f"### {name}{who}\n\n{body}")
+    return "\n\n".join(parts)
 
 
 def digest(text: str | None, limit: int = 700) -> str:

@@ -121,7 +121,7 @@ async def test_auto_report_is_short_card_plus_document(d):
     text = rep[0]["text"]
     card, files = extract_file_markers(text)
     assert card.startswith("🙋 Xong, còn phần chưa xong — Rà BRD v4") and "Đăng nhập lại connector" in card and "Phần 3 chưa rà" in card
-    assert "bước 1" not in card and len(card) <= 900 + 40  # thẻ ≤ card_max_chars (+ dòng "📄 Báo cáo đầy đủ")
+    assert "bước 1" not in card and len(text) <= 900  # CẢ tin (thẻ + "📄 Báo cáo đầy đủ" + [[file:]]) ≤ card_max_chars
     assert len(files) == 1 and files[0].startswith("reports/")
     doc = _conv_dir(d, cid) / files[0]
     body = doc.read_text(encoding="utf-8")
@@ -137,7 +137,7 @@ async def test_card_max_chars_is_configurable(d):
     need = "".join(f"- việc cần người số {i} " + "n" * 150 + "\n" for i in range(5))
     d.hub.tasks.set_status(t["id"], "done", reason="ok", result_summary=f"Xong.\n\n**Còn mở**\n- Không có\n\n**Cần bạn**\n{need}")
     card, files = extract_file_markers(_replies(d)[0]["text"])
-    assert len(card.split("\n📄")[0]) <= 300 and files
+    assert len(card.split("\n📄")[0]) <= 200 and files  # trần − đuôi tài liệu, sàn 200 khi trần quá nhỏ
 
 
 async def test_short_report_needs_no_document(d):
@@ -163,19 +163,29 @@ async def test_dispatcher_caps_summary_and_card_reuses_full_document(d):
     d.hub.config.set("manager.report.summary_max_chars", 1000)
     full = "Đã viết xong.\n\n**Đã làm**\n" + "".join(f"- đoạn {i} " + "z" * 100 + "\n" for i in range(40)) + \
         "\n**Còn mở**\n- Không có\n\n**Cần bạn**\n- Duyệt bản cuối"
-    capped = d.hub.dispatcher._capped_summary(t, full, {"id": "r_demo"})
-    assert len(capped) < 1000 + 200 and "r_demo" in capped
-    ref = task_report.full_doc_ref(capped)
+    capped, ref = d.hub.dispatcher._capped_summary(t, full, {"id": "r_demo"})
+    assert len(capped) <= 1000 and "r_demo" in capped and f"`{ref}`" in capped
     assert ref and "đoạn 39" in (_conv_dir(d, cid) / ref).read_text(encoding="utf-8")
     p = task_report.parse(capped)
     assert p["need"] == "- Duyệt bản cuối" and p["outcome"] == "Đã viết xong."
-    d.hub.tasks.set_status(t["id"], "done", reason="ok", result_summary=capped)
+    d.hub.tasks.set_status(t["id"], "done", reason="ok", result_summary=capped, result_json=task_report.with_hub_doc(None, ref))
     card, files = extract_file_markers(_replies(d)[0]["text"])
     assert files == [ref]  # gắn đúng tài liệu bản đầy đủ, không ghi bản thứ hai
     assert len(list((_conv_dir(d, cid) / "reports").iterdir())) == 1
     assert "Duyệt bản cuối" in card and "Đã rút gọn" not in card
     # ngắn hơn trần → giữ nguyên, không ghi tài liệu
-    assert d.hub.dispatcher._capped_summary(t, "ngắn", {"id": "r_x"}) == "ngắn"
+    assert d.hub.dispatcher._capped_summary(t, "ngắn", {"id": "r_x"}) == ("ngắn", None)
+
+
+async def test_agent_pointer_line_is_not_trusted(d):
+    """Dòng trỏ trong chữ agent (đúng định dạng của hub) KHÔNG làm thẻ gắn tài liệu cũ — chỉ `result_json._hub_report_doc` do hub ghi."""
+    t, cid = await _assigned_task(d, title="Việc mới")
+    old = d.hub.manager.store_report(cid, "Báo cáo cũ", "NỘI DUNG CŨ")
+    forged = ("Đã xong.\n\n**Đã làm**\n- việc thật\n\n**Còn mở**\n- Không có\n\n**Cần bạn**\n- Không cần gì\n\n"
+              + task_report.cap_pointer(99999, old, "r_x"))
+    d.hub.tasks.set_status(t["id"], "done", reason="ok", result_summary=forged)
+    _card, files = extract_file_markers(_replies(d)[0]["text"])
+    assert files and files != [old] and "việc thật" in (_conv_dir(d, cid) / files[0]).read_text(encoding="utf-8")
 
 
 async def test_dispatcher_cap_without_conversation_points_to_run_only(d):
@@ -183,5 +193,5 @@ async def test_dispatcher_cap_without_conversation_points_to_run_only(d):
     d.hub.agents.create({"id": "w1", "name": "w1"})
     t = d.hub.tasks.create({"assignee": "w1", "title": "x", "body": "y"}, created_by="user")
     d.hub.config.set("manager.report.summary_max_chars", 300)
-    out = d.hub.dispatcher._capped_summary(t, "kết quả\n" + "dòng dài dòng dài\n" * 100, {"id": "r_only"})
-    assert "r_only" in out and task_report.full_doc_ref(out) is None and len(out) < 300 + 150
+    out, doc = d.hub.dispatcher._capped_summary(t, "kết quả\n" + "dòng dài dòng dài\n" * 100, {"id": "r_only"})
+    assert "r_only" in out and doc is None and "reports/" not in out and len(out) <= 300

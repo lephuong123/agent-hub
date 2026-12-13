@@ -1135,22 +1135,27 @@ class ManagerService:
             return None
 
     def _task_card(self, t: dict[str, Any], conv_id: str) -> str:
-        """A1: thẻ kết quả ngắn (≤ `manager.report.card_max_chars`) + toàn văn thành tài liệu `reports/` (một dòng `[[file: …]]`).
-        Task tóm tắt đã bị rút gọn lúc lưu (A3) mà bản đầy đủ đã nằm trong tài liệu của CÙNG hội thoại → gắn chính tài liệu đó."""
+        """A1: thẻ kết quả ngắn + toàn văn thành tài liệu `reports/` (một dòng `[[file: …]]`); CẢ tin (thẻ + đuôi tài liệu) ≤
+        `manager.report.card_max_chars`. Task có tài liệu bản đầy đủ hub đã ghi lúc rút gọn (A3, `result_json._hub_report_doc` —
+        không bao giờ tin dòng trỏ trong chữ agent) → gắn chính tài liệu đó. Task gốc → toàn văn kèm chi tiết từng task con.
+        Ghi/đọc tệp đồng bộ trên event loop: tệp nhỏ, chấp nhận được (tài liệu lớn hơn ở P3 → thread)."""
         from . import reports
 
-        card, full = task_report.owner_report(t, card_max=self.report_cfg("card_max_chars", 900))
+        card_max = self.report_cfg("card_max_chars", 900)
+        aid = self.agent_id()
+        cwd = self._conv_cwd(aid, conv_id) if aid else None
+
+        def read_doc(rel: str) -> str | None:
+            return reports.read_report(cwd, rel) if cwd else None
+
+        card, full = task_report.owner_report(t, card_max=max(200, card_max - reports.ATTACH_RESERVE) if card_max > 0 else 0,
+                                              read_doc=read_doc)
         if full is None:
             return card
-        ref, aid = task_report.full_doc_ref(t.get("result_summary")), self.agent_id()
-        if ref and aid:
-            try:
-                doc = (Path(self._conv_cwd(aid, conv_id)) / ref).read_text(encoding="utf-8", errors="replace") if reports.NAME_RE.match(
-                    ref.rpartition("/")[2]) and not (Path(self._conv_cwd(aid, conv_id)) / ref).is_symlink() else None
-            except OSError:
-                doc = None  # tài liệu không còn (hội thoại khác / đã dọn) → ghi tài liệu mới từ bản đã rút gọn
-            if doc is not None:
-                return card + "\n" + reports.attach_line(ref, doc)
+        ref = task_report.hub_doc(t.get("result_json")) if not t.get("decomposed") else None
+        doc = read_doc(ref) if ref else None
+        if ref and doc is not None:
+            return card + "\n" + reports.attach_line(ref, doc)
         rel = self.store_report(conv_id, str(t.get("title") or "") or "Báo cáo việc", full)
         return card + ("\n" + reports.attach_line(rel, full) if rel else "")
 

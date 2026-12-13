@@ -109,3 +109,33 @@ def marker(rel_path: str) -> str:
 def attach_line(rel_path: str, text: str) -> str:
     """"📄 Báo cáo đầy đủ (N từ)" + dòng đánh dấu — đuôi của thẻ kết quả."""
     return f"📄 Báo cáo đầy đủ ({words(text):,} từ)".replace(",", ".") + "\n" + marker(rel_path)
+
+
+READ_MAX = 2 * 1024 * 1024
+
+
+def read_report(conv_dir: str | Path, rel_path: str) -> str | None:
+    """Đọc lại tài liệu `reports/<tên>.md` của hội thoại (tên đúng `NAME_RE`, không theo symlink, ≤ `READ_MAX`). Không có / không
+    hợp lệ → None."""
+    head, _, name = str(rel_path or "").partition("/")
+    if head != REPORTS_DIR or not NAME_RE.match(name):
+        return None
+    d = Path(conv_dir) / REPORTS_DIR
+    try:
+        st = os.lstat(d)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return None
+        fd = os.open(d / name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = os.read(fd, READ_MAX + 1)
+    finally:
+        os.close(fd)
+    return None if len(data) > READ_MAX else data.decode("utf-8", errors="replace")
+
+
+ATTACH_RESERVE = len(attach_line(f"{REPORTS_DIR}/20261231-235959-{'x' * SLUG_MAX}-{MAX_TRIES}.md", "w " * 999_999))
+"""Độ dài tối đa của đuôi "📄 Báo cáo đầy đủ" + `[[file: …]]` — trừ khỏi trần thẻ để CẢ tin ≤ `manager.report.card_max_chars`."""

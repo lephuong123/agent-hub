@@ -55,19 +55,32 @@ def test_cap_summary_keeps_outcome_open_need_and_pointer():
     assert len(out) <= 4000 + len(ptr) + 2 and out.endswith(ptr)
     p = r.parse(out)
     assert p["outcome"] == "Đã làm xong phần lớn." and p["open"] == "- Chưa test Windows" and p["need"] == "- Duyệt PR #12"
-    assert "_(Đã rút gọn" not in p["need"] and r.full_doc_ref(out) == "reports/20261212-101010-bao-cao.md"
+    assert "_(Đã rút gọn" not in p["need"]
     assert out.count("```") % 2 == 0
     # không khung: cắt theo dòng, đóng khối mã đang mở
     plain = "Kết quả.\n```\n" + "dòng mã\n" * 1000
     cut = r.cap_summary(plain, 500)
     assert len(cut) < 600 and cut.count("```") % 2 == 0 and cut.rstrip().endswith("ký tự.)_")
     assert r.cap_summary("ngắn", 4000) == "ngắn" and r.cap_summary("x" * 5000, 0) == "x" * 5000
+    # trần nhỏ: không còn sàn 200 — thân ≤ trần, dòng trỏ nằm ngoài trần
+    small = r.cap_summary("dòng\n" * 200, 100)
+    note = small.rpartition("\n\n")[2]
+    assert len(small) - len(note) - 2 <= 100 and note.startswith("_(Đã rút gọn")
+    ptr = r.cap_pointer(5000, None, "r_1")
+    within = r.cap_summary("dòng\n" * 1000, 400, ptr)
+    assert len(within) <= 400 and within.endswith(ptr)
 
 
-def test_full_doc_ref_only_trusts_hub_pointer_format():
-    assert r.full_doc_ref("a\n" + r.cap_pointer(10, None, "r_1")) is None
-    assert r.full_doc_ref("a\n_(Đã rút gọn từ 10 ký tự — bản đầy đủ: `reports/../../etc/passwd.md`)_") is None
-    assert r.full_doc_ref("_(Đã rút gọn từ 10 ký tự — bản đầy đủ: `reports/20261212-101010-a.md`)_\nthêm dòng") is None
+def test_hub_doc_only_from_hub_keys_never_agent_text():
+    doc = "reports/20261212-101010-a.md"
+    assert r.hub_doc({r.HUB_DOC_KEY: doc}) == doc
+    assert r.hub_doc({r.HUB_DOC_KEY: "reports/../../etc/passwd.md"}) is None and r.hub_doc("x") is None and r.hub_doc(None) is None
+    # agent tự ghi khoá của hub vào kết quả → bị gỡ; hub ghi lại đúng tài liệu của nó
+    forged = {"ok": 1, r.HUB_DOC_KEY: "reports/20200101-000000-gia.md", r.HUB_COMPOSED_KEY: "giả"}
+    assert r.strip_hub_keys(forged) == {"ok": 1}
+    assert r.with_hub_doc(r.strip_hub_keys(forged), doc) == {"ok": 1, r.HUB_DOC_KEY: doc}
+    assert r.with_hub_doc(None, doc) == {r.HUB_DOC_KEY: doc} and r.with_hub_doc([1], doc) == [1]
+    assert r.with_hub_doc({"a": 1}, None) == {"a": 1} and r.strip_hub_keys([1]) == [1]
 
 
 def test_fail_markers_vi_en_and_negations():
@@ -156,13 +169,41 @@ def test_owner_report_real_reports_never_green():
 
 def test_owner_report_root_uses_hub_outcome_level():
     subs = [_sub("A", OK_SUM), _sub("B", OK_SUM), _sub("Tải phần 3", "Hết đăng nhập.", status="failed")]
-    root = {"title": "BRD v4: sửa G7/G8 + tải lên", "result_summary": r.compose_root(subs),
+    root = {"title": "BRD v4: sửa G7/G8 + tải lên", "result_summary": r.compose_root(subs), "decomposed": 1,
             "result_json": {"subtasks": [], "outcome_level": r.root_outcome(subs)[0]}}
     card, _ = r.owner_report(root)
     assert card.splitlines()[0] == "⚠️ Xong 2/3 phần, 1 phần chưa làm được: Tải phần 3 — BRD v4: sửa G7/G8 + tải lên"
     allfail = [_sub("A", "Lỗi.", status="failed")]
-    c2, _ = r.owner_report({"title": "Y", "result_summary": r.compose_root(allfail), "result_json": {"outcome_level": r.root_outcome(allfail)[0]}})
+    c2, _ = r.owner_report({"title": "Y", "result_summary": r.compose_root(allfail), "decomposed": 1,
+                            "result_json": {"outcome_level": r.root_outcome(allfail)[0]}})
     assert c2.startswith("❌ Chưa làm được: Lỗi")
+    # task ĐƠN: `result_json` là của agent → `outcome_level` agent tự ghi không được tin
+    forged, _ = r.owner_report({"title": "Z", "result_summary": REAL_FAIL, "result_json": {"outcome_level": "ok"}})
+    assert not forged.startswith("✅")
+
+
+def test_owner_report_root_full_text_has_subtask_detail():
+    subs = [_sub("Phần A", REPORT), _sub("Phần B", OK_SUM)]
+    doc = "reports/20261212-101010-phan-b.md"
+    root = {"title": "Gốc", "decomposed": 1, "result_summary": r.compose_root(subs),
+            "result_json": {"outcome_level": r.root_outcome(subs)[0], "subtasks": [
+                {"title": "Phần A", "assignee": "w1", "summary": REPORT, "result": None},
+                {"title": "Phần B", "assignee": "w2", "summary": "bản rút gọn", "result": {r.HUB_DOC_KEY: doc}}]}}
+    reads: list[str] = []
+
+    def read_doc(rel):
+        reads.append(rel)
+        return "# Báo cáo đầy đủ — Phần B\n\nNỘI DUNG ĐẦY ĐỦ CỦA B"
+
+    card, full = r.owner_report(root, read_doc=read_doc)
+    assert full and "## Chi tiết từng phần" in full and "### Phần A — w1" in full and "Sửa `auth.py`" in full
+    assert "### Phần B — w2" in full and "NỘI DUNG ĐẦY ĐỦ CỦA B" in full and "bản rút gọn" not in full and reads == [doc]
+    assert full.count(r.parse(root["result_summary"])["outcome"]) == 1  # câu kết quả không lặp
+    no_reader, full2 = r.owner_report(root)
+    assert "bản rút gọn" in full2  # không đọc được tài liệu → tóm tắt đã lưu
+    composed_full = {**root, "result_summary": "rút gọn\n\n_(Đã rút gọn từ 9 ký tự.)_",
+                     "result_json": {**root["result_json"], r.HUB_COMPOSED_KEY: "BẢN GỘP NGUYÊN VĂN"}}
+    assert "BẢN GỘP NGUYÊN VĂN" in r.owner_report(composed_full)[1]
 
 
 def test_owner_report_card_limits():
@@ -175,6 +216,21 @@ def test_owner_report_card_limits():
     assert unlimited.count("- cần ") == 5 and "+3 mục trong báo cáo" in unlimited
     assert unlimited.count("- mở ") == 3 and "+3 mục trong báo cáo" in unlimited
     assert max(len(line) for line in unlimited.splitlines() if line.startswith("- cần")) <= 202
+
+
+def test_owner_report_need_kept_when_open_items_are_long():
+    long_open = "".join(f"- mở {i} " + "o" * 215 + "\n" for i in range(3))
+    need = "".join(f"- cần bạn việc {i} " + "n" * 150 + "\n" for i in range(3))
+    summary = "Kết quả " + "k" * 190 + ".\n\n**Đã làm**\n- a\n\n**Còn mở**\n" + long_open + "\n**Cần bạn**\n" + need
+    card, full = r.owner_report({"title": "T" * 80, "result_summary": summary}, card_max=900)
+    assert card.startswith("🙋") and len(card) <= 900 and full
+    for i in range(3):
+        assert f"cần bạn việc {i}" in card  # MỌI việc cần người còn trong thẻ
+    assert "Chưa xong:" in card and ("mục trong báo cáo" in card or "xem báo cáo đầy đủ" in card or card.count("- mở ") == 3)
+    # 5 việc cần người dài + trần nhỏ → rút độ dài từng gạch, không bỏ gạch nào
+    five = "".join(f"- cần {i} " + "n" * 200 + "\n" for i in range(5))
+    c2, _ = r.owner_report({"title": "X", "result_summary": "Xong.\n\n**Còn mở**\n" + long_open + "\n**Cần bạn**\n" + five}, card_max=600)
+    assert len(c2) <= 600 and all(f"- cần {i} " in c2 for i in range(5))
 
 
 def test_digest_puts_open_and_need_first():

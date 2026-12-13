@@ -20,7 +20,23 @@ Plan gốc: `docs/dev-notes/plan-reply-ux.md` (nhánh kế hoạch) — phần A
   "Còn mở" sẽ thành ❌, sai với người đọc.
 - 🙋 thắng ✅/⚠️/❌ khi có "Cần bạn" (câu kết quả vẫn nói rõ còn dở / chưa làm được).
 - `summary_max_chars` nằm dưới `manager.report.*` (cùng nhánh với `card_max_chars`, như §3 của plan).
-- Task gốc đã gộp cũng bị cắt theo trần (dòng trỏ mặc định, không tài liệu riêng — chi tiết ở từng task con).
+- Task gốc đã gộp cũng bị cắt theo trần; bản gộp nguyên văn giữ ở `result_json._hub_composed`. Tài liệu "Báo cáo đầy đủ" của task gốc =
+  bản gộp + "Chi tiết từng phần" (báo cáo từng task con; task con bị rút gọn → đọc lại tài liệu bản đầy đủ của nó) — `task_report.root_full_text`.
+- ❌ của task gốc không xảy ra qua dispatcher hiện nay: task gốc chỉ được gộp khi MỌI task con `done` (task con hỏng → task gốc `blocked`,
+  không gộp). Nhánh ❌ của `root_outcome` giữ cho tương lai (gộp cả khi có task con hỏng) và chỉ có test dữ liệu dựng tay.
+- Hai quyết định chờ chủ repo xác nhận: (1) ❌ chỉ khi không phần nào xong, toàn partial → ⚠️; (2) 🙋 thắng mọi biểu tượng khác.
+
+## Sửa sau review (vòng 1)
+- Thẻ chia chỗ theo ưu tiên: dòng 1 → "Cần bạn" (luôn đủ ≤ 5 gạch, rút độ dài từng gạch 200 → 40 nếu chật) → "Chưa xong" (phần không
+  vừa → "+n mục trong báo cáo" / dòng đếm) → câu của agent. Trước đây cắt từ cuối nên "Cần bạn" (phần cuối) bị mất.
+- Trần `card_max_chars` tính cho CẢ tin: thẻ nhận `card_max − reports.ATTACH_RESERVE` (đuôi "📄 Báo cáo đầy đủ" + `[[file:]]`), sàn 200.
+- Không còn tin dòng trỏ trong chữ agent (`full_doc_ref` đã bỏ): tài liệu bản đầy đủ do dispatcher ghi vào `result_json._hub_report_doc`;
+  `strip_hub_keys` gỡ mọi khoá `_hub_*` khỏi kết quả agent trả. Kết quả agent không phải dict/None (list, chuỗi) → không ghi khoá, thẻ
+  tự ghi tài liệu mới từ bản đã rút gọn. `outcome_level` chỉ tin khi task `decomposed` (task đơn: `result_json` là của agent).
+- Toàn văn task gốc không lặp câu kết quả; `cap_summary` bỏ sàn 200 (trần nhỏ → thân ≤ trần, dòng trỏ nằm ngoài).
+- `reports.read_report` (tên `NAME_RE`, `O_NOFOLLOW`, tệp thường, ≤ 2 MiB) thay đọc tay trong `_task_card`.
+- Ghi/đọc tài liệu vẫn đồng bộ trên event loop (listener bus `_collect`, kết quả dispatcher): tệp nhỏ, chấp nhận được. P3/A5 gửi tài liệu
+  lớn hơn qua `store_report` → chuyển sang `asyncio.to_thread`.
 
 ## Test
 `tests/test_task_report.py`, `tests/test_manager_reports.py`, `tests/test_task_report_dispatch.py`; cập nhật `tests/test_manager_direct.py`.
