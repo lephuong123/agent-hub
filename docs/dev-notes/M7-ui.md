@@ -65,7 +65,8 @@ Chạm file dùng chung (chỉ thêm): `web/app.py` (route, `overview` lấy `mg
 - Hội thoại `heartbeat` (nhịp) không hiện ở danh sách web — bản "Nhịp tự động" của `web-permissions.md` #7 bị bỏ khi gộp trang luồng việc của main.
 - Thẻ hành động chỉ gắn vào dòng thời gian khi `run_id` thuộc hội thoại đang xem; quét tối đa 3000 event gần nhất của điều phối viên.
 - ~~Không có nút "chạy nhịp ngay" trên web~~ — nút "Chạy nhịp ngay" ở khung Điều phối viên (`manager_tick`, xác nhận).
-- Telegram: không gửi lại phần đã chạy chữ (chỉ trả lời cuối); "đang gõ…" (`sendChatAction`) chỉ gửi một lần.
+- Telegram: không gửi lại phần đã chạy chữ (chỉ trả lời cuối); "đang gõ…" (`sendChatAction`) chỉ gửi một lần
+  (đã sửa: T-D nhắc mỗi 4 s; plan-reply-ux P7 kéo tới 30 phút, chịu lỗi lẻ, thôi khi lượt xong/chờ duyệt — `reply-ux-p7.md`).
 
 ## 6. Terminal — `cfharness chat` + TUI `top` → `m` (2026-10-19)
 Không migration, không RPC mới (dùng `manager.get|chat|conversations|history`, `run.get|stop`, `events.subscribe|query`, `hub.status`).

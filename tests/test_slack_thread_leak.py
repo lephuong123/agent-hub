@@ -47,6 +47,7 @@ def conv_of(d) -> str:
 async def test_long_reply_all_chunks_stay_in_thread(make, sk):
     """Trả lời dài (nhiều phần) của run đang chạy → MỌI phần trong thread đã tag (trước đây phần 2+ lên gốc kênh)."""
     d = await mk(make, runtime=FakeRuntime(hold=True))
+    d.hub.config.set("chat.long_reply", "split")  # nhiều phần (B4 plan-reply-ux: mặc định document = 1 tin + tệp)
     root = seed_thread(sk)
     await tag_in_thread(sk, root)
     run = (await until(lambda: d.hub.store.list_runs(agent_id="boss")))[0]
@@ -64,6 +65,7 @@ async def test_long_reply_all_chunks_stay_in_thread(make, sk):
 async def test_long_reply_without_reply_to_stays_in_conversation_thread(make, sk):
     """Run tiếp tục (không có reply_to, đi qua `mgr_convthread`) + trả lời dài → mọi phần vào thread của cuộc."""
     d = await mk(make)
+    d.hub.config.set("chat.long_reply", "split")
     root = seed_thread(sk)
     await tag_in_thread(sk, root)
     await until(lambda: [m for m in sk.sent(CH) if "Điều phối viên" in sk.text_of(m)], timeout=15)

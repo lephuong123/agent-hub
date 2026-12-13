@@ -517,15 +517,23 @@ class ApprovalService:
     def _resume_late(self, row: dict[str, Any], run: dict[str, Any], msg: str) -> None:
         if not run or not run.get("session_id") or row.get("resume_run_id") or row.get("ticket_used_at"):
             return
+        from .runs import human_decided
+
         try:
             new = self.hub.runs.submit(
                 run["agent_id"], msg + " Then finish with a short summary.", cwd=run.get("cwd"), budget_usd=run.get("max_budget_usd"), model=run.get("model"),
                 kind=run.get("kind") or "adhoc", resume_session_id=run["session_id"], parent_run_id=run["id"], resume_reason="approval",
-                resume_ticket_id=row["id"], check_paused=False)
+                resume_ticket_id=row["id"], check_paused=False, budget_exempt=human_decided(row))  # người cho phép muộn → miễn trần ngày (D7)
         except HubError as e:
             self.hub.publish(make_event("error", run["agent_id"], {"code": "resume_failed", "message": e.message}, run_id=run["id"]))
             return
         self._update(row["id"], {"resume_run_id": new["id"]})
+        if human_decided(row) and self.hub.runs._day_exhausted(run["agent_id"], new.get("team_id")):  # miễn trừ thực sự dùng → audit
+            from . import audit as _audit
+
+            _audit.record("budget.exempt_approved", run["agent_id"], new["id"],
+                          {"from_run_id": run["id"], "approvals": [row["id"]], "by": [row.get("resolved_by")],
+                           "max_budget_usd": new.get("max_budget_usd"), "actor": "hub", "late": True})
         self.hub.publish(make_event("run.resumed", run["agent_id"], {"from_run_id": run["id"], "run_id": new["id"], "reason": "approval", "ticket": row["id"],
                                                                     "late": True}, run_id=run["id"], session_id=run.get("session_id")))
 

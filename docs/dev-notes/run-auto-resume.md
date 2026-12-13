@@ -54,4 +54,6 @@ cũ hơn trong session không chặn, `run.stop` huỷ lượt đã hẹn + audi
   (`cost_basis=estimated_no_result`, từ usage stream của adapter) → ngân sách chuỗi/ngày không hở (`cost-guardrails.md`).
 - ~~Run của task: dispatcher requeue `interrupted` không giới hạn~~ — trần `tasks.max_interrupted_requeues` (5) lần liên tiếp →
   task `blocked` + `task.requeue_exhausted` (`cost-guardrails.md`). Trần riêng, không dùng chung với `recovery.auto_resume_max_attempts`.
-- `timed_out` được coi là tạm thời (đa số do treo mạng/tool); nếu run quá giờ vì việc quá lớn sẽ tốn tối đa 3 lượt nữa.
+- ~~`timed_out` được coi là tạm thời; nếu run quá giờ vì việc quá lớn sẽ tốn tối đa 3 lượt nữa~~ — plan-reply-ux P7: tối đa
+  `recovery.auto_resume_timeout_max_attempts` (1) lượt vì timeout trong chuỗi; run làm việc của task `timed_out` → task `blocked` ngay
+  (`tasks.retry_timed_out=false`). Chi tiết: `reply-ux-p7.md`.

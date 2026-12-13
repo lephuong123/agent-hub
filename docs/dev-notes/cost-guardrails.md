@@ -62,3 +62,6 @@ crashed có cost ước lượng + vào `cost_today` + `chain_budget_left`; cras
   session, event `run.failed` — không còn kẹt `waiting_human` khi mọi approval đã quyết (QA S5). Người chạy tiếp bằng `cfharness run continue`.
 - Khi thực sự dùng miễn trừ (có scope ngày đã hết) → audit `budget.exempt_approved{from_run_id, approvals, by, max_budget_usd}`.
 - Run mới bình thường vẫn bị chặn; miễn trừ chỉ cho đúng lượt chạy tiếp đó. Test: `tests/test_cost_guardrails.py` mục 6.
+- plan-reply-ux P7 (D7): chặn VÌ NGÂN SÁCH (không miễn được: điều phối viên/hub quyết, hoặc scope `admin`) không còn làm run `failed` —
+  lượt chạy tiếp xếp hàng chờ ngân sách (run giữ `waiting_human`, event `run.resume_deferred`, thử lại mỗi 30 s từ dispatcher); chặn khác
+  (ESTOP…) vẫn `failed` + `resume_failed`. Người cho phép MUỘN (`deny_and_continue`) cũng được miễn trần ngày. Chi tiết: `reply-ux-p7.md`.

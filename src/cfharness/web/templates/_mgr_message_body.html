@@ -1,0 +1,14 @@
+{% import "_macros.html" as m with context %}
+{#- Toàn văn MỘT tin của điều phối viên (B2 plan-reply-ux): "Xem đầy đủ" của tin dài trên trang Điều phối → panel trượt (`?panel=1`,
+    static/files.js) hoặc trang riêng. Chữ agent là DỮ LIỆU: chỉ `md_html` (present.md — html=False, link/ảnh qua _safe_url, không thuộc tính kiểu)
+    là Markup; mọi thứ khác autoescape. Lớp `fview-card` = dấu hiệu cho files.js. -#}
+<section class="card fview-card">
+  <div class="fview-head"><h1>{{ title }}</h1><span class="pill info">{{ role_label }}</span></div>
+  <div class="fview-meta">{% if msg.ts %}<span>{{ m.rel(msg.ts) }}</span>{% endif %}<span>{{ '{:,}'.format(chars).replace(',', '.') }} ký tự</span></div>
+  <div class="fview-actions"><a class="btn sm" href="/manager?c={{ msg.conversation_id|urlencode }}">{{ m.icon('external') }}<span>Mở cuộc trò chuyện</span></a>
+    {% for d in docs %}<a class="btn ghost sm" href="/files/view?{{ d.q }}" target="_blank" rel="noopener">{{ m.icon('log') }}<span>{{ d.name }}</span></a>{% endfor %}
+    {% if msg.run_id %}<a class="btn ghost sm" href="/runs/{{ msg.run_id|urlencode }}">{{ m.icon('log') }}<span>Xem lượt chạy</span></a>{% endif %}</div>
+</section>
+<section class="card fview-body" data-mode="md">
+  <article class="md fview-md">{{ md_html }}</article>
+</section>

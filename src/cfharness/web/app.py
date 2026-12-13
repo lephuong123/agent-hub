@@ -484,6 +484,7 @@ async def _nav_badge_core(request: Request) -> dict[str, Any]:
     return {"approvals": len(pend or []), "waiting_human": sum(1 for a in pend or [] if a.get("status") == "waiting_human"),
             "need": P.need_count(pend, qs),  # = approvals + questions (định nghĩa chung với 3D `hub.need`, present.need_count)
             "estop": bool((es or {}).get("on")), "admin_estop": bool((es or {}).get("admin")), "questions": len(qs),
+            "auth_block": bool((es or {}).get("auth_block")),  # plan-reply-ux D2: banner "Mất đăng nhập Claude" (base.html)
             "migrated_to": migrated}
 
 
@@ -1284,6 +1285,16 @@ async def agent_page(request: Request) -> Response:
 
 
 async def runs_page(request: Request) -> Response:
+    return await render(request, "runs.html", await runs_data(request))
+
+
+async def partial_runs(request: Request) -> Response:
+    """Bảng /runs (cùng bộ lọc query) — app.js tải lại khi SSE `/sse/runs` báo đổi (plan-reply-ux C8)."""
+    sess = session_of(request)
+    return ws(request).templates.TemplateResponse(request, "_runs_table.html", {**await runs_data(request), "csrf": sess.csrf if sess else ""})
+
+
+async def runs_data(request: Request) -> dict[str, Any]:
     q = request.query_params
     params: dict[str, Any] = {"limit": int(q.get("limit") or 100)}
     if q.get("agent"):
@@ -1300,15 +1311,15 @@ async def runs_page(request: Request) -> Response:
         runs = await rpc(request, "run.list", params)
     agents = [a["id"] for a in await rpc(request, "agent.list", {})]
     idx = await need_idx(request) if any(P.is_live_run(r) for r in runs or []) else {}
-    if any(r.get("status") == "queued" for r in runs or []):  # PR6: run xếp hàng vì model local (RAM của daemon) → "Chờ model local"
+    if any(r.get("status") in ("queued", "waiting_human") for r in runs or []):  # PR6 + D7 (chờ ngân sách sau duyệt): run xếp hàng vì model local (RAM của daemon) → "Chờ model local"
         try:
             idx = {**idx, "wait_run": (await rpc(request, "provider.waits") or {}).get("queue_wait") or {}}
         except RpcError:
             pass
     if want == "waiting_human":
         runs = [r for r in runs if P.run_state(r, idx) == "waiting_human"]
-    return await render(request, "runs.html", {"nav": "runs", "runs": runs, "agents": agents, "q": dict(q), "statuses": P.RUN_STATUS,
-                                               "titles": await task_titles(request, runs), "idx": idx})
+    return {"nav": "runs", "runs": runs, "agents": agents, "q": dict(q), "statuses": P.RUN_STATUS,
+            "titles": await task_titles(request, runs), "idx": idx}
 
 
 async def need_idx(request: Request, **flt: Any) -> dict[str, dict[str, str]]:
@@ -2443,6 +2454,32 @@ def tasks_refresh(ev: dict[str, Any], task_ids: frozenset[str] | None = None) ->
     return hit and (task_ids is None or tid in task_ids)
 
 
+# /runs realtime (plan-reply-ux C8): cùng mẫu /sse/tasks — chỉ báo "vẽ lại", không mang dữ liệu event
+RUNS_REFRESH_EVENTS = frozenset({"run.queued", "run.started", "run.resumed", "run.resume_deferred", *TERMINAL_RUN_EVENTS,
+                                 "approval.open", "approval.waiting_human", "approval.resolved"})
+
+
+def runs_refresh(ev: dict[str, Any], agent: str | None = None) -> bool:
+    """Event có làm đổi một dòng của /runs không (hàm thuần). Event kết thúc run chỉ nhận `source=="hub"`; `agent` = bộ lọc trang."""
+    t = ev.get("type") or ""
+    if t in TERMINAL_RUN_EVENTS and ev.get("source", "hub") != "hub":
+        return False
+    if t in RUNS_REFRESH_EVENTS or (t.startswith("question.") and ev.get("run_id")):
+        return agent is None or ev.get("agent_id") == agent
+    return False
+
+
+async def sse_runs(request: Request) -> Response:
+    agent = request.query_params.get("agent") or None
+
+    def conv(ev: dict[str, Any]) -> list[dict[str, Any]]:
+        return [{"t": "refresh"}] if runs_refresh(ev, agent) else []
+
+    st = await rpc(request, "hub.status")
+    params = {"level": "summary", "since_seq": int(st.get("last_seq") or 0), "epoch": st.get("epoch")}
+    return StreamingResponse(_stream(request, params, conv, stamp=True), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
 async def sse_tasks(request: Request) -> Response:
     ids = frozenset(x for x in (request.query_params.get("task") or "").split(",") if x) or None
 
@@ -2631,6 +2668,7 @@ def create_app(paths: HubPaths, *, auth: WebAuth | None = None, host: str = "127
         Route("/tasks", tasks_page),
         Route("/tasks/{id}", task_page),
         Route("/partials/tasks", partial_tasks),
+        Route("/partials/runs", partial_runs),
         Route("/partials/task/{id}", partial_task),
         Route("/teams", teams_page),
         Route("/learnings", learnings_page),
@@ -2645,6 +2683,7 @@ def create_app(paths: HubPaths, *, auth: WebAuth | None = None, host: str = "127
         Route("/sse/run/{id}", sse_run),
         Route("/sse/firehose", sse_firehose),
         Route("/sse/tasks", sse_tasks),
+        Route("/sse/runs", sse_runs),
         *_manager_routes(),
         *_extra_routes(),
         *_perm_routes(),

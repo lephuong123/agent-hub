@@ -183,7 +183,8 @@ class QuestionService:
     # ------------------------------------------------------------------ mở
     def open(self, run: dict[str, Any], text: Any, options: Any = None, *, multi: bool = False, allow_free_text: bool = True,
              source: str = "ask_tool", conversation_id: str | None = None, task_id: str | None = None,
-             action: dict[str, Any] | None = None) -> dict[str, Any]:
+             action: dict[str, Any] | None = None, human_only: bool = False) -> dict[str, Any]:
+        """`human_only`: câu hỏi chỉ người trả lời được (vd lệnh người phải chạy tay — dispatch/stuck.py) → không qua điều phối viên."""
         body = clean(text, TEXT_MAX)
         if not body:
             raise HubError("câu hỏi cần nội dung (question)")
@@ -199,7 +200,8 @@ class QuestionService:
         from ..guard.profiles import gates_mode
 
         gated = gates_mode(self.hub.config) != "human"  # công tắc chung: mọi câu hỏi (không chỉ trong task) qua điều phối viên trước
-        mid = self.manager_available(run.get("agent_id")) if ((task_id or gated) and self.cfg("via_manager", True)) else None
+        mid = (self.manager_available(run.get("agent_id")) if ((task_id or gated) and self.cfg("via_manager", True) and not human_only)
+               else None)
         if mid:  # plan-local-models PR5: câu hỏi từ run/task mang nhãn local_only → thẳng người (điều phối viên chạy cloud)
             from ..privacy import effective_reasons
 
@@ -370,12 +372,20 @@ class QuestionService:
             if t is None or t["status"] in ("done", "archived"):
                 self._mark_resumed(q, None)
                 return True
+            stuck = getattr(getattr(self.hub, "dispatcher", None), "stuck", None)
             if t["status"] != "blocked":
+                if q["source"] == "block_command" and stuck is not None and not stuck.has_live_run(t) and not self.pending_for_task(t["id"]):
+                    # câu hỏi lệnh của task không blocked (không có run nào sẽ đưa nó về blocked) → đẩy đi tiếp ngay, không chờ mãi
+                    self._mark_resumed(q, None)
+                    stuck.after_command(t["id"], q["id"])
+                    return True
                 return False  # run hỏi chưa kết thúc → task.status blocked sẽ gọi lại
             if self.pending_for_task(t["id"]):
                 return False  # còn câu hỏi khác của task chưa trả lời
             self.hub.tasks.unblock(t["id"])
             self._mark_resumed(q, None)
+            if q["source"] == "block_command" and stuck is not None:
+                stuck.after_command(t["id"], q["id"])
             return True
         if run is not None and run.get("status") in ("queued", "running", "waiting_human"):
             return False

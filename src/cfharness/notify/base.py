@@ -191,7 +191,8 @@ class QueuedNotifier:
                 self.failed += 1
                 err = clip(e, 300)
                 log.warning("gửi %s lỗi (lần %d/%d, %s): %s", self.channel, i + 1, attempts, ev.type, err)
-                retry_in = base * (2**i) if i + 1 < attempts else None
+                # lỗi vĩnh viễn (vd Telegram "chat not found" ở MỌI chat — plan-reply-ux D5): thử lại không bao giờ được → không lặp 5 lần
+                retry_in = base * (2**i) if i + 1 < attempts and not getattr(e, "permanent", False) else None
                 ra = _retry_after(e)
                 if retry_in is not None and ra is not None:  # 429: dịch vụ bảo chờ bao lâu → chờ đủ (trần RETRY_AFTER_MAX_S)
                     retry_in = max(retry_in, min(ra, RETRY_AFTER_MAX_S))
@@ -200,6 +201,7 @@ class QueuedNotifier:
                         "notify.failed",
                         ev.agent_id,
                         {"channel": self.channel, "for": ev.type, **ids, "attempt": i + 1, "error": err, "retry_in_s": retry_in,
+                         **({"permanent": True} if getattr(e, "permanent", False) else {}),
                          "elapsed_s": round(time.monotonic() - t0, 3)},
                         run_id=ev.run_id,
                     )

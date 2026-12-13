@@ -61,7 +61,7 @@ def test_telegram_untouched():
     from cfharness.chat.bot import TelegramBot
     from cfharness.chat.slack.bot import SlackBot
 
-    assert manager_chat.TYPING_EVERY_S == 4.0 and manager_chat.TYPING_MAX_S == 180.0
+    assert manager_chat.TYPING_EVERY_S == 4.0 and manager_chat.TYPING_MAX_S == 1800.0
     assert getattr(TelegramBot, "TYPING_EVERY_S", None) is None  # Telegram vẫn nhắc "đang gõ" mỗi 4 s
     assert TelegramBot.manager_run_started is ChatBot.manager_run_started  # hook rỗng
     assert TelegramBot.manager_run_finished is ChatBot.manager_run_finished

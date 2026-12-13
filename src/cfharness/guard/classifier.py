@@ -108,7 +108,7 @@ HUB_HUMAN_ONLY_CLI: dict[str, set[str] | None] = {
     "office": None,  # dịch vụ chuyển đổi Office dùng chung của máy (office/) — chỉ người cài/chạy
     "agent": {"create", "update", "edit", "rm", "remove", "delete", "purge", "restore", "clone", "import", "archive", "revert", "pause", "resume"},
     "trash": {"restore", "purge", "empty", "rm"},  # V2-N1
-    "task": {"archive"},
+    "task": {"archive", "stuck"},  # stuck: RPC task.stuck ∈ HUMAN_ONLY (danh sách task treo của chủ hub)
     "workspace": {"unlock"},  # RPC workspace.unlock ∈ HUMAN_ONLY (gỡ khoá repo của run khác)
     "learn": {"propose", "rollback", "retry", "refine", "policy", "pin", "unpin", "review-cancel", "review_cancel", "cancel"},
     "knowledge": {"pin", "unpin"},

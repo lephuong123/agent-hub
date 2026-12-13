@@ -203,6 +203,11 @@ def test_manager_reply_fence_across_messages_reopened(hub_home):
     h = Hub(hub_home, runtime=FakeRuntime())
     code = "\n".join(f"buoc_{i} = chay('việc số {i}')  # ghi chú" for i in range(200))
     md = "Kế hoạch:\n\n```python\n" + code + "\n```\n\nXong."
+    one = h.slack.manager.format_reply(md, agent=None, chat="D1")  # B4 plan-reply-ux: mặc định document → MỘT tin (khối đầu) + tệp .md
+    assert len(one) == 1 and "tệp .md đính kèm" in one[0]
+    body = render.message(one[0], html=True)
+    assert "\n".join(b["text"]["text"] for b in body["blocks"] if b["type"] == "section").count("```") % 2 == 0
+    h.config.set("chat.long_reply", "split")  # hành vi cũ: nhiều tin "i/n"
     msgs = h.slack.manager.format_reply(md, agent=None, chat="D1")
     assert len(msgs) >= 2
     for m in msgs:

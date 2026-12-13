@@ -106,6 +106,11 @@ def chain_attempts(store: Any, run: dict[str, Any], limit: int | None = None) ->
     return len(chain_runs(store, run, limit)) - 1
 
 
+def timeout_attempts(store: Any, run: dict[str, Any]) -> int:
+    """Số lượt tự resume VÌ QUÁ GIỜ (`resume_reason=auto_resume:timeout`) trong chuỗi đi tới `run`."""
+    return sum(1 for r in chain_runs(store, run) if (r.get("resume_reason") or "") == f"{AUTO_REASON}timeout")
+
+
 def chain_budget_left(store: Any, run: dict[str, Any]) -> float | None:
     """Ngân sách còn lại của CẢ chuỗi = `max_budget_usd` của run gốc − chi phí mọi run trong chuỗi; None = không giới hạn.
     Cả chuỗi tiêu tối đa một ngân sách run (không phải (1+trần)× như khi mỗi lượt nhận lại ngân sách đầy)."""
@@ -138,6 +143,14 @@ class AutoResumer:
         """Đã hết lượt tự resume cho chuỗi của `run` → phát event + audit `exhausted`, trả True. Dùng chung với recovery.py."""
         mx = int(self.cfg("auto_resume_max_attempts") or 0)
         att = chain_attempts(self.hub.store, run)
+        if cause == "timeout":
+            # plan-reply-ux D7: quá giờ thường là việc QUÁ LỚN, không phải lỗi tạm thời → tự resume tối đa
+            # `auto_resume_timeout_max_attempts` (1) lượt vì timeout trong chuỗi (không đốt cả trần chung 3 lượt)
+            tmx = min(mx, int(self.cfg("auto_resume_timeout_max_attempts") or 0))
+            tatt = timeout_attempts(self.hub.store, run)
+            if tatt >= tmx:
+                self._event(run, "exhausted", cause=cause, attempt=tatt, max_attempts=tmx)
+                return True
         if att < mx:
             return False
         self._event(run, "exhausted", cause=cause, attempt=att, max_attempts=mx)
@@ -188,7 +201,10 @@ class AutoResumer:
                 delay = max(delay, (reset - datetime.now(timezone.utc)).total_seconds())
         self._persist(run_id, time.time() + delay)
         self._arm(run_id, delay)
-        self._event(run, "scheduled", cause=cause, attempt=att + 1, max_attempts=int(self.cfg("auto_resume_max_attempts") or 0), delay_s=round(delay, 1))
+        mx = int(self.cfg("auto_resume_max_attempts") or 0)
+        if cause == "timeout":  # cùng trần với `exhausted` (trần riêng cho quá giờ)
+            mx = min(mx, int(self.cfg("auto_resume_timeout_max_attempts") or 0))
+        self._event(run, "scheduled", cause=cause, attempt=att + 1, max_attempts=mx, delay_s=round(delay, 1))
         return "scheduled"
 
     # -- lịch hẹn (bền qua restart)

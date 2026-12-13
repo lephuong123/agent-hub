@@ -169,6 +169,22 @@ async def test_manager_marked_file_uploaded(make, sk):
     assert "out/report.md" in rows[0]["data"]
 
 
+async def test_long_reply_one_message_plus_md_file(make, sk):
+    """B4 plan-reply-ux: trả lời dài (mặc định `chat.long_reply: document`) = MỘT tin Slack (khối đầu) + bản đầy đủ thành tệp .md
+    (files v2), không chia "i/n"."""
+    d = await mk(make, sk)
+    conv, root = await _conv_with_root(d, sk)
+    before = len(sk.sent(DM_BOSS))
+    huge = "Kết quả: xong.\n\n" + "\n\n".join(f"Đoạn {i}: " + "nội dung dài có dấu " * 30 for i in range(40)) + "\n\nCUỐI-CÙNG"
+    d.hub.publish(make_event("manager.reply", "boss", {"conversation_id": conv, "run_id": "r_long", "text": huge}, run_id="r_long"))
+    done = await until(lambda: sk.calls_of("files.completeUploadExternal"))
+    fid = done[0]["files"][0]["id"]
+    assert done[0]["files"][0]["title"].endswith(".md") and "CUỐI-CÙNG".encode() in sk.uploads[fid]
+    await asyncio.sleep(0.3)
+    framed = [sk.text_of(m) for m in sk.sent(DM_BOSS)[before:] if "Kết quả: xong." in sk.text_of(m) or "Đoạn 3" in sk.text_of(m)]
+    assert len(framed) == 1 and "(1/" not in framed[0] and "CUỐI-CÙNG" not in framed[0]
+
+
 async def test_manager_marked_files_refused_outside_or_unsafe(make, sk, tmp_path):
     d = await mk(make, sk, deliver_max_bytes=1024)
     conv, root = await _conv_with_root(d, sk)

@@ -26,6 +26,7 @@ class FakeTelegram:
         self.next_update = 1000
         self.next_msg = 1
         self.fail_send = fail_send
+        self.dead_chats: dict[str, str] = {}  # chat_id → "not_found" (400 chat not found) | "blocked" (403 bot was blocked)
         self.files: dict[str, bytes] = {}  # file_id → nội dung (tệp/ảnh người gửi)
         self.downloads: list[str] = []  # file_path đã bị tải (GET /file/...)
         self.cond = threading.Condition()
@@ -126,6 +127,11 @@ class FakeTelegram:
                 self.next_msg += 1
             return 200, {"ok": True, "result": {"message_id": mid, "chat": {"id": int(body.get("chat_id") or 0)}}}
         if method == "sendMessage":
+            dead = self.dead_chats.get(str(body.get("chat_id")))
+            if dead == "not_found":
+                return 400, {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
+            if dead == "blocked":
+                return 403, {"ok": False, "error_code": 403, "description": "Forbidden: bot was blocked by the user"}
             if self.fail_send > 0:
                 self.fail_send -= 1
                 return 500, {"ok": False, "error_code": 500, "description": "Internal Server Error"}

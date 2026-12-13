@@ -78,6 +78,18 @@ def test_work_ids_whitelist_and_cap():
     assert len(FL.work_ids(",".join(f"t_{i}" for i in range(40)))) == FL.WORK_MAX
 
 
+def test_island_work_cards_rotate_not_stuck_loading():
+    """G1 (plan-reply-ux C1): client từng gửi `want.slice(-12)` trong khi `want` chỉ tăng và mỗi ảnh chụp THAY cả `work` → thẻ cũ kẹt
+    "đang tải…" mãi. Giờ: chọn id bằng `pickWork` (thẻ gần khung nhìn + chưa nạp + còn sống xoay vòng — kiểm ở coord_timeline_check.mjs),
+    gộp kết quả qua các lần hỏi, đánh dấu thẻ bằng `data-w` để đo khung nhìn."""
+    v = (COORD / "views.js").read_text(encoding="utf-8")
+    lz = (COORD / "lazy" / "work.js").read_text(encoding="utf-8")  # thẻ việc vẽ ở module nạp lười (plan-reply-ux P5)
+    assert "slice(-12)" not in v
+    assert "pickWork(want, near, got, rot, " in v and "Object.assign(got, f.work)" in v and "data-w=${t.id}" in lz
+    u = (COORD / "util.js").read_text(encoding="utf-8")
+    assert "export function pickWork(" in u
+    assert f"rot, {FL.WORK_MAX})" in v  # client không hỏi quá trần của server
+
 def test_action_target_carries_kind_id_only_for_internal_link():
     a = F.action_json(P.mgr_action_item({"payload": {"tool": "task_create", "target": "task:t_abc", "summary": "giao"}, "run_id": "r_m"}))
     assert a["target"] == {"href": "/tasks/t_abc", "label": a["target"]["label"], "kind": "task", "id": "t_abc"}
@@ -86,7 +98,7 @@ def test_action_target_carries_kind_id_only_for_internal_link():
 
 
 def test_island_has_tray_cards_team_panel():
-    v = (COORD / "views.js").read_text(encoding="utf-8")
+    v = (COORD / "views.js").read_text(encoding="utf-8") + (COORD / "lazy" / "work.js").read_text(encoding="utf-8")
     for s in ("function Tray()", "function WorkCards(", "function TeamSide()", "Đội đang làm gì", "/api/manager/flow", "data-xpanel"):
         assert s in v, s
     # khay dùng CÙNG thẻ duyệt/câu hỏi (đi qua ui.decide/ui.answer → /api/manager/act) — không có đường duyệt riêng
@@ -157,3 +169,48 @@ async def test_flow_endpoint_tray_approve_same_gate_and_runs_filter(held):
         assert body.get("ok") is True, body
         assert await until(lambda: e.hub.approvals.get(ap["id"])["status"] not in ("open", "waiting_human"))
         assert (await e.client.get("/api/manager/flow")).json()["need"]["count"] == 0
+
+
+# ---------------------------------------------------------------------------- plan-reply-ux P5: dải việc, task con, khung `work`, tin có thẻ
+def test_island_strip_lazy_list_subtasks_and_work_frames():
+    v = (COORD / "views.js").read_text(encoding="utf-8")
+    lz = (COORD / "lazy" / "work.js").read_text(encoding="utf-8")
+    # dải ghim trên ô nhập (trước khay) → danh sách nạp lười; thẻ việc bung task con; tin báo gắn task có pill + "Mở việc"
+    assert v.index("<${WorkStrip} />") < v.index('<${Lz} n="Tray" />') < v.index("<${Composer}")
+    assert 'import("./lazy/work.js")' in v and '<${Lz} n="WorkList" />' in v and "function TaskPill(" in v and "Mở việc" in v
+    for s in ("export function WorkList()", "export function Subs(", "export function TeamSide()", "Vừa xong", "phần xong"):
+        assert s in lz, s
+    # hỏi flow kèm hội thoại đang mở; SSE sống → poll lùi về 30 s; khung `work` đi qua store → main → workPatch
+    assert '"conv=" + encodeURIComponent(conv)' in v and '=== "live" ? 30000' in v and "export function workPatch(" in v
+    st = (COORD / "store.js").read_text(encoding="utf-8")
+    mn = (COORD / "main.js").read_text(encoding="utf-8")
+    assert 'case "work":' in st and 'f.fx === "work") workPatch(f.m)' in mn
+
+
+async def test_flow_endpoint_conv_work_counts_recent_and_registers_ids(held):
+    e = held
+    await e.login()
+    run = await running_run(e)
+    h = e.hub
+    if h.store.get_agent("boss") is None:
+        h.agents.create({"id": "boss", "name": "boss", "model": "haiku"})
+    conv = h.manager._new_conv("web", "boss", "chat")["id"]
+    tid = "t_flowconv1"
+    now = "2026-12-13T00:00:00Z"
+    h.store._insert("tasks", {"id": tid, "title": "Viết báo cáo", "status": "blocked", "assignee_agent_id": "ag0", "created_at": now, "updated_at": now})
+    h.manager.remember_origin("task", tid, conv)
+    h.manager.remember_origin("run", run["id"], conv)
+    r = await e.client.get(f"/api/manager/flow?conv={conv}&work={run['id']}")
+    assert r.status_code == 200
+    j = r.json()
+    ids = {it["id"] for it in j["conv_work"]}
+    assert run["id"] in ids and tid in ids
+    c = j["conv_counts"]
+    assert c["total"] == len(j["conv_work"]) and c["running"] + c["need"] + c["waiting"] + c["done"] + c["failed"] == c["total"]
+    assert isinstance(j["recent"], list) and j["work"][run["id"]]["started_at"]
+    # id đã ghi vào Feed → event trạng thái của chúng thành khung `work` cho đúng hội thoại
+    feed = e.app.state.mgr_feed
+    assert feed.work_ids.get(run["id"]) == conv
+    # tham số lạ: conv sai định dạng bị bỏ (không lỗi, không dải)
+    j2 = (await e.client.get("/api/manager/flow?conv=../etc")).json()
+    assert "conv_work" not in j2 and "need" in j2

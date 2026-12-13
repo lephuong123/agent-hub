@@ -7,7 +7,7 @@
 import { h, Component } from "preact";
 import { useRef, useLayoutEffect, useEffect } from "preact/hooks";
 import htm from "htm";
-import { LOBBY, fmtTs, relText, paneUrl, mergeTimeline } from "./util.js";
+import { LOBBY, fmtTs, relText, paneUrl, mergeTimeline, pickWork, stripText, patchWork } from "./util.js";
 import { initScroll, onScroll, onUserUp, onGrow } from "./scroll.js";
 import { liveMd } from "./md.js";
 import { Composer } from "./composer.js";
@@ -228,6 +228,13 @@ function FileChip({ f, agent }) {
   </span></span>`;
 }
 
+// Thẻ tài liệu (B2 plan-reply-ux): dòng `[[file: …]]` của tin → "📄 tên · N từ — Mở (panel /files/view) · Tải .md"; server dựng `path` an toàn.
+function DocCard({ d, agent }) {
+  const q = (d.run ? "run=" + encodeURIComponent(d.run) : "agent=" + encodeURIComponent(agent)) + "&path=" + encodeURIComponent(d.path);
+  return html`<div class="mm-doc" data-path=${d.path}><${Icon} n="log" /><b>${d.name}</b>${d.words ? html`<span class="muted small">${d.words.toLocaleString("vi")} từ</span>` : null}
+    <a class="fchip-view btn sm" href=${"/files/view?" + q} target="_blank" rel="noopener">Mở</a><a class="btn ghost sm" href=${"/files/raw?" + q + "&dl=1"}><${Icon} n="download" c="sm" />Tải ${/\.md$/i.test(d.name) ? ".md" : "về"}</a></div>`;
+}
+
 function ActionRow({ a }) {
   const t = a.target || {};
   return html`<div class=${"mm-act" + (a.ok === false ? " err" : "")}><span class="mm-act-ic"><${Icon} n=${a.ok === false ? "x" : "check"} c="sm" /></span>
@@ -348,9 +355,11 @@ function Item({ it, p, run, last, cont }) {
       const files = it.files || [], fa = it.agent || agent;
       return html`<div class=${"mm mgr" + C + (it.notify ? " notify" : "") + (last ? " last" : "") + (cont ? " cont" : "")} data-run=${it.run_id || undefined} data-id=${it.id}>
         <div class="mm-who"><span class="mm-mark" aria-hidden="true"><${Icon} n="logo" /></span>${it.notify
-          ? html`<${Icon} n="alert" c="sm" />Điều phối viên báo` : it.tick ? "Điều phối viên · kiểm tra định kỳ" : "Điều phối viên"}</div>
-        <div class="ti msg tx-msg mm-md"><${Md} it=${it} />
+          ? html`<${Icon} n="alert" c="sm" />Điều phối viên báo` : it.tick ? "Điều phối viên · kiểm tra định kỳ" : "Điều phối viên"}${it.task_id ? html`<${TaskPill} id=${it.task_id} k=${it.notify_kind} />` : null}</div>
+        <div class=${"ti msg tx-msg mm-md" + (it.full ? " mm-long" : "")}><${Md} it=${it} />
+          ${it.full ? html`<a class="mm-more" href=${it.full} data-xpanel data-ptitle="Tin của điều phối viên">Xem đầy đủ</a>` : null}
           ${it.cut ? html`<p class="tx-cutnote"><${Icon} n="info" c="sm" /><span>${it.cut}${it.run_id ? html` <code>cfharness runs logs ${it.run_id}</code>` : null}</span></p>` : null}</div>
+        ${(it.docs || []).map((d) => html`<${DocCard} key=${d.path} d=${d} agent=${fa} />`)}
         ${files.length && fa ? html`<div class="mm-files" aria-label="Tệp được nhắc tới">${files.map((f) => html`<${FileChip} key=${f.path} f=${f} agent=${fa} />`)}</div>` : null}
         <div class="mm-foot"><${CopyBtn} text=${it.text} label="Sao chép câu trả lời" />
           ${it.notify ? null : html`<button type="button" class="mm-btn mm-retry" title="Thử lại — gửi lại tin cuối của bạn" aria-label="Thử lại" onClick=${() => ui.retry(p)}><${Icon} n="refresh" c="sm" /></button>`}
@@ -755,7 +764,7 @@ function Side({ p }) {
   const back = p ? paneUrl(p.conv.value, p.scope) : "/manager";
   return html`<aside class="mgr-side" id="mgr-side" aria-label="Đội đang làm gì">
     <div class="mgr-side-head"><h2>Đội đang làm gì</h2><button type="button" class="btn ghost sm icon" id="mgr-info-close" title="Đóng" aria-label="Đóng"><${Icon} n="x" /></button></div>
-    <${TeamSide} />
+    <${Lz} n="TeamSide" />
     ${ws ? html`<${WsSide} ws=${ws} />` : null}
     <details class="mgr-side-sec side-fold"><summary><h3>Hành động gần đây của điều phối viên</h3><${Icon} n="chev-down" c="sm chev" /></summary>
       <ol class="feed" id="mgr-actions">${side.length ? side.map((a, i) => html`<li key=${i} class=${"fl " + (a.ok === false ? "danger" : "ok")} title=${a.summary}><span class="fl-dot" aria-hidden="true"></span>
@@ -785,7 +794,8 @@ export function App() {
       <${TabBar} />
       <div class="coord-panes">${panes.map((x) => html`<${Pane} key=${x.id} p=${x} on=${x === p} />`)}</div>
       <p class="sr-only" id="mgr-status-live" role="status"></p>
-      <${Tray} />
+      <${WorkStrip} />
+      <${Lz} n="Tray" />
       ${p ? html`<${Composer} p=${p} />` : null}
     </section>
     <${Side} p=${p} />`;
@@ -804,9 +814,19 @@ export function App() {
 
 export const flow = signal(null);
 export const trayOpen = signal(false);
-const tray = { items: signal([]), actions: signal([]) };
-const want = new Set();
-let T = 0;
+export const workOpen = signal(false);  // danh sách "Việc của cuộc trò chuyện này" (C2)
+
+// Phần nạp lười (`lazy/work.js`: "Đội đang làm gì", danh sách việc, task con) — ngoài ngân sách JS tải đầu trang; tải lần đầu cần vẽ.
+const LZ = signal(null);
+let lzP = null;
+function Lz({ n, ...a }) {
+  if (!LZ.value && !lzP) lzP = import("./lazy/work.js").then((m) => { LZ.value = m; }, () => { lzP = null; });
+  const m = LZ.value;
+  return m ? h(m[n], a) : null;
+}
+export const tray = { items: signal([]), actions: signal([]) };
+const want = new Set(), got = {};  // got: thẻ việc đã nạp (gộp qua các lần hỏi — một lần chỉ ≤ 12 thẻ)
+let T = 0, rot = 0;
 
 export function flowSoon(ms) { clearTimeout(T); T = setTimeout(load, ms == null ? 400 : ms); }
 
@@ -819,16 +839,31 @@ function keep(old, nw, k) {
 async function load() {
   clearTimeout(T);
   if (document.hidden) return;  // main gọi lại khi tab hiện (visibilitychange → status)
-  let f = null;
-  try { f = await getJSON("/api/manager/flow" + (want.size ? "?work=" + Array.from(want).slice(-12).join(",") : "")); } catch (_) {}
+  let f = null, ids;
+  const near = new Set();
+  for (const e of document.querySelectorAll(".wcard[data-w]")) if (e.offsetParent && !e.closest("[data-cv]")) near.add(e.dataset.w);
+  [ids, rot] = pickWork(want, near, got, rot, 12);
+  const p = ui.store && ui.store.active.value, conv = p && p.conv.value, q = [];
+  if (conv) q.push("conv=" + encodeURIComponent(conv));
+  if (ids.length) q.push("work=" + ids.join(","));
+  try { f = await getJSON("/api/manager/flow" + (q.length ? "?" + q.join("&") : "")); } catch (_) {}
   if (f && f.need) {
+    f.work = Object.assign(got, f.work);
     const it = f.need.items || [];
     tray.actions.value = keep(tray.actions.value, it.filter((x) => x.kind === "approval"));
     tray.items.value = keep(tray.items.value, it.filter((x) => x.kind === "question").map(({ kind, ...q }) => ({ kind, id: "q-" + q.id, q })), "q");
     flow.value = f;
   }
   const live = f && (f.team.length || Object.values(f.work || {}).some((w) => w.live));
-  T = setTimeout(load, live ? 5000 : 20000);
+  // SSE sống → trạng thái tới qua khung `work` (C4); poll chỉ là dự phòng 30 s
+  T = setTimeout(load, ui.store && ui.store.live.value === "live" ? 30000 : live ? 5000 : 20000);
+}
+
+/** Khung SSE `work` (main.js): đổi thẻ/mục tại chỗ, rồi hỏi lại sớm để số trên dải + bước hiện tại khớp. */
+export function workPatch(m) {
+  const f = flow.value, nf = patchWork(f, m);
+  if (nf !== f) { Object.assign(got, nf.work); flow.value = nf; }
+  flowSoon(1500);
 }
 
 export function startFlow() {
@@ -836,49 +871,9 @@ export function startFlow() {
   load();
 }
 
-// ------------------------------------------------------------------ khay "Cần bạn"
-export function Tray() {
-  const f = flow.value, n = f && f.need;
-  if (!n || (!n.count && !n.with_manager)) return null;
-  const p = ui.store.active.value;
-  // mục đã hiện ngay trong hội thoại đang mở thì không lặp ở khay
-  const inAp = new Set(p ? p.actions.value.map((x) => x.id) : []);
-  const inQ = new Set(p ? p.items.value.filter((x) => x.kind === "question").map((x) => x.q.id) : []);
-  const aps = tray.actions.value.filter((a) => !inAp.has(a.id)), qs = tray.items.value.filter((x) => !inQ.has(x.q.id));
-  const shown = n.count - aps.length - qs.length;
-  return html`<details class="ctray" open=${trayOpen.value} onToggle=${(e) => { trayOpen.value = e.currentTarget.open; }}>
-    <summary><${Icon} n="inbox" c="sm" /><b>${n.count ? n.count + " việc cần bạn" : "Không có việc chờ bạn"}</b>
-      ${n.approvals ? html`<span class="pill danger">${n.approvals} duyệt phá huỷ</span>` : null}${n.questions ? html`<span class="pill ask">${n.questions} câu hỏi</span>` : null}
-      ${n.with_manager ? html`<span class="ctray-wm">${n.with_manager} đang chờ điều phối viên</span>` : null}<${Icon} n="chev-down" c="sm chev" /></summary>
-    <div class="ctray-list">
-      ${aps.map((a) => html`<${Approval} key=${a.id} a=${a} p=${tray} />`)}
-      ${qs.map((x) => html`<${Question} key=${x.id} q=${x.q} p=${tray} back=${location.pathname + location.search} />`)}
-      ${shown > 0 ? html`<p class="muted small">${shown} việc đang hiện ngay trong hội thoại này.</p>` : null}
-      <a class="small" href="/inbox">Mở trang Cần bạn</a>
-    </div></details>`;
-}
-
 // ------------------------------------------------------------------ thẻ việc sống
-function Ava({ id }) { return html`<span class="avatar sm" aria-hidden="true">${(id || "?").slice(0, 1)}</span>`; }
-
-function Look({ w, label }) {
+export function Look({ w, label }) {
   return w.run_id ? html`<a class="btn ghost sm" href=${"/runs/" + encodeURIComponent(w.run_id)} data-xpanel="" data-ptitle=${w.title}><${Icon} n="panel" c="sm" /><span>${label || "Xem"}</span></a>` : null;
-}
-
-function WorkCard({ t }) {
-  const w = ((flow.value || {}).work || {})[t.id] || { title: t.label, label: "đang tải…", tone: "muted", href: t.href };
-  if (w.skip) return null;
-  return html`<article class=${"wcard" + (w.live ? " live" : "") + (w.end ? " end" : "")} data-tone=${w.tone}>
-    <div class="wcard-head"><${Ava} id=${w.agent} /><div class="wcard-t"><a href=${w.href}>${w.title}</a>
-      <div class="wcard-m">${w.agent ? html`<span>${w.agent}</span>` : null}<span class=${"pill " + (w.tone || "muted")}>${w.label}</span>${w.step ? html`<span class="wcard-step">${w.step}</span>` : null}</div></div></div>
-    ${w.result ? html`<p class="wcard-res">${w.result}</p>` : null}
-    <div class="wcard-acts"><${Look} w=${w} />
-      ${w.live && w.run_id ? html`<details class="wcard-steer"><summary class="btn ghost sm"><${Icon} n="chat" c="sm" /><span>Nhắn thêm</span></summary>
-        <form method="post" action="/do/steer"><${Hidden} name="csrf" value=${ui.csrf} /><${Hidden} name="id" value=${w.run_id} /><${Hidden} name="next" value=${location.pathname + location.search} />
-          <textarea name="text" rows="2" maxlength="4000" required aria-label=${"Nhắn thêm cho " + (w.agent || "agent")}></textarea>
-          <button class="btn sm primary" type="submit">Gửi</button></form></details>
-        <${Act} name="stop" label="Dừng" fields=${{ id: w.run_id }} cls="btn ghost sm danger-t" ic="stop" confirm=${"Dừng việc “" + w.title + "”? Agent sẽ ngừng ngay."} />` : null}
-    </div></article>`;
 }
 
 export function WorkCards({ items }) {
@@ -891,28 +886,27 @@ export function WorkCards({ items }) {
   let add = false;
   for (const t of ts) if (!want.has(t.id)) { want.add(t.id); add = true; }
   if (add) flowSoon(50);
-  return html`<div class="wcards">${ts.map((t) => html`<${WorkCard} key=${t.id} t=${t} />`)}</div>`;
+  const W = (flow.value || {}).work || {}, run = ts.filter((t) => W[t.id] && W[t.id].live).length, end = ts.filter((t) => W[t.id] && W[t.id].end).length;
+  return html`<div class="wcards">${ts.length > 1 && run + end ? html`<p class="wcards-sum">${stripText({ running: run, done: end })}</p>` : null}${ts.map((t) => html`<${Lz} n="WorkCard" key=${t.id} t=${t} />`)}</div>`;
 }
 
-// ------------------------------------------------------------------ "Đội đang làm gì" + dòng tình hình
-export function TeamSide() {
-  const f = flow.value;
-  if (!f) return html`<section class="mgr-side-sec"><p class="muted small">Đang tải tình hình đội…</p></section>`;
-  const n = f.need || {};
-  return html`<section class="mgr-side-sec team-need">${n.count
-      ? html`<button type="button" class="btn sm need-btn" onClick=${() => { trayOpen.value = true; document.documentElement.classList.remove("mgr-info-open"); }}>
-          <${Icon} n="inbox" c="sm" /><span>${n.count} việc cần bạn</span></button>`
-      : html`<span class="muted small"><${Icon} n="check" c="sm" /> Không có việc nào chờ bạn</span>`}
-      ${n.with_manager ? html`<span class="muted small">${n.with_manager} câu hỏi đang chờ điều phối viên</span>` : null}</section>
-    <section class="mgr-side-sec"><h3>Đang làm (${f.team.length})</h3>${f.team.length ? html`<ul class="team-list">${f.team.map((a) => html`<li key=${a.id}>
-        <span class=${"avatar sm " + (a.avatar || "")} aria-hidden="true">${(a.name || "?").slice(0, 1)}</span>
-        <div class="team-b"><div class="team-n"><a href=${"/agents/" + encodeURIComponent(a.id)} title=${a.name}>${a.name}</a><span class=${"pill " + a.tone}>${a.label}</span></div>
-          ${a.task ? html`<div class="team-t" title=${a.task}>${a.task}</div>` : null}${a.tool ? html`<div class="team-s">Đang dùng ${a.tool}</div>` : null}</div>
-        ${a.run_id ? html`<${Look} w=${{ run_id: a.run_id, title: a.name + " · " + (a.task || a.label) }} />` : null}</li>`)}</ul>`
-      : html`<p class="muted small">Cả đội đang rảnh — nhắn điều phối viên để giao việc.</p>`}
-      <p class="muted small team-foot">${f.idle} agent rảnh · hôm nay ${f.cost_today} · <a href="/agents">Đội ngũ</a></p></section>`;
+/** Đầu tin báo gắn task (C6): pill trạng thái HIỆN TẠI của task (thẻ việc đã nạp; chưa có → theo loại tin) + "Mở việc". */
+const NK = { done: ["Xong", "ok"], need_human: ["Cần bạn", "ask"] };
+function TaskPill({ id, k }) {
+  if (!want.has(id)) { want.add(id); flowSoon(50); }
+  const w = ((flow.value || {}).work || {})[id], [l, t] = w ? [w.label, w.tone] : NK[k] || ["Việc", "muted"];
+  return html`<span class=${"pill " + t}>${l}</span><a class="mm-task" href=${"/tasks/" + encodeURIComponent(id)}>Mở việc</a>`;
 }
 
+// ------------------------------------------------------------------ dải "Việc của cuộc trò chuyện này" (C2) — ghim trên ô nhập
+export function WorkStrip() {
+  const f = flow.value, c = f && f.conv_counts;
+  if (!c || !c.total) return null;
+  return html`<div class="cwork"><button type="button" class="cwork-strip" aria-expanded=${workOpen.value} onClick=${() => { workOpen.value = !workOpen.value; }}>
+    <${Icon} n="task" c="sm" /><span>${stripText(c) || c.total + " việc"}</span><${Icon} n="chev-down" c="sm chev" /></button>${workOpen.value ? html`<${Lz} n="WorkList" />` : null}</div>`;
+}
+
+// ------------------------------------------------------------------ dòng tình hình ("Đội đang làm gì" + "Vừa xong": lazy/work.js)
 export function HeroLine() {
   const f = flow.value;
   if (!f) return null;

@@ -22,6 +22,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from collections import OrderedDict, deque
@@ -52,6 +53,9 @@ IDEM_TTL_S = 600.0
 PING = '{"t":"ping"}'  # nhịp giữ luồng (mỗi HEARTBEAT_S khi rảnh) — client không áp gì, chỉ đo im lặng
 LOBBY = "_"  # khoá phạm vi của Sảnh (hội thoại không gắn luồng)
 MAX_WATCH = 64
+WORK_IDS_MAX = 2000  # id task/run đang hiện ở các hội thoại (khung `work`, C4)
+WORK_ID_RE = __import__("re").compile(r"^[tr]_[A-Za-z0-9_\-]{1,64}$")
+WORK_STATE_RE = __import__("re").compile(r"^[a-z_]{1,32}$")
 
 # event làm đổi chấm/số chưa đọc của tab luồng → tính lại `ws.status` (gom WS_DEBOUNCE_S)
 WS_TRIGGERS = ("run.queued", "run.started", "workstream.updated", "manager.reply", "manager.designated")
@@ -104,20 +108,84 @@ def _files(text: str, agent: str | None) -> list[dict[str, str]]:
     return [{"path": p, "name": P.path_name(p)} for p in P.mentioned_paths(text)]
 
 
-def item_json(it: dict[str, Any], agent: str | None = None) -> dict[str, Any] | None:
-    """Mục của `manager._timeline` → JSON cho island. Chỉ `html` của mục `manager` là HTML (đã cứng hoá); còn lại là chữ thô."""
+# B2 plan-reply-ux: tài liệu `[[file: …]]` → thẻ tài liệu; tin dài không tệp → thu gọn + "Xem đầy đủ" (`/manager/message/<id>`)
+LONG_CHARS = 4000
+DOCS_MAX = 5  # = số dòng `[[file:]]` tối đa prompt cho phép (manager/prompts._DELIVERABLES_NOTE)
+CONV_ID_RE = re.compile(r"^mc_[0-9a-f]{4,32}$")
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,79}$")
+# dòng "📄 Báo cáo đầy đủ (N từ)" hub viết ngay trước `[[file: …]]` (manager/reports.attach_line) → số từ của thẻ, dòng bị gỡ khỏi chữ
+_WORDS_LINE = re.compile(r"^[ \t]*📄[ \t]*Báo cáo đầy đủ[ \t]*\(([\d.,]{1,12})[ \t]*từ\)[ \t]*\n(?=[ \t>*-]*\[\[\s*file\s*:\s*([^\]\n]{1,512}?)\s*\]\])",
+                         re.I | re.M)
+
+
+def _safe_rel(path: str) -> str | None:
+    """Đường dẫn trong `[[file:]]` → dạng POSIX tương đối an toàn để ghép vào gốc hội thoại, hoặc None (tuyệt đối, `~`, `..`, `\\`, ký
+    tự điều khiển, quá dài). Daemon (`file.read`) kiểm lại gốc/symlink/bí mật — đây chỉ để không dựng link sai/ra ngoài hội thoại."""
+    p = str(path or "").strip()
+    if not p or len(p) > 512 or p.startswith(("/", "~")) or "\\" in p or ":" in p or any(ord(c) < 32 or ord(c) == 127 for c in p):
+        return None
+    parts = [x for x in p.split("/") if x not in ("", ".")]
+    if not parts or ".." in parts:
+        return None
+    return "/".join(parts)
+
+
+def doc_cards(text: str, conv: str | None, run_id: str | None) -> tuple[str, list[dict[str, Any]]]:
+    """Chữ tin điều phối viên → (chữ đã gỡ dòng `[[file: …]]` + dòng "📄 Báo cáo đầy đủ", [thẻ tài liệu]). Thẻ = `{path, name, words}`
+    (+ `run` khi không biết hội thoại): `path` mở được bằng `/files/view?agent=<điều phối viên>&path=` (gốc `<home>/workspaces`,
+    `conv-<cid>/<tương đối>`) hoặc `?run=<id>&path=` (cwd của run = thư mục hội thoại). Dùng CHUNG bộ tách với Telegram/Slack
+    (`chat.media.extract_file_markers`) → dòng đánh dấu không bao giờ lộ thô. Tin không có dòng đánh dấu → giữ nguyên chữ."""
+    from ..chat.media import extract_file_markers
+
+    if "[[" not in text:
+        return text, []
+    words: dict[str, int] = {}
+
+    def _w(m: re.Match[str]) -> str:
+        n = re.sub(r"[.,]", "", m.group(1))
+        if n.isdigit():
+            words.setdefault(m.group(2).strip().strip("`'\"").strip(), int(n))
+        return ""
+
+    clean, found = extract_file_markers(_WORDS_LINE.sub(_w, text))
+    if not found:
+        return text, []
+    cid = conv if isinstance(conv, str) and CONV_ID_RE.match(conv) else None
+    rid = run_id if not cid and isinstance(run_id, str) and RUN_ID_RE.match(run_id) else None
+    docs: list[dict[str, Any]] = []
+    for raw in found[:DOCS_MAX]:
+        rel = _safe_rel(raw)
+        if rel is None or not (cid or rid):
+            continue
+        d: dict[str, Any] = {"path": f"conv-{cid}/{rel}" if cid else rel, "name": P.path_name(rel), "words": words.get(raw)}
+        if rid:
+            d["run"] = rid
+        docs.append(d)
+    return clean, docs
+
+
+def item_json(it: dict[str, Any], agent: str | None = None, conv: str | None = None) -> dict[str, Any] | None:
+    """Mục của `manager._timeline` → JSON cho island. Chỉ `html` của mục `manager` là HTML (đã cứng hoá); còn lại là chữ thô.
+    `conv` = hội thoại của mục (dựng đường dẫn thẻ tài liệu — `doc_cards`)."""
     k = it.get("kind")
     base = {"kind": k, "ts": it.get("ts"), "run_id": it.get("run_id")}
     if k == "user":
         return base | {"id": f"m{it['id']}" if it.get("id") is not None else None, "text": it.get("text") or ""}
     if k == "manager":
         mid = f"m{it['id']}" if it.get("id") is not None else it.get("_id")
-        text = str(it.get("text") or "")
+        raw = str(it.get("text") or "")
+        text, docs = doc_cards(raw, conv, it.get("run_id"))
         ag = it.get("agent") or agent
         out = base | {"id": mid, "text": text, "html": md_cached(mid, text), "notify": bool(it.get("notify")), "tick": bool(it.get("tick")),
                       "cut": it.get("cut") or "", "agent": ag, "files": _files(text, ag)}
+        if docs:
+            out["docs"] = docs
+        if len(text) > LONG_CHARS and isinstance(it.get("id"), int) and it["id"] > 0:  # thu gọn; toàn văn ở panel (manager.message_get)
+            out["full"] = f"/manager/message/{it['id']}"
         if isinstance(it.get("direct"), dict):  # tin hub "giao trực tiếp" (present.direct_meta đã lọc) → island vẽ thẻ gọn
             out["direct"] = it["direct"]
+        elif it.get("notify"):  # tin báo gắn task (present.notify_meta đã lọc) → pill trạng thái + "Mở việc" (plan-reply-ux C6)
+            out.update({k: it[k] for k in ("notify_kind", "task_id") if it.get(k)})
         return out
     if k == "note":
         # cùng id với ghi chú client tự thêm khi nhận `run.end` lỗi ("n<run>") → ảnh chụp + phần phát lại sau cursor không ra hai ghi chú
@@ -203,10 +271,53 @@ class Converter:
     (không gộp chữ đã chạy) → trình duyệt nối lại giữa chừng / tải lại trang thấy cùng một mục. `mgr` = điều phối viên hiện tại (event agent
     khác chỉ dùng cho trạng thái luồng)."""
 
-    def __init__(self) -> None:
+    def __init__(self, work: "OrderedDict[str, str] | None" = None) -> None:
         self.mgr: str | None = None
+        # id task/run (thẻ việc, dải "Việc của cuộc trò chuyện này") → hội thoại đang hiện nó — `Feed.work_ids`, dùng chung qua epoch
+        self.work: OrderedDict[str, str] = work if work is not None else OrderedDict()
+
+    def note_work(self, ids: Any, conv: str | None) -> None:
+        """Ghi nhận id task/run đang hiện trong hội thoại `conv` → event trạng thái của chúng thành khung `work` (C4). Trần WORK_IDS_MAX."""
+        if not conv:
+            return
+        for x in ids or []:
+            if isinstance(x, str) and WORK_ID_RE.match(x):
+                self.work.pop(x, None)
+                self.work[x] = conv
+        while len(self.work) > WORK_IDS_MAX:
+            self.work.popitem(last=False)
+
+    def work_frame(self, ev: dict[str, Any], conv_ws: dict[str, str] | None = None) -> list[tuple[dict[str, Any], Scope]]:
+        """Khung `{t:"work", conv, ws, id, state, label, tone, ended_at}` (plan-reply-ux C4) cho `task.status` / `run.queued|started` / run kết thúc
+        (`source=="hub"`) của id đã ghi nhận — CHỈ id + từ khoá trạng thái (nhãn/tông từ bảng cố định của present), không chữ tự do."""
+        if not self.work:
+            return []
+        t = str(ev.get("type") or "")
+        p = ev.get("payload") or {}
+        if t == "task.status":
+            wid = p.get("task_id") or ev.get("task_id")
+            state = str(p.get("to") or "")
+            label, tone = P.TASK_STATUS.get(state, (state or "—", "muted"))
+            ended = ev.get("ts") if state in ("done", "archived") else None
+        elif t in ("run.queued", "run.started") or (t in TERMINAL_RUN_EVENTS and ev.get("source") == "hub"):
+            wid = ev.get("run_id")
+            state = t.removeprefix("run.") if t in ("run.queued", "run.started", "run.waiting_human") else str(p.get("outcome") or t.removeprefix("run."))
+            state = "running" if state == "started" else state
+            label, tone = P.run_status(state)
+            ended = None if state in P.LIVE_RUN else ev.get("ts")
+        else:
+            return []
+        conv = self.work.get(wid) if isinstance(wid, str) else None
+        if not conv or not WORK_STATE_RE.match(state):
+            return []
+        ws = (conv_ws or {}).get(conv)
+        return [({"t": "work", "conv": conv, "ws": ws, "id": wid, "state": state, "label": label, "tone": tone, "ended_at": ended},
+                 Scope(conv=conv, ws=ws))]
 
     def convert(self, ev: dict[str, Any], ctx: Scope | None = None, conv_ws: dict[str, str] | None = None) -> list[tuple[dict[str, Any], Scope]]:
+        return self.work_frame(ev, conv_ws) + self._convert(ev, ctx, conv_ws)
+
+    def _convert(self, ev: dict[str, Any], ctx: Scope | None = None, conv_ws: dict[str, str] | None = None) -> list[tuple[dict[str, Any], Scope]]:
         t = str(ev.get("type") or "")
         p = ev.get("payload") or {}
         rid = ev.get("run_id")
@@ -266,7 +377,7 @@ class Converter:
                                 # lệnh trực tiếp @agent/@team: present.direct_meta lọc theo danh sách trắng
                                 **{k: p.get(k) for k in ("notify_kind", "agent_id", "team_id", "task_id") if p.get(k) is not None}}) or {}
             it |= {"_id": f"e{ev.get('seq')}", "agent": ev.get("agent_id")}
-            return [({"t": "msg.done", "run": run, "conv": conv, "ws": ws, "item": item_json(it)}, Scope(conv=conv, ws=ws))]
+            return [({"t": "msg.done", "run": run, "conv": conv, "ws": ws, "item": item_json(it, conv=conv)}, Scope(conv=conv, ws=ws))]
         if t == "manager.message":
             # tin NGƯỜI (gửi từ tab/thiết bị/kênh khác) → khung đang mở hội thoại thêm ngay; khung đã gửi thay tin lạc quan bằng bản đã lưu
             conv = p.get("conversation_id") or sc.conv
@@ -279,6 +390,9 @@ class Converter:
         if t == "manager.action":
             it = action_json(P.mgr_action_item(ev))
             conv = it.get("conversation_id") or sc.conv
+            tg = it.get("target") or {}
+            if tg.get("kind") in ("task", "run") and tg.get("id"):
+                self.note_work([tg["id"]], conv)  # thẻ việc mới của lượt này nhận khung `work` ngay, trước lần hỏi /api/manager/flow kế tiếp
             return [({"t": "act.item", "run": rid, "conv": conv, "ws": sc.ws, "item": it}, Scope(conv=conv, ws=sc.ws, side=True))]
         if t in TERMINAL_RUN_EVENTS and ev.get("source") == "hub" and rid:
             outcome = str(p.get("outcome") or t.removeprefix("run."))
@@ -362,7 +476,8 @@ class Feed:
         self.ring_bytes = 0
         self.ring_max = ring_max
         self.idle_stop_s = idle_stop_s
-        self.conv = Converter()
+        self.work_ids: OrderedDict[str, str] = OrderedDict()  # id task/run → hội thoại (khung `work`, C4) — giữ qua đổi epoch
+        self.conv = Converter(self.work_ids)
         self.epoch: str | None = None
         self.hub_seq: int | None = None
         self.ready = asyncio.Event()
@@ -514,7 +629,7 @@ class Feed:
                     info = msg["subscribed"] or {}
                     ep = info.get("epoch")
                     if self.epoch is not None and ep and ep != self.epoch:
-                        self.conv = Converter()
+                        self.conv = Converter(self.work_ids)
                         self.conv.mgr = mgr
                         self.runs.clear()
                         self.append({"t": "resync", "reason": "epoch"}, ALL)
@@ -976,7 +1091,7 @@ def snapshot_json(ctx: dict[str, Any], cursor: str | None, feed: Feed | None = N
     aid = m.get("agent_id")
     ws_id = ctx.get("ws_id")
     convs = ctx.get("ws_web_convs") if ws_id else (wsd.get("lobby") if wsd.get("enabled") else ctx.get("convs"))
-    items = [j for j in (item_json(it, aid) for it in ctx.get("items") or []) if j]
+    items = [j for j in (item_json(it, aid, ctx.get("conv")) for it in ctx.get("items") or []) if j]
     pend_actions = [{"kind": "question", **question_json(q)} for q in ctx.get("conv_qs") or [] if q.get("status") in ("open", "with_manager", "pending")]
     pend_actions += [approval_json(a) for a in approvals or []]
     wsx = ctx.get("wsx")

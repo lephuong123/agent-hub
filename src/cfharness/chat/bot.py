@@ -280,6 +280,7 @@ class TelegramBot(ChatBot):
                 return
             self._audit_ignored(cid, chat.get("type"), "message", uid)
             return  # người lạ: KHÔNG tải tệp/ảnh, không trả lời
+        self.mark_reachable(cid)  # D5: chat nhắn bot (đã /start, gỡ chặn) → thông báo tới chat này lại
         from .media import has_media
 
         cmd = QUICK_KEYS.get(text, text)
@@ -398,4 +399,6 @@ class TelegramBot(ChatBot):
         out = super().status()
         out["bot_username"] = self.info.get("bot_username")
         out["allowed_chat_ids"] = sorted(self.allowed())
+        # D5: chat trong allowlist mà Telegram báo lỗi vĩnh viễn (chưa /start bot, đã chặn bot) — chỉ id + mã lý do + giờ
+        out["unreachable_chats"] = [{"chat_id": c, "reason": v.get("reason"), "at": v.get("at")} for c, v in sorted(self.unreachable().items())]
         return self.with_diagnosis(out)

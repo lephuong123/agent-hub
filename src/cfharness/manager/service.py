@@ -273,6 +273,9 @@ class ManagerService:
         from .direct import DirectService
 
         self.direct = DirectService(self)  # lệnh trực tiếp `@agent` / `@team` (manager/direct.py)
+        from .turn_errors import TurnRetry
+
+        self.retry = TurnRetry(self)  # lượt chat hỏng vì hạn mức/đăng nhập/mạng → tự chạy lại một lần (plan-reply-ux D1)
 
     # ------------------------------------------------------------------ cấu hình
     def _slack_reply_mode(self) -> str:
@@ -312,6 +315,22 @@ class ManagerService:
         if len(st) > 2000:
             st = dict(list(st.items())[-2000:])
         self.hub.store.state_set(self.ISSUED_KEY, st)
+
+    NOTIFY_KEY = "manager_notify_msgs"  # id tin notify → {notify_kind, task_id} (plan-reply-ux C6) — không cần cột mới
+    NOTIFY_MARKS_MAX = 2000
+
+    def mark_notify(self, mid: Any, notify_kind: str, task_id: Any = None) -> None:
+        """Nhớ loại + task của MỘT tin `notify` (báo cáo hub tự gửi, notify_owner của điều phối viên) → `manager.history` trả kèm
+        `notify_kind`/`task_id` → web vẽ pill trạng thái + "Mở việc" ở đầu tin (`hub_state.manager_notify_msgs`, ≤ NOTIFY_MARKS_MAX tin
+        gần nhất; tin cũ hơn chỉ còn chữ). Chỉ id task dạng `t_…` (khác → bỏ)."""
+        if not mid:
+            return
+        tid = str(task_id) if isinstance(task_id, str) and task_id.startswith("t_") and len(task_id) <= 66 else None
+        st = dict(self.hub.store.state_get(self.NOTIFY_KEY) or {})
+        st[str(int(mid))] = {"notify_kind": str(notify_kind or "info")[:32], **({"task_id": tid} if tid else {})}
+        if len(st) > self.NOTIFY_MARKS_MAX:
+            st = dict(list(st.items())[-self.NOTIFY_MARKS_MAX:])
+        self.hub.store.state_set(self.NOTIFY_KEY, st)
 
     def is_issued(self, run_id: str | None) -> bool:
         return bool(run_id) and run_id in (self.hub.store.state_get(self.ISSUED_KEY) or {})
@@ -485,15 +504,32 @@ class ManagerService:
         self._conv_row(cid)
         rows = self.conn.execute("SELECT * FROM (SELECT * FROM manager_messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?) ORDER BY id",
                                  (cid, int(limit))).fetchall()
-        marks = self.direct.message_marks() if any(r["role"] == "notify" for r in rows) else {}
+        has_notify = any(r["role"] == "notify" for r in rows)
+        marks = self.direct.message_marks() if has_notify else {}
+        nmarks = (self.hub.store.state_get(self.NOTIFY_KEY) or {}) if has_notify else {}
         out = []
         for r in rows:
             row = {"id": r["id"], "role": r["role"], "text": r["text"], "run_id": r["run_id"], "ts": r["ts"]}
-            mk = marks.get(str(r["id"])) if r["role"] == "notify" else None
-            if mk:  # tin hub của lệnh trực tiếp @agent/@team (manager/direct.py): notify_kind + đích, không cần cột mới
+            mk = (marks.get(str(r["id"])) or nmarks.get(str(r["id"]))) if r["role"] == "notify" else None
+            if mk:  # lệnh trực tiếp @agent/@team (manager/direct.py) hoặc notify gắn task (mark_notify): notify_kind + đích, không cần cột mới
                 row.update({k: v for k, v in mk.items() if v is not None})
             out.append(row)
         return out
+
+    def message_get(self, mid: Any) -> dict[str, Any]:
+        """MỘT tin của hội thoại (B2 plan-reply-ux: "Xem đầy đủ" tin dài trên web) → `{id, conversation_id, role, text, run_id, ts}`.
+        Chỉ đọc — chạy trên luồng đọc (`daemon.OFFLOAD_READS`). Id không phải số nguyên dương / không có → NotFound."""
+        try:
+            n = int(str(mid).removeprefix("m"))
+        except (TypeError, ValueError):
+            raise NotFound(f"không có tin '{mid}'") from None
+        if n <= 0:
+            raise NotFound(f"không có tin '{mid}'")
+        r = self.conn.execute("SELECT id, conversation_id, role, text, run_id, ts FROM manager_messages WHERE id=?", (n,)).fetchone()
+        if r is None:
+            raise NotFound(f"không có tin '{mid}'")
+        self._conv_row(r["conversation_id"])  # cùng kiểm như manager.history
+        return dict(r)
 
     def _new_conv(self, channel: str, agent_id: str, title: str | None, *, workstream_id: str | None = None) -> dict[str, Any]:
         cid = "mc_" + secrets.token_hex(5)
@@ -871,6 +907,7 @@ class ManagerService:
             return {"conversation_id": conv["id"], "run_id": r["id"], "steered": True, "seq": (res or {}).get("seq"),
                     "workstream_id": conv.get("workstream_id")}
         run = self._submit(conv, prompts.chat_prompt(channel, conv["id"], prompt_text, result_only=ro, workstream=wsl), kind="chat", budget=self.cfg("chat_budget_usd"))
+        self.retry.clear(conv["id"], "newer_message")  # người gửi tin mới → không chạy lại câu hỏi cũ đang chờ (D1)
         self._user_msg(conv, text, run["id"], aid)
         self.mark_read(conv["id"])
         self.conn.execute("UPDATE manager_conversations SET turns=turns+1 WHERE id=?", (conv["id"],))
@@ -1027,6 +1064,7 @@ class ManagerService:
                     return
             if ev.type == "agent.purged" and ev.agent_id:  # MGR-12: dọn trạng thái manager gắn theo id
                 self.perms.forget_agent(ev.agent_id)
+            self.retry.on_event(ev)
             self._collect(ev)
         except Exception:  # pragma: no cover — listener không được làm hỏng bus
             log.exception("manager listener lỗi với %s", ev.type)
@@ -1040,19 +1078,34 @@ class ManagerService:
             return
         outcome = run.get("outcome") or run.get("status")
         ok = outcome == "completed"
+        kind = opts.get("manager_kind") or "chat"
+        fail: dict[str, Any] = {}
         if ok:
             text = str(run.get("summary") or "").strip() or "(không có nội dung)"
+            if kind != "tick":  # A5: trả lời cuối quá dài → đoạn đầu + toàn văn thành tài liệu reports/ (không cắt giữa khối mã)
+                short = self.long_to_doc(cid, text, limit=self.reply_limit(conv["channel"]), label="Trả lời đầy đủ",
+                                         title_default="Trả lời của điều phối viên", data_label=run.get("data_label"))
+                text = short[0] if short else text
         else:
             from ..chat.base import OUTCOME_VI
+            from .turn_errors import classify, fail_text
 
-            # chữ hub cho người (P1-10): không ghép run id (đã có ở payload `run_id`); giữ tiền tố `chatview.FAIL_PREFIX`
-            text = (f"(Điều phối viên không trả lời được: {OUTCOME_VI.get(str(outcome), str(outcome))}"
-                    + (f" — {str(run.get('error'))[:300]}" if run.get("error") else "") + ")")
+            cls = classify(run, auth_block=getattr(self.hub.runs, "auth_block", None))
+            if cls:  # D1: lỗi tạm thời (hạn mức/đăng nhập/mạng) → chữ tiếng Việt + giữ câu hỏi chờ để tự chạy lại một lần
+                retry_at = self.retry.retry_at(run, cls)
+                held = self.retry.hold(run, conv, cls, retry_at) if self.retry.should_hold(run, conv, cls) else None
+                text = fail_text(cls, retry_at=retry_at, will_retry=held is not None,
+                                 network_delay_s=float(self.retry.cfg("network_delay_s", 60)))
+                fail = {"fail_class": cls, "will_retry": held is not None,
+                        **({"retry_at": retry_at.astimezone(timezone.utc).isoformat()} if retry_at else {})}
+            else:
+                # chữ hub cho người (P1-10): không ghép run id (đã có ở payload `run_id`); giữ tiền tố `chatview.FAIL_PREFIX`
+                text = (f"(Điều phối viên không trả lời được: {OUTCOME_VI.get(str(outcome), str(outcome))}"
+                        + (f" — {str(run.get('error'))[:300]}" if run.get("error") else "") + ")")
         mid = self._add_msg(cid, "manager", text, run["id"])
         sess = run.get("session_id") if ok or outcome == "cancelled" else None  # lỗi → session mới lần sau (mang theo tóm tắt)
         self.conn.execute("UPDATE manager_conversations SET session_id=?, session_turns=session_turns+1, last_run_id=?, updated_at=? WHERE id=?",
                           (sess, run["id"], now_iso(), cid))
-        kind = opts.get("manager_kind") or "chat"
         if ok:
             # manager đã nhìn trạng thái khi soạn câu trả lời → bỏ sự kiện "xong" xảy ra trước đó (không tốn một tick chỉ để NO_ACTION)
             end = str(run.get("ended_at") or now_iso())
@@ -1065,7 +1118,7 @@ class ManagerService:
                                                                        "message_id": mid,
                                                                        **({"truncated": True} if len(text) > TEXT_MAX else {}),
                                                                        "channel": conv["channel"], "kind": "tick" if kind == "tick" else "reply", "ok": ok,
-                                                                       "outcome": outcome,
+                                                                       "outcome": outcome, **fail,
                                                                        **({"schedule_id": opts["schedule_id"]} if kind == "schedule" and opts.get("schedule_id") else {})},
                                    run_id=run["id"]))
         if kind == "tick":
@@ -1074,12 +1127,13 @@ class ManagerService:
             self.hub.store.state_set("manager_tick", tk)
 
     # ------------------------------------------------------------------ nhịp: gom sự kiện
-    def _report_task_done(self, t: dict[str, Any], *, direct: bool = False) -> bool:
+    def _report_task_done(self, t: dict[str, Any], *, direct: bool = False) -> str | None:
         """Task người giao xong → hub TỰ gửi báo cáo (Đã làm / Còn mở / Cần bạn) về hội thoại đã giao việc — không phụ thuộc điều
         phối viên có gọi notify_owner trong tick hay không (trước đây tick hay kết thúc NO_ACTION → người không nghe gì). Không biết
-        hội thoại gốc (task tạo từ CLI/web không qua hội thoại) → False: điều phối viên lo như cũ."""
+        hội thoại gốc (task tạo từ CLI/web không qua hội thoại) → None: điều phối viên lo như cũ. Đã gửi → CHÍNH chữ người đã thấy
+        (A4: sự kiện `task_done` của tick mang thẻ này — `posted_card`)."""
         if not direct and not self.cfg("auto_report_tasks", True):
-            return False  # lệnh `@team`: luôn báo (điều phối viên không được đánh thức để báo thay)
+            return None  # lệnh `@team`: luôn báo (điều phối viên không được đánh thức để báo thay)
         try:
             cid = self.origin_conversation(task_id=t["id"])
             conv = self._conv_row(cid) if cid else None
@@ -1087,17 +1141,19 @@ class ManagerService:
             log.debug("manager: không tra được hội thoại gốc của task", exc_info=True)
             conv = None
         if not conv or conv.get("channel") == HEARTBEAT_CHANNEL or (conv.get("archived_at") and not direct):
-            return False  # lệnh `@team` (direct): hội thoại đã lưu trữ vẫn nhận kết quả (không mất)
+            return None  # lệnh `@team` (direct): hội thoại đã lưu trữ vẫn nhận kết quả (không mất)
         from ..privacy import PRIVATE_TEXT, task_label
 
         if task_label(self.hub.store.conn, t["id"]):  # PR5: hội thoại điều phối viên = ngữ cảnh cloud + kênh chat → chỉ metadata
             text = f"Task {t['id']} đã xong. {PRIVATE_TEXT}"
         else:
-            text = task_report.owner_report(t)
+            text = self._task_card(t, conv["id"])
         try:
             mid = self._add_msg(conv["id"], "notify", text, None)
             if direct:
                 self.direct.mark_message(mid, "direct_done", "team", t.get("team_id"), task_id=t["id"])
+            else:
+                self.mark_notify(mid, "need_human" if task_report.needs_owner(t) else "done", t["id"])
             self.hub.audit.record("manager.notify", self.agent_id(), None, {"text": text[:1000], "kind": "task_report", "task_id": t["id"],
                                                                              "conversation_id": conv["id"]},
                                   actor="hub", channel="manager", target=conv["id"], summary="hub.task_report")
@@ -1110,8 +1166,75 @@ class ManagerService:
                 "ok": True, "conversation_guessed": False, "task_id": t["id"], "auto_report": True}))
         except Exception:  # pragma: no cover — gửi lỗi → để điều phối viên báo như cũ
             log.exception("không gửi được báo cáo task %s", t.get("id"))
-            return False
-        return True
+            return None
+        return text
+
+    def report_cfg(self, key: str, default: int) -> int:
+        try:
+            return int(self.cfg(f"report.{key}", default))
+        except (TypeError, ValueError):
+            return default
+
+    def store_report(self, conv_id: str, title: str | None, text: str, *, data_label: str | None = None) -> str | None:
+        """B1 plan-reply-ux: tài liệu báo cáo vào `workspaces/conv-<cid>/reports/` của agent điều phối → `reports/<tên>.md`
+        (tương đối theo cwd hội thoại — đúng gốc mà `[[file: …]]` của Telegram/Slack và `/files/view` đọc). Không có điều phối viên /
+        ghi lỗi → None (bên gọi gửi thẻ không kèm tài liệu); nhãn local_only → None, không ghi nội dung."""
+        from . import reports
+
+        aid = self.agent_id()
+        if not aid or data_label:
+            return None
+        try:
+            return reports.store_report(self._conv_cwd(aid, conv_id), title, text, data_label=data_label)
+        except Exception:  # best-effort: thẻ vẫn gửi, chỉ thiếu tài liệu
+            log.warning("manager: không ghi được tài liệu báo cáo cho hội thoại %s", conv_id, exc_info=True)
+            return None
+
+    def reply_limit(self, channel: Any) -> int:
+        """A5: trần trả lời cuối của lượt — Telegram/Slack `reply_max_chars_chat` (2.500), kênh khác `reply_max_chars` (3.000)."""
+        ch = str(channel or "")
+        if ch.startswith(("telegram:", "slack:")):
+            return self.report_cfg("reply_max_chars_chat", 2500)
+        return self.report_cfg("reply_max_chars", 3000)
+
+    def long_to_doc(self, conv_id: str, text: str, *, limit: int, label: str, title_default: str,
+                    data_label: str | None = None) -> tuple[str, str] | None:
+        """Chữ > `limit` ký tự → `(tin ngắn, reports/<tên>.md)`: tin ngắn (đoạn đầu ≤ 600, không cắt giữa khối mã — `reports.lead_paragraph`) + toàn văn thành
+        tài liệu `reports/` (một dòng `[[file: …]]`). Không vượt / `limit` ≤ 0 / không ghi được tài liệu (nhãn local_only, lỗi
+        đĩa) → None: bên gọi giữ nguyên chữ (không bao giờ làm mất nội dung). Ghi đồng bộ: tin ≤ `MSG_MAX` (20.000 ký tự)."""
+        from . import reports
+
+        if limit <= 0 or len(text) <= limit:
+            return None
+        rel = self.store_report(conv_id, reports.title_of(text, title_default), text, data_label=data_label)
+        if not rel:
+            return None
+        return reports.shorten(reports.lead_paragraph(text), rel, text, label), rel
+
+    def _task_card(self, t: dict[str, Any], conv_id: str) -> str:
+        """A1: thẻ kết quả ngắn + toàn văn thành tài liệu `reports/` (một dòng `[[file: …]]`); CẢ tin (thẻ + đuôi tài liệu) ≤
+        `manager.report.card_max_chars`. Task có tài liệu bản đầy đủ hub đã ghi lúc rút gọn (A3, `result_json._hub_report_doc` —
+        không bao giờ tin dòng trỏ trong chữ agent) → gắn chính tài liệu đó. Task gốc → toàn văn kèm chi tiết từng task con.
+        Ghi/đọc tệp đồng bộ trên event loop: tệp nhỏ, chấp nhận được (tài liệu lớn hơn ở P3 → thread)."""
+        from . import reports
+
+        card_max = self.report_cfg("card_max_chars", 900)
+        aid = self.agent_id()
+        cwd = self._conv_cwd(aid, conv_id) if aid else None
+
+        def read_doc(rel: str) -> str | None:
+            return reports.read_report(cwd, rel) if cwd else None
+
+        card, full = task_report.owner_report(t, card_max=max(200, card_max - reports.ATTACH_RESERVE) if card_max > 0 else 0,
+                                              read_doc=read_doc)
+        if full is None:
+            return card
+        ref = task_report.hub_doc(t.get("result_json")) if not t.get("decomposed") else None
+        doc = read_doc(ref) if ref else None
+        if ref and doc is not None:
+            return card + "\n" + reports.attach_line(ref, doc)
+        rel = self.store_report(conv_id, str(t.get("title") or "") or "Báo cáo việc", full)
+        return card + ("\n" + reports.attach_line(rel, full) if rel else "")
 
     def _push(self, kind: str, key: str, summary: str, *, cap: int = 300, **data: Any) -> None:
         if key in self._pending_keys:
@@ -1159,7 +1282,7 @@ class ManagerService:
         if self.pending:
             self._first_pending = time.monotonic() - float(self.cfg("event_debounce_s", 45)) - 1.0
 
-    _COLLECT_TYPES = frozenset({"task.status", "task.circuit_open", "run.failed", "run.completed", "learning.digest"})
+    _COLLECT_TYPES = frozenset({"task.status", "task.circuit_open", "task.stale", "run.failed", "run.completed", "learning.digest"})
 
     def _collect(self, ev: HubEvent) -> None:
         if ev.type not in self._COLLECT_TYPES:  # plan-api-caching PR1: delta/progress không chạm DB (state_get) ở mỗi event
@@ -1198,11 +1321,24 @@ class ManagerService:
             elif to == "done" and str(t.get("created_by") or "").startswith("schedule:"):
                 return  # task do lịch tạo: kết quả đã gửi về kênh của lịch (schedules/) — không tốn một nhịp chỉ để báo xong
             elif to == "done" and (not t.get("origin_task_id") or str(t.get("created_by") or "").startswith("manager:")):
-                posted = self._report_task_done(t)
-                self._push("task_done", f"td:{t['id']}", f"task {t['id']} '{t['title'][:80]}' DONE"
-                           + (" (cfharness ALREADY POSTED this report to the owner's conversation — do not repeat it)" if posted else "")
-                           + f": {task_report.digest(t.get('result_summary'), 700)}",
-                           cap=1000, task_id=t["id"], team_id=t.get("team_id"), reported=posted)
+                card = self._report_task_done(t)
+                if card:  # A4: người ĐÃ thấy thẻ này — đưa chính thẻ cho tick, không đưa lại tóm tắt (tránh tin thứ hai cho một việc)
+                    self._push("task_done", f"td:{t['id']}", f"task {t['id']} '{t['title'][:80]}' DONE — cfharness ALREADY POSTED "
+                               f"this result card to the owner's conversation: {' / '.join(x for x in card.splitlines() if x.strip())}",
+                               cap=1400, task_id=t["id"], team_id=t.get("team_id"), reported=True, posted=True, posted_card=card[:1200])
+                else:
+                    self._push("task_done", f"td:{t['id']}", f"task {t['id']} '{t['title'][:80]}' DONE"
+                               f": {task_report.digest(t.get('result_summary'), 700)}",
+                               cap=1000, task_id=t["id"], team_id=t.get("team_id"), reported=False, posted=False)
+        elif ev.type == "task.stale" and ev.task_id:  # D3 (dispatch/stuck.py): việc đứng yên không run sống — điều phối viên quyết, hub không tự huỷ
+            t = self.hub.tasks.maybe(ev.task_id)
+            if t is None:
+                return
+            self._push("task_stale", f"ts:{t['id']}:{p.get('updated_at')}",
+                       f"task {t['id']} '{t['title'][:80]}' STALE: {p.get('status')} with no change for {p.get('idle_h')}h and no live run"
+                       + (f" (block reason: {str(t.get('block_reason') or '')[:200]})" if t.get("block_reason") else "")
+                       + ". Decide: task_retry / reassign to another agent / cancel it, or ask_owner_permission if only the owner can unblock it."
+                       " Never leave it silently.", cap=600, task_id=t["id"], team_id=t.get("team_id"))
         elif ev.type == "task.circuit_open":
             self._push("task_circuit_open", f"tc:{ev.task_id}:{ev.seq}", f"task {ev.task_id}: circuit breaker opened (repeated failures)", task_id=ev.task_id)
         elif ev.type in ("run.failed",) and ev.source == "hub":
@@ -1241,6 +1377,7 @@ class ManagerService:
             return
         if self._task is None or self._task.done():
             self._task = loop.create_task(self._loop(), name="manager-heartbeat")
+            self.retry.start()
 
     async def stop(self) -> None:
         if self._task is not None:

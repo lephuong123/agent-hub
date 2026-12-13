@@ -1,0 +1,108 @@
+/* Island Điều phối — phần NẠP LƯỜI (`views.js` `Lz`, import động khi cần vẽ): không nằm trong ngân sách JS tải đầu trang
+ * (tests/test_coord_verify_r1 chỉ tính `coord/*.js`; module này có ngân sách riêng). Gồm:
+ * - khay "Cần bạn" ghim trên ô nhập (dữ liệu tới từ /api/manager/flow — luôn SAU khi module này nạp xong);
+ * - "Đội đang làm gì" (panel phải — vốn vẽ ở khung hình sau) + "Vừa xong" (plan-reply-ux C5);
+ * - danh sách "Việc của cuộc trò chuyện này" mở từ dải trên ô nhập (C2), nhóm Cần bạn → Đang chạy → Đang chờ → Xong (24 h) → Lỗi;
+ * - thẻ việc sống dưới khối "Đã làm N việc" (Xem/Nhắn thêm/Dừng) + task con trong thẻ (C3), thu gọn mặc định.
+ * Link task mở trang việc (trang /tasks chưa có chế độ panel); link run mở diễn biến trong panel trượt (`a[data-xpanel]`).
+ * Chữ đều là dữ liệu: children của htm (textContent). Link chỉ từ `href` server dựng (/tasks/<id>, /runs/<id>) hoặc id đã qua regex server.
+ */
+import { html, ui, Icon, Time, Hidden, Act, Look, Approval, Question, flow, tray, trayOpen, workOpen } from "../views.js";
+import { relText } from "../util.js";
+import { groupWork, whenText } from "./group.js";
+
+function Ava({ id }) { return html`<span class="avatar sm" aria-hidden="true">${(id || "?").slice(0, 1)}</span>`; }
+
+// ------------------------------------------------------------------ khay "Cần bạn"
+export function Tray() {
+  const f = flow.value, n = f && f.need;
+  if (!n || (!n.count && !n.with_manager)) return null;
+  const p = ui.store.active.value;
+  // mục đã hiện ngay trong hội thoại đang mở thì không lặp ở khay
+  const inAp = new Set(p ? p.actions.value.map((x) => x.id) : []);
+  const inQ = new Set(p ? p.items.value.filter((x) => x.kind === "question").map((x) => x.q.id) : []);
+  const aps = tray.actions.value.filter((a) => !inAp.has(a.id)), qs = tray.items.value.filter((x) => !inQ.has(x.q.id));
+  const shown = n.count - aps.length - qs.length;
+  return html`<details class="ctray" open=${trayOpen.value} onToggle=${(e) => { trayOpen.value = e.currentTarget.open; }}>
+    <summary><${Icon} n="inbox" c="sm" /><b>${n.count ? n.count + " việc cần bạn" : "Không có việc chờ bạn"}</b>
+      ${n.approvals ? html`<span class="pill danger">${n.approvals} duyệt phá huỷ</span>` : null}${n.questions ? html`<span class="pill ask">${n.questions} câu hỏi</span>` : null}
+      ${n.with_manager ? html`<span class="ctray-wm">${n.with_manager} đang chờ điều phối viên</span>` : null}<${Icon} n="chev-down" c="sm chev" /></summary>
+    <div class="ctray-list">
+      ${aps.map((a) => html`<${Approval} key=${a.id} a=${a} p=${tray} />`)}
+      ${qs.map((x) => html`<${Question} key=${x.id} q=${x.q} p=${tray} back=${location.pathname + location.search} />`)}
+      ${shown > 0 ? html`<p class="muted small">${shown} việc đang hiện ngay trong hội thoại này.</p>` : null}
+      <a class="small" href="/inbox">Mở trang Cần bạn</a>
+    </div></details>`;
+}
+
+// ------------------------------------------------------------------ "Đội đang làm gì" + "Vừa xong"
+export function TeamSide() {
+  const f = flow.value;
+  if (!f) return html`<section class="mgr-side-sec"><p class="muted small">Đang tải tình hình đội…</p></section>`;
+  const n = f.need || {}, rc = f.recent || [];
+  return html`<section class="mgr-side-sec team-need">${n.count
+      ? html`<button type="button" class="btn sm need-btn" onClick=${() => { trayOpen.value = true; document.documentElement.classList.remove("mgr-info-open"); }}>
+          <${Icon} n="inbox" c="sm" /><span>${n.count} việc cần bạn</span></button>`
+      : html`<span class="muted small"><${Icon} n="check" c="sm" /> Không có việc nào chờ bạn</span>`}
+      ${n.with_manager ? html`<span class="muted small">${n.with_manager} câu hỏi đang chờ điều phối viên</span>` : null}</section>
+    <section class="mgr-side-sec"><h3>Đang làm (${f.team.length})</h3>${f.team.length ? html`<ul class="team-list">${f.team.map((a) => html`<li key=${a.id}>
+        <span class=${"avatar sm " + (a.avatar || "")} aria-hidden="true">${(a.name || "?").slice(0, 1)}</span>
+        <div class="team-b"><div class="team-n"><a href=${"/agents/" + encodeURIComponent(a.id)} title=${a.name}>${a.name}</a><span class=${"pill " + a.tone}>${a.label}</span></div>
+          ${a.task ? html`<div class="team-t" title=${a.task}>${a.task}</div>` : null}${a.tool ? html`<div class="team-s">Đang dùng ${a.tool}</div>` : null}</div>
+        ${a.run_id ? html`<${Look} w=${{ run_id: a.run_id, title: a.name + " · " + (a.task || a.label) }} />` : null}</li>`)}</ul>`
+      : html`<p class="muted small">Cả đội đang rảnh — nhắn điều phối viên để giao việc.</p>`}
+      <p class="muted small team-foot">${f.idle} agent rảnh · hôm nay ${f.cost_today} · <a href="/agents">Đội ngũ</a></p></section>
+    ${rc.length ? html`<section class="mgr-side-sec team-recent"><h3>Vừa xong (${rc.length})</h3><ul class="team-list">${rc.map((a) => html`<li key=${a.id}>
+        <span class=${"avatar sm " + (a.avatar || "")} aria-hidden="true">${(a.name || "?").slice(0, 1)}</span>
+        <div class="team-b"><div class="team-n"><a href=${"/agents/" + encodeURIComponent(a.id)} title=${a.name}>${a.name}</a><span class=${"pill " + a.tone}>${a.label}</span></div>
+          <div class="team-s"><${Time} ts=${a.ended_at} /></div></div>
+        ${a.run_id ? html`<${Look} w=${{ run_id: a.run_id, title: a.name + " · " + a.label }} label="Kết quả" />` : null}</li>`)}</ul></section>` : null}`;
+}
+
+// ------------------------------------------------------------------ thẻ việc sống (dưới khối "Đã làm N việc")
+export function WorkCard({ t }) {
+  const w = ((flow.value || {}).work || {})[t.id] || { title: t.label, label: "đang tải…", tone: "muted", href: t.href };
+  if (w.skip) return null;
+  return html`<article class=${"wcard" + (w.live ? " live" : "") + (w.end ? " end" : "")} data-tone=${w.tone} data-w=${t.id}>
+    <div class="wcard-head"><${Ava} id=${w.agent} /><div class="wcard-t"><a href=${w.href}>${w.title}</a>
+      <div class="wcard-m">${w.agent ? html`<span>${w.agent}</span>` : null}<span class=${"pill " + (w.tone || "muted")}>${w.label}</span>${w.step ? html`<span class="wcard-step">${w.step}</span>` : null}<${Time} ts=${w.ended_at || w.started_at} /></div></div></div>
+    ${w.subs && w.subs.length ? html`<${Subs} w=${w} />` : null}
+    ${w.result ? html`<p class="wcard-res">${w.result}</p>` : null}
+    <div class="wcard-acts"><${Look} w=${w} />
+      ${w.live && w.run_id ? html`<details class="wcard-steer"><summary class="btn ghost sm"><${Icon} n="chat" c="sm" /><span>Nhắn thêm</span></summary>
+        <form method="post" action="/do/steer"><${Hidden} name="csrf" value=${ui.csrf} /><${Hidden} name="id" value=${w.run_id} /><${Hidden} name="next" value=${location.pathname + location.search} />
+          <textarea name="text" rows="2" maxlength="4000" required aria-label=${"Nhắn thêm cho " + (w.agent || "agent")}></textarea>
+          <button class="btn sm primary" type="submit">Gửi</button></form></details>
+        <${Act} name="stop" label="Dừng" fields=${{ id: w.run_id }} cls="btn ghost sm danger-t" ic="stop" confirm=${"Dừng việc “" + w.title + "”? Agent sẽ ngừng ngay."} />` : null}
+    </div></article>`;
+}
+
+// ------------------------------------------------------------------ danh sách "Việc của cuộc trò chuyện này" (C2)
+function Row({ it }) {
+  return html`<li class="cwork-row" data-tone=${it.tone}><${Ava} id=${it.agent} />
+    <div class="cwork-b"><a href=${it.href} data-xpanel=${it.kind === "run" ? "" : undefined} data-ptitle=${it.title}>${it.title}</a>
+      <div class="wcard-m">${it.agent ? html`<span>${it.agent}</span>` : null}<span class=${"pill " + (it.tone || "muted")}>${it.label}</span>
+        ${it.parts ? html`<span>${it.parts.done}/${it.parts.total} phần xong</span>` : null}<span>${whenText(it, relText)}</span>
+        ${it.step ? html`<span class="wcard-step">${it.step}</span>` : null}</div></div></li>`;
+}
+
+export function WorkList() {
+  const f = flow.value || {}, gs = groupWork(f.conv_work);
+  return html`<div class="cwork-panel" role="dialog" aria-label="Việc của cuộc trò chuyện này">
+    <div class="cwork-head"><h3>Việc của cuộc trò chuyện này</h3>
+      <button type="button" class="btn ghost sm icon" title="Đóng" aria-label="Đóng" onClick=${() => { workOpen.value = false; }}><${Icon} n="x" /></button></div>
+    <div class="cwork-list">${gs.length ? gs.map((g) => html`<section key=${g.key}><h4>${g.label} (${g.items.length})</h4>
+      <ul>${g.items.map((it) => html`<${Row} key=${it.id} it=${it} />`)}</ul></section>`) : html`<p class="muted small">Chưa có việc nào trong cuộc trò chuyện này.</p>`}</div>
+  </div>`;
+}
+
+// ------------------------------------------------------------------ task con trong thẻ việc (C3)
+export function Subs({ w }) {
+  const s = w.subs || [], p = w.parts || { done: 0, total: s.length };
+  return html`<details class="wcard-subs"><summary>${p.done}/${p.total} phần xong<${Icon} n="chev-down" c="sm chev" /></summary>
+    <ul>${s.map((x) => html`<li key=${x.id}><${Ava} id=${x.agent} /><a href=${x.href}>${x.title}</a>
+      <span class=${"pill " + (x.tone || "muted")}>${x.label}</span>${x.agent ? html`<span class="muted">${x.agent}</span>` : null}
+      ${x.step ? html`<span class="wcard-step">${x.step}</span>` : null}</li>`)}</ul>
+    ${p.total > s.length ? html`<p class="muted small">… và ${p.total - s.length} phần khác — <a href=${w.href}>mở việc</a></p>` : null}</details>`;
+}
+

@@ -13,7 +13,7 @@ import { createStore } from "./store.js";
 import { createFeed } from "./sse.js";
 import { getJSON, postForm, setCsrf, snapshotUrl } from "./api.js";
 import { LOBBY, parseNav, paneUrl, rafBatch, newIdem } from "./util.js";
-import { html, ui, App, ConvList, jumpBottom, startFlow, flowSoon } from "./views.js";
+import { html, ui, App, ConvList, jumpBottom, startFlow, flowSoon, workPatch } from "./views.js";
 
 try { performance.mark("coord:start"); } catch (_) {}  // đo khởi động island (DevTools → Performance / performance.measure)
 const HASH = location.hash;  // #m<id> từ kết quả tìm kiếm — đọc trước khi replaceState bỏ nó khỏi URL
@@ -94,6 +94,7 @@ function runFx(fx) {
   for (const f of fx || []) {
     if (f.fx === "flush") flushSoon();
     else if (f.fx === "status") { statusSoon(); flowSoon(600); }
+    else if (f.fx === "work") workPatch(f.m);
     else if (f.fx === "resync") resync(f.reason);
     else if (f.fx === "refresh") refresh(f.pane);
     else if (f.fx === "event") emit(f.name, f.detail);
@@ -124,6 +125,7 @@ function show(p, push, url) {
   closeMenus();
   document.title = (p.title.value || "Điều phối") + " · cfharness";
   if (p.conv.value && p.loaded.value) markRead(p.conv.value);
+  flowSoon(300);  // dải việc theo hội thoại đang mở
   focusComposer();
 }
 function closeMenus() {

@@ -60,6 +60,8 @@ RUN_STATUS: dict[str, tuple[str, str]] = {
     "provider_down": ("Chờ model local hoạt động lại", "warn"),
     "provider_busy": ("Chờ slot model local", "info"),
     "external_busy": ("Chờ Ollama rảnh", "info"),
+    # plan-reply-ux D7: đã quyết duyệt hết nhưng lượt chạy tiếp chờ ngân sách ngày (`runs.approval_budget_wait`) — đè lên "waiting_human"
+    "budget_wait": ("Chờ ngân sách", "warn"),
 }
 QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy")
 TASK_STATUS: dict[str, tuple[str, str]] = {
@@ -136,12 +138,15 @@ def display_state(kind: str, status: str | None, *, approval: str | None = None,
                   queue_wait: str | None = None) -> str:
     """Khoá trạng thái hiển thị (hàm thuần, dùng chung). `kind` = "run" | "agent"; `approval` = trạng thái approval đang chờ
     (open | waiting_human) của run/agent đó; `question` = trạng thái câu hỏi đang chờ (open | with_manager); `queue_wait` = lý do run
-    còn xếp hàng vì model local (provider_down|provider_busy|external_busy — chỉ đè lên "queued").
+    còn xếp hàng vì model local (provider_down|provider_busy|external_busy — chỉ đè lên "queued") hoặc `budget_wait` (run
+    `waiting_human` đã quyết duyệt hết, chờ ngân sách ngày để chạy tiếp — chỉ đè khi không còn approval chờ).
     Run đã kết thúc giữ nguyên trạng thái kết thúc (Xong/Lỗi…) — việc chờ chỉ đè lên run còn sống."""
     s = status or ""
     if kind == "run":
         if s not in LIVE_RUN:
             return s
+        if s == "waiting_human" and not approval and queue_wait == "budget_wait":
+            return "budget_wait"  # không còn gì để duyệt — chỉ chờ ngân sách
         if approval or s == "waiting_human":
             return "waiting_human"
         if question in ("open", "with_manager"):
@@ -1321,6 +1326,24 @@ def mgr_message(m: dict[str, Any]) -> dict[str, Any] | None:
     d = direct_meta(m) if out["notify"] else None
     if d:
         out["direct"] = d
+    elif out["notify"]:
+        out.update(notify_meta(m))
+    return out
+
+
+NOTIFY_KIND_RE = _re.compile(r"^[a-z][a-z_]{0,31}$")
+NOTIFY_TASK_RE = _re.compile(r"^t_[A-Za-z0-9_\-]{1,64}$")
+
+
+def notify_meta(m: dict[str, Any]) -> dict[str, Any]:
+    """Tin `notify` thường (báo cáo hub tự gửi / notify_owner của điều phối viên — plan-reply-ux C6) → `{notify_kind?, task_id?}` để island
+    vẽ pill trạng thái + "Mở việc" ở đầu tin. Chỉ từ khoá `[a-z_]` và id task `t_…` qua regex (island dựng link nội bộ /tasks/<id>)."""
+    out: dict[str, Any] = {}
+    nk, tid = m.get("notify_kind"), m.get("task_id")
+    if isinstance(nk, str) and NOTIFY_KIND_RE.match(nk):
+        out["notify_kind"] = nk
+    if isinstance(tid, str) and NOTIFY_TASK_RE.match(tid):
+        out["task_id"] = tid
     return out
 
 
@@ -1375,11 +1398,17 @@ def epoch_iso(v: Any) -> str | None:
     return v if isinstance(v, str) and parse_ts(v) is not None else None
 
 
-def chat_peers(peers: Any) -> list[dict[str, Any]]:
+UNREACHABLE_VI = {"chat_not_found": "không gửi được: chat chưa từng nhắn /start cho bot", "blocked": "không gửi được: đã chặn bot / rời nhóm"}
+
+
+def chat_peers(peers: Any, unreachable: Any = None) -> list[dict[str, Any]]:
     """`status.peers` → hàng "Tên (@username) · thời điểm · id · Gỡ". Tên/username là DỮ LIỆU người ngoài: một dòng ≤ 60 ký tự, bỏ ký tự
-    điều khiển/bidi (`termsafe.one_line`; template vẫn autoescape). Id chỉ nhận đúng dạng (số Telegram / D…, C…, U… của Slack)."""
+    điều khiển/bidi (`termsafe.one_line`; template vẫn autoescape). Id chỉ nhận đúng dạng (số Telegram / D…, C…, U… của Slack).
+    `unreachable` (`status.unreachable_chats`, plan-reply-ux D5) → `p.unreachable` = nhãn tiếng Việt cố định theo mã lý do."""
     from ..termsafe import one_line
 
+    dead = {str(u.get("chat_id")): UNREACHABLE_VI.get(str(u.get("reason")), UNREACHABLE_VI["chat_not_found"])
+            for u in (unreachable if isinstance(unreachable, list) else []) if isinstance(u, dict)}
     out = []
     for p in peers if isinstance(peers, list) else []:
         if not isinstance(p, dict):
@@ -1390,7 +1419,7 @@ def chat_peers(peers: Any) -> list[dict[str, Any]]:
         uid = str(p.get("user_id") or "")
         out.append({"chat_id": cid, "user_id": uid if _CH_ID_RE.match(uid) else "",
                     "name": one_line(p.get("name") or "", 60), "username": one_line(str(p.get("username") or "").lstrip("@"), 60),
-                    "at": epoch_iso(p.get("at")), "group": cid.startswith("-") or cid[:1] in ("C", "G")})
+                    "at": epoch_iso(p.get("at")), "group": cid.startswith("-") or cid[:1] in ("C", "G"), "unreachable": dead.get(cid)})
     return out
 
 

@@ -89,10 +89,26 @@ class PooledHttp:
 
 
 class TelegramError(Exception):
-    def __init__(self, message: str, *, code: int | None = None, retry_after: float | None = None) -> None:
+    def __init__(self, message: str, *, code: int | None = None, retry_after: float | None = None, permanent: bool = False) -> None:
         super().__init__(message)
         self.code = code
         self.retry_after = retry_after
+        self.permanent = permanent  # QueuedNotifier không thử lại (plan-reply-ux D5)
+
+
+_BLOCKED_HINTS = ("bot was blocked", "bot was kicked", "user is deactivated", "bot can't initiate conversation", "bot is not a member")
+
+
+def permanent_chat_error(e: BaseException) -> str | None:
+    """Lỗi gửi VĨNH VIỄN tới một chat (thử lại không bao giờ được): 400 "chat not found" (id chưa từng /start bot, nhóm đã xoá) →
+    `chat_not_found`; 403 bot bị chặn / bị đá / người dùng đã xoá tài khoản → `blocked`. Lỗi khác (mạng, 429, 5xx) → None."""
+    code = getattr(e, "code", None)
+    msg = str(e).lower()
+    if code == 400 and "chat not found" in msg:
+        return "chat_not_found"
+    if code == 403 and any(h in msg for h in _BLOCKED_HINTS):
+        return "blocked"
+    return None
 
 
 class TelegramApi(PooledHttp):
@@ -419,25 +435,58 @@ class TelegramNotifier(QueuedNotifier):
         n = 0
         p = ev.payload or {}
         chats = self.bot.security_chats() if ev.type.startswith(("web.", "audit.")) else self.bot.route_chats(ev.run_id or p.get("run_id"), p.get("conversation_id"))
+        dead = self.bot.unreachable() if hasattr(self.bot, "unreachable") else {}
+        lost: list[str] = []
+        fresh = 0  # chat MỚI phát hiện không tới được trong lượt này (chat đã biết thì không báo lại)
         for chat in chats:
             if chat in msg["done"]:
                 continue
-            aid = msg.get("approval_id")
-            if msg.get("golden_id"):
-                s = self.hub.evals.golden.suggestion(msg["golden_id"])
-                if s.get("status") != "open":
-                    return {"chats": n, "skipped": "resolved"}
-                await self.bot.send_golden_suggestion(api, chat, s)
-            elif aid:
-                row = self.hub.approvals.get(aid)
-                if row.get("status") not in ("open", "waiting_human"):
-                    return {"chats": n, "skipped": "resolved"}
-                await self.bot.send_approval(api, chat, row, kind=msg["kind"], payload=msg.get("payload"))
-            else:
-                res = await api.call("sendMessage", {"chat_id": chat, "text": msg["text"], "disable_web_page_preview": True})
-                if msg.get("lane_root"):
-                    mid = res.get("message_id") if isinstance(res, dict) else None
-                    await self.bot.send_lane_delete_buttons(api, chat, msg["lane_root"], reply_to=mid)
+            if chat in dead:  # D5: chat đã biết là không tới được → bỏ, vẫn gửi chat còn sống
+                msg["done"].add(chat)
+                lost.append(chat)
+                continue
+            try:
+                await self._send_one(api, chat, msg)
+            except TelegramError as e:
+                why = permanent_chat_error(e)
+                if why is None:
+                    raise  # lỗi tạm thời → QueuedNotifier thử lại (chat đã gửi được nằm trong `done`)
+                if hasattr(self.bot, "mark_unreachable"):
+                    self.bot.mark_unreachable(chat, why, str(e))
+                msg["done"].add(chat)
+                lost.append(chat)
+                fresh += 1
+                continue
+            except _Resolved as r:
+                return {"chats": n, "skipped": str(r)}
+            if hasattr(self.bot, "mark_reachable"):
+                self.bot.mark_reachable(chat)
             msg["done"].add(chat)
             n += 1
-        return {"chats": n}
+        if lost and n == 0 and fresh:
+            # chỉ báo `notify.failed` khi VỪA phát hiện chat chết; mọi chat đã được đánh dấu từ trước → im lặng (đã hiện ở Cài đặt + doctor),
+            # không thêm một cảnh báo + một event cho mỗi thông báo
+            raise TelegramError(f"không chat nào nhận được ({len(lost)} chat không tới được: chưa /start bot hoặc đã chặn bot)", permanent=True)
+        return {"chats": n, **({"unreachable": len(lost)} if lost else {})}
+
+    async def _send_one(self, api: TelegramApi, chat: str, msg: dict[str, Any]) -> None:
+        aid = msg.get("approval_id")
+        if msg.get("golden_id"):
+            s = self.hub.evals.golden.suggestion(msg["golden_id"])
+            if s.get("status") != "open":
+                raise _Resolved("resolved")
+            await self.bot.send_golden_suggestion(api, chat, s)
+        elif aid:
+            row = self.hub.approvals.get(aid)
+            if row.get("status") not in ("open", "waiting_human"):
+                raise _Resolved("resolved")
+            await self.bot.send_approval(api, chat, row, kind=msg["kind"], payload=msg.get("payload"))
+        else:
+            res = await api.call("sendMessage", {"chat_id": chat, "text": msg["text"], "disable_web_page_preview": True})
+            if msg.get("lane_root"):
+                mid = res.get("message_id") if isinstance(res, dict) else None
+                await self.bot.send_lane_delete_buttons(api, chat, msg["lane_root"], reply_to=mid)
+
+
+class _Resolved(Exception):
+    """Approval/đề xuất golden đã được quyết trước khi kịp gửi tới chat này — dừng gửi (không phải lỗi)."""

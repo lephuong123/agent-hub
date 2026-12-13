@@ -198,5 +198,26 @@ const iso = (d) => d.toISOString();
   ok("action.resolved + ok → đã trả lời, hết việc chờ", qq().status === "answered" && !qq().busy && p3.actions.value.length === 0);
 }
 
+// ---------------------------------------------------------------- thẻ việc: chỉ hỏi thẻ gần khung nhìn + còn sống, xoay vòng (G1 plan-reply-ux C1)
+{
+  const ids = Array.from({ length: 30 }, (_, i) => "t_" + i);  // want: thứ tự thêm (cũ → mới), chỉ tăng
+  let [pick, rot] = U.pickWork(ids, new Set(["t_0", "t_1"]), {}, 0, 12);
+  ok("thẻ việc: tối đa 12 id mỗi lần", pick.length === 12, pick);
+  ok("thẻ việc: thẻ CŨ đang thấy luôn được hỏi (trước đây slice(-12) bỏ mãi → kẹt 'đang tải…')", pick.includes("t_0") && pick.includes("t_1"), pick);
+  ok("thẻ việc: sau thẻ đang thấy là thẻ chưa nạp, mới trước", pick[2] === "t_29" && pick[11] === "t_20", pick);
+  const got = {};
+  for (const id of ids) got[id] = { end: true };
+  for (const id of ["t_3", "t_5", "t_7", "t_9"]) got[id] = { live: true, end: false };
+  got.t_8 = { skip: true };
+  [pick, rot] = U.pickWork(ids, new Set(["t_8", "t_29"]), got, 0, 2);
+  ok("thẻ việc: thẻ đã kết thúc/bỏ qua không hỏi lại dù đang thấy", !pick.includes("t_29") && !pick.includes("t_8"), pick);
+  const seen = new Set(pick);
+  for (let i = 0; i < 3; i++) { [pick, rot] = U.pickWork(ids, new Set(), got, rot, 2); pick.forEach((x) => seen.add(x)); }
+  ok("thẻ việc: thẻ còn sống ngoài khung nhìn được xoay vòng — sau vài lượt mọi thẻ sống đều được hỏi",
+     ["t_3", "t_5", "t_7", "t_9"].every((x) => seen.has(x)) && seen.size === 4, [...seen]);
+  [pick] = U.pickWork(new Set(["r_a"]), new Set(), {}, 5, 12);
+  ok("thẻ việc: nhận Set (want) + rot lớn hơn số thẻ không lỗi", pick.length === 1 && pick[0] === "r_a", pick);
+}
+
 if (fails) { console.log("FAIL tổng " + fails); process.exit(1); }
 console.log("ALL OK");

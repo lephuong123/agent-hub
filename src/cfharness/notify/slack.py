@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 from typing import Any
@@ -113,7 +114,15 @@ def format_message(ev: HubEvent) -> str | None:
     if ev.type == "auth.denied":
         return f"⛔ Đã chặn *{agent}* dùng `{p.get('method')}` — thao tác này chỉ người được làm."
     if ev.type == "run.repeated_failure":
+        if isinstance(p.get("kind"), str) and re.fullmatch(r"[a-z_]{1,32}", p["kind"]):  # plan-reply-ux D2: ngắt mạch theo loại việc nền
+            mins = max(1, int(p.get("pause_s") or 0) // 60) if isinstance(p.get("pause_s"), int) else 30
+            win = max(1, int(p.get("window_s") or 0) // 60) if isinstance(p.get("window_s"), int) else 10
+            return (f"❌ Việc nền `{p['kind']}` lỗi {p.get('count')} lần trong {win} phút — tạm dừng loại việc này {mins} phút: "
+                    f"{_clip(p.get('error'), 200)}")
         return f"❌ *{agent}* lỗi {p.get('count')} lần liên tiếp: {_clip(p.get('error'), 200)}"
+    if ev.type == "auth.blocked":  # plan-reply-ux D2: chữ CỐ ĐỊNH — không đưa thông điệp lỗi/đường dẫn từ payload ra kênh ngoài
+        return ("🔑 Mất đăng nhập Claude — run cloud và việc nền đã tạm dừng. Đăng nhập lại: web → Cài đặt → Tài khoản Claude, "
+                "hoặc `claude auth login` rồi `cfharness doctor`; đổi sang tài khoản khác cũng tự mở khoá (lệnh taikhoan).")
     # cost-guardrails: cảnh báo/vượt ngân sách ngày — phát một lần/ngày/scope (runs._budget_warn, cost_guard.flag_once)
     if ev.type in ("budget.warning", "budget.exceeded"):
         scope = {"hub": "toàn hub", "team": "team", "agent": "agent", "manager": "điều phối viên"}.get(str(p.get("scope")), str(p.get("scope")))

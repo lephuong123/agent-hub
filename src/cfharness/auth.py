@@ -85,6 +85,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "team.create", "team.update", "team.archive", "team.restore", "team.member_set", "team.member_rm",
         # V2-N1: bề mặt quản trị luồng CLI thêm sau (revert về revision cũ = nâng quyền; purge = xoá vĩnh viễn; archive/pause = DoS)
         "agent.archive", "agent.revert", "agent.pause", "agent.resume", "trash.restore", "trash.purge", "task.archive", "task.reassign",
+        # plan-reply-ux D3: danh sách task treo (đọc) của chủ hub — kèm block_reason/lệnh người phải chạy; agent dùng task_show/hub-self
+        "task.stuck",
         # Telegram (chat/rpc.py): token bot, allowlist chat, gửi tin — agent không được tự ghép chat của nó vào allowlist
         "telegram.setup", "telegram.pending", "telegram.allow", "telegram.revoke", "telegram.disable", "telegram.test", "telegram.repair",
         # Slack 2 chiều (chat/slack/rpc.py): như Telegram — token bot/app, allowlist DM + người, gửi tin
@@ -95,6 +97,10 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "manager.set", "manager.chat", "manager.tick",
         # lệnh trực tiếp `@agent`/`@team` (manager/direct.py): gợi ý đích — đọc, nhưng nhất quán với manager.chat (chỉ người dùng ô chat)
         "manager.mentions",
+        # dải "Việc của cuộc trò chuyện này" (plan-reply-ux C2): đọc việc theo hội thoại của NGƯỜI — cùng lớp với ô chat (web)
+        "manager.conv_work",
+        # B2 plan-reply-ux: đọc toàn văn MỘT tin của hội thoại điều phối viên ("Xem đầy đủ" trên web) — chỉ người, như trang Điều phối
+        "manager.message_get",
         # lưu trữ/khôi phục hội thoại điều phối viên (xoá mềm `archived_at`) — dọn lịch sử của người, agent/điều phối viên không được
         "manager.archive", "manager.unarchive",
         # luồng việc + sửa hội thoại (đổi tên/gắn luồng/lưu trữ): người; điều phối viên dùng tool hub-self workstream_* (managerself.call)

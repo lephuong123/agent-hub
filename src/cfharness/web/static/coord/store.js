@@ -412,6 +412,9 @@ export function createStore(S, opts) {
       case "tick":
         fx.push({ fx: "status" });
         return fx;
+      case "work":  // trạng thái thẻ việc / dải việc (C4) — state của flow nằm ở views.js
+        fx.push({ fx: "work", m });
+        return fx;
       default:
         break;
     }

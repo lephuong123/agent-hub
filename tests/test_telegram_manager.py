@@ -138,8 +138,57 @@ async def test_manager_text_cannot_fake_system_message_or_html(make, tg):
     assert not msgs[-1].get("reply_markup")
 
 
+async def test_long_reply_document_mode_one_message_plus_md(make, tg):
+    """B4 plan-reply-ux: mặc định `chat.long_reply: document` → trả lời dài = ĐÚNG MỘT tin (khối đầu) + bản đầy đủ thành tệp .md,
+    không chia "i/n"; dòng `[[file:]]` không bao giờ lộ thô."""
+    d = await mk(make)
+    assert d.hub.config.get("chat.long_reply") == "document"
+    await say(tg, BOSS, "chào")
+    await wait_mgr(tg, BOSS)
+    before = len(mgr_msgs(tg, BOSS))
+    conv = d.hub.store.state_get("telegram.mgr_conv")[str(BOSS)]
+    huge = "Kết quả: xong.\n\n" + "\n\n".join(f"Đoạn {i}: " + "nội dung dài có dấu " * 30 for i in range(40)) + "\n\nCUỐI-CÙNG"
+    d.hub.publish(make_event("manager.reply", "boss", {"conversation_id": conv, "run_id": "r_doc", "text": huge}, run_id="r_doc"))
+    docs = await until(lambda: tg.documents(BOSS), timeout=15)
+    assert docs[-1]["filename"].endswith(".md") and "CUỐI-CÙNG".encode() in docs[-1]["_raw"]
+    await asyncio.sleep(0.3)
+    new = mgr_msgs(tg, BOSS)[before:]
+    assert len(new) == 1, [m["text"][:80] for m in new]
+    t = new[0]["text"]
+    assert "Kết quả: xong." in t and "/2)</b>" not in t and "(1/" not in t and "tệp .md đính kèm" in t and len(t) < 4096
+    assert "CUỐI-CÙNG" not in t and "[[file" not in t
+    # tin ngắn: vẫn một tin, không tệp
+    n_docs = len(tg.documents(BOSS))
+    d.hub.publish(make_event("manager.reply", "boss", {"conversation_id": conv, "run_id": "r_short", "text": "Ngắn gọn."}, run_id="r_short"))
+    await until(lambda: any("Ngắn gọn." in m["text"] for m in mgr_msgs(tg, BOSS)), timeout=15)
+    await asyncio.sleep(0.3)
+    assert len(tg.documents(BOSS)) == n_docs
+
+
+async def test_auto_report_card_is_one_message_plus_document(make, tg):
+    """B4: thẻ kết quả của hub (≤ 900 ký tự) + `[[file: reports/…]]` → đúng MỘT tin + tài liệu, dòng đánh dấu không lộ."""
+    d = await mk(make)
+    await say(tg, BOSS, "chào")
+    await wait_mgr(tg, BOSS)
+    before = len(mgr_msgs(tg, BOSS))
+    conv = d.hub.store.state_get("telegram.mgr_conv")[str(BOSS)]
+    cwd = d.hub.telegram.media.conv_root(conv)  # type: ignore[attr-defined]
+    cwd.mkdir(parents=True, exist_ok=True)
+    from cfharness.manager import reports
+
+    rel = reports.store_report(cwd, "BRD v4", "Toàn văn báo cáo\n" + "chi tiết " * 3000)
+    card = "⚠️ Xong 2/3 phần — BRD v4\nCần bạn: đăng nhập lại connector.\n" + reports.attach_line(rel, "chi tiết " * 3000)
+    d.hub.publish(make_event("manager.reply", "boss", {"conversation_id": conv, "run_id": None, "text": card, "kind": "notify"}))
+    docs = await until(lambda: tg.documents(BOSS), timeout=15)
+    assert docs[-1]["filename"].endswith(".md") and "Toàn văn báo cáo".encode() in docs[-1]["_raw"]
+    await asyncio.sleep(0.3)
+    new = mgr_msgs(tg, BOSS)[before:]
+    assert len(new) == 1 and "Xong 2/3 phần" in new[0]["text"] and "[[file" not in new[0]["text"]
+
+
 async def test_long_reply_split_into_parts(make, tg):
     d = await mk(make)
+    d.hub.config.set("chat.long_reply", "split")  # hành vi cũ (B4 plan-reply-ux: mặc định là document)
     await say(tg, BOSS, "chào")
     await wait_mgr(tg, BOSS)
     conv = d.hub.store.state_get("telegram.mgr_conv")[str(BOSS)]
@@ -166,6 +215,7 @@ async def test_long_reply_split_into_parts(make, tg):
 
 async def test_reply_over_max_chunks_sends_md_document_and_truncated_notice(make, tg):
     d = await mk(make)
+    d.hub.config.set("chat.long_reply", "split")
     await say(tg, BOSS, "chào")
     await wait_mgr(tg, BOSS)
     conv = d.hub.store.state_get("telegram.mgr_conv")[str(BOSS)]

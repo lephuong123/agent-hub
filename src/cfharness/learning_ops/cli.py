@@ -188,12 +188,34 @@ def cmd_golden(ctx: Any) -> int:
     return 0
 
 
+def _notify_stats_text(ns: dict[str, Any] | None) -> list[str]:
+    """plan-reply-ux A7: số notify / tin người, độ dài notify theo kênh, cặp "✅ rồi lỗi", lần cổng notify từ chối."""
+    if not ns:
+        return []
+
+    def num(v: Any) -> str:
+        return "-" if v is None else str(v)
+
+    o = ns["overall"]
+    lines = [f"tin chủ động: {o['notify']} notify / {o['user']} tin người = {num(o['per_user_message'])} notify mỗi tin người "
+             f"({o['hub_cards']} thẻ kết quả của hub) — độ dài p50 {num(o['p50'])} · p90 {num(o['p90'])} · max {num(o['max'])}"]
+    for k, b in (ns.get("by_channel") or {}).items():
+        lines.append(f"  {k:<15} {b['notify']:>4} notify / {b['user']:>4} tin người = {num(b['per_user_message']):>5}   "
+                     f"p50 {num(b['p50'])} · p90 {num(b['p90'])} · max {num(b['max'])}")
+    lines.append(f"cặp tin \"✅ rồi lỗi\" cùng việc trong 10 phút: {ns.get('ok_then_fail', 0)}")
+    rej = ns.get("rejected") or {}
+    if rej:
+        lines.append("cổng notify đã từ chối: " + ", ".join(f"{k}={v}" for k, v in sorted(rej.items())))
+    return lines
+
+
 def _style_text(r: dict[str, Any], *, verbose: bool = False) -> str:
     s = r["summary"]
+    extra = _notify_stats_text(r.get("notify_stats"))
     if not s["n"]:
         sk = ", ".join(f"{k}={v}" for k, v in sorted((s.get("skipped") or {}).items()))
-        return "(không có câu trả lời nào để chấm)" + (f" — bỏ qua: {sk}" if sk else "")
-    lines = [f"{s['passed']}/{s['n']} câu trả lời đạt phong cách — điểm trung bình {s['avg_score']}"]
+        return "\n".join(["(không có câu trả lời nào để chấm)" + (f" — bỏ qua: {sk}" if sk else "")] + extra)
+    lines = [f"{s['passed']}/{s['n']} câu trả lời đạt phong cách — điểm trung bình {s['avg_score']}"] + extra
     if s["by_rule"]:
         lines.append("vi phạm: " + ", ".join(f"{k}={v}" for k, v in s["by_rule"].items()))
     if s.get("skipped"):

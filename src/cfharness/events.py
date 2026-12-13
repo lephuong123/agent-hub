@@ -134,6 +134,7 @@ EVENT_LEVELS: dict[str, str] = {
     "policy.changed": "summary",
     "run.waiting_human": "summary",  # tiến trình đã dừng, chờ người duyệt (slot nhả, khoá giữ)
     "run.resumed": "summary",  # run được tiếp tục ở run mới (--resume)
+    "run.resume_deferred": "summary",  # lượt chạy tiếp sau duyệt chờ ngân sách ngày (không fail): {reason: budget, scope, owner}
     "run.auto_resume": "summary",  # tự resume lỗi tạm thời: {status: scheduled|started|skipped|exhausted, cause, attempt} (auto_resume.py)
     "run.repeated_failure": "summary",
     "recovery.reconciled": "summary",
@@ -160,6 +161,9 @@ EVENT_LEVELS: dict[str, str] = {
     "task.reassigned": "summary",  # đổi người làm task chưa chạy (giữ trong task gốc) — tasks.reassign
     "task.circuit_open": "summary",
     "task.requeue_exhausted": "summary",  # cost-guardrails: quá trần requeue run interrupted → task blocked
+    # plan-reply-ux D3 (dispatch/stuck.py): task mở/blocked không đổi > tasks.stale_after_h, không run sống → điều phối viên quyết
+    # (payload {task_id, status, idle_h, updated_at, stale_after_h, blocked}) — hub không bao giờ tự huỷ
+    "task.stale": "summary",
     # workspace-parallel D: task con tách vào worktree riêng (payload {root_id, branch, path, base, reason}), ghép vào nhánh tích hợp
     # ({root_id, branch, into, commit, how, needs_lockfile_refresh, merge_task_id?}), xung đột → task merge ({root_id, branch, into, files, merge_task_id})
     "task.isolated": "summary",
