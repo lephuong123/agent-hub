@@ -47,3 +47,28 @@ def test_scan_rules() -> None:
             self.conn.execute("SELECT 1")
     """)
     assert cab.scan_source(src) == [("bad", 5, "conn.execute"), ("bad", 6, "subprocess.run")]
+
+
+def test_scan_rules_heavy_store_reads() -> None:
+    """plan-reply-ux D4: hai chỗ làm daemon đứng 20–53 s (faults.log 2026-12-12) — `store.query_events` và `AdminExporter.export_once`
+    (→ `_collect_v2 → store.cost_since`) gọi đồng bộ trên loop. Truyền HÀM vào `store.read` (không gọi) thì hợp lệ."""
+    src = textwrap.dedent("""
+        async def bad(self):
+            evs = self.hub.store.query_events(run_id="r_1")
+            self.export_once()
+            self.hub.store.cost_since(t)
+
+        async def good(self):
+            store = self.hub.store
+            evs = await store.read(store.query_events, run_id="r_1")
+            await self.export_once_async()
+    """)
+    assert cab.scan_source(src) == [("bad", 3, "query_events"), ("bad", 4, "export_once"), ("bad", 5, "cost_since")]
+
+
+def test_admin_export_loop_and_mcp_events_not_in_baseline() -> None:
+    """Hai chỗ đã sửa (D4) không còn lời gọi chặn nào và không được ghi vào baseline (baseline chỉ được GIẢM)."""
+    keys = cab.counts(cab.scan())
+    base = cab.read_baseline()
+    for k in ("src/cfharness/admin_overview.py::_loop", "src/cfharness/mcp_server/rpc.py::mcp_events", "src/cfharness/daemon.py::_run_get"):
+        assert keys.get(k, 0) == 0 and base.get(k, 0) == 0, k

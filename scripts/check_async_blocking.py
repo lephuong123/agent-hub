@@ -13,6 +13,9 @@ ghi DB ngắn, theo lô, nhường loop (`await asyncio.sleep(0)`) giữa các l
 Vi phạm = trong thân một `async def` (không tính hàm/lambda lồng bên trong):
   - `<x>.conn.execute(...)` / `<x>.conn.executemany(...)`
   - `subprocess.run|call|check_call|check_output(...)`
+  - `<x>.query_events|cost_since|cost_today|export_once(...)` — hàm ĐỒNG BỘ quét bảng lớn (`events`/`runs`) đã từng làm daemon đứng
+    20–53 s (faults.log 2026-12-12: `events.query`, `admin_overview._collect_v2 → store.cost_since`; plan-reply-ux D4). Trong async gọi
+    qua `await store.read(store.query_events, …)` / `AdminExporter.export_once_async()`.
 Hàm sync do hàm async gọi KHÔNG bị xét (không suy luận được tĩnh) — đó là lý do có `Store.read`/`*_async` ở các vòng nền.
 Baseline = số vi phạm THEO (file, hàm). `--check` chỉ cho phép GIẢM.
 """
@@ -29,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "cfharness"
 BASELINE = ROOT / "scripts" / "async_blocking_baseline.txt"
 SUBPROCESS_FNS = ("run", "call", "check_call", "check_output")
+HEAVY_SYNC_FNS = ("query_events", "cost_since", "cost_today", "export_once")  # đồng bộ, quét bảng lớn — chỉ gọi trên luồng đọc
 
 
 def scan_source(src: str) -> list[tuple[str, int, str]]:
@@ -49,6 +53,8 @@ def scan_source(src: str) -> list[tuple[str, int, str]]:
                     out.append((fn.name, node.lineno, f"conn.{a.attr}"))
                 elif a.attr in SUBPROCESS_FNS and isinstance(a.value, ast.Name) and a.value.id == "subprocess":
                     out.append((fn.name, node.lineno, f"subprocess.{a.attr}"))
+                elif a.attr in HEAVY_SYNC_FNS:
+                    out.append((fn.name, node.lineno, a.attr))
             todo.extend(ast.iter_child_nodes(node))
     return sorted(out, key=lambda x: x[1])
 

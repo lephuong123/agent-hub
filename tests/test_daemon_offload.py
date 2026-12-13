@@ -166,6 +166,36 @@ async def test_offloaded_rpc_matches_inline(hub_home, method):
         d.hub.store.close()
 
 
+async def test_event_reads_run_on_reader_thread(hub_home):
+    """plan-reply-ux D4: đọc event của một run (tới 10k dòng + giải JSON) không chạy trên event loop — `events.query` (OFFLOAD_READS),
+    `run.get{events:true}` (trang run/transcript) và long-poll `mcp.events` đều đọc qua `Store.read`."""
+    d = Daemon(hub_home, runtime=FakeRuntime())
+    try:
+        d.hub.agents.create({"id": "w1", "name": "w1", "model": "haiku"})
+        d.hub.store.insert_run({"id": "r_ev", "agent_id": "w1", "kind": "adhoc", "status": "completed", "queued_at": iso(datetime.now(timezone.utc))})
+        d.hub.publish(make_event("tool.start", "w1", {"tool": "Read"}, run_id="r_ev"))
+        threads: list[str] = []
+        orig = d.hub.store.query_events
+
+        def spy(*a, **k):
+            threads.append(threading.current_thread().name)
+            return orig(*a, **k)
+
+        d.hub.store.query_events = spy
+        assert getattr(d.methods["events.query"], "offloaded", False)
+        assert [e["type"] for e in await _rpc(d, "events.query", {"run_id": "r_ev"})] == ["tool.start"]
+        r = await _rpc(d, "run.get", {"id": "r_ev", "events": True})
+        assert [e["type"] for e in r["events"]] == ["tool.start"]
+        res = await _rpc(d, "mcp.events", {"run_id": "r_ev", "wait_s": 0})
+        assert res["done"] is True
+        assert len(threads) >= 3 and all(t.startswith("cfh-db-read") for t in threads), threads
+        threads.clear()
+        r = await _rpc(d, "run.get", {"id": "r_ev"})  # không kèm event: một dòng, không cần luồng đọc
+        assert "events" not in r and threads == []
+    finally:
+        d.hub.store.close()
+
+
 async def test_read_after_write_same_flow(hub_home):
     d = Daemon(hub_home, runtime=FakeRuntime())
     try:

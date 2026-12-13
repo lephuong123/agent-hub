@@ -351,12 +351,18 @@ class Daemon:
             self.hub.runs.tick()
         return res
 
-    def _run_get(self, p: dict[str, Any]) -> dict[str, Any]:
+    def _run_row(self, p: dict[str, Any]) -> dict[str, Any]:
         run = self.hub.store.find_run(_req(p, "id"))
         if run is None:
             raise HubError(f"không tìm thấy run '{p['id']}'", code=-32004)
         if p.get("events"):
             run["events"] = [e.to_wire() for e in self.hub.store.query_events(run_id=run["id"])]
+        return run
+
+    async def _run_get(self, p: dict[str, Any]) -> dict[str, Any]:
+        """`run.get {id, events?}`. Kèm `events` (trang run, transcript — tới 10k event + giải JSON) → đọc trên luồng đọc của Store, không
+        chặn event loop (plan-reply-ux D4); không kèm = một dòng, đọc tại chỗ. `queue_wait` là trạng thái RAM → luôn đọc trên loop."""
+        run = await self.hub.store.read(self._run_row, p) if p.get("events") else self._run_row(p)
         qw = self.hub.runs.queue_wait.get(run["id"]) if run.get("status") == "queued" else None
         if qw:  # plan-local-models PR6: lý do run còn xếp hàng (RAM) — trạng thái hiển thị "Chờ model local" (present.display_state)
             run["queue_wait"] = qw

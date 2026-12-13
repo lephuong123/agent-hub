@@ -300,13 +300,15 @@ def _collect_v2(hub: "Hub", st: dict[str, Any], now: datetime, midnight: datetim
     return out
 
 
-def collect(hub: "Hub", *, up: bool = True, interval_s: float = 60, now: datetime | None = None) -> dict[str, Any]:
-    """Bản tóm tắt CHỈ SỐ LIỆU của hub này (đã qua `sanitize`)."""
+def collect(hub: "Hub", *, up: bool = True, interval_s: float = 60, now: datetime | None = None,
+            status: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Bản tóm tắt CHỈ SỐ LIỆU của hub này (đã qua `sanitize`). `status` = `hub.status()` đã đọc sẵn TRÊN LOOP (trạng thái RAM: run đang
+    chạy, hàng đợi, bus) — vòng nền gọi hàm này trên luồng đọc (`Store.read`), chỉ còn truy vấn DB qua `store.conn` chỉ đọc."""
     from .reports import outcome_counts
 
     now = (now or datetime.now()).astimezone()
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    st = hub.status()
+    st = status if status is not None else hub.status()
     store = hub.store
     oc = outcome_counts(store.conn, midnight.astimezone(timezone.utc))
     try:
@@ -465,7 +467,15 @@ class AdminExporter:
             self._logged.add(code)
             log.warning(msg, *args)
 
-    def export_once(self, *, up: bool = True) -> Path | None:
+    async def export_once_async(self, *, up: bool = True) -> Path | None:
+        """Vòng nền: `hub.status()` (RAM) đọc trên loop, phần còn lại (truy vấn `runs`/`events`/`audit_log`… + ghi file nhỏ) chạy trên
+        luồng đọc của Store — trước đây `_collect_v2 → store.cost_since` chạy thẳng trên loop làm daemon đứng (plan-reply-ux D4)."""
+        if not self.enabled:
+            return None
+        st = self.hub.status()
+        return await self.hub.store.read(self.export_once, up=up, status=st)
+
+    def export_once(self, *, up: bool = True, status: dict[str, Any] | None = None) -> Path | None:
         if not self.enabled:
             return None
         user = os_user()
@@ -480,7 +490,7 @@ class AdminExporter:
             return None
         tdir, tname = self.target()
         try:
-            data = collect(self.hub, up=up, interval_s=self.interval_s)
+            data = collect(self.hub, up=up, interval_s=self.interval_s, status=status)
             group = str(self.cfg("group") or "") or None
             warns = write_atomic(tdir, tname, data, group=group)
         except OSError as e:
@@ -536,7 +546,7 @@ class AdminExporter:
     async def _loop(self) -> None:
         while True:
             try:
-                self.export_once()  # chạy trên loop: kết nối SQLite của hub gắn với luồng này; ghi file nhỏ (< 2 KB)
+                await self.export_once_async()  # truy vấn DB trên luồng đọc (`Store.read`) — không chặn event loop
                 await asyncio.sleep(self.interval_s)
             except asyncio.CancelledError:
                 raise
