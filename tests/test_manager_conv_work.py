@@ -196,7 +196,7 @@ async def test_auto_report_marks_notify_with_task(d):
     conv = m._new_conv("web", "boss", "chat")["id"]
     add_task(h, "t_done", conv=conv, status="done", result_summary="Đã làm:\n- xong")
     h.store.state_set("manager", {"agent_id": "boss"})
-    assert m._report_task_done(h.tasks.row("t_done")) is True
+    assert m._report_task_done(h.tasks.row("t_done"))  # True, hoặc chính thẻ kết quả đã gửi (plan-reply-ux P2/P3)
     last = m.history(conv)[-1]
     assert last["role"] == "notify" and last["task_id"] == "t_done" and last["notify_kind"] in ("done", "need_human")
 
