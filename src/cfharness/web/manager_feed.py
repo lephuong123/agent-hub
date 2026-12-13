@@ -52,6 +52,9 @@ IDEM_TTL_S = 600.0
 PING = '{"t":"ping"}'  # nhịp giữ luồng (mỗi HEARTBEAT_S khi rảnh) — client không áp gì, chỉ đo im lặng
 LOBBY = "_"  # khoá phạm vi của Sảnh (hội thoại không gắn luồng)
 MAX_WATCH = 64
+WORK_IDS_MAX = 2000  # id task/run đang hiện ở các hội thoại (khung `work`, C4)
+WORK_ID_RE = __import__("re").compile(r"^[tr]_[A-Za-z0-9_\-]{1,64}$")
+WORK_STATE_RE = __import__("re").compile(r"^[a-z_]{1,32}$")
 
 # event làm đổi chấm/số chưa đọc của tab luồng → tính lại `ws.status` (gom WS_DEBOUNCE_S)
 WS_TRIGGERS = ("run.queued", "run.started", "workstream.updated", "manager.reply", "manager.designated")
@@ -118,6 +121,8 @@ def item_json(it: dict[str, Any], agent: str | None = None) -> dict[str, Any] | 
                       "cut": it.get("cut") or "", "agent": ag, "files": _files(text, ag)}
         if isinstance(it.get("direct"), dict):  # tin hub "giao trực tiếp" (present.direct_meta đã lọc) → island vẽ thẻ gọn
             out["direct"] = it["direct"]
+        elif it.get("notify"):  # tin báo gắn task (present.notify_meta đã lọc) → pill trạng thái + "Mở việc" (plan-reply-ux C6)
+            out.update({k: it[k] for k in ("notify_kind", "task_id") if it.get(k)})
         return out
     if k == "note":
         # cùng id với ghi chú client tự thêm khi nhận `run.end` lỗi ("n<run>") → ảnh chụp + phần phát lại sau cursor không ra hai ghi chú
@@ -203,10 +208,53 @@ class Converter:
     (không gộp chữ đã chạy) → trình duyệt nối lại giữa chừng / tải lại trang thấy cùng một mục. `mgr` = điều phối viên hiện tại (event agent
     khác chỉ dùng cho trạng thái luồng)."""
 
-    def __init__(self) -> None:
+    def __init__(self, work: "OrderedDict[str, str] | None" = None) -> None:
         self.mgr: str | None = None
+        # id task/run (thẻ việc, dải "Việc của cuộc trò chuyện này") → hội thoại đang hiện nó — `Feed.work_ids`, dùng chung qua epoch
+        self.work: OrderedDict[str, str] = work if work is not None else OrderedDict()
+
+    def note_work(self, ids: Any, conv: str | None) -> None:
+        """Ghi nhận id task/run đang hiện trong hội thoại `conv` → event trạng thái của chúng thành khung `work` (C4). Trần WORK_IDS_MAX."""
+        if not conv:
+            return
+        for x in ids or []:
+            if isinstance(x, str) and WORK_ID_RE.match(x):
+                self.work.pop(x, None)
+                self.work[x] = conv
+        while len(self.work) > WORK_IDS_MAX:
+            self.work.popitem(last=False)
+
+    def work_frame(self, ev: dict[str, Any], conv_ws: dict[str, str] | None = None) -> list[tuple[dict[str, Any], Scope]]:
+        """Khung `{t:"work", conv, ws, id, state, label, tone, ended_at}` (plan-reply-ux C4) cho `task.status` / `run.queued|started` / run kết thúc
+        (`source=="hub"`) của id đã ghi nhận — CHỈ id + từ khoá trạng thái (nhãn/tông từ bảng cố định của present), không chữ tự do."""
+        if not self.work:
+            return []
+        t = str(ev.get("type") or "")
+        p = ev.get("payload") or {}
+        if t == "task.status":
+            wid = p.get("task_id") or ev.get("task_id")
+            state = str(p.get("to") or "")
+            label, tone = P.TASK_STATUS.get(state, (state or "—", "muted"))
+            ended = ev.get("ts") if state in ("done", "archived") else None
+        elif t in ("run.queued", "run.started") or (t in TERMINAL_RUN_EVENTS and ev.get("source") == "hub"):
+            wid = ev.get("run_id")
+            state = t.removeprefix("run.") if t in ("run.queued", "run.started", "run.waiting_human") else str(p.get("outcome") or t.removeprefix("run."))
+            state = "running" if state == "started" else state
+            label, tone = P.run_status(state)
+            ended = None if state in P.LIVE_RUN else ev.get("ts")
+        else:
+            return []
+        conv = self.work.get(wid) if isinstance(wid, str) else None
+        if not conv or not WORK_STATE_RE.match(state):
+            return []
+        ws = (conv_ws or {}).get(conv)
+        return [({"t": "work", "conv": conv, "ws": ws, "id": wid, "state": state, "label": label, "tone": tone, "ended_at": ended},
+                 Scope(conv=conv, ws=ws))]
 
     def convert(self, ev: dict[str, Any], ctx: Scope | None = None, conv_ws: dict[str, str] | None = None) -> list[tuple[dict[str, Any], Scope]]:
+        return self.work_frame(ev, conv_ws) + self._convert(ev, ctx, conv_ws)
+
+    def _convert(self, ev: dict[str, Any], ctx: Scope | None = None, conv_ws: dict[str, str] | None = None) -> list[tuple[dict[str, Any], Scope]]:
         t = str(ev.get("type") or "")
         p = ev.get("payload") or {}
         rid = ev.get("run_id")
@@ -279,6 +327,9 @@ class Converter:
         if t == "manager.action":
             it = action_json(P.mgr_action_item(ev))
             conv = it.get("conversation_id") or sc.conv
+            tg = it.get("target") or {}
+            if tg.get("kind") in ("task", "run") and tg.get("id"):
+                self.note_work([tg["id"]], conv)  # thẻ việc mới của lượt này nhận khung `work` ngay, trước lần hỏi /api/manager/flow kế tiếp
             return [({"t": "act.item", "run": rid, "conv": conv, "ws": sc.ws, "item": it}, Scope(conv=conv, ws=sc.ws, side=True))]
         if t in TERMINAL_RUN_EVENTS and ev.get("source") == "hub" and rid:
             outcome = str(p.get("outcome") or t.removeprefix("run."))
@@ -362,7 +413,8 @@ class Feed:
         self.ring_bytes = 0
         self.ring_max = ring_max
         self.idle_stop_s = idle_stop_s
-        self.conv = Converter()
+        self.work_ids: OrderedDict[str, str] = OrderedDict()  # id task/run → hội thoại (khung `work`, C4) — giữ qua đổi epoch
+        self.conv = Converter(self.work_ids)
         self.epoch: str | None = None
         self.hub_seq: int | None = None
         self.ready = asyncio.Event()
@@ -514,7 +566,7 @@ class Feed:
                     info = msg["subscribed"] or {}
                     ep = info.get("epoch")
                     if self.epoch is not None and ep and ep != self.epoch:
-                        self.conv = Converter()
+                        self.conv = Converter(self.work_ids)
                         self.conv.mgr = mgr
                         self.runs.clear()
                         self.append({"t": "resync", "reason": "epoch"}, ALL)

@@ -404,7 +404,7 @@ def notify_event(hub: Any, ev: Any) -> Any:
 
 
 # method đọc mà MCP server (phiên Claude Code ngoài, token `mcp`) dùng — kết quả qua `mask_external` (daemon._dispatch_inner)
-MCP_MASKED = frozenset({"mcp.events", "mcp.run_status", "mcp.task_events", "mcp.open_requests", "task.get", "task.list", "team.get", "agent.get",
+MCP_MASKED = frozenset({"mcp.events", "mcp.run_status", "mcp.task_events", "mcp.open_requests", "task.get", "task.get_many", "task.list", "team.get", "agent.get",
                         "knowledge.show", "learn.feed", "learn.ledger", "run.get", "run.list", "question.list", "approval.list"})
 _REF_KIND = (("request_id", "approval"), ("question_id", "question"), ("run_id", "run"), ("task_id", "task"))
 

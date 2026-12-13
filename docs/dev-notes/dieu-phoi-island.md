@@ -102,6 +102,7 @@ Mỗi message là `data: {"t": "<loại>", …}` (không dùng trường `event:
 | `ws.status` | mọi tab | một `Tab` đầy đủ (chỉ phát khi đổi; gom `WS_DEBOUNCE_S=0.3` s; nguồn: run/task/câu hỏi/duyệt của MỌI agent, `workstream.updated`, `manager.reply`) — thay vòng hỏi lại 20 s |
 | `tabs.patch` | mọi tab | `active: [ws]`, `closed: [ws]` — thứ tự/tập tab đổi (mở, đóng, xoá luồng) |
 | `tick` | mọi tab | nhịp điều phối viên (`state`) — làm mới khối trạng thái |
+| `work` | hội thoại (`conv`, `ws`) | `id` (task `t_…` / run `r_…`), `state` (từ khoá `[a-z_]`: trạng thái task `task.status.to` hoặc run `queued|running|waiting_human|<outcome>`), `label`, `tone` (bảng cố định `present.TASK_STATUS`/`RUN_STATUS`), `ended_at` (ts khi kết thúc, ngược lại `null`) — plan-reply-ux C4. CHỈ id + từ khoá, không chữ tự do. Phát cho `task.status` / `run.queued|started` / run kết thúc (`source=="hub"`) của id đã ghi vào `Feed.work_ids` (thẻ việc, mục dải việc, task con — ghi khi island hỏi `/api/manager/flow?conv=`; đích `act.item` ghi ngay). Island đổi thẻ/mục tại chỗ (`util.patchWork`) rồi hỏi lại flow sau 1,5 s; SSE sống thì poll flow lùi về 30 s |
 
 "Hội thoại/luồng": gửi khi `conv` thuộc `c` của tab HOẶC `ws` thuộc `w` của tab. Lượt điều phối viên lấy `conv`/`ws` từ
 `run_opts.manager_conversation|manager_workstream` (cache 512 run); hội thoại Sảnh có `ws = "_"`.
@@ -342,3 +343,26 @@ Mã mới: `static/coord/scroll.js` (cuộn dính đáy — THUẦN), `static/co
   động, vẽ tới tin (kể cả tin cũ chưa vẽ), cuộn tới và tô (`.mm.hl`). Lượt chạy `kind=manager` → hội thoại qua `run_opts.manager_conversation`.
 - Ngân sách JS phục vụ sau thay đổi: ~44.7 KB / 45 KB (gộp vào `views.js` thay vì tệp riêng để tiết kiệm ~0.9 KB gzip theo tệp). Cỡ nguồn chặn
   ở 62.5 KB. Test: `tests/test_web_flow_in_chat.py`.
+
+## Việc của cuộc trò chuyện + thẻ việc sống (plan-reply-ux P5: C2–C7)
+- **Dải "Việc của cuộc trò chuyện này"** (C2): RPC đọc `manager.conv_work {conversation_id, limit=50}` (HUMAN_ONLY, `daemon.OFFLOAD_READS`,
+  `manager/conv_work.py`) → task người giao trong hội thoại (`tasks.manager_conversation_id`; task con = `parts`) + run điều phối viên khởi chạy
+  (`manager_tracked.run_conv`) + run `@agent` trực tiếp; trạng thái qua `present.display_state`, `bucket` need|running|waiting|done|failed, mục xong
+  quá 24 h bị bỏ. `GET /api/manager/flow?conv=mc_…` trả thêm `conv_work` (mục + `step` điền từ `flow.snapshot`) và `conv_counts`. Island: dải ghim
+  trên ô nhập ("▶ n đang chạy · 🙋 n cần bạn · ✓ n xong · ✕ n lỗi", `util.stripText`) → danh sách nhóm Cần bạn → Đang chạy → Đang chờ → Xong (24 h) →
+  Lỗi (popover trên desktop, sheet dưới trên mobile): agent, pill, "bắt đầu … trước" / "xong lúc HH:MM · thời lượng", bước hiện tại.
+- **Task con trong thẻ việc** (C3): `task.get_many` trả `subtasks` → thẻ có `parts {done,total}` + `subs` (≤ 20; agent, pill, bước) thu gọn
+  trong `<details>`. Thẻ còn có giờ bắt đầu/kết thúc (`started_at`/`ended_at`). Khối nhiều thẻ có dòng tóm "n đang chạy · n xong".
+- **SSE `work`** (C4): xem bảng trên.
+- **"Vừa xong"** (C5): `recent` của flow = agent rảnh có lượt kết thúc trong 2 h (≤ 8, mới trước) dưới "Đang làm" ở panel phải.
+- **Tin báo có thẻ** (C6): mọi notify gắn task (báo cáo hub tự gửi + `notify_owner` có `task_id` có thật) ghi `hub_state.manager_notify_msgs`
+  (`ManagerService.mark_notify`, ≤ 2000) → `manager.history`/event `manager.reply` mang `notify_kind` + `task_id` → `present.notify_meta` (regex
+  `[a-z_]`, `t_…`) → Item vẽ pill trạng thái HIỆN TẠI của task (thẻ việc đã nạp; chưa có → theo `notify_kind`) + link "Mở việc".
+- **Hiệu năng** (C7): `/api/manager/flow` dùng `flow.snapshot` (gọn: agent/trạng thái/run hiện tại/tool cuối/lượt cuối + approval + 3 số của hub,
+  đọc DB trên luồng đọc; tool cuối chép nguyên khối từ RAM) thay `tui.snapshot`, `task.get_many {ids}` (3 truy vấn cho cả lô) thay N × `task.get`
+  — cả ba RPC mới ∈ `OFFLOAD_READS`. Daemon cũ thiếu RPC → web lùi về `tui.snapshot` / `task.get`.
+- **Ngân sách JS:** phần dựng theo dữ liệu flow (khay "Cần bạn", "Đội đang làm gì" + "Vừa xong", thẻ việc + task con, danh sách việc) chuyển sang
+  module NẠP LƯỜI `static/coord/lazy/{work,group}.js` (import động qua `Lz` của views.js khi cần vẽ — dữ liệu flow luôn tới SAU khi module nạp xong
+  nên không trễ thêm). Import map có cả `coord/lazy/*.js` (mang `?v=`), route `/static/coord/lazy/<tệp>` phục vụ bản `jsmin`. Ngân sách tải đầu
+  (`coord/*.js` + vendor, 48 KB) không đổi và còn GIẢM (47.8 → 47.7 KB); module lười chặn riêng ở 6 KB gzip. Test: `tests/test_web_flow_in_chat.py`,
+  `tests/test_manager_conv_work.py`, `tests/coord_work_check.mjs`.

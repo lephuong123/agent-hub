@@ -10,6 +10,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **Điều phối: thấy ngay việc của cuộc trò chuyện đang chạy tới đâu.** Dải mỏng trên ô nhập ("▶ 2 đang chạy · 🙋 1 cần bạn · ✓ 5 xong") mở danh sách việc nhóm theo trạng thái kèm agent, giờ bắt đầu/xong, thời lượng và bước đang làm; thẻ việc bung được các phần việc con ("2/3 phần xong"), đổi trạng thái tức thì khi việc chạy/xong/lỗi thay vì chờ tải lại; panel "Đội đang làm gì" có thêm mục "Vừa xong" (2 giờ gần nhất); tin báo "✅ Xong việc…" có pill trạng thái và link "Mở việc". Trang Điều phối gọi daemon nhẹ hơn (một truy vấn cho cả lô việc).
 - **Mất đăng nhập Claude được chặn ngay, việc nền lỗi lặp tự dừng, thẻ việc trong chat không còn kẹt "đang tải…".** Hub nhận ra thông điệp thật "OAuth session expired / token revoked" nên dừng mọi run cloud và việc nền (eval, học, trích xuất memory, lịch) sau lỗi đầu tiên, hiện banner "Mất đăng nhập Claude" trên mọi trang web và gửi một tin Telegram/Slack; một loại việc nền lỗi cùng lỗi ≥ 5 lần trong 10 phút thì tạm dừng 30 phút (`runs.kind_breaker`). Daemon thôi đứng vì xuất tổng quan máy và đọc diễn biến run trên vòng xử lý chính.
 
 ---

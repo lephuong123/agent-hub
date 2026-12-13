@@ -313,6 +313,22 @@ class ManagerService:
             st = dict(list(st.items())[-2000:])
         self.hub.store.state_set(self.ISSUED_KEY, st)
 
+    NOTIFY_KEY = "manager_notify_msgs"  # id tin notify → {notify_kind, task_id} (plan-reply-ux C6) — không cần cột mới
+    NOTIFY_MARKS_MAX = 2000
+
+    def mark_notify(self, mid: Any, notify_kind: str, task_id: Any = None) -> None:
+        """Nhớ loại + task của MỘT tin `notify` (báo cáo hub tự gửi, notify_owner của điều phối viên) → `manager.history` trả kèm
+        `notify_kind`/`task_id` → web vẽ pill trạng thái + "Mở việc" ở đầu tin (`hub_state.manager_notify_msgs`, ≤ NOTIFY_MARKS_MAX tin
+        gần nhất; tin cũ hơn chỉ còn chữ). Chỉ id task dạng `t_…` (khác → bỏ)."""
+        if not mid:
+            return
+        tid = str(task_id) if isinstance(task_id, str) and task_id.startswith("t_") and len(task_id) <= 66 else None
+        st = dict(self.hub.store.state_get(self.NOTIFY_KEY) or {})
+        st[str(int(mid))] = {"notify_kind": str(notify_kind or "info")[:32], **({"task_id": tid} if tid else {})}
+        if len(st) > self.NOTIFY_MARKS_MAX:
+            st = dict(list(st.items())[-self.NOTIFY_MARKS_MAX:])
+        self.hub.store.state_set(self.NOTIFY_KEY, st)
+
     def is_issued(self, run_id: str | None) -> bool:
         return bool(run_id) and run_id in (self.hub.store.state_get(self.ISSUED_KEY) or {})
 
@@ -485,12 +501,14 @@ class ManagerService:
         self._conv_row(cid)
         rows = self.conn.execute("SELECT * FROM (SELECT * FROM manager_messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?) ORDER BY id",
                                  (cid, int(limit))).fetchall()
-        marks = self.direct.message_marks() if any(r["role"] == "notify" for r in rows) else {}
+        has_notify = any(r["role"] == "notify" for r in rows)
+        marks = self.direct.message_marks() if has_notify else {}
+        nmarks = (self.hub.store.state_get(self.NOTIFY_KEY) or {}) if has_notify else {}
         out = []
         for r in rows:
             row = {"id": r["id"], "role": r["role"], "text": r["text"], "run_id": r["run_id"], "ts": r["ts"]}
-            mk = marks.get(str(r["id"])) if r["role"] == "notify" else None
-            if mk:  # tin hub của lệnh trực tiếp @agent/@team (manager/direct.py): notify_kind + đích, không cần cột mới
+            mk = (marks.get(str(r["id"])) or nmarks.get(str(r["id"]))) if r["role"] == "notify" else None
+            if mk:  # lệnh trực tiếp @agent/@team (manager/direct.py) hoặc notify gắn task (mark_notify): notify_kind + đích, không cần cột mới
                 row.update({k: v for k, v in mk.items() if v is not None})
             out.append(row)
         return out
@@ -1098,6 +1116,8 @@ class ManagerService:
             mid = self._add_msg(conv["id"], "notify", text, None)
             if direct:
                 self.direct.mark_message(mid, "direct_done", "team", t.get("team_id"), task_id=t["id"])
+            else:
+                self.mark_notify(mid, "need_human" if task_report.needs_owner(t) else "done", t["id"])
             self.hub.audit.record("manager.notify", self.agent_id(), None, {"text": text[:1000], "kind": "task_report", "task_id": t["id"],
                                                                              "conversation_id": conv["id"]},
                                   actor="hub", channel="manager", target=conv["id"], summary="hub.task_report")

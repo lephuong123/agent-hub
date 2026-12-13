@@ -838,11 +838,16 @@ class ManagerOps:
         # cất vào hội thoại nhịp (Sảnh chưa có cuộc nào của người) → kênh chat coi như chưa có hội thoại: gửi mọi chat như trước
         chan = conv["channel"] if conv and conv["channel"] != "heartbeat" else None
         kind = str(a.get("kind") or "info")
+        tid = a.get("task_id") if isinstance(a.get("task_id"), str) and str(a.get("task_id")).startswith("t_") else None
+        tid = tid if tid and self.hub.tasks.maybe(tid) else None  # chỉ task có thật (link "Mở việc" không trỏ vào chỗ trống)
+        if mid:  # web vẽ pill trạng thái + "Mở việc" ở đầu tin (plan-reply-ux C6)
+            self.svc.mark_notify(mid, kind, tid)
         audit_id = self.hub.audit.record("manager.notify", self.mid, self.run["id"], {"text": text[:1000], "kind": kind, "conversation_id": cid},
                                          actor=self.actor, channel="manager", target=cid, summary="manager.notify")
         self.hub.publish(make_event("manager.reply", self.mid, {"conversation_id": cid, "run_id": self.run["id"], "text": text[:TEXT_MAX],
                                                                **({"message_id": mid} if mid else {}),
                                                                **({"truncated": True} if len(text) > TEXT_MAX else {}),
+                                                               **({"task_id": tid} if tid else {}),
                                                                "channel": chan, "kind": "notify", "notify_kind": kind, "ok": True,
                                                                "conversation_guessed": bool(conv) and guessed},
                                     run_id=self.run["id"]))

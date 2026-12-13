@@ -96,6 +96,15 @@ def _seed(d: Daemon) -> dict:
     for i in range(20):
         h.publish(make_event("tool.start" if i % 2 else "learning.applied", "w1", {"tool": "Read", "i": i}, run_id="r_1"))
     h.audit.record("agent.update", "w1", None, {"x": 1}, actor="user", channel="cli", principal="os:boss", outcome="ok")
+    # plan-reply-ux P5: hội thoại điều phối có task (+ task con) và run điều phối viên khởi chạy
+    cid = h.manager._new_conv("web", "w1", "x")["id"]
+    s.conn.execute("UPDATE manager_conversations SET id='mc_seed' WHERE id=?", (cid,))
+    q = iso(now - timedelta(hours=2))
+    s._insert("tasks", {"id": "t_seed", "title": "Việc", "status": "running", "assignee_agent_id": "w1", "manager_conversation_id": "mc_seed",
+                        "current_run_id": "r_1", "created_at": q, "updated_at": q, "started_at": q})
+    s._insert("tasks", {"id": "t_sub", "title": "Phần", "status": "done", "assignee_agent_id": "w2", "origin_task_id": "t_seed",
+                        "created_at": q, "updated_at": q, "done_at": q})
+    s.state_set("manager_tracked", {"run_conv": {"r_3": "mc_seed"}})
     return {"agent": "w1", "run": "r_1"}
 
 
@@ -113,6 +122,9 @@ PARAMS = {
     "approval.stats": [{}, {"days": 365}],
     "audit.list": [{}, {"principal": "os:boss"}],
     "audit.activity": [{}],
+    "manager.conv_work": [{"conversation_id": "mc_seed"}, {"conversation_id": "mc_seed", "limit": 1}],
+    "task.get_many": [{"ids": ["t_seed", "t_sub", "t_none"]}, {"ids": []}],
+    "flow.snapshot": [{}],
 }
 
 

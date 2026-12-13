@@ -143,6 +143,40 @@ class TaskService:
         ]
         return out
 
+    GET_MANY_MAX = 50
+    MANY_KEYS = ("id", "title", "status", "assignee_agent_id", "team_id", "kind", "origin_task_id", "decomposed", "current_run_id",
+                 "block_reason", "wait_reason", "created_at", "updated_at", "started_at", "done_at", "manager_conversation_id")
+
+    def get_many(self, ids: Any) -> dict[str, dict[str, Any]]:
+        """`task.get_many {ids}` (plan-reply-ux C7) → `{id: task}` — bản GỌN của `task.get` cho thẻ việc của web (trạng thái, run, task con),
+        BA truy vấn cho cả lô thay vì N × (task + cha/con + bình luận + run) của `task.get`. Id không có/đã xoá bị bỏ (không lỗi).
+        Mỗi task: `MANY_KEYS` + `result_summary` (≤ 300 ký tự như `task.list`) + `runs` (như `task.get`, không `error`) + `subtasks`
+        (task con do lead tách — `origin_task_id`: id, title, status, assignee_agent_id, role, block_reason, current_run_id)."""
+        want = [str(x) for x in (ids or []) if isinstance(x, str) and x][: self.GET_MANY_MAX]
+        want = list(dict.fromkeys(want))
+        if not want:
+            return {}
+        js = json.dumps(want)
+        out: dict[str, dict[str, Any]] = {}
+        for r in self.conn.execute(f"SELECT {', '.join(self.MANY_KEYS)}, result_summary FROM tasks "
+                                   "WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL", (js,)):
+            d = {k: r[k] for k in self.MANY_KEYS}
+            d["result_summary"] = _trunc(r["result_summary"], 300)
+            d["runs"], d["subtasks"] = [], []
+            out[d["id"]] = d
+        if not out:
+            return {}
+        have = json.dumps(list(out))
+        for r in self.conn.execute(
+                "SELECT id, task_id, agent_id, kind, status, outcome, queued_at, started_at, ended_at FROM runs "
+                "WHERE task_id IN (SELECT value FROM json_each(?)) ORDER BY queued_at, rowid", (have,)):
+            out[r["task_id"]]["runs"].append({k: r[k] for k in r.keys() if k != "task_id"})
+        for r in self.conn.execute(
+                "SELECT id, origin_task_id, title, status, assignee_agent_id, role, block_reason, current_run_id FROM tasks "
+                "WHERE origin_task_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL ORDER BY created_at, rowid", (have,)):
+            out[r["origin_task_id"]]["subtasks"].append({k: r[k] for k in r.keys() if k != "origin_task_id"})
+        return out
+
     def last_work_run(self, task_id: str) -> dict[str, Any] | None:
         r = self.conn.execute("SELECT id FROM runs WHERE task_id=? AND kind='task' ORDER BY queued_at DESC, rowid DESC LIMIT 1", (task_id,)).fetchone()
         return self.store.get_run(r[0]) if r else None

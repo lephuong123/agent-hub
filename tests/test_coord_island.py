@@ -59,6 +59,11 @@ def test_import_map_versioned_and_covers_island_modules():
     assert {"main.js", "store.js", "sse.js", "views.js", "composer.js", "util.js", "api.js"} <= set(mods)
     for m in mods:
         assert imap[f"/static/coord/{m}"].startswith(f"/static/coord/{m}?v=")
+    # module nạp lười (plan-reply-ux P5) cũng mang ?v= — import động "./lazy/work.js" của views.js đi qua import map
+    lazy = sorted(p.name for p in (STATIC / "coord" / "lazy").glob("*.js"))
+    assert {"work.js", "group.js"} <= set(lazy)
+    for m in lazy:
+        assert imap[f"/static/coord/lazy/{m}"].startswith(f"/static/coord/lazy/{m}?v=")
     csp = C.csp_with(C.import_map())
     h = base64.b64encode(hashlib.sha256(C.import_map().encode()).digest()).decode()
     assert f"script-src 'self' 'sha256-{h}'" in csp and "'unsafe-inline'" not in csp
@@ -66,7 +71,7 @@ def test_import_map_versioned_and_covers_island_modules():
 
 def test_island_sources_have_no_unsafe_dom_sinks():
     """Chữ agent chỉ qua children của htm (escape); HTML duy nhất = `it.html` (present.md của server)."""
-    for f in (STATIC / "coord").glob("*.js"):
+    for f in [*(STATIC / "coord").glob("*.js"), *(STATIC / "coord" / "lazy").glob("*.js")]:
         src = f.read_text(encoding="utf-8")
         assert "innerHTML" not in src and "insertAdjacentHTML" not in src and "eval(" not in src, f.name
         if f.name == "views.js":
@@ -94,6 +99,15 @@ def test_store_and_sse_reducer_headless():
                        encoding="utf-8", timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "FAIL" not in r.stdout and "ALL OK" in r.stdout and r.stdout.count("\nok ") >= 40, r.stdout
+
+
+@pytest.mark.skipif(not NODE, reason="cần Node để chạy logic dải việc của island")
+def test_work_strip_logic_headless():
+    """plan-reply-ux P5: nhóm/chữ thời gian của danh sách việc (lazy/group.js), chữ dải + đổi tại chỗ theo khung SSE `work` (util.js)."""
+    r = subprocess.run([NODE, str(ROOT / "tests" / "coord_work_check.mjs"), str(ROOT)], capture_output=True, text=True,
+                       encoding="utf-8", timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "FAIL" not in r.stdout and "ALL OK" in r.stdout and r.stdout.count("\nok ") >= 15, r.stdout
 
 
 @pytest.mark.skipif(not NODE, reason="cần Node để chạy logic dòng thời gian của island")
@@ -131,7 +145,8 @@ def test_wheel_contains_vendor_and_island(tmp_path):
     assert r.returncode == 0, r.stderr
     whl = next(tmp_path.glob("*.whl"))
     names = set(zipfile.ZipFile(whl).namelist())
-    want = [f"cfharness/web/static/{x}" for x in [*C.VENDOR.values(), "coord/main.js", "coord/store.js", "coord.css", "vendor/README.md"]]
+    want = [f"cfharness/web/static/{x}" for x in [*C.VENDOR.values(), "coord/main.js", "coord/store.js", "coord/lazy/work.js",
+                                                    "coord/lazy/group.js", "coord.css", "vendor/README.md"]]
     want.append("cfharness/web/templates/manager_next.html")
     for n in want:
         assert n in names, n

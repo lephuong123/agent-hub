@@ -188,7 +188,15 @@ def test_minified_island_parses_and_store_checks_pass(tmp_path):
         chk.write_text(m, encoding="utf-8")
         r = subprocess.run([NODE, "--check", str(chk)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         assert r.returncode == 0, (f.name, r.stderr)
-    for script in ("coord_store_check.mjs", "coord_timeline_check.mjs"):
+    (st / "coord" / "lazy").mkdir()
+    for f in sorted((STATIC / "coord" / "lazy").glob("*.js")):  # module nạp lười (plan-reply-ux P5) cũng phải parse sau jsmin
+        m = jsmin.minify(f.read_text(encoding="utf-8"))
+        (st / "coord" / "lazy" / f.name).write_text(m, encoding="utf-8")
+        chk = tmp_path / ("lazy_" + f.stem + ".mjs")
+        chk.write_text(m, encoding="utf-8")
+        r = subprocess.run([NODE, "--check", str(chk)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        assert r.returncode == 0, (f.name, r.stderr)
+    for script in ("coord_store_check.mjs", "coord_timeline_check.mjs", "coord_work_check.mjs"):
         r = subprocess.run([NODE, str(ROOT / "tests" / script), str(tmp_path)], capture_output=True, text=True, encoding="utf-8", timeout=120)
         assert r.returncode == 0 and "ALL OK" in r.stdout, (script, r.stdout[-2000:], r.stderr)
 
@@ -203,6 +211,23 @@ def test_served_island_js_gzip_budget():
     # 2026-11-28: +3 KB cho lệnh trực tiếp @agent/@team (popup combobox ARIA + chip + thẻ direct_*, plan-mention-direct PR2) → 48 KB.
     # Chủ repo chốt 2026-11-29: nâng ngân sách 45 → 48 KB cho tính năng này (không tách module nạp lười).
     assert total < 48_000, total
+
+
+def test_served_lazy_island_js_gzip_budget():
+    """Module NẠP LƯỜI của island (`coord/lazy/*.js` — khay "Cần bạn", "Đội đang làm gì", thẻ việc, dải việc; plan-reply-ux P5) không nằm
+    trong ngân sách tải đầu trang ở trên nhưng có trần riêng: 6 KB gzip bản phục vụ (đo lúc thêm ~3.3 KB)."""
+    total = sum(len(gzip.compress(jsmin.minify(f.read_text(encoding="utf-8")).encode(), 9)) for f in (STATIC / "coord" / "lazy").glob("*.js"))
+    assert 0 < total < 6_000, total
+
+
+async def test_lazy_island_js_route_serves_minified(menv):
+    e = menv
+    await e.login()
+    src = (STATIC / "coord" / "lazy" / "work.js").read_text(encoding="utf-8")
+    r = await e.client.get("/static/coord/lazy/work.js?v=1")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript")
+    assert len(r.text) < len(src) and "export function WorkList" in r.text and "NẠP LƯỜI" not in r.text
+    assert (await e.client.get("/static/coord/lazy/khongco.js")).status_code == 404
 
 
 async def test_coord_js_route_serves_minified(menv):

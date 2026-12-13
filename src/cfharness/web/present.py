@@ -1321,6 +1321,24 @@ def mgr_message(m: dict[str, Any]) -> dict[str, Any] | None:
     d = direct_meta(m) if out["notify"] else None
     if d:
         out["direct"] = d
+    elif out["notify"]:
+        out.update(notify_meta(m))
+    return out
+
+
+NOTIFY_KIND_RE = _re.compile(r"^[a-z][a-z_]{0,31}$")
+NOTIFY_TASK_RE = _re.compile(r"^t_[A-Za-z0-9_\-]{1,64}$")
+
+
+def notify_meta(m: dict[str, Any]) -> dict[str, Any]:
+    """Tin `notify` thường (báo cáo hub tự gửi / notify_owner của điều phối viên — plan-reply-ux C6) → `{notify_kind?, task_id?}` để island
+    vẽ pill trạng thái + "Mở việc" ở đầu tin. Chỉ từ khoá `[a-z_]` và id task `t_…` qua regex (island dựng link nội bộ /tasks/<id>)."""
+    out: dict[str, Any] = {}
+    nk, tid = m.get("notify_kind"), m.get("task_id")
+    if isinstance(nk, str) and NOTIFY_KIND_RE.match(nk):
+        out["notify_kind"] = nk
+    if isinstance(tid, str) and NOTIFY_TASK_RE.match(tid):
+        out["task_id"] = tid
     return out
 
 
