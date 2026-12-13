@@ -356,6 +356,11 @@ DEFAULTS: dict[str, Any] = {
         # task người giao xong → hub TỰ gửi báo cáo (Đã làm / Còn mở / Cần bạn) về hội thoại đã giao việc, không chờ điều phối viên
         # quyết có notify_owner hay không (task_report.py). Tắt = như cũ: chỉ điều phối viên báo.
         "auto_report_tasks": True,
+        # plan-reply-ux P2: báo cáo việc xong = thẻ kết quả ngắn + tài liệu `reports/` trong workspace hội thoại (manager/reports.py)
+        "report": {
+            "card_max_chars": 900,  # trần thẻ kết quả hub gửi người (task_report.owner_report); phần vượt chỉ ở tài liệu
+            "summary_max_chars": 4000,  # trần `tasks.result_summary` (A3); bản đầy đủ ở tài liệu / kết quả run (0 = không cắt)
+        },
         "approval_wait_min": 2,  # approval chờ người lâu hơn N phút → sự kiện cho tick (điều phối viên xin phép người bằng nút)
         "crash_repeat": 2,  # run crashed/failed lặp ≥ N lần/giờ cùng agent → sự kiện
         "max_pending_events": 40,  # trần sự kiện đưa vào một prompt tick (cũ hơn bị gộp đếm)

@@ -53,7 +53,7 @@ from ..events import HubEvent, make_event
 from ..logs import RunLogger, run_logger
 from ..oscompat import pid_alive
 from ..store import now_iso
-from ..task_report import compose_root, pick_summary
+from ..task_report import cap_pointer, cap_summary, compose_root, pick_summary, root_outcome
 from . import routing
 from .plan import PLAN_SCHEMA, REVIEW_SCHEMA, PlanError, validate_plan, validate_review
 
@@ -1118,7 +1118,7 @@ class TaskDispatcher:
             if oc == "completed" and not op and self.cfg("require_completion_call"):
                 self.store.update_run(run["id"], {"status": "protocol_violation", "outcome": "protocol_violation", "error": "kết thúc mà không gọi task_complete/task_block"})
                 return self._on_failure(t, run, "protocol_violation")
-            summary = pick_summary(sig.get("summary"), run.get("summary"))  # bản đầy đủ hơn: tin nhắn cuối hay summary của task_complete
+            summary = self._capped_summary(t, pick_summary(sig.get("summary"), run.get("summary")), run)  # bản có khung, ≤ trần (A3)
             result = sig.get("result") if sig.get("result") is not None else run.get("result_json")
             data = {"result_summary": summary, "result_json": result, "consecutive_failures": 0, "current_run_id": None, "rate_limit_hits": 0}
             needs_review = op == "request_review" or (t.get("team_id") and self.teams.policies(t["team_id"]).review_required) or (t.get("overrides") or {}).get("review")
@@ -1207,6 +1207,32 @@ class TaskDispatcher:
         self.tasks.set_status(t["id"], to, reason=f"{oc} — thử lại ({n}/{limit})", current_run_id=None, consecutive_failures=n,
                               retry_from_run_id=run["id"] if keep_parent else None)
 
+    def _summary_max(self) -> int:
+        try:
+            return int(self.hub.config.get("manager.report.summary_max_chars") or 0)
+        except (KeyError, TypeError, ValueError):
+            return 4000
+
+    def _capped_summary(self, t: dict[str, Any], summary: str, run: dict[str, Any]) -> str:
+        """A3 plan-reply-ux: `tasks.result_summary` ≤ `manager.report.summary_max_chars` (+ dòng trỏ). Bản đầy đủ → tài liệu `reports/`
+        của hội thoại đã giao việc (nếu có điều phối viên + hội thoại gốc, task KHÔNG mang nhãn local_only); luôn trỏ thêm run (giữ
+        nguyên văn tin cuối / `task_complete`)."""
+        limit = self._summary_max()
+        if limit <= 0 or len(summary) <= limit:
+            return summary
+        doc = None
+        mgr = getattr(self.hub, "manager", None)
+        try:
+            from ..privacy import task_label
+
+            if mgr is not None and not task_label(self.store.conn, t["id"]):
+                cid = mgr.origin_conversation(task_id=t["id"])
+                if cid:
+                    doc = mgr.store_report(cid, f"Báo cáo đầy đủ — {t.get('title') or t['id']}", summary)
+        except Exception:  # best-effort: thiếu tài liệu vẫn rút gọn, dòng trỏ chỉ về run
+            log.warning("không ghi được tài liệu bản đầy đủ của task %s", t.get("id"), exc_info=True)
+        return cap_summary(summary, limit, cap_pointer(len(summary), doc, run.get("id")))
+
     def _after_done(self, t: dict[str, Any]) -> None:
         try:
             self.integrator.on_done(t)  # luồng D: ghép task con cô lập / task merge TRƯỚC khi thăng task con và xét task gốc
@@ -1258,9 +1284,10 @@ class TaskDispatcher:
             rj: dict[str, Any] = {"subtasks": res, "final": final}
             if fin is not None:
                 rj["integration"] = fin["result"]
+            rj["outcome_level"] = root_outcome(subs)[0]  # A2: mức kết quả tất định → biểu tượng thẻ kết quả (task_report.owner_level)
+            composed = compose_root(subs, open_extra=(fin or {}).get("open_extra"), need_extra=(fin or {}).get("need_extra"))
             self.tasks.set_status(rid, "done", reason="mọi task con đã done",  # gộp Đã làm/Còn mở/Cần bạn của task con (+ nhánh tích hợp)
-                                  result_summary=compose_root(subs, open_extra=(fin or {}).get("open_extra"), need_extra=(fin or {}).get("need_extra")),
-                                  result_json=rj)
+                                  result_summary=cap_summary(composed, self._summary_max()), result_json=rj)
             return
         blocked = [s for s in subs if s["status"] == "blocked"]
         if blocked and root["status"] != "blocked":

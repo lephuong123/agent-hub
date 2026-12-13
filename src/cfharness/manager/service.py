@@ -1093,7 +1093,7 @@ class ManagerService:
         if task_label(self.hub.store.conn, t["id"]):  # PR5: hội thoại điều phối viên = ngữ cảnh cloud + kênh chat → chỉ metadata
             text = f"Task {t['id']} đã xong. {PRIVATE_TEXT}"
         else:
-            text = task_report.owner_report(t)
+            text = self._task_card(t, conv["id"])
         try:
             mid = self._add_msg(conv["id"], "notify", text, None)
             if direct:
@@ -1112,6 +1112,47 @@ class ManagerService:
             log.exception("không gửi được báo cáo task %s", t.get("id"))
             return False
         return True
+
+    def report_cfg(self, key: str, default: int) -> int:
+        try:
+            return int(self.cfg(f"report.{key}", default))
+        except (TypeError, ValueError):
+            return default
+
+    def store_report(self, conv_id: str, title: str | None, text: str, *, data_label: str | None = None) -> str | None:
+        """B1 plan-reply-ux: tài liệu báo cáo vào `workspaces/conv-<cid>/reports/` của agent điều phối → `reports/<tên>.md`
+        (tương đối theo cwd hội thoại — đúng gốc mà `[[file: …]]` của Telegram/Slack và `/files/view` đọc). Không có điều phối viên /
+        ghi lỗi → None (bên gọi gửi thẻ không kèm tài liệu); nhãn local_only → None, không ghi nội dung."""
+        from . import reports
+
+        aid = self.agent_id()
+        if not aid or data_label:
+            return None
+        try:
+            return reports.store_report(self._conv_cwd(aid, conv_id), title, text, data_label=data_label)
+        except Exception:  # best-effort: thẻ vẫn gửi, chỉ thiếu tài liệu
+            log.warning("manager: không ghi được tài liệu báo cáo cho hội thoại %s", conv_id, exc_info=True)
+            return None
+
+    def _task_card(self, t: dict[str, Any], conv_id: str) -> str:
+        """A1: thẻ kết quả ngắn (≤ `manager.report.card_max_chars`) + toàn văn thành tài liệu `reports/` (một dòng `[[file: …]]`).
+        Task tóm tắt đã bị rút gọn lúc lưu (A3) mà bản đầy đủ đã nằm trong tài liệu của CÙNG hội thoại → gắn chính tài liệu đó."""
+        from . import reports
+
+        card, full = task_report.owner_report(t, card_max=self.report_cfg("card_max_chars", 900))
+        if full is None:
+            return card
+        ref, aid = task_report.full_doc_ref(t.get("result_summary")), self.agent_id()
+        if ref and aid:
+            try:
+                doc = (Path(self._conv_cwd(aid, conv_id)) / ref).read_text(encoding="utf-8", errors="replace") if reports.NAME_RE.match(
+                    ref.rpartition("/")[2]) and not (Path(self._conv_cwd(aid, conv_id)) / ref).is_symlink() else None
+            except OSError:
+                doc = None  # tài liệu không còn (hội thoại khác / đã dọn) → ghi tài liệu mới từ bản đã rút gọn
+            if doc is not None:
+                return card + "\n" + reports.attach_line(ref, doc)
+        rel = self.store_report(conv_id, str(t.get("title") or "") or "Báo cáo việc", full)
+        return card + ("\n" + reports.attach_line(rel, full) if rel else "")
 
     def _push(self, kind: str, key: str, summary: str, *, cap: int = 300, **data: Any) -> None:
         if key in self._pending_keys:

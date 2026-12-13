@@ -8,6 +8,10 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+- **Báo cáo việc xong gọn hơn và nói đúng kết quả:** hub gửi một thẻ kết quả ngắn (≤ 900 ký tự: biểu tượng ✅ xong / ⚠️ còn dở / ❌ chưa làm được / 🙋 cần bạn, câu kết quả do hub tính từ trạng thái từng phần việc, "Chưa xong", "Cần bạn") thay vì chép nguyên báo cáo dài; toàn văn nằm trong tệp `reports/….md` gắn kèm (Telegram/Slack gửi thành tệp). Không còn ✅ "Đã xong cả n phần" cho việc thực ra chưa xong. Tóm tắt lưu vào task giới hạn 4.000 ký tự (bản đầy đủ ở tài liệu / kết quả run). Cấu hình: `manager.report.card_max_chars`, `manager.report.summary_max_chars`.
+
 ## v0.2.50 — 2026-12-07
 
 Tiếp đợt sửa "hub đứng, chat với điều phối viên không trả lời": ba việc nền còn chặn vòng xử lý chính của daemon được đưa ra ngoài.
