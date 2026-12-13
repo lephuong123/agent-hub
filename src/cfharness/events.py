@@ -134,6 +134,7 @@ EVENT_LEVELS: dict[str, str] = {
     "policy.changed": "summary",
     "run.waiting_human": "summary",  # tiến trình đã dừng, chờ người duyệt (slot nhả, khoá giữ)
     "run.resumed": "summary",  # run được tiếp tục ở run mới (--resume)
+    "run.resume_deferred": "summary",  # lượt chạy tiếp sau duyệt chờ ngân sách ngày (không fail): {reason: budget, scope, owner}
     "run.auto_resume": "summary",  # tự resume lỗi tạm thời: {status: scheduled|started|skipped|exhausted, cause, attempt} (auto_resume.py)
     "run.repeated_failure": "summary",
     "recovery.reconciled": "summary",

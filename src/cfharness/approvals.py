@@ -517,11 +517,13 @@ class ApprovalService:
     def _resume_late(self, row: dict[str, Any], run: dict[str, Any], msg: str) -> None:
         if not run or not run.get("session_id") or row.get("resume_run_id") or row.get("ticket_used_at"):
             return
+        from .runs import human_decided
+
         try:
             new = self.hub.runs.submit(
                 run["agent_id"], msg + " Then finish with a short summary.", cwd=run.get("cwd"), budget_usd=run.get("max_budget_usd"), model=run.get("model"),
                 kind=run.get("kind") or "adhoc", resume_session_id=run["session_id"], parent_run_id=run["id"], resume_reason="approval",
-                resume_ticket_id=row["id"], check_paused=False)
+                resume_ticket_id=row["id"], check_paused=False, budget_exempt=human_decided(row))  # người cho phép muộn → miễn trần ngày (D7)
         except HubError as e:
             self.hub.publish(make_event("error", run["agent_id"], {"code": "resume_failed", "message": e.message}, run_id=run["id"]))
             return

@@ -302,6 +302,8 @@ DEFAULTS: dict[str, Any] = {
         "auto_resume_enabled": True,
         "auto_resume_kinds": ["adhoc"],
         "auto_resume_max_attempts": 3,
+        # quá giờ (timed_out) thường do việc quá lớn → tự resume tối đa N lượt vì timeout trong chuỗi (≤ trần chung), 0 = không bao giờ
+        "auto_resume_timeout_max_attempts": 1,
         "auto_resume_backoff_s": 30,
         "auto_resume_backoff_max_s": 900,
     },
@@ -410,6 +412,9 @@ DEFAULTS: dict[str, Any] = {
         # cost-guardrails: run task `interrupted` (daemon dừng) được requeue không tính lỗi; quá N lần LIÊN TIẾP → task blocked
         # + event task.requeue_exhausted (0 = không giới hạn, như trước)
         "max_interrupted_requeues": 5,
+        # run làm việc của task chạm giới hạn thời gian (timed_out) → false: task `blocked` ngay (việc có thể quá lớn — chia nhỏ /
+        # tăng giới hạn rồi unblock), không retry như lỗi tạm thời; true: hành vi cũ (retry --resume, tính circuit breaker)
+        "retry_timed_out": False,
     },
     "ratelimit": {
         "throttle_utilization": 0.9,  # FR-RT-16: ≥ 90% → giảm đồng thời

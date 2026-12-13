@@ -302,6 +302,7 @@
     "run.protocol_violation": "summary",
     "run.queued": "summary",
     "run.repeated_failure": "summary",
+    "run.resume_deferred": "summary",
     "run.resumed": "summary",
     "run.reverted": "summary",
     "run.started": "summary",

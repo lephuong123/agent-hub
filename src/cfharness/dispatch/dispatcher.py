@@ -16,7 +16,8 @@ Kết quả run (listener bus → `call_soon`, idempotent vì chỉ xử lý khi
   → `blocked` (run `outcome=blocked`).
 - `crashed|timed_out|failed|protocol_violation` → `consecutive_failures+1`; ≥ `failure_limit` → `blocked` +
   `task.circuit_open` (FR-TK-09); còn lượt → `ready`, retry tạo Run mới (`parent_run_id`), `--resume <session cũ>`
-  khi outcome là `crashed|timed_out|rate_limited` (FR-TK-05).
+  khi outcome là `crashed|timed_out|rate_limited` (FR-TK-05). Run LÀM VIỆC `timed_out` (chạm `max_runtime_s`) mặc định KHÔNG retry
+  (`tasks.retry_timed_out=false`, plan-reply-ux D7): task `blocked` ngay, `unblock` chạy tiếp từ session cũ.
 - `rate_limited` (run task, lead VÀ review) → requeue, KHÔNG tính lỗi (không circuit breaker, không tăng `attempts`). Biết thời điểm
   reset (`resetsAt` của `ratelimit.update` `rejected` trong run, trạng thái `rejected` toàn hub, hoặc chữ lỗi "resets 6am" /
   "limit reached|<epoch>") → hẹn thử lại đúng lúc reset (+ jitter) và đóng CỔNG toàn hub (`hub_state.rate_limit_gate`,
@@ -43,6 +44,7 @@ import logging
 import os
 import random
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -67,6 +69,7 @@ RESUMABLE = ("crashed", "timed_out", "rate_limited")
 FAILURES = ("crashed", "timed_out", "failed", "protocol_violation")
 LIVE_RUN = ("queued", "running", "waiting_human")
 WRITE_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+BUDGET_WAIT_EVERY_S = 30.0  # nhịp thử lại lượt chạy tiếp sau duyệt đang chờ ngân sách (RunManager.retry_budget_waits)
 RL_GATE_KEY = "rate_limit_gate"  # bản của tài khoản đang dùng (tương thích hub.status/admin/web)
 RL_STATE_KEY = "rate_limit"  # như trên
 RL_GATES_KEY = "rate_limit_gates"  # {account_key: {until, source, run_id, set_at}}
@@ -453,7 +456,11 @@ class TaskDispatcher:
         self._sync_legacy()
         now = _iso(_now())
         woke = 0
-        for t in self._rows("SELECT * FROM tasks WHERE wait_reason='rate_limit_reset' AND status IN ('ready','triage','review') "
+        # plan-reply-ux D7: cả task chờ `backoff` vì hạn mức (không rõ giờ reset — `rate_limit_hits` > 0) cũng chạy lại ngay; chọn lại ĐÚNG
+        # tài khoản đang dùng (from == to) thì backoff giữ nguyên (hạn mức vẫn là của tài khoản đó)
+        switched = payload.get("to") is None or payload.get("from") != payload.get("to")
+        backoff = " OR (wait_reason='backoff' AND COALESCE(rate_limit_hits, 0) > 0)" if switched else ""
+        for t in self._rows("SELECT * FROM tasks WHERE (wait_reason='rate_limit_reset'" + backoff + ") AND status IN ('ready','triage','review') "
                             "AND current_run_id IS NULL AND deleted_at IS NULL"):
             self.tasks.update(t["id"], {"not_before": now})
             woke += 1
@@ -607,12 +614,27 @@ class TaskDispatcher:
             self._reconcile_claims()
             self._reconcile_running()
             self._reconcile_integration()
+            self._retry_budget_waits()
             self._promote()
             self._dispatch_triage()
             self._dispatch_review()
             self._dispatch_ready()
         finally:
             self._ticking = False
+
+    def _retry_budget_waits(self) -> None:
+        """plan-reply-ux D7: lượt chạy tiếp sau duyệt đang chờ ngân sách → thử lại (tối đa mỗi `BUDGET_WAIT_EVERY_S`)."""
+        runs = self.hub.runs
+        if not runs.budget_waits():
+            return
+        now = time.monotonic()
+        if now - getattr(self, "_budget_wait_at", -1e9) < BUDGET_WAIT_EVERY_S:
+            return
+        self._budget_wait_at = now
+        try:
+            runs.retry_budget_waits()
+        except Exception:  # pragma: no cover - không làm hỏng cả tick
+            log.exception("thử lại lượt chạy tiếp chờ ngân sách lỗi")
 
     def _reconcile_integration(self) -> None:
         try:
@@ -1156,6 +1178,14 @@ class TaskDispatcher:
             return
         if self.hub.runs.auth_block:
             self.tasks.set_status(t["id"], "blocked", reason="lỗi không thể retry: claude chưa đăng nhập", current_run_id=None)
+            self._refresh_root(t)
+            return
+        if oc == "timed_out" and not self.cfg("retry_timed_out"):
+            # plan-reply-ux D7: chạm giới hạn thời gian ≠ lỗi tạm thời — chạy lại cùng việc thường quá giờ tiếp (tốn tiền). Dừng, nhờ
+            # người/điều phối viên chia nhỏ hoặc tăng giới hạn; `task unblock` chạy tiếp từ session cũ (retry_from_run_id).
+            self.tasks.set_status(t["id"], "blocked", current_run_id=None, retry_from_run_id=run["id"],
+                                  reason=f"run {run['id']} chạm giới hạn thời gian chạy — việc có thể quá lớn: chia nhỏ hoặc tăng "
+                                         "limits.max_runtime_s của agent rồi `cfharness task unblock` (không tự chạy lại)")
             self._refresh_root(t)
             return
         self._on_failure(t, run, oc)

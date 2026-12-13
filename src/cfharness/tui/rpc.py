@@ -6,7 +6,7 @@ Chữ ký:
   `{hub: {...header...}, agents: [row], approvals: [pending], epoch, last_seq, server_ts}`.
   `row` = `{id, name, role, model, team, status, raw_status, paused, current_run_id, task, run_started_at,
   last_tool, last_tool_preview, last_tool_at, run_tokens, run_cost_usd, tokens_today, cost_today_usd,
-  pending_approvals, waiting_human, last_run_id, last_run_status, session_id}`.
+  pending_approvals, waiting_human, last_run_id, last_run_status, last_run_ended_at, session_id}`.
   `status` hiển thị ∈ working | waiting | waiting_human | idle | error | paused.
   RPC đi qua `SnapshotCache` (TUI, web, REPL dùng chung một lần tính; cũ tối đa `SNAPSHOT_TTL_S`, tính lại ngay khi trạng thái DB đổi).
   Dữ liệu từng agent nạp theo lô (`_prefetch`) — không truy vấn trong vòng lặp agent.
@@ -232,6 +232,7 @@ def _agent_row(hub: "Hub", a: dict[str, Any], *, now: float, pend: list[dict[str
         "waiting_human": wh["id"] if wh else None,
         "last_run_id": (last or {}).get("id") or (wh or {}).get("id"),
         "last_run_status": (last or {}).get("status"),
+        "last_run_ended_at": (last or {}).get("ended_at"),  # plan-reply-ux C8: thẻ agent ở Tổng quan hiện kết quả + giờ lượt gần nhất
         "session_id": (live.session_id if live else None) or (last or {}).get("session_id"),
     }
 

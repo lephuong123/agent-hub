@@ -76,7 +76,8 @@ DIRECT_PICK_TTL_S = 3600.0
 DIRECT_MAP_CAP = 500
 _INSERT_RE = re.compile(r"^@(?:(agent|team):)?([a-z0-9][a-z0-9_-]{0,62})\s?$")
 TYPING_EVERY_S = 4.0  # Telegram tự tắt "đang gõ…" sau ~5 s
-TYPING_MAX_S = 180.0
+TYPING_MAX_S = 1800.0  # plan-reply-ux D7: lượt dài (đọc tệp, giao việc, chờ tool) vẫn thấy "đang gõ…" — trước đây tắt sau 3 phút
+TYPING_FAIL_MAX = 3  # lỗi gửi LIÊN TIẾP (mạng chập chờn) trước khi bỏ nhắc — một lỗi lẻ không tắt hẳn "đang gõ…"
 
 
 # P1-10: dấu vết nội bộ lọt vào trả lời (tiêu đề hub `[cfharness …]`, tín hiệu nhịp NO_ACTION, thẻ bọc dữ liệu không tin cậy) —
@@ -274,12 +275,33 @@ class ManagerChat:
         every = float(getattr(self.bot, "TYPING_EVERY_S", None) or TYPING_EVERY_S)
         limit = float(getattr(self.bot, "TYPING_MAX_S", None) or TYPING_MAX_S)
         t0 = asyncio.get_running_loop().time()
-        while run_id in self._st(self.RUNS) and asyncio.get_running_loop().time() - t0 < limit:
+        fails = 0
+        while run_id in self._st(self.RUNS) and asyncio.get_running_loop().time() - t0 < limit and self._turn_live(run_id):
             try:  # không bắt buộc (không phải mọi Bot API giả/thật đều có)
                 await self.bot.typing(api, chat_id, reply_to=reply_to)
-            except Exception:  # best-effort: typing không bắt buộc (Bot API giả/thật có thể không có)
-                return
+                fails = 0
+            except Exception:  # best-effort: typing không bắt buộc; lỗi lẻ (mạng) → thử lại nhịp sau, lỗi liên tiếp → bỏ
+                fails += 1
+                if fails >= TYPING_FAIL_MAX:
+                    return
             await asyncio.sleep(every)
+
+    def _turn_live(self, run_id: str) -> bool:
+        """Lượt điều phối viên còn đang làm (queued/running, kể cả run tiếp nối sau duyệt). Dừng chờ duyệt / đã kết thúc → thôi
+        "đang gõ…" (không giả vờ đang trả lời). Không thấy run (bot test, DB chưa ghi) → coi như còn."""
+        rid: str | None = run_id
+        for _ in range(5):
+            run = self.hub.store.get_run(rid) if rid else None
+            if run is None:
+                return True
+            st = run.get("status")
+            if st in ("queued", "running"):
+                return True
+            if st == "resumed" and run.get("continued_in_run_id"):
+                rid = run["continued_in_run_id"]
+                continue
+            return False
+        return False
 
     async def new_conversation(self, chat_id: str, api: Any) -> str:
         had = self.current(chat_id)

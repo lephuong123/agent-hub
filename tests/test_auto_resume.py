@@ -119,6 +119,33 @@ async def test_timed_out_adhoc_run_resumes(make_hub):
     assert chain(hub)[1]["resume_reason"] == "auto_resume:timeout"
 
 
+async def test_timed_out_resumed_at_most_once(make_hub):
+    """plan-reply-ux D7: quá giờ thường là việc quá lớn → chỉ tự resume 1 lượt vì timeout (không đốt cả trần chung 3 lượt)."""
+    hub, _ = make_hub(lambda spec: {"hold": True, "text": "ok"})
+    hub.runs.submit("a", "quá lớn", max_runtime_s=0.2)
+    await settle(lambda: any(p["status"] == "exhausted" for p in ar_events(hub)), timeout=8)
+    await settle(timeout=0.4)
+    runs = chain(hub)
+    assert [r["outcome"] for r in runs] == ["timed_out", "timed_out"]  # gốc + đúng 1 lượt resume
+    ex = [p for p in ar_events(hub, runs[-1]["id"]) if p["status"] == "exhausted"]
+    assert ex and ex[0]["cause"] == "timeout" and ex[0]["max_attempts"] == 1
+
+
+async def test_timed_out_not_resumed_when_cap_zero(make_hub):
+    hub, _ = make_hub(lambda spec: {"hold": True, "text": "ok"}, **{"recovery.auto_resume_timeout_max_attempts": 0})
+    hub.runs.submit("a", "quá lớn", max_runtime_s=0.2)
+    await settle(lambda: any(p["status"] == "exhausted" for p in ar_events(hub)), timeout=8)
+    assert [r["outcome"] for r in chain(hub)] == ["timed_out"]
+
+
+async def test_timeout_cap_does_not_limit_other_causes(make_hub):
+    """Trần riêng của timeout không chặn crash: chuỗi crash vẫn dùng trần chung."""
+    hub, _ = make_hub(lambda spec: {"crash": True}, **{"recovery.auto_resume_max_attempts": 2, "recovery.auto_resume_timeout_max_attempts": 0})
+    hub.runs.submit("a", "luôn chết")
+    await settle(lambda: any(p["status"] == "exhausted" for p in ar_events(hub)), timeout=8)
+    assert len(chain(hub)) == 3
+
+
 async def test_bounded_attempts_then_exhausted(make_hub):
     hub, _ = make_hub(lambda spec: {"crash": True}, **{"recovery.auto_resume_max_attempts": 2})
     hub.runs.submit("a", "luôn chết")
