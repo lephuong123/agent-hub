@@ -27,6 +27,7 @@ _GROUPS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
     )),
     ("errors", "Lỗi & ngân sách", "run hỏng liên tiếp, sắp hoặc đã hết tiền", (
         ("run.repeated_failure", "Run lỗi nhiều lần liên tiếp"),
+        ("auth.blocked", "Mất đăng nhập Claude — run cloud tạm dừng"),
         ("budget.warning", "Sắp chạm ngân sách"),
         ("budget.exceeded", "Đã vượt ngân sách"),
     )),

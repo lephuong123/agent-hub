@@ -484,6 +484,7 @@ async def _nav_badge_core(request: Request) -> dict[str, Any]:
     return {"approvals": len(pend or []), "waiting_human": sum(1 for a in pend or [] if a.get("status") == "waiting_human"),
             "need": P.need_count(pend, qs),  # = approvals + questions (định nghĩa chung với 3D `hub.need`, present.need_count)
             "estop": bool((es or {}).get("on")), "admin_estop": bool((es or {}).get("admin")), "questions": len(qs),
+            "auth_block": bool((es or {}).get("auth_block")),  # plan-reply-ux D2: banner "Mất đăng nhập Claude" (base.html)
             "migrated_to": migrated}
 
 

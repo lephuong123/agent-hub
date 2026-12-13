@@ -42,6 +42,10 @@ DEFAULTS: dict[str, Any] = {
         "default_max_budget_usd": None,
         # grace (giây) khi dừng: SIGINT → chờ → SIGTERM → SIGKILL (FR-RT-07)
         "stop_grace_s": 10,
+        # plan-reply-ux D2: ≥ threshold run CÙNG loại việc nền lỗi CÙNG lỗi trong window_s → dừng loại đó pause_s + một event
+        # run.repeated_failure (kind_breaker.py). Chỉ việc nền — run người giao không bao giờ bị dừng ở đây.
+        "kind_breaker": {"enabled": True, "threshold": 5, "window_s": 600, "pause_s": 1800,
+                         "kinds": ["eval", "eval_judge", "curator", "graph_extract", "graph_mirror", "review", "schedule"]},
     },
     "retention": {
         "soft_delete_days": 30,  # Q-17
@@ -210,7 +214,7 @@ DEFAULTS: dict[str, Any] = {
             "busy_indicator": "reaction",  # "status" ("đang xử lý…" trong thread, lỗi → ⏳) | "reaction" (chỉ icon ⏳ trên tin người)
             "manager_progress": True,  # P7: tin tiến độ + nút Dừng khi điều phối viên làm việc cho tin Slack (chat/slack/progress.py)
             "manager_progress_edit_s": 3,  # P7: sửa tin tiến độ tối đa 1 lần / khoảng này (gộp event)
-            "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
+            "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "auth.blocked", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
                        "budget.warning", "budget.exceeded",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
@@ -232,7 +236,7 @@ DEFAULTS: dict[str, Any] = {
             "allowed_chat_ids": [],  # CHỈ các chat này được nhận thông báo + điều khiển hub
             "allowed_user_ids": [],  # WT-4: from.id được phép (ghi lúc ghép nối); nhóm CHỈ nhận người trong danh sách này
             "allow_groups": False,  # nhóm phải bật rõ ràng; mặc định chỉ chat riêng
-            "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
+            "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "auth.blocked", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
                        "budget.warning", "budget.exceeded",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
@@ -1180,6 +1184,18 @@ def validate_setting(key: str, value: Any) -> None:
             raise ValueError(f"{key} phải là số ≥ 0")
         if key == "perf.window_min" and not 1 <= value <= 60:
             raise ValueError("perf.window_min phải từ 1 tới 60 (dữ liệu chỉ giữ 60 phút trong RAM)")
+    if key.startswith("runs.kind_breaker"):  # plan-reply-ux D2 (kind_breaker.py)
+        sub = key[len("runs.kind_breaker"):].lstrip(".")
+        vals = value if not sub and isinstance(value, dict) else {sub: value} if sub else None
+        if vals is None:
+            raise ValueError("runs.kind_breaker phải là mapping {enabled, threshold, window_s, pause_s, kinds}")
+        for k, v in vals.items():
+            if k == "enabled" and not isinstance(v, bool):
+                raise ValueError("runs.kind_breaker.enabled phải là true/false")
+            if k in ("threshold", "window_s", "pause_s") and (isinstance(v, bool) or not isinstance(v, int) or v < 1):
+                raise ValueError(f"runs.kind_breaker.{k} phải là số nguyên ≥ 1")
+            if k == "kinds" and not (isinstance(v, list) and all(isinstance(x, str) and x for x in v)):
+                raise ValueError("runs.kind_breaker.kinds phải là danh sách tên loại run")
     if key in ("notify", "notify.slack", "notify.telegram", "notify.slack.events", "notify.telegram.events"):
         from . import notify_events  # PR4 plan-chat-setup-web: chỉ nhận loại event kênh gửi được (có nhãn)
 

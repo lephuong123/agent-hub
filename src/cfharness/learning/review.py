@@ -293,6 +293,10 @@ class ReviewScheduler:
                                        kind="review", resume_session_id=None if digest else src["session_id"], run_opts=opts,
                                        max_runtime_s=max_rt, provider=provider)
         except HubError as e:
+            if isinstance(e.data, dict) and (e.data.get("auth_block") or e.data.get("kind_paused")):
+                # plan-reply-ux D2: chưa đăng nhập claude / loại "review" đang ngắt mạch → job giữ `queued`, tick sau thử lại (không mất review)
+                log.info("review job %s chờ: %s", job["id"], "auth_block" if e.data.get("auth_block") else "kind_paused")
+                return None
             self._end(job, "failed", reason=e.message[:300])
             return None
         self.hub.store._update("review_jobs", "id", job["id"], {"status": "running", "run_id": run["id"], "source_session_id": src["session_id"],

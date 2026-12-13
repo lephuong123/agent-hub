@@ -126,7 +126,8 @@ class Daemon:
             "run.wait": self._run_wait,
             "run.logs": self._run_logs,
             "estop.set": lambda p: self.hub.runs.set_estop(bool(_req(p, "on")), reason=p.get("reason"), stop_running=bool(p.get("stop_running"))),
-            "estop.get": lambda p: self.hub.runs.estop,
+            # + `auth_block` (chỉ bool): banner "Mất đăng nhập Claude" trên mọi trang web đi cùng lời gọi số menu sẵn có (plan-reply-ux D2)
+            "estop.get": lambda p: {**self.hub.runs.estop, "auth_block": bool(self.hub.runs.auth_block)},
             "config.get": self._config_get,
             "config.set": self._config_set,
             "events.query": self._events_query,

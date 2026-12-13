@@ -8,6 +8,12 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+- **Mất đăng nhập Claude được chặn ngay, việc nền lỗi lặp tự dừng, thẻ việc trong chat không còn kẹt "đang tải…".** Hub nhận ra thông điệp thật "OAuth session expired / token revoked" nên dừng mọi run cloud và việc nền (eval, học, trích xuất memory, lịch) sau lỗi đầu tiên, hiện banner "Mất đăng nhập Claude" trên mọi trang web và gửi một tin Telegram/Slack; một loại việc nền lỗi cùng lỗi ≥ 5 lần trong 10 phút thì tạm dừng 30 phút (`runs.kind_breaker`). Daemon thôi đứng vì xuất tổng quan máy và đọc diễn biến run trên vòng xử lý chính.
+
+---
+
 ## v0.2.50 — 2026-12-07
 
 Tiếp đợt sửa "hub đứng, chat với điều phối viên không trả lời": ba việc nền còn chặn vòng xử lý chính của daemon được đưa ra ngoài.
