@@ -7,7 +7,7 @@
 import { h, Component } from "preact";
 import { useRef, useLayoutEffect, useEffect } from "preact/hooks";
 import htm from "htm";
-import { LOBBY, fmtTs, relText, paneUrl, mergeTimeline } from "./util.js";
+import { LOBBY, fmtTs, relText, paneUrl, mergeTimeline, pickWork } from "./util.js";
 import { initScroll, onScroll, onUserUp, onGrow } from "./scroll.js";
 import { liveMd } from "./md.js";
 import { Composer } from "./composer.js";
@@ -805,8 +805,8 @@ export function App() {
 export const flow = signal(null);
 export const trayOpen = signal(false);
 const tray = { items: signal([]), actions: signal([]) };
-const want = new Set();
-let T = 0;
+const want = new Set(), got = {};  // got: thẻ việc đã nạp (gộp qua các lần hỏi — một lần chỉ ≤ 12 thẻ)
+let T = 0, rot = 0;
 
 export function flowSoon(ms) { clearTimeout(T); T = setTimeout(load, ms == null ? 400 : ms); }
 
@@ -819,9 +819,13 @@ function keep(old, nw, k) {
 async function load() {
   clearTimeout(T);
   if (document.hidden) return;  // main gọi lại khi tab hiện (visibilitychange → status)
-  let f = null;
-  try { f = await getJSON("/api/manager/flow" + (want.size ? "?work=" + Array.from(want).slice(-12).join(",") : "")); } catch (_) {}
+  let f = null, ids;
+  const near = new Set();
+  for (const e of document.querySelectorAll(".wcard[data-w]")) if (e.offsetParent && !e.closest("[data-cv]")) near.add(e.dataset.w);
+  [ids, rot] = pickWork(want, near, got, rot, 12);
+  try { f = await getJSON("/api/manager/flow" + (ids.length ? "?work=" + ids.join(",") : "")); } catch (_) {}
   if (f && f.need) {
+    f.work = Object.assign(got, f.work);
     const it = f.need.items || [];
     tray.actions.value = keep(tray.actions.value, it.filter((x) => x.kind === "approval"));
     tray.items.value = keep(tray.items.value, it.filter((x) => x.kind === "question").map(({ kind, ...q }) => ({ kind, id: "q-" + q.id, q })), "q");
@@ -868,7 +872,7 @@ function Look({ w, label }) {
 function WorkCard({ t }) {
   const w = ((flow.value || {}).work || {})[t.id] || { title: t.label, label: "đang tải…", tone: "muted", href: t.href };
   if (w.skip) return null;
-  return html`<article class=${"wcard" + (w.live ? " live" : "") + (w.end ? " end" : "")} data-tone=${w.tone}>
+  return html`<article class=${"wcard" + (w.live ? " live" : "") + (w.end ? " end" : "")} data-tone=${w.tone} data-w=${t.id}>
     <div class="wcard-head"><${Ava} id=${w.agent} /><div class="wcard-t"><a href=${w.href}>${w.title}</a>
       <div class="wcard-m">${w.agent ? html`<span>${w.agent}</span>` : null}<span class=${"pill " + (w.tone || "muted")}>${w.label}</span>${w.step ? html`<span class="wcard-step">${w.step}</span>` : null}</div></div></div>
     ${w.result ? html`<p class="wcard-res">${w.result}</p>` : null}

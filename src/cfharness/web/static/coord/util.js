@@ -144,3 +144,12 @@ export function newIdem() {
   const r = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
   return "i" + (++idemN) + "-" + r.replace(/[^a-z0-9]/gi, "").slice(0, 20);
 }
+
+/** Thẻ việc hỏi lại ở `/api/manager/flow?work=` (server nhận ≤ max id): thẻ gần khung nhìn rồi thẻ chưa nạp (mới trước), rồi thẻ còn sống
+ * ngoài khung nhìn xoay vòng theo `rot`; thẻ đã kết thúc không hỏi lại. → [ids, rot mới]. */
+export function pickWork(ids, near, got, rot, max) {
+  const ord = [...ids].reverse().filter((id) => !(got[id] && (got[id].end || got[id].skip)));
+  const a = ord.filter((id) => near.has(id)).concat(ord.filter((id) => !near.has(id) && !got[id])).slice(0, max);
+  const b = ord.filter((id) => !a.includes(id)), r = b.length ? rot % b.length : 0, n = Math.min(b.length, max - a.length);
+  return [a.concat(b.slice(r), b.slice(0, r)).slice(0, max), r + n];
+}

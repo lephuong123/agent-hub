@@ -78,6 +78,17 @@ def test_work_ids_whitelist_and_cap():
     assert len(FL.work_ids(",".join(f"t_{i}" for i in range(40)))) == FL.WORK_MAX
 
 
+def test_island_work_cards_rotate_not_stuck_loading():
+    """G1 (plan-reply-ux C1): client từng gửi `want.slice(-12)` trong khi `want` chỉ tăng và mỗi ảnh chụp THAY cả `work` → thẻ cũ kẹt
+    "đang tải…" mãi. Giờ: chọn id bằng `pickWork` (thẻ gần khung nhìn + chưa nạp + còn sống xoay vòng — kiểm ở coord_timeline_check.mjs),
+    gộp kết quả qua các lần hỏi, đánh dấu thẻ bằng `data-w` để đo khung nhìn."""
+    v = (COORD / "views.js").read_text(encoding="utf-8")
+    assert "slice(-12)" not in v
+    assert "pickWork(want, near, got, rot, " in v and "Object.assign(got, f.work)" in v and "data-w=${t.id}" in v
+    u = (COORD / "util.js").read_text(encoding="utf-8")
+    assert "export function pickWork(" in u
+    assert f"rot, {FL.WORK_MAX})" in v  # client không hỏi quá trần của server
+
 def test_action_target_carries_kind_id_only_for_internal_link():
     a = F.action_json(P.mgr_action_item({"payload": {"tool": "task_create", "target": "task:t_abc", "summary": "giao"}, "run_id": "r_m"}))
     assert a["target"] == {"href": "/tasks/t_abc", "label": a["target"]["label"], "kind": "task", "id": "t_abc"}
