@@ -273,7 +273,7 @@ def test_response_style_and_manager_template_rules():
     from cfharness import templates
     from cfharness.prompt import RESPONSE_STYLE
 
-    assert "A notify is one short paragraph: the outcome and what the owner must do." in RESPONSE_STYLE
+    assert "A notify is one short paragraph: outcome and what the owner must do." in RESPONSE_STYLE
     assert "close the final reply with a brief summary" in RESPONSE_STYLE
     soul = Path(templates.__file__).with_name("manager.yaml").read_text(encoding="utf-8")
     assert "one message per finished task, never narrate progress" in soul
