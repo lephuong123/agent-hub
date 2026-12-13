@@ -86,9 +86,10 @@ def test_hub_doc_only_from_hub_keys_never_agent_text():
 def test_fail_markers_vi_en_and_negations():
     bad = ["Mới tải 2/3 phần, chưa xong", "FAIL vì thiếu công cụ", "Tôi chưa xoá và chưa tải được gì", "Không thể truy cập thư mục chung",
            "Lỗi 404 khi tải lên", "Upload failed", "Could not reach the server", "Couldn't upload part 3", "Blocked by sandbox",
-           "Missing credentials", "Partially done", "Unable to log in", "Thất bại khi build"]
+           "Missing credentials", "Partially done", "Unable to log in", "Thất bại khi build", "Chưa có quyền ghi thư mục"]
     good = ["Đã sửa lỗi đăng nhập.", "Không có lỗi.", "Tests pass with no errors", "Fixed the login error", "Added missing tests",
-            "Đã bổ sung phần thiếu", "Done.", "Đã tải lên đủ 3 phần", "0 failed, 120 passed", "Đã khắc phục lỗi build"]
+            "Đã bổ sung phần thiếu", "Done.", "Đã tải lên đủ 3 phần", "0 failed, 120 passed", "Đã khắc phục lỗi build",
+            "Đã xong, chưa phát hiện vấn đề gì", "Fixed the failing test", "Chưa gặp lỗi nào", "Tests no longer fail"]
     assert [t for t in bad if not r.has_fail_marker(t)] == []
     assert [t for t in good if r.has_fail_marker(t)] == []
     assert all(isinstance(m, str) for m in r.FAIL_MARKERS) and len(r.FAIL_MARKERS) >= 10

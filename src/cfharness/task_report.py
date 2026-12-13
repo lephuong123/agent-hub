@@ -197,8 +197,10 @@ _NEGATED_OK = re.compile(
     r"(?<!\w)(?:không|chẳng|ko)\s+(?:có\s+|còn\s+|gặp\s+|phát sinh\s+|bị\s+)?(?:lỗi|vấn đề)(?!\w)|"
     r"(?<!\w)(?:no|zero|0|without)\s+(?:errors?|failures?|failed|issues?|problems?)(?!\w)|"
     r"(?<!\w)0\s+(?:lỗi|thất bại)(?!\w)|"
+    r"(?<!\w)chưa\s+(?:hề\s+)?(?:phát hiện|thấy|gặp|có|ghi nhận)\s+(?:\w+\s+){0,1}?(?:lỗi|vấn đề|sự cố)(?!\w)|"
+    r"(?<!\w)no longer\s+(?:fail(?:s|ing)?|errors?)(?!\w)|"
     # việc ĐÃ LÀM nói về lỗi/thiếu: "sửa lỗi", "khắc phục lỗi", "fixed the error", "bổ sung phần thiếu", "added missing tests"
-    r"(?<!\w)(?:đã\s+)?(?:sửa|khắc phục|xử lý|hết|fix(?:ed|es)?|resolved?|handled?)\s+(?:\w+\s+){0,2}?(?:lỗi|errors?|failures?|bugs?)(?!\w)|"
+    r"(?<!\w)(?:đã\s+)?(?:sửa|khắc phục|xử lý|hết|fix(?:ed|es)?|resolved?|handled?)\s+(?:\w+\s+){0,2}?(?:lỗi|errors?|failures?|failing|failed|bugs?)(?!\w)|"
     r"(?<!\w)(?:bổ sung|thêm|add(?:ed|s)?)\s+(?:\w+\s+){0,2}?(?:thiếu|missing)(?!\w)",
     re.I | re.U)
 _FAIL_RX = re.compile(r"(?<!\w)(?:" + "|".join(FAIL_MARKERS) + r")(?!\w)", re.I | re.U)
