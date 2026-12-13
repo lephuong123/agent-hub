@@ -137,6 +137,19 @@ class EvalGate:
         v = (learning or {}).get("eval_budget_usd") if isinstance(learning, dict) else None
         return float(v if v is not None else c.get("budget_usd")) if (v is not None or c.get("budget_usd") is not None) else None
 
+    def _paused(self, agent: dict[str, Any]) -> str | None:
+        """plan-reply-ux D2: không chạy eval khi chắc chắn mọi run eval sẽ bị chặn — `claude` chưa đăng nhập (agent chạy cloud) hoặc loại
+        "eval" đang ngắt mạch. Trước đây mỗi mẫu bị Blocked → điểm 0 hàng loạt (464 run eval lỗi đăng nhập trong 3 ngày)."""
+        kb = getattr(self.hub, "kind_breaker", None)
+        if kb is not None and kb.paused("eval"):
+            return "kind_paused: loại việc eval đang tạm dừng vì lỗi lặp lại (runs.kind_breaker)"
+        if getattr(self.hub.runs, "auth_block", None):
+            from ..providers import planned_provider
+
+            if planned_provider(self.hub, agent) == "cloud":
+                return "auth_block: claude chưa đăng nhập — hoãn eval tới khi đăng nhập lại"
+        return None
+
     # ------------------------------------------------------------------ public API
     async def check(self, proposal: dict[str, Any]) -> GateVerdict:
         p = dict(proposal.model_dump() if hasattr(proposal, "model_dump") else proposal)
@@ -152,6 +165,9 @@ class EvalGate:
             # plan-local-models PR5: ứng viên mang nhãn local_only không được dựng vào run eval của agent chạy cloud (golden + judge cloud)
             return GateVerdict("deferred_no_eval", reason="local_only: thay đổi mang nhãn riêng tư — không eval trên agent chạy cloud")
         tasks = self._tasks_for(agent_id, [str(p.get("target") or "")])
+        why = self._paused(agent) if tasks and not all(is_memory_task(t) for t in tasks) else None
+        if why:
+            return GateVerdict("deferred_no_eval", reason=why)
         if not tasks:
             self.golden.suggest(agent_id, reason="deferred_no_eval", proposal_id=p.get("id"))
             return GateVerdict("deferred_no_eval", reason="no_golden_tasks: agent chưa có golden task (Q-23) — đã gợi ý run ứng viên")
@@ -205,6 +221,9 @@ class EvalGate:
             return GateVerdict("deferred_no_eval", reason="eval_disabled", flags=["unevaluated"])
         agent = self.hub.agents.get_row(agent_id)
         tasks = self._tasks_for(agent_id, [str(e.get("target") or "") for e in ents])
+        why = self._paused(agent) if tasks and not all(is_memory_task(t) for t in tasks) else None
+        if why:  # không ghi eval_entry_log: entry vẫn được lô sau chấm khi hết chặn
+            return GateVerdict("deferred_no_eval", reason=why, flags=["unevaluated"])
         if not tasks:
             self._log_entries(ids, None, "deferred_no_eval")
             self._maybe_suggest(agent_id, ents)

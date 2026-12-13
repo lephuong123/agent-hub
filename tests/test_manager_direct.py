@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -167,7 +168,13 @@ async def test_team_direct_creates_task_and_reports(d):
     m._pending_keys.clear()
     d.hub.tasks.set_status(t["id"], "done", reason="ok", result_summary="Đã thêm nút.\n\n**Đã làm**\n- nút CSV")
     done = await _wait_reply(d, conv["id"], "direct_done")
-    assert done[0]["task_id"] == t["id"] and done[0]["auto_report"] and "nút CSV" in done[0]["text"]
+    assert done[0]["task_id"] == t["id"] and done[0]["auto_report"] and done[0]["text"].startswith("✅ Đã xong — thêm nút xuất CSV")
+    # P2 plan-reply-ux: "Đã làm" không vào thẻ — toàn văn nằm trong tài liệu reports/ gắn kèm (một dòng [[file: …]])
+    from cfharness.chat.media import extract_file_markers
+
+    _, files = extract_file_markers(done[0]["text"])
+    assert len(files) == 1 and files[0].startswith("reports/") and "nút CSV" not in done[0]["text"]
+    assert "nút CSV" in (Path(m._conv_cwd(m.agent_id(), conv["id"])) / files[0]).read_text(encoding="utf-8")
     assert done[0]["target_kind"] == "team" and done[0]["target"] == "web" and started[0]["target"] == "web"
     hist = await rpc(d, "manager.history", {"conversation_id": conv["id"]})
     assert [(h["notify_kind"], h["target"], h["task_id"]) for h in hist if h.get("direct")] == [("direct_started", "web", t["id"]),

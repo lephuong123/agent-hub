@@ -52,9 +52,12 @@ log = logging.getLogger("cfharness.runs")
 # guard.enabled=false: tool được cho phép sẵn khi agent không giới hạn `tools` (không còn ai trả lời yêu cầu quyền của CLI)
 GUARD_OFF_ALLOWED_TOOLS = ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "TodoWrite")
 
+# plan-reply-ux D2: thêm thông điệp THẬT của CLI khi phiên OAuth hết/bị thu hồi — trước đây không khớp nên `auth_block` không bao giờ
+# dựng (556 run lỗi "Failed to authenticate: OAuth session expired and could not be refreshed" + 19 "OAuth token revoked" / 30 ngày).
 AUTH_PATTERNS = re.compile(
     r"(not logged in|please run /login|run `?claude auth login|invalid api key|authentication_error|"
-    r"oauth token (has )?expired|login required|unauthorized)",
+    r"oauth token (has )?expired|login required|unauthorized|failed to authenticate|oauth session (has )?expired|"
+    r"could not be refreshed|(oauth )?token (has been |was )?revoked)",
     re.I,
 )
 TERMINAL_STATUSES = ("completed", "failed", "cancelled", "budget_exceeded", "timed_out", "interrupted", "resumed",
@@ -386,6 +389,9 @@ class RunManager:
                 f"Chi tiết: {ab.get('message', '')[:200]}",
                 data={"auth_block": ab},
             )
+        from .kind_breaker import check as _kind_check
+
+        _kind_check(self.hub, kind)  # plan-reply-ux D2: loại việc nền đang bị ngắt mạch vì lỗi lặp → Blocked{data.kind_paused}
         if agent["status"] == "paused" and check_paused:
             why = (self.store.state_get("import_paused") or {}).get(agent_id) or {}  # hub import: workspace chưa có ở máy này (transfer_repos)
             extra = ""
@@ -1512,7 +1518,7 @@ class RunManager:
             if outcome != "completed" and error and AUTH_PATTERNS.search(f"{error}\n{h.stderr_tail}"):
                 error = f"{error} — đăng nhập lại {rt_name} ở Cài đặt → Tài khoản AI"
         elif h.spec.provider == "cloud":  # lỗi của endpoint model local không bao giờ khoá "chưa đăng nhập" của tài khoản Claude
-            await self._detect_auth(ar, (res or {}).get("summary") or "", h.stderr_tail, outcome)
+            await self._detect_auth(ar, "\n".join(x for x in ((res or {}).get("summary") or "", error or "") if x), h.stderr_tail, outcome)
         data: dict[str, Any] = {
             "status": outcome,
             "outcome": outcome,
@@ -1577,6 +1583,14 @@ class RunManager:
             self._budget_warn(ar.agent_id, ar.team_id)
         if outcome in ("failed", "crashed"):
             self._check_repeated_failure(ar.agent_id, ar.run_id, error)
+        self._record_kind(ar, outcome, error)
+
+    def _record_kind(self, ar: ActiveRun, outcome: str, error: str | None) -> None:
+        """plan-reply-ux D2: đếm lỗi theo LOẠI run cho cầu dao `hub.kind_breaker` (chỉ việc nền trong `runs.kind_breaker.kinds`)."""
+        from .kind_breaker import record
+
+        kind = (self.store.get_run(ar.run_id) or {}).get("kind")
+        record(self.hub, kind, outcome, error, run_id=ar.run_id, agent_id=ar.agent_id)
 
     def _check_truncation(self, ar: ActiveRun, h: RunHandle, res: dict[str, Any]) -> None:
         """PR2: Ollama cắt im lặng prompt vượt ngữ cảnh đang nạp còn ~một nửa → so input token từng lượt với ngữ cảnh THỰC (/api/ps) ở
@@ -1673,6 +1687,7 @@ class RunManager:
         self.hub.publish(make_event(etype, ar.agent_id, {"outcome": outcome, "error": error, **({"fail_code": fail_code} if fail_code else {})},
                                     run_id=ar.run_id))
         self._set_agent_after(ar.agent_id, ar.run_id, outcome)
+        self._record_kind(ar, outcome, error)
 
     async def _provider_spawn_gate(self, run: dict[str, Any], agent: dict[str, Any]) -> None:
         """Run ollama ngay trước spawn: probe nếu kết quả đã cũ, rồi `problem` → HubError có `data.fail_code` (run failed nhanh, không chờ
@@ -1831,20 +1846,26 @@ class RunManager:
     async def _detect_auth(self, ar: ActiveRun, text: str, stderr: str, outcome: str) -> None:
         if outcome == "completed":
             return
-        blob = f"{text}\n{stderr}"
-        m = AUTH_PATTERNS.search(blob)
-        if not m:
-            return
-        info = {"message": blob.strip()[-500:], "run_id": ar.run_id, "at": now_iso()}
+        await self.note_auth_failure(f"{text}\n{stderr}", run_id=ar.run_id, runtime=ar.runtime)
+
+    async def note_auth_failure(self, blob: str, *, run_id: str | None, runtime: AgentRuntime | None = None) -> bool:
+        """Lỗi của một run / lượt một-lần cloud (`provider_routing.routed_oneshot`) khớp `AUTH_PATTERNS` → kiểm lại `claude auth status`
+        rồi dựng `auth_block` (chặn mọi run cloud + việc nền). → True nếu đã chặn (hoặc đang chặn sẵn)."""
+        if not AUTH_PATTERNS.search(blob or ""):
+            return False
+        if self.auth_block:
+            return True
+        info = {"message": blob.strip()[-500:], "run_id": run_id, "at": now_iso()}
         # Một lỗi "Not logged in" có thể chỉ thoáng qua (token OAuth đang làm mới). Kiểm lại trước khi chặn MỌI run:
         # còn đăng nhập → chỉ run này lỗi (dispatcher retry như lỗi thường), không dựng cờ.
-        if await self._auth_ok(ar.runtime) is True:
-            log.warning("run %s báo lỗi đăng nhập nhưng `claude auth status` vẫn đăng nhập — không chặn", ar.run_id)
-            self.hub.publish(make_event("auth.transient", None, info, run_id=ar.run_id))
-            return
+        if await self._auth_ok(runtime) is True:
+            log.warning("run %s báo lỗi đăng nhập nhưng `claude auth status` vẫn đăng nhập — không chặn", run_id)
+            self.hub.publish(make_event("auth.transient", None, info, run_id=run_id))
+            return False
         self.store.state_set("auth_block", info)
         self.hub.publish(make_event("auth.blocked", None, info))
         self.start_auth_watch()
+        return True
 
     def clear_auth_block(self, *, by: str = "human") -> None:
         had = self.auth_block
@@ -2052,6 +2073,12 @@ class RunManager:
                 resume_reason="approval", resume_ticket_id=ticket, check_paused=False, budget_exempt=exempt,
             )
         except HubError as e:  # gồm Blocked (ESTOP, ngân sách…)
+            if isinstance(e, Blocked) and budget_block(e):
+                # plan-reply-ux D7: CHỈ vì ngân sách ngày (quyết định không miễn trần — điều phối viên/hub) → XẾP HÀNG chờ ngân sách
+                # (giữ `waiting_human` + khoá session), `retry_budget_waits` thử lại khi run khác nhả phần giữ chỗ / sang ngày mới.
+                self._defer_budget(run, e)
+                return None
+            self._drop_budget_wait(run_id)
             # approval đã quyết hết mà không resume được → kết thúc run (failed), không để kẹt waiting_human mãi;
             # người chạy tiếp bằng `cfharness run continue` khi hết lý do chặn.
             err = f"không resume được sau khi duyệt: {e.message}"
@@ -2061,7 +2088,8 @@ class RunManager:
             self.hub.publish(make_event("run.failed", run["agent_id"], {"outcome": "failed", "error": err}, run_id=run_id, session_id=run.get("session_id")))
             self._set_agent_after(run["agent_id"], run_id, "failed")
             return None
-        self.store.update_run(run_id, {"status": "resumed", "outcome": "resumed", "continued_in_run_id": new["id"]})
+        self._drop_budget_wait(run_id)
+        self.store.update_run(run_id, {"status": "resumed", "outcome": "resumed", "continued_in_run_id": new["id"], "error": None})
         if exempt and self._day_exhausted(run["agent_id"], new.get("team_id")):
             from . import audit as _audit
 
@@ -2072,6 +2100,47 @@ class RunManager:
             self.hub.approvals._update(a["id"], {"resume_run_id": new["id"]})
         self.hub.publish(make_event("run.resumed", run["agent_id"], {"from_run_id": run_id, "run_id": new["id"], "reason": "approval", "ticket": ticket}, run_id=run_id, session_id=run["session_id"]))
         return new
+
+    # ------------------------------------------------------------------ lượt chạy tiếp sau duyệt chờ ngân sách (plan-reply-ux D7)
+    BUDGET_WAIT_KEY = "runs.approval_budget_wait"
+
+    def budget_waits(self) -> dict[str, dict[str, Any]]:
+        return dict(self.store.state_get(self.BUDGET_WAIT_KEY, {}) or {})
+
+    def _defer_budget(self, run: dict[str, Any], e: Blocked) -> None:
+        waits = self.budget_waits()
+        data = e.data if isinstance(e.data, dict) else {}
+        first = run["id"] not in waits
+        waits[run["id"]] = {"since": (waits.get(run["id"]) or {}).get("since") or now_iso(), "scope": data.get("scope"),
+                            "owner": data.get("owner"), "reason": data.get("reason") or "budget_exceeded"}
+        self.store.state_set(self.BUDGET_WAIT_KEY, waits)
+        if first:
+            self.store.update_run(run["id"], {"error": f"đã quyết duyệt — chờ ngân sách để chạy tiếp: {e.message}"})
+            self.hub.publish(make_event("run.resume_deferred", run["agent_id"],
+                                        {"reason": "budget", "scope": data.get("scope"), "owner": data.get("owner")},
+                                        run_id=run["id"], session_id=run.get("session_id")))
+
+    def _drop_budget_wait(self, run_id: str) -> None:
+        waits = self.budget_waits()
+        if waits.pop(run_id, None) is not None:
+            self.store.state_set(self.BUDGET_WAIT_KEY, waits)
+
+    def retry_budget_waits(self) -> list[str]:
+        """Thử lại các lượt chạy tiếp sau duyệt đang chờ ngân sách (gọi định kỳ từ dispatcher). Run không còn `waiting_human`
+        (người đã dừng/`run continue`) → bỏ khỏi hàng. Trả id run mới đã khởi tạo."""
+        started: list[str] = []
+        # ESTOP / đóng băng / đang xuất gói: KHÔNG thử lại (lỗi Blocked không phải ngân sách sẽ giết lượt đang xếp hàng) — giữ hàng
+        if self.shutting_down or self.quiesced or self.estop.get("on") or self.frozen:
+            return started
+        for rid in list(self.budget_waits()):
+            run = self.store.get_run(rid)
+            if run is None or run["status"] != "waiting_human" or run.get("continued_in_run_id"):
+                self._drop_budget_wait(rid)
+                continue
+            new = self.on_approval_resolved(rid)
+            if new is not None:
+                started.append(new["id"])
+        return started
 
     def unlock(self, *, path: str | None = None, key: str | None = None, force: bool = False) -> dict[str, Any]:
         """B3: NGƯỜI gỡ khoá repo (RPC `workspace.unlock`, HUMAN_ONLY). `key` = khoá như `workspace.locks` liệt kê; `path` = thư
@@ -2176,6 +2245,12 @@ def export_quiesced(hub: Any) -> bool:
 def exporting(hub: Any) -> bool:
     """CHỈ đang xuất gói (làm lặng trong RAM) — không tính đóng băng."""
     return bool(getattr(getattr(hub, "runs", None), "quiesced", None))
+
+
+def budget_block(e: Blocked) -> bool:
+    """`Blocked` do trần NGÀY (hết hoặc đang giữ chỗ) — không phải ESTOP/đăng nhập/quản trị máy cấm hẳn."""
+    data = e.data if isinstance(e.data, dict) else {}
+    return data.get("scope") in ("agent", "team", "hub", "manager", "admin") and "owner" in data
 
 
 def human_decided(a: dict[str, Any]) -> bool:

@@ -143,6 +143,35 @@ def _task_text(t: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+STUCK_REASON_VI = {"dep_gone": "phụ thuộc đã mất", "blocked": "bị chặn", "stale": "đứng yên", "needs_command": "chờ bạn chạy lệnh",
+                   "waiting_on_stuck": "chờ việc đang treo"}
+
+
+def _stuck_text(r: dict[str, Any]) -> str:
+    """`cfharness task stuck`: mỗi task treo một khối — lý do, lệnh người phải chạy (nếu có), lệnh gợi ý. Chữ agent qua `termsafe`."""
+    from ..termsafe import clean, one_line
+
+    ts = r.get("tasks") or []
+    if not ts:
+        return f"Không có task treo (ngưỡng đứng yên {r.get('stale_after_h')} giờ)."
+    out = [f"{r.get('count')} task treo (ngưỡng đứng yên {r.get('stale_after_h')} giờ) — hub KHÔNG tự huỷ; bạn quyết:"]
+    for t in ts:
+        why = ", ".join(STUCK_REASON_VI.get(x, x) for x in t.get("reasons") or [])
+        out.append(f"\n{t['id']}  [{t['status']}]  {one_line(t.get('title') or '', 70)}  — {why}; không đổi {t.get('idle_h')} giờ")
+        if t.get("gone_parents"):
+            out.append("  cha không còn: " + ", ".join(f"{g['id']} ({g['status']})" for g in t["gone_parents"]))
+        if t.get("waiting_on"):
+            out.append("  chờ: " + ", ".join(t["waiting_on"]))
+        if t.get("block_reason") and not t.get("commands"):
+            out.append(f"  lý do: {one_line(t['block_reason'], 200)}")
+        for c in t.get("commands") or []:
+            out.append("  lệnh cần chạy:\n" + "\n".join("    " + ln for ln in clean(c).splitlines()))
+        if t.get("question_id"):
+            out.append(f"  đang hỏi bạn: câu hỏi {t['question_id']}")
+        out.append("  gợi ý: " + " | ".join(t.get("suggest") or []))
+    return "\n".join(out)
+
+
 def _watch(ctx: Any, task_id: str, timeout: float | None) -> dict[str, Any]:
     after, epoch = 0, None
     deadline = time.monotonic() + timeout if timeout else None
@@ -197,6 +226,9 @@ def cmd_task(ctx: Any) -> int:
     elif act == "show":
         t = ctx.call("task.get", {"id": a.id})
         ctx.out(t, _task_text(t))
+    elif act == "stuck":
+        r = ctx.call("task.stuck", {"hours": a.hours, "limit": a.limit})
+        ctx.out(r, _stuck_text(r))
     elif act == "watch":
         res = _watch(ctx, a.id, a.timeout)
         ctx.out(res, "\n" + (res.get("result_summary") or res.get("block_reason") or res.get("status") or ""))
@@ -400,6 +432,9 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ls.add_argument("--limit", type=int, default=200)
     for name in ("show", "unblock", "retry", "archive"):
         tks.add_parser(name, parents=[common]).add_argument("id")
+    sk = tks.add_parser("stuck", parents=[common], help="liệt kê task treo (phụ thuộc đã mất, blocked, đứng yên) — chỉ đọc, không tự huỷ")
+    sk.add_argument("--hours", type=float, help="ngưỡng đứng yên (giờ, mặc định tasks.stale_after_h)")
+    sk.add_argument("--limit", type=int, default=200)
     w = tks.add_parser("watch", parents=[common], help="theo dõi task (và task con) tới khi xong")
     w.add_argument("id")
     w.add_argument("--timeout", type=float)

@@ -92,7 +92,8 @@ duyệt trên máy daemon, đọc URL/token bằng regex chịu mã ANSI + xuố
 - Chưa kiểm: `claude --resume` session của tài khoản A bằng tài khoản B (cần 2 tài khoản thật).
 - Code sai → phiên đăng nhập đóng, người phải bấm thêm tài khoản lại (không thử lại trên cùng phiên).
 - `runs.account_id` = con trỏ người chọn; ai đặt tay `CLAUDE_CODE_OAUTH_TOKEN` (hiện `custom`) thì run vẫn ghi con trỏ cũ.
-- Task `wait_reason=backoff` (rate limit không rõ giờ reset) không được đánh thức khi đổi tài khoản — chờ backoff ngắn như cũ.
+- ~~Task `wait_reason=backoff` (rate limit không rõ giờ reset) không được đánh thức khi đổi tài khoản~~ — plan-reply-ux P7: đánh thức
+  khi `rate_limit_hits > 0` và đổi sang tài khoản KHÁC (`reply-ux-p7.md`).
 
 ## Connector claude.ai theo tài khoản (2026-11-20)
 

@@ -64,7 +64,7 @@ async def test_general_tick_notify_falls_back_to_lobby_not_newest_workstream(d):
     conv_b = d.hub.manager._new_conv("web", "boss", "chat B", workstream_id=wb["id"])
     _bump(d, conv_b["id"])  # cuộc người mới nhất thuộc luồng B
     tk, t = await _general_tick(d)
-    n = await tool(d, tk["run_id"], "notify_owner", {"text": "báo chung", "task_id": t["id"]})
+    n = await tool(d, tk["run_id"], "notify_owner", {"text": "báo chung", "task_id": t["id"], "kind": "need_human"})
     assert n["conversation_id"] == res["conversation_id"]  # Sảnh, KHÔNG phải luồng B
     rep = _notifies(d)[-1]
     assert rep["conversation_guessed"] is True and rep["conversation_id"] == res["conversation_id"]
@@ -84,7 +84,7 @@ async def test_general_tick_without_lobby_conversation_uses_heartbeat_not_workst
     conv_b = d.hub.manager._new_conv("web", "boss", "chat B", workstream_id=wb["id"])
     _bump(d, conv_b["id"])
     tk, t = await _general_tick(d)
-    n = await tool(d, tk["run_id"], "notify_owner", {"text": "báo chung", "task_id": t["id"]})
+    n = await tool(d, tk["run_id"], "notify_owner", {"text": "báo chung", "task_id": t["id"], "kind": "need_human"})
     assert n["conversation_id"] == tk["conversation_id"] and n["delivered_to"] is None  # hội thoại nhịp chung của lượt
     rep = _notifies(d)[-1]
     assert rep["channel"] is None and rep["conversation_guessed"] is True  # kênh chat: như chưa có hội thoại (gửi mọi chat)

@@ -301,14 +301,77 @@ async def test_human_approved_continue_exempt_from_daily_budget(make_hub, decisi
 
 
 async def test_manager_decided_continue_not_exempt(make_hub):
+    """Điều phối viên quyết → KHÔNG miễn trần (giữ quyết định chủ repo); plan-reply-ux D7: lượt chạy tiếp XẾP HÀNG chờ ngân sách
+    (không còn `resume_failed`), chạy khi ngân sách mở lại."""
     hub, _ = make_hub()
     rid = await _paused_with_decision(hub, "manager:boss")
     assert hub.runs.on_approval_resolved(rid) is None
-    err = [e for e in evs(hub, "error") if e.payload.get("code") == "resume_failed"]
-    assert err and "ngân sách ngày" in err[-1].payload["message"]
-    # không miễn trần (giữ nguyên quyết định); run kết thúc failed thay vì kẹt waiting_human với approval đã quyết (QA S5)
+    assert not [e for e in evs(hub, "error") if e.payload.get("code") == "resume_failed"]
     r = hub.store.get_run(rid)
-    assert r["status"] == "failed" and not r.get("continued_in_run_id") and "không resume được sau khi duyệt" in r["error"]
+    assert r["status"] == "waiting_human" and not r.get("continued_in_run_id") and "chờ ngân sách" in r["error"]
+    assert rid in hub.runs.budget_waits()
+    dfr = evs(hub, "run.resume_deferred")
+    assert len(dfr) == 1 and dfr[0].payload == {"reason": "budget", "scope": "agent", "owner": "a"}
+    assert hub.runs.retry_budget_waits() == []  # vẫn hết ngân sách → còn chờ, không phát event lặp
+    assert len(evs(hub, "run.resume_deferred")) == 1 and rid in hub.runs.budget_waits()
+    hub.agents.update("a", {"limits": {"budget_usd_per_day": 5.0}})  # người nâng trần (hoặc sang ngày mới)
+    started = hub.runs.retry_budget_waits()
+    assert len(started) == 1
+    new = hub.store.get_run(started[0])
+    assert new["resume_reason"] == "approval" and new["parent_run_id"] == rid
+    old = hub.store.get_run(rid)
+    assert old["status"] == "resumed" and old["continued_in_run_id"] == new["id"] and not old.get("error")
+    assert rid not in hub.runs.budget_waits()
+    assert not [r for r in hub.audit.query(limit=50) if r["kind"] == "budget.exempt_approved"]  # không phải miễn trừ
+
+
+async def test_dispatcher_tick_retries_budget_waits_throttled(make_hub):
+    hub, _ = make_hub()
+    rid = await _paused_with_decision(hub, "manager:boss")
+    hub.runs.on_approval_resolved(rid)
+    hub.dispatcher._retry_budget_waits()  # còn hết ngân sách → vẫn chờ
+    assert rid in hub.runs.budget_waits()
+    hub.agents.update("a", {"limits": {"budget_usd_per_day": 5.0}})
+    hub.dispatcher._retry_budget_waits()  # trong nhịp chống dồn (BUDGET_WAIT_EVERY_S) → chưa thử lại
+    assert rid in hub.runs.budget_waits()
+    hub.dispatcher._budget_wait_at = -1e9
+    hub.dispatcher._retry_budget_waits()
+    assert rid not in hub.runs.budget_waits() and hub.store.get_run(rid)["status"] == "resumed"
+
+
+async def test_budget_wait_dropped_when_run_stopped(make_hub):
+    hub, _ = make_hub()
+    rid = await _paused_with_decision(hub, "manager:boss")
+    hub.runs.on_approval_resolved(rid)
+    assert rid in hub.runs.budget_waits()
+    hub.store.update_run(rid, {"status": "cancelled", "outcome": "cancelled"})  # người dừng run trong lúc chờ
+    hub.agents.update("a", {"limits": {"budget_usd_per_day": 5.0}})
+    assert hub.runs.retry_budget_waits() == [] and rid not in hub.runs.budget_waits()
+
+
+async def test_budget_wait_survives_estop(make_hub):
+    """ESTOP bật trong lúc lượt chạy tiếp chờ ngân sách → không thử lại (không bị giết `resume_failed`), tắt ESTOP thì chạy tiếp."""
+    hub, _ = make_hub()
+    rid = await _paused_with_decision(hub, "manager:boss")
+    hub.runs.on_approval_resolved(rid)
+    assert rid in hub.runs.budget_waits()
+    await hub.runs.set_estop(True, reason="test")
+    hub.agents.update("a", {"limits": {"budget_usd_per_day": 5.0}})
+    assert hub.runs.retry_budget_waits() == []
+    assert rid in hub.runs.budget_waits() and hub.store.get_run(rid)["status"] == "waiting_human"
+    assert not [e for e in evs(hub, "error") if e.payload.get("code") == "resume_failed"]
+    await hub.runs.set_estop(False, reason="test")
+    assert len(hub.runs.retry_budget_waits()) == 1 and hub.store.get_run(rid)["status"] == "resumed"
+
+
+async def test_non_budget_block_still_fails_after_approval(make_hub):
+    """Chặn KHÔNG phải ngân sách (ESTOP) → như trước: run failed + `resume_failed` (không xếp hàng vô thời hạn)."""
+    hub, _ = make_hub()
+    rid = await _paused_with_decision(hub, "user")
+    await hub.runs.set_estop(True, reason="test")
+    assert hub.runs.on_approval_resolved(rid) is None
+    assert hub.store.get_run(rid)["status"] == "failed" and rid not in hub.runs.budget_waits()
+    assert [e for e in evs(hub, "error") if e.payload.get("code") == "resume_failed"]
 
 
 async def test_human_approved_continue_still_bound_by_admin_policy(make_hub, monkeypatch):
@@ -317,7 +380,29 @@ async def test_human_approved_continue_still_bound_by_admin_policy(make_hub, mon
     pol = hub.runs._admin_policy()
     monkeypatch.setattr(pol, "budget_scope", lambda h: [("admin", "machine", 5.0, 1.0)])
     assert hub.runs.on_approval_resolved(rid) is None  # chính sách root không được miễn
-    assert hub.store.get_run(rid)["status"] == "failed"  # QA S5: không kẹt waiting_human
+    # plan-reply-ux D7: không fail mà xếp hàng chờ ngân sách (không kẹt vĩnh viễn: retry_budget_waits chạy khi trần mở)
+    assert hub.store.get_run(rid)["status"] == "waiting_human" and rid in hub.runs.budget_waits()
+    monkeypatch.setattr(pol, "budget_scope", lambda h: [])
+    assert len(hub.runs.retry_budget_waits()) == 1
+
+
+async def test_late_human_approval_exempt_from_daily_budget(make_hub):
+    """deny_and_continue: NGƯỜI cho phép muộn sau khi run đã kết thúc → lượt resume kèm vé được miễn trần ngày (như waiting_human)."""
+    hub, _ = make_hub()
+    hub.agents.create({"id": "a", "name": "a", "limits": {"budget_usd_per_day": 0.01}})
+    r = hub.runs.submit("a", "work", budget_usd=0.005)
+    await until(lambda: hub.store.get_run(r["id"])["status"] in ("completed", "failed"))
+    hub.store.update_run(r["id"], {"cost_usd": 0.02})
+    ap = hub.approvals.open(hub.store.get_run(r["id"]), tool_name="Bash", tool_input={"command": "rm -rf build"}, tool_use_id="tu1",
+                            fingerprint="fp1", verdict={"klass": "destructive", "rule": "rm_rf", "reason": "test"}, channel="hook")
+    hub.approvals._update(ap["id"], {"status": "allowed", "resolved_by": "user", "timeout_action": "deny_and_continue"})
+    hub.approvals._resume_late(hub.approvals.get(ap["id"]), hub.store.get_run(r["id"]), "approved late")
+    new_id = hub.approvals.get(ap["id"]).get("resume_run_id")
+    assert new_id
+    assert not [e for e in evs(hub, "error") if e.payload.get("code") == "resume_failed"]
+    rows = [x for x in hub.audit.query(limit=50) if x["kind"] == "budget.exempt_approved"]
+    assert len(rows) == 1 and rows[0]["run_id"] == new_id and rows[0]["data"]["from_run_id"] == r["id"]
+    assert rows[0]["data"]["approvals"] == [ap["id"]] and rows[0]["data"]["late"] is True
 
 
 def test_human_decided_classifier():

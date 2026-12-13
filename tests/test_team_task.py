@@ -229,6 +229,7 @@ async def test_crash_retry_resumes_session_then_circuit_opens(make_hub):
 
 
 async def test_timeout_marks_timed_out_and_retries(make_hub):
+    """`tasks.retry_timed_out: true` = hành vi cũ (retry --resume như lỗi tạm thời)."""
     n = {"i": 0}
 
     def script(spec):
@@ -236,11 +237,37 @@ async def test_timeout_marks_timed_out_and_retries(make_hub):
         return {"hold": n["i"] == 1, "text": "ok"}
 
     hub, _ = make_hub(script)
+    hub.config.set("tasks.retry_timed_out", True)
     mk_team(hub, lead=False)
     t = hub.tasks.create({"team": "docs", "assignee": "writer", "title": "slow", "body": "s", "max_runtime_s": 0.3})
     await settle(lambda: hub.tasks.row(t["id"])["status"] == "done", timeout=8)
     outs = [r["outcome"] for r in sorted(hub.store.list_runs(), key=lambda r: r["queued_at"])]
     assert outs == ["timed_out", "completed"]
+
+
+async def test_timeout_blocks_task_without_retry_by_default(make_hub):
+    """plan-reply-ux D7: run làm việc chạm giới hạn thời gian → task blocked ngay, không chạy lại (việc có thể quá lớn);
+    `unblock` chạy tiếp CÙNG session (--resume)."""
+    n = {"i": 0}
+
+    def script(spec):
+        n["i"] += 1
+        return {"hold": n["i"] == 1, "text": "ok"}
+
+    hub, rt = make_hub(script)
+    mk_team(hub, lead=False)
+    t = hub.tasks.create({"team": "docs", "assignee": "writer", "title": "slow", "body": "s", "max_runtime_s": 0.3})
+    await settle(lambda: hub.tasks.row(t["id"])["status"] == "blocked", timeout=8)
+    await settle(timeout=0.5)
+    runs = sorted(hub.store.list_runs(), key=lambda r: r["queued_at"])
+    assert [r["outcome"] for r in runs] == ["timed_out"]  # không có lượt chạy lại
+    row = hub.tasks.row(t["id"])
+    assert "giới hạn thời gian" in row["block_reason"] and row["consecutive_failures"] == 0
+    hub.tasks.unblock(t["id"])
+    await settle(lambda: hub.tasks.row(t["id"])["status"] == "done", timeout=8)
+    runs = sorted(hub.store.list_runs(), key=lambda r: r["queued_at"])
+    assert [r["outcome"] for r in runs] == ["timed_out", "completed"]
+    assert rt.specs[runs[1]["id"]].resume_session_id == runs[0]["session_id"]
 
 
 async def test_rate_limited_requeued_with_backoff_not_counted(make_hub):

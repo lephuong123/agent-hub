@@ -505,6 +505,7 @@ legend { font-weight: 680; margin-bottom: var(--s2); font-size: var(--fs-md); pa
 .acard.st-asking { border-color: var(--ask-line); }
 .acard-top { display: flex; gap: 11px; align-items: center; }
 .acard-st { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.acard-last { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .avatar { width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-family: var(--serif); font-weight: 600; font-size: 16px; background: var(--accent-soft); color: var(--accent-text); flex: 0 0 auto; text-transform: uppercase; }
 .avatar.c1 { background: var(--ok-soft); color: var(--ok); } .avatar.c2 { background: var(--info-soft); color: var(--info); }
 .avatar.c3 { background: var(--ask-soft); color: var(--ask); } .avatar.c4 { background: var(--warn-soft); color: var(--warn); }
@@ -773,6 +774,14 @@ html.mgr-info-closed .mgr-side { display: none; }
 /* P1-5: hàng thao tác dưới tin — hiện khi rê chuột/focus; tin cuối và màn cảm ứng luôn hiện */
 /* tệp điều phối viên nhắc tới (đường dẫn tuyệt đối trong chữ) → chip Xem/Mở/Thư mục — file-open.md §6 */
 .mm-files { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; }
+/* B2 plan-reply-ux: thẻ tài liệu `[[file:]]` + thu gọn tin dài (Xem đầy đủ → panel /manager/message/<id>) */
+.mm-doc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--surface); max-width: 100%; }
+.mm-doc > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; font-weight: 600; }
+.mm-doc > .muted { flex: 1 1 auto; }
+.mm-md.mm-long > .md { max-height: 18em; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+.mm-more { display: inline-block; margin-top: 4px; font-size: var(--fs-sm); }
 .mm-file { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .mm-file > code { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 28ch; }
 .mm-foot { display: flex; align-items: center; gap: 2px; margin-top: 4px; min-height: 28px; font-size: var(--fs-xs); color: var(--muted); opacity: 0; transition: opacity .15s; }

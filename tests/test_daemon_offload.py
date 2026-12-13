@@ -96,6 +96,17 @@ def _seed(d: Daemon) -> dict:
     for i in range(20):
         h.publish(make_event("tool.start" if i % 2 else "learning.applied", "w1", {"tool": "Read", "i": i}, run_id="r_1"))
     h.audit.record("agent.update", "w1", None, {"x": 1}, actor="user", channel="cli", principal="os:boss", outcome="ok")
+    # plan-reply-ux P5: hội thoại điều phối có task (+ task con) và run điều phối viên khởi chạy
+    cid = h.manager._new_conv("web", "w1", "x")["id"]
+    s.conn.execute("UPDATE manager_conversations SET id='mc_seed' WHERE id=?", (cid,))
+    q = iso(now - timedelta(hours=2))
+    s._insert("tasks", {"id": "t_seed", "title": "Việc", "status": "running", "assignee_agent_id": "w1", "manager_conversation_id": "mc_seed",
+                        "current_run_id": "r_1", "created_at": q, "updated_at": q, "started_at": q})
+    s._insert("tasks", {"id": "t_sub", "title": "Phần", "status": "done", "assignee_agent_id": "w2", "origin_task_id": "t_seed",
+                        "created_at": q, "updated_at": q, "done_at": q})
+    s.state_set("manager_tracked", {"run_conv": {"r_3": "mc_seed"}})
+    conv = h.manager._new_conv("web", "w1", "thử")  # manager.message_get (plan-reply-ux B2): tin đầu tiên của DB mới = id 1
+    h.manager._add_msg(conv["id"], "notify", "Báo cáo **dài**\n[[file: reports/x.md]]", None)
     return {"agent": "w1", "run": "r_1"}
 
 
@@ -103,6 +114,7 @@ PARAMS = {
     "run.list": [{}, {"agent": "w1", "limit": 3}, {"status": "completed"}],
     "events.query": [{"run_id": "r_1"}, {"agent_id": "w1", "limit": 5, "order": "desc"}, {"agent_id": "w1", "types": ["tool.start"]}],
     "task.list": [{}],
+    "task.stuck": [{}, {"hours": 1}],  # plan-reply-ux D3
     "learn.feed": [{}, {"agent": "w1", "days": 3}],
     "learn.proposals": [{}],
     "report.get": [{}, {"since": "7d"}],
@@ -113,6 +125,11 @@ PARAMS = {
     "approval.stats": [{}, {"days": 365}],
     "audit.list": [{}, {"principal": "os:boss"}],
     "audit.activity": [{}],
+    "manager.conv_work": [{"conversation_id": "mc_seed"}, {"conversation_id": "mc_seed", "limit": 1}],
+    "task.get_many": [{"ids": ["t_seed", "t_sub", "t_none"]}, {"ids": []}],
+    "flow.snapshot": [{}],
+    "eval.style": [{}, {"since": "30d", "limit": 5}],
+    "manager.message_get": [{"message_id": 1}],
 }
 
 
@@ -162,6 +179,36 @@ async def test_offloaded_rpc_matches_inline(hub_home, method):
             assert _norm(off) == _norm(inline), (method, p)
             await wrapped_spy(dict(p))
         assert threads and all(t.startswith("cfh-db-read") for t in threads)
+    finally:
+        d.hub.store.close()
+
+
+async def test_event_reads_run_on_reader_thread(hub_home):
+    """plan-reply-ux D4: đọc event của một run (tới 10k dòng + giải JSON) không chạy trên event loop — `events.query` (OFFLOAD_READS),
+    `run.get{events:true}` (trang run/transcript) và long-poll `mcp.events` đều đọc qua `Store.read`."""
+    d = Daemon(hub_home, runtime=FakeRuntime())
+    try:
+        d.hub.agents.create({"id": "w1", "name": "w1", "model": "haiku"})
+        d.hub.store.insert_run({"id": "r_ev", "agent_id": "w1", "kind": "adhoc", "status": "completed", "queued_at": iso(datetime.now(timezone.utc))})
+        d.hub.publish(make_event("tool.start", "w1", {"tool": "Read"}, run_id="r_ev"))
+        threads: list[str] = []
+        orig = d.hub.store.query_events
+
+        def spy(*a, **k):
+            threads.append(threading.current_thread().name)
+            return orig(*a, **k)
+
+        d.hub.store.query_events = spy
+        assert getattr(d.methods["events.query"], "offloaded", False)
+        assert [e["type"] for e in await _rpc(d, "events.query", {"run_id": "r_ev"})] == ["tool.start"]
+        r = await _rpc(d, "run.get", {"id": "r_ev", "events": True})
+        assert [e["type"] for e in r["events"]] == ["tool.start"]
+        res = await _rpc(d, "mcp.events", {"run_id": "r_ev", "wait_s": 0})
+        assert res["done"] is True
+        assert len(threads) >= 3 and all(t.startswith("cfh-db-read") for t in threads), threads
+        threads.clear()
+        r = await _rpc(d, "run.get", {"id": "r_ev"})  # không kèm event: một dòng, không cần luồng đọc
+        assert "events" not in r and threads == []
     finally:
         d.hub.store.close()
 

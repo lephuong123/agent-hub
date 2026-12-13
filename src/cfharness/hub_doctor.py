@@ -105,6 +105,7 @@ def run(paths: "HubPaths", *, probe: bool = False, claude_binary: str | None = N
         if c is not None:
             _import_mcp_claude(ck, c, home)
         _channels(ck, cfg, secrets)
+        _unreachable_chats(ck, cfg, c)
         _filehub(ck, cfg, c, home)
         _repos(ck, c)
         _schedules(ck, c)
@@ -332,6 +333,33 @@ def _channels(ck: _Checks, cfg: dict[str, Any], secrets: set[str]) -> None:
         ck.add("slack", "Slack", True, "có token nhưng đang TẮT", "info")
     else:
         ck.add("slack", "Slack", True, "chưa cấu hình", "info")
+
+
+def _unreachable_chats(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None) -> None:
+    """plan-reply-ux D5: chat trong allowlist Telegram mà Telegram báo lỗi vĩnh viễn (`hub_state telegram.unreachable`: chưa /start bot,
+    đã chặn bot) — thông báo (kể cả cảnh báo an ninh) không tới chat đó. Chỉ id + mã lý do (không nội dung)."""
+    if c is None:
+        return
+    st = _state(c, "telegram.unreachable")
+    tcfg = ((cfg.get("notify") or {}).get("telegram") or {}) if cfg else {}
+    allowed = {str(x) for x in (tcfg.get("allowed_chat_ids") or [])}
+    dead = {k: v for k, v in (st or {}).items() if isinstance(v, dict) and k in allowed} if isinstance(st, dict) else {}
+    if not dead:
+        return
+    why = {"chat_not_found": "chưa từng nhắn /start cho bot", "blocked": "đã chặn bot / rời nhóm"}
+    # cùng luật với `chat/bot.py` `security_chats()`: nhóm trong allowlist (khi `allow_groups`), chưa có nhóm → chat riêng
+    notify = {x for x in allowed if not x.startswith("-") or bool(tcfg.get("allow_groups"))}
+    sec = {x for x in notify if x.startswith("-")} or {x for x in notify if not x.startswith("-")}
+    sec_left = len(sec - set(dead))
+    left = len(allowed - set(dead))
+    if sec and sec_left == 0:
+        tail = " — KHÔNG chat nào nhận cảnh báo an ninh" + ("" if left <= 0 else f" ({left} chat khác vẫn nhận thông báo thường)")
+    else:
+        tail = f" — {left} chat khác vẫn nhận" if left > 0 else " — không còn chat nào nhận thông báo"
+    ck.add("telegram_unreachable", "Telegram — chat không tới được", False,
+           "; ".join(f"chat {k}: {why.get(str(v.get('reason')), 'không gửi được')}" for k, v in sorted(dead.items())[:6]) + tail,
+           "error" if (sec and sec_left == 0) or left <= 0 else "warning",
+           fix="mở bot trên Telegram từ đúng tài khoản đó và nhắn /start (hoặc gỡ chat: cfharness notify telegram revoke <chat_id>)")
 
 
 def _filehub(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, home: Path) -> None:

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{#- Trang riêng của "Xem đầy đủ" (mở bằng tab mới / không JS) — cùng thân với panel (`_mgr_message_body.html`). -#}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="/manager">Điều phối</a>{{ m.icon('chev-right') }}<a href="/manager?c={{ msg.conversation_id|urlencode }}">Cuộc trò chuyện</a>{{ m.icon('chev-right') }}<span>{{ title }}</span></nav>
+{% include "_mgr_message_body.html" %}
+{% endblock %}

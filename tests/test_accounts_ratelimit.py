@@ -205,6 +205,49 @@ async def test_on_account_switched_direct_keeps_hits(make_hub):
     assert datetime.fromisoformat(row["not_before"].replace("Z", "+00:00")) <= datetime.now(timezone.utc)
 
 
+async def test_on_account_switched_wakes_rate_limit_backoff(make_hub):
+    """plan-reply-ux D7: task chờ `backoff` vì hạn mức (không rõ giờ reset) cũng chạy lại ngay khi NGƯỜI đổi tài khoản; backoff
+    không do hạn mức (rate_limit_hits = 0) giữ nguyên; chọn lại ĐÚNG tài khoản đang dùng thì backoff giữ nguyên."""
+    hub, _ = make_hub(lambda spec: {"text": "ok"}, active="a_one")
+    mk_team(hub)
+    hub.runs.shutting_down = True
+    far = iso(datetime.now(timezone.utc) + timedelta(minutes=10))
+    rl = hub.tasks.create({"team": "docs", "assignee": "writer", "title": "rl", "body": "x"})
+    other = hub.tasks.create({"team": "docs", "assignee": "researcher", "title": "other", "body": "y"})
+    hub.tasks.update(rl["id"], {"status": "ready", "wait_reason": "backoff", "not_before": far, "rate_limit_hits": 2})
+    hub.tasks.update(other["id"], {"status": "ready", "wait_reason": "backoff", "not_before": far, "rate_limit_hits": 0})
+    # backoff vì crash (run gần nhất `crashed`) dù TỪNG gặp hạn mức (rate_limit_hits còn > 0) → không đánh thức
+    crash = hub.tasks.create({"team": "docs", "assignee": "writer", "title": "crash", "body": "z"})
+    hub.tasks.update(crash["id"], {"status": "ready", "wait_reason": "backoff", "not_before": far, "rate_limit_hits": 1})
+    for tid, oc in ((rl["id"], "rate_limited"), (crash["id"], "crashed")):
+        r = hub.runs.submit("writer", "x")
+        hub.store.update_run(r["id"], {"task_id": tid, "status": "failed", "outcome": oc})
+    assert hub.dispatcher.on_account_switched({"from": "a_one", "to": "a_one", "by": "human"}) == {"woken": 0, "unblocked": 0}
+    assert hub.tasks.row(rl["id"])["not_before"] == far
+    hub.store.state_set("claude_account_active", "a_two")
+    assert hub.dispatcher.on_account_switched({"from": "a_one", "to": "a_two", "by": "human"}) == {"woken": 1, "unblocked": 0}
+    row = hub.tasks.row(rl["id"])
+    assert row["rate_limit_hits"] == 2 and datetime.fromisoformat(row["not_before"].replace("Z", "+00:00")) <= datetime.now(timezone.utc)
+    assert hub.tasks.row(other["id"])["not_before"] == far
+    assert hub.tasks.row(crash["id"])["not_before"] == far
+
+
+async def test_switch_runs_backoff_task_end_to_end(make_hub):
+    """Đầu-cuối: rate limit không rõ giờ reset (backoff dài) → đổi tài khoản → chạy lại ngay, không chờ hết backoff."""
+    n = {"i": 0}
+
+    def script(spec):
+        n["i"] += 1
+        return RL_ERR if n["i"] == 1 else {"text": "ok"}
+
+    hub, _ = make_hub(script, active="a_one", **{"tasks.rate_limit_backoff_s": 600, "tasks.rate_limit_backoff_max_s": 600})
+    mk_team(hub)
+    t = hub.tasks.create({"team": "docs", "assignee": "writer", "title": "rl", "body": "x"})
+    await settle(lambda: hub.tasks.row(t["id"])["wait_reason"] == "backoff" and hub.tasks.row(t["id"])["rate_limit_hits"] == 1)
+    switch(hub, "a_two")
+    await settle(lambda: hub.tasks.row(t["id"])["status"] == "done")
+
+
 async def test_switch_unblocks_auth_blocked_tasks_only(make_hub):
     hub, _ = make_hub(lambda spec: {"text": "ok"}, active="machine")
     mk_team(hub)

@@ -6,12 +6,14 @@ Chữ ký:
   `{hub: {...header...}, agents: [row], approvals: [pending], epoch, last_seq, server_ts}`.
   `row` = `{id, name, role, model, team, status, raw_status, paused, current_run_id, task, run_started_at,
   last_tool, last_tool_preview, last_tool_at, run_tokens, run_cost_usd, tokens_today, cost_today_usd,
-  pending_approvals, waiting_human, last_run_id, last_run_status, session_id}`.
+  pending_approvals, waiting_human, last_run_id, last_run_status, last_run_ended_at, session_id}`.
   `status` hiển thị ∈ working | waiting | waiting_human | idle | error | paused.
   RPC đi qua `SnapshotCache` (TUI, web, REPL dùng chung một lần tính; cũ tối đa `SNAPSHOT_TTL_S`, tính lại ngay khi trạng thái DB đổi).
   Dữ liệu từng agent nạp theo lô (`_prefetch`) — không truy vấn trong vòng lặp agent.
 - `tui.agent_state {id}` → `{agent: row|None}`: một dòng như trên, chỉ truy vấn của agent đó (trang Điều phối). Chỉ đọc, ai gọi cũng được
   như `tui.snapshot` (không nhạy cảm, không phụ thuộc người gọi).
+- `flow.snapshot {}` → `{hub: {running, queued, cost_today_usd}, agents: [row gọn], approvals}`: ảnh chụp GỌN cho `/api/manager/flow` (plan-reply-ux
+  C7), chỉ đọc DB (+ tool cuối từ RAM), chạy trên luồng đọc — xem `flow_snapshot`.
 - `run.steer {id (run hoặc agent), text, by?, channel?}` → `{run_id, sent, seq, steer_count}` (FR-RT-06).
 - `template.list {}` / `template.get {name}`; `agent.create_from_template {id, template, overrides?, soul?}` (FR-AG-07).
 - `run.takeover {id}` → argv/cwd để chạy `claude --resume` tương tác; `run.takeover_record {id, exit_code?, started_at?,
@@ -230,6 +232,7 @@ def _agent_row(hub: "Hub", a: dict[str, Any], *, now: float, pend: list[dict[str
         "waiting_human": wh["id"] if wh else None,
         "last_run_id": (last or {}).get("id") or (wh or {}).get("id"),
         "last_run_status": (last or {}).get("status"),
+        "last_run_ended_at": (last or {}).get("ended_at"),  # plan-reply-ux C8: thẻ agent ở Tổng quan hiện kết quả + giờ lượt gần nhất
         "session_id": (live.session_id if live else None) or (last or {}).get("session_id"),
     }
 
@@ -357,6 +360,67 @@ def snapshot(hub: "Hub", p: dict[str, Any] | None = None) -> dict[str, Any]:
             "last_seq": hub.bus.last_seq, "server_ts": iso()}
 
 
+FLOW_LIVE_SQL = ("SELECT id, agent_id, status, task_id, prompt, kind, started_at, queued_at FROM runs "
+                 "WHERE status IN ('queued','running','waiting_human') ORDER BY queued_at")
+
+
+def flow_snapshot(hub: "Hub", p: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`flow.snapshot {}` (plan-reply-ux C7) — ảnh chụp GỌN cho `/api/manager/flow` (khay "Cần bạn", "Đội đang làm gì", "Vừa xong", thẻ
+    việc), thay `tui.snapshot` đầy đủ (token/chi phí từng agent, sandbox, trust, phiên bản CLI, đếm learning… mà trang Điều phối không dùng).
+
+    Chạy trên LUỒNG ĐỌC (`daemon.OFFLOAD_READS`): mọi thứ đọc từ DB (run còn sống theo `runs.status`, không theo `RunManager.active`).
+    Ngoại lệ duy nhất là tool cuối của agent (`Aggregator.agents`, chỉ có trong RAM): chép NGUYÊN KHỐI dict (`dict(...)` của dict thường là
+    một thao tác C dưới GIL — không bao giờ "dict changed size during iteration") rồi chỉ đọc thuộc tính chuỗi — sai lệch tối đa một event.
+    → `{hub: {running, queued, cost_today_usd}, agents: [{id, name, status, current_run_id, waiting_human, task, last_tool, run_started_at,
+    last_run_id, last_run_status, last_run_ended_at}], approvals: [pending]}`. `status` cùng quy tắc với `tui.snapshot`."""
+    store = hub.store
+    agents = hub.agents.list()
+    approvals = hub.approvals.list("pending", limit=500)
+    pend: dict[str, list[dict[str, Any]]] = {}
+    for a in approvals:
+        pend.setdefault(a.get("agent_id") or "", []).append(a)
+    live_by_agent: dict[str, list[dict[str, Any]]] = {}
+    n_run = n_queue = 0
+    for r in store.conn.execute(FLOW_LIVE_SQL):
+        r = dict(r)
+        live_by_agent.setdefault(r["agent_id"], []).append(r)
+        n_run += r["status"] == "running"
+        n_queue += r["status"] == "queued"
+    no_live = [a["id"] for a in agents if not live_by_agent.get(a["id"])]
+    last = _last_runs(hub, no_live)
+    titles = _task_titles(hub, [r.get("task_id") for rs in live_by_agent.values() for r in rs])
+    mem = dict(hub.aggregator.agents)  # chép nguyên khối — xem docstring
+    rows = []
+    for a in agents:
+        aid = a["id"]
+        lv = live_by_agent.get(aid) or []
+        cur = next((r for r in lv if r["status"] == "running"), None) or next((r for r in lv if r["status"] == "queued"), None)
+        wh = next((r for r in lv if r["status"] == "waiting_human"), None)
+        ap = pend.get(aid) or []
+        raw = a.get("status")
+        if raw == "paused":
+            disp = "paused"
+        elif wh is not None or any(x.get("status") == "waiting_human" for x in ap):
+            disp = "waiting_human"
+        elif ap:
+            disp = "waiting"
+        else:
+            disp = raw if raw in ("working", "idle", "error", "waiting") else ("idle" if raw != "disabled" else "paused")
+        if disp in ("idle", "error") and cur:
+            disp = "working"
+        src = cur or wh
+        task = (titles.get(src.get("task_id") or "") or _first_line(src.get("prompt"))) if src else None
+        lr = last.get(aid) or {}
+        st = mem.get(aid)
+        rows.append({"id": aid, "name": a.get("name") or aid, "status": disp, "current_run_id": cur["id"] if cur else None,
+                     "waiting_human": wh["id"] if wh else None, "task": task, "last_tool": getattr(st, "last_tool", None) if cur else None,
+                     "run_started_at": cur.get("started_at") if cur and cur["status"] == "running" else None,
+                     "last_run_id": (src or lr).get("id"), "last_run_status": (src or lr).get("status"),
+                     "last_run_ended_at": None if src else lr.get("ended_at")})
+    cost = store.conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE ended_at >= ?", (_today_start_utc(),)).fetchone()[0]
+    return {"hub": {"running": n_run, "queued": n_queue, "cost_today_usd": round(float(cost or 0.0), 6)}, "agents": rows, "approvals": approvals}
+
+
 SNAPSHOT_TTL_S = 1.0
 """Tuổi tối đa của ảnh chụp dùng chung (plan-api-caching PR3; quyết định đã chốt: snapshot được phép cũ 1–3 s)."""
 
@@ -414,6 +478,7 @@ def register_rpc(d: "Daemon") -> None:
         {
             "tui.snapshot": lambda p: cache.get(),  # không tham số (params bị bỏ qua như trước)
             "tui.agent_state": lambda p: agent_state(hub, p),
+            "flow.snapshot": lambda p: flow_snapshot(hub, p),  # trang Điều phối (plan-reply-ux C7) — luồng đọc (OFFLOAD_READS)
             "run.steer": run_steer,
             "template.list": lambda p: templates.list_templates(),
             "template.get": lambda p: templates.load(str(_req(p, "name"))),

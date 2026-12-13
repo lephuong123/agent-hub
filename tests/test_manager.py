@@ -157,13 +157,14 @@ async def test_team_task_run_ops_and_notify_owner(d):
     await tool(d, rid, "task_comment", {"id": t["task_id"], "text": "ưu tiên cao"})
     r = await tool(d, rid, "run_start", {"agent": "w2", "prompt": "ping"})
     assert r["run_id"]
-    n = await tool(d, rid, "notify_owner", {"text": "Xong việc A", "kind": "done"})
-    assert n["conversation_id"] == res["conversation_id"]
-    rep = [e.payload for e in _events(d, "manager.reply") if e.payload.get("kind") == "notify"]
-    assert rep and rep[0]["text"] == "Xong việc A" and rep[0]["channel"] == "web"
-    assert rep[0]["conversation_guessed"] is False  # run của chính hội thoại → không phải đoán (heartbeat mới đoán)
+    # plan-reply-ux A4: lượt CHAT gửi notify vào chính hội thoại → từ chối (trả lời cuối của lượt đã là tin); giao nhận notify thật
+    # của lượt nhịp: test_heartbeat_notify_* bên dưới + tests/test_manager_notify_gate.py
+    with pytest.raises(HubError) as ei:
+        await tool(d, rid, "notify_owner", {"text": "Xong việc A", "kind": "done"})
+    assert (ei.value.data or {}).get("code") == "use_final_reply"
+    assert not [e for e in _events(d, "manager.reply") if e.payload.get("kind") == "notify"]
     hist = await rpc(d, "manager.history", {"conversation_id": res["conversation_id"]})
-    assert hist[-1]["role"] == "notify"
+    assert not [x for x in hist if x["role"] == "notify"]
     on = await tool(d, rid, "estop_on", {"reason": "agent w2 phá hoại"})
     assert d.hub.runs.estop["on"] and "manager:boss" in d.hub.runs.estop["reason"]
 
@@ -233,6 +234,7 @@ async def test_heartbeat_notify_goes_to_conversation_that_assigned_the_task(d):
     d.hub.config.set("manager.event_debounce_s", 0)
     res_a = await manager_run(d, text="việc A")
     d.hub.agents.create({"id": "w1", "name": "w1"})
+    d.hub.agents.set_paused("w1", True)  # task không tự chạy xong (hub sẽ gửi thẻ kết quả → cổng notify `already_reported`)
     ta = await tool(d, res_a["run_id"], "task_create", {"title": "A", "body": "làm A", "assignee": "w1"})
     tb = await tool(d, res_a["run_id"], "task_create", {"title": "A2", "body": "làm A2", "assignee": "w1"})
     d.hub.runs.runtime().release()
@@ -251,10 +253,10 @@ async def test_heartbeat_notify_goes_to_conversation_that_assigned_the_task(d):
     run = await wait_status(d, tk["run_id"])
     assert run["run_opts"]["tick_convs"] == [res_a["conversation_id"]] and res_a["conversation_id"] in run["prompt"]
     # có task_id → hội thoại đã giao task
-    n = await tool(d, tk["run_id"], "notify_owner", {"text": "A xong", "task_id": tb["task_id"]})
+    n = await tool(d, tk["run_id"], "notify_owner", {"text": "A cần anh chọn", "task_id": tb["task_id"], "kind": "need_human"})
     assert n["conversation_id"] == res_a["conversation_id"]
     # không có task_id nhưng mọi sự kiện của lượt cùng một hội thoại gốc → hội thoại đó
-    n2 = await tool(d, tk["run_id"], "notify_owner", {"text": "A vướng"})
+    n2 = await tool(d, tk["run_id"], "notify_owner", {"text": "A vướng", "kind": "need_human"})
     assert n2["conversation_id"] == res_a["conversation_id"]
     reps = [e.payload for e in _events(d, "manager.reply") if e.payload.get("kind") == "notify"]
     assert [r["conversation_guessed"] for r in reps[-2:]] == [False, False]
@@ -273,7 +275,7 @@ async def test_heartbeat_notify_without_known_origin_is_guessed(d):
     tk = await d.hub.manager.maybe_tick()
     run = await wait_status(d, tk["run_id"])
     assert "tick_convs" not in run["run_opts"]
-    await tool(d, tk["run_id"], "notify_owner", {"text": "báo chung", "task_id": t["id"]})
+    await tool(d, tk["run_id"], "notify_owner", {"text": "báo chung", "task_id": t["id"], "kind": "need_human"})
     rep = [e.payload for e in _events(d, "manager.reply") if e.payload.get("kind") == "notify"][-1]
     assert rep["conversation_guessed"] is True  # Slack: DM, không chen vào thread của việc khác
 
@@ -476,7 +478,9 @@ async def test_reply_text_cap_truncated_flag_and_failure_text_without_run_id(d):
     await wait_status(d, r1["run_id"], ("completed",))
     await asyncio.sleep(0.05)
     p = [e.payload for e in _events(d, "manager.reply") if e.payload["run_id"] == r1["run_id"]][0]
-    assert p["text"] == d.script.reply.strip() and "truncated" not in p
+    # plan-reply-ux A5: > reply_max_chars_chat (2.500) trên Telegram → đoạn đầu + toàn văn thành tài liệu, không bao giờ cắt lặng lẽ
+    assert "truncated" not in p and len(p["text"]) < 1000 and "[[file: reports/" in p["text"] and "Trả lời đầy đủ" in p["text"]
+    d.hub.config.set("manager.report.reply_max_chars_chat", 0)  # tắt A5 → thấy trần cứng TEXT_MAX của kênh
     run = dict(d.hub.store.get_run(r1["run_id"]))
     run.update(summary="x" * (TEXT_MAX + 50))
     d.hub.manager._finish_run(run)
@@ -511,14 +515,17 @@ async def test_task_done_report_posted_to_assigning_conversation_by_hub(d):
     hist = await rpc(d, "manager.history", {"conversation_id": res["conversation_id"]})
     assert [x for x in hist if x["role"] == "notify" and "Duyệt PR #12" in x["text"]]
     ev = [p for p in m.pending if p["kind"] == "task_done"][0]
-    assert ev["reported"] and "ALREADY POSTED" in ev["summary"] and "Needs owner: - Duyệt PR #12" in ev["summary"]
+    # A4: sự kiện cho tick mang CHÍNH thẻ người đã thấy (posted_card), không phải tóm tắt thứ hai
+    assert ev["reported"] and ev["posted"] and "ALREADY POSTED" in ev["summary"] and "Duyệt PR #12" in ev["summary"]
+    assert ev["posted_card"] == reps[0]["text"]
     # tắt cấu hình → như cũ: không tự gửi, điều phối viên lo
     d.hub.config.set("manager.auto_report_tasks", False)
     tb = d.hub.tasks.create({"assignee": "w1", "title": "B", "body": "làm"}, created_by="manager:boss")
     m.remember_origin("task", tb["id"], res["conversation_id"])
     d.hub.tasks.set_status(tb["id"], "done", reason="ok", result_summary="xong B")
     assert len([e for e in _events(d, "manager.reply") if e.payload.get("auto_report")]) == 1
-    assert not [p for p in m.pending if p.get("task_id") == tb["id"]][0]["reported"]
+    ev_b = [p for p in m.pending if p.get("task_id") == tb["id"]][0]
+    assert not ev_b["reported"] and not ev_b["posted"] and "posted_card" not in ev_b
 
 
 async def test_task_done_without_origin_conversation_is_not_auto_reported(d):

@@ -79,6 +79,51 @@ def test_sanitize_drops_free_text_and_unknown_keys():
         assert x in allowed_keys or any(rx.match(x) for rx in ao._RE.values()), x
 
 
+async def test_export_loop_reads_db_on_reader_thread_not_event_loop(hub_home, tmp_path):
+    """plan-reply-ux D4: vòng nền `admin_export` từng chạy `collect → _collect_v2 → store.cost_since` thẳng trên event loop (faults.log:
+    daemon đứng 20–53 s). Giờ `hub.status()` (RAM) đọc trên loop, truy vấn DB + ghi file chạy trên luồng đọc của Store (kết nối chỉ đọc)."""
+    import asyncio
+    import threading
+
+    from test_web import ISOLATED, _start, _stop
+
+    from cfharness.runtime import FakeRuntime
+
+    out_dir = tmp_path / "status"
+    out_dir.mkdir()
+    env = await _start(hub_home, FakeRuntime(ISOLATED))
+    try:
+        hub = env.hub
+        hub.config.set("admin_export.dir", str(out_dir))
+        hub.config.set("admin_export.enabled", True)
+        seen: dict[str, object] = {}
+        orig_cost = hub.store.cost_since
+        orig_status = hub.status
+
+        def spy_cost(*a, **k):
+            seen["cost_thread"] = threading.current_thread().name
+            seen["ro"] = hub.store.conn is not hub.store._wconn
+            return orig_cost(*a, **k)
+
+        def spy_status():
+            seen.setdefault("status_threads", []).append(threading.current_thread().name)
+            return orig_status()
+
+        hub.store.cost_since = spy_cost
+        hub.status = spy_status
+        p = await hub.admin_export.export_once_async()
+        assert p is not None and p.exists() and json.loads(p.read_text())["user"] == ME
+        assert str(seen["cost_thread"]).startswith("cfh-db-read") and seen["ro"] is True
+        assert seen["status_threads"] == [threading.main_thread().name]  # trạng thái RAM chỉ đọc trên loop
+        # vòng nền dùng đường không chặn loop
+        import inspect
+
+        assert "export_once_async" in inspect.getsource(ao.AdminExporter._loop)
+        assert asyncio.iscoroutinefunction(ao.AdminExporter.export_once_async)
+    finally:
+        await _stop(env)
+
+
 # ------------------------------------------------------------------ xuất
 async def test_export_content_allowlist_atomic_mode_and_no_secret(hub_home, tmp_path):
     from test_web import ISOLATED, _start, _stop, until

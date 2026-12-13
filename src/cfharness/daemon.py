@@ -51,11 +51,16 @@ OFFLOAD_READS = frozenset({
     "run.list",  # danh sách run (trang Run, TUI)
     "events.query",  # replay transcript một run / agent (đổi tab, mở run) — ~100 ms với run 4k event
     "task.list",  # bảng việc — mỗi task thêm 3 truy vấn con
+    "task.stuck",  # task treo (plan-reply-ux D3): quét mọi task mở + run sống + cha
     "learn.feed",  # quét `events` theo ts + LIKE — 0,4–0,7 s
     "learn.proposals",
     "report.get", "report.hangs", "report.kpi", "report.overhead", "report.cost",  # báo cáo quét `runs`/`events` — 0,1–0,6 s
     "approval.stats",
     "audit.list", "audit.activity",
+    # trang Điều phối (plan-reply-ux C2/C7): việc của hội thoại, thẻ việc theo lô, ảnh chụp gọn thay `tui.snapshot` của /api/manager/flow
+    "manager.conv_work", "task.get_many", "flow.snapshot",
+    "eval.style",  # chấm phong cách + số đo notify (plan-reply-ux A7) — quét `manager_messages` + audit `manager.notify` theo khoảng
+    "manager.message_get",  # toàn văn một tin điều phối viên (≤ 20k ký tự) cho "Xem đầy đủ" trên web — plan-reply-ux B2
     # `system.list/get` KHÔNG ở đây: handler async, đọc backend trong thread riêng + singleflight (systems/service.snapshot) — không
     # giữ luồng đọc DB 1–3 s chờ PowerShell/launchctl.
 })
@@ -126,7 +131,8 @@ class Daemon:
             "run.wait": self._run_wait,
             "run.logs": self._run_logs,
             "estop.set": lambda p: self.hub.runs.set_estop(bool(_req(p, "on")), reason=p.get("reason"), stop_running=bool(p.get("stop_running"))),
-            "estop.get": lambda p: self.hub.runs.estop,
+            # + `auth_block` (chỉ bool): banner "Mất đăng nhập Claude" trên mọi trang web đi cùng lời gọi số menu sẵn có (plan-reply-ux D2)
+            "estop.get": lambda p: {**self.hub.runs.estop, "auth_block": bool(self.hub.runs.auth_block)},
             "config.get": self._config_get,
             "config.set": self._config_set,
             "events.query": self._events_query,
@@ -351,13 +357,21 @@ class Daemon:
             self.hub.runs.tick()
         return res
 
-    def _run_get(self, p: dict[str, Any]) -> dict[str, Any]:
+    def _run_row(self, p: dict[str, Any]) -> dict[str, Any]:
         run = self.hub.store.find_run(_req(p, "id"))
         if run is None:
             raise HubError(f"không tìm thấy run '{p['id']}'", code=-32004)
         if p.get("events"):
             run["events"] = [e.to_wire() for e in self.hub.store.query_events(run_id=run["id"])]
+        return run
+
+    async def _run_get(self, p: dict[str, Any]) -> dict[str, Any]:
+        """`run.get {id, events?}`. Kèm `events` (trang run, transcript — tới 10k event + giải JSON) → đọc trên luồng đọc của Store, không
+        chặn event loop (plan-reply-ux D4); không kèm = một dòng, đọc tại chỗ. `queue_wait` là trạng thái RAM → luôn đọc trên loop."""
+        run = await self.hub.store.read(self._run_row, p) if p.get("events") else self._run_row(p)
         qw = self.hub.runs.queue_wait.get(run["id"]) if run.get("status") == "queued" else None
+        if run.get("status") == "waiting_human" and run["id"] in self.hub.runs.budget_waits():
+            qw = "budget_wait"  # plan-reply-ux D7: đã quyết duyệt, chờ ngân sách ngày để chạy tiếp
         if qw:  # plan-local-models PR6: lý do run còn xếp hàng (RAM) — trạng thái hiển thị "Chờ model local" (present.display_state)
             run["queue_wait"] = qw
         return run

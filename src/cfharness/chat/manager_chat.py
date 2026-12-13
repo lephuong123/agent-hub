@@ -11,7 +11,8 @@
   `telegram:<chat_id>` (theo `payload.channel`) gửi trong
   KHUNG KẾT QUẢ AGENT (WT-8): dòng hệ thống in đậm do hub sinh, tiền tố cố định, rồi nội dung agent (markdown → HTML whitelist qua
   `chat/mdconv.py`, đã escape; `agent_render: pre` → TRỌN trong `<pre>` như cũ), KHÔNG BAO GIỜ kèm nút. Dài → chia theo khối
-  markdown (`split_md`) thành nhiều tin "i/n" (tối đa `MAX_CHUNKS`), quá nữa → cắt + gửi kèm bản đầy đủ thành tệp `.md`.
+  markdown (`split_md`): `chat.long_reply: document` (mặc định, plan-reply-ux B4) → MỘT tin = khối đầu + gửi kèm bản đầy đủ thành tệp
+  `.md`; `split` (cũ) → nhiều tin "i/n" (tối đa `MAX_CHUNKS`), quá nữa → cắt + tệp `.md`.
   Trước khi gửi: `sanitize_reply` gỡ dòng `[cfharness…`, dòng `NO_ACTION`, thẻ `<untrusted-data>` sót lại (P1-10).
 - Tệp/ảnh người gửi (chat/media.py) → `manager.chat{images, files}`; dòng `[[file: <đường dẫn tương đối>]]` trong trả lời → gỡ khỏi
   chữ và gửi tệp thành document (chỉ tệp thường trong cwd hội thoại, không symlink, trong trần kích thước, không chứa secret).
@@ -76,7 +77,8 @@ DIRECT_PICK_TTL_S = 3600.0
 DIRECT_MAP_CAP = 500
 _INSERT_RE = re.compile(r"^@(?:(agent|team):)?([a-z0-9][a-z0-9_-]{0,62})\s?$")
 TYPING_EVERY_S = 4.0  # Telegram tự tắt "đang gõ…" sau ~5 s
-TYPING_MAX_S = 180.0
+TYPING_MAX_S = 1800.0  # plan-reply-ux D7: lượt dài (đọc tệp, giao việc, chờ tool) vẫn thấy "đang gõ…" — trước đây tắt sau 3 phút
+TYPING_FAIL_MAX = 3  # lỗi gửi LIÊN TIẾP (mạng chập chờn) trước khi bỏ nhắc — một lỗi lẻ không tắt hẳn "đang gõ…"
 
 
 # P1-10: dấu vết nội bộ lọt vào trả lời (tiêu đề hub `[cfharness …]`, tín hiệu nhịp NO_ACTION, thẻ bọc dữ liệu không tin cậy) —
@@ -274,12 +276,33 @@ class ManagerChat:
         every = float(getattr(self.bot, "TYPING_EVERY_S", None) or TYPING_EVERY_S)
         limit = float(getattr(self.bot, "TYPING_MAX_S", None) or TYPING_MAX_S)
         t0 = asyncio.get_running_loop().time()
-        while run_id in self._st(self.RUNS) and asyncio.get_running_loop().time() - t0 < limit:
+        fails = 0
+        while run_id in self._st(self.RUNS) and asyncio.get_running_loop().time() - t0 < limit and self._turn_live(run_id):
             try:  # không bắt buộc (không phải mọi Bot API giả/thật đều có)
                 await self.bot.typing(api, chat_id, reply_to=reply_to)
-            except Exception:  # best-effort: typing không bắt buộc (Bot API giả/thật có thể không có)
-                return
+                fails = 0
+            except Exception:  # best-effort: typing không bắt buộc; lỗi lẻ (mạng) → thử lại nhịp sau, lỗi liên tiếp → bỏ
+                fails += 1
+                if fails >= TYPING_FAIL_MAX:
+                    return
             await asyncio.sleep(every)
+
+    def _turn_live(self, run_id: str) -> bool:
+        """Lượt điều phối viên còn đang làm (queued/running, kể cả run tiếp nối sau duyệt). Dừng chờ duyệt / đã kết thúc → thôi
+        "đang gõ…" (không giả vờ đang trả lời). Không thấy run (bot test, DB chưa ghi) → coi như còn."""
+        rid: str | None = run_id
+        for _ in range(5):
+            run = self.hub.store.get_run(rid) if rid else None
+            if run is None:
+                return True
+            st = run.get("status")
+            if st in ("queued", "running"):
+                return True
+            if st == "resumed" and run.get("continued_in_run_id"):
+                rid = run["continued_in_run_id"]
+                continue
+            return False
+        return False
 
     async def new_conversation(self, chat_id: str, api: Any) -> str:
         had = self.current(chat_id)
@@ -317,11 +340,20 @@ class ManagerChat:
                         self.bot._spawn(self._deliver(c, None, None, str(p.get("text") or ""), notify=True, agent=ev.agent_id,
                                                       failed=p.get("ok") is False, truncated=bool(p.get("truncated"))))
                     return
-            self.bot._spawn(self._deliver(chat, conv, None if notify else run, str(p.get("text") or ""), notify=notify,
+            self.bot._spawn(self._deliver(chat, conv, None if notify else run, str(p.get("text") or "") + self._fail_hint(p), notify=notify,
                                           reply_to=reply_to, agent=ev.agent_id, failed=p.get("ok") is False, root_ok=root_sched,
                                           truncated=bool(p.get("truncated")), direct=self._direct_target(p)))
         elif t in TERMINAL_RUN_EVENTS and ev.source == "hub" and ev.run_id and ev.run_id in self._st(self.RUNS):
             self.bot._spawn(self._no_reply(ev.run_id, t))
+
+    def _fail_hint(self, p: dict[str, Any]) -> str:
+        """Lượt điều phối viên hỏng vì hạn mức / đăng nhập (manager/turn_errors.py) → thêm lối tắt của kênh: lệnh xem + đổi tài khoản."""
+        cls = p.get("fail_class") if p.get("ok") is False else None
+        if cls == "rate_limit":
+            return f"\nĐổi tài khoản ngay trong chat: {self.bot.cmd('taikhoan')}."
+        if cls == "auth":
+            return f"\nXem tài khoản Claude: {self.bot.cmd('taikhoan')}."
+        return ""
 
     @staticmethod
     def _direct_target(p: dict[str, Any]) -> str | None:
@@ -346,10 +378,19 @@ class ManagerChat:
         """Khung kết quả agent (WT-8): dòng hệ thống (chữ của hub) + nội dung agent trong khung của kênh (`bot.agent_frame`). Không nút."""
         return self.render_reply(text, agent=agent, notify=notify, failed=failed, chat=chat, truncated=truncated)[0]
 
+    def long_reply_mode(self) -> str:
+        """`chat.long_reply` (plan-reply-ux B4): `document` (mặc định) | `split` (hành vi cũ). Giá trị lạ / cấu hình hỏng → `document`."""
+        try:
+            v = self.hub.config.get("chat.long_reply")
+        except Exception:  # best-effort: cấu hình hỏng/thiếu nhánh → mặc định (chỉ là hình thức hiển thị)
+            v = None
+        return "split" if v == "split" else "document"
+
     def render_reply(self, text: str, *, agent: str | None, notify: bool = False, failed: bool = False, chat: Any = None,
                      truncated: bool = False, direct: str | None = None) -> tuple[list[str], bool]:
-        """→ (các tin, có bị cắt bớt vì quá `MAX_CHUNKS` không). Markdown (mặc định): chia theo khối (`mdconv.split_md`, đo SAU khi
-        render) — không cắt giữa từ/khối mã; `agent_render: pre` → cắt cứng `CHUNK` ký tự trong `<pre>` như cũ."""
+        """→ (các tin, có bị cắt bớt không — bên gọi gửi kèm bản đầy đủ thành tệp `.md`). Markdown (mặc định): chia theo khối
+        (`mdconv.split_md`, đo SAU khi render) — không cắt giữa từ/khối mã; `agent_render: pre` → cắt cứng `CHUNK` ký tự trong `<pre>` như cũ.
+        `chat.long_reply: document` (mặc định, B4 plan-reply-ux) → chỉ khối đầu (MỘT tin) + tệp; `split` → tối đa `MAX_CHUNKS` tin "i/n"."""
         from ..notify.telegram import visible
         from ..redact import redact_str
         body = visible(redact_str(text or "")) or "(không có nội dung)"
@@ -359,8 +400,9 @@ class ManagerChat:
             chunks = split_md(body, CHUNK, self.bot.agent_measure)
         else:
             chunks = split_chunks(body, CHUNK)
-        cut = len(chunks) > MAX_CHUNKS
-        chunks = chunks[:MAX_CHUNKS]
+        limit = 1 if self.long_reply_mode() == "document" else MAX_CHUNKS  # B4: document = MỘT tin + tệp .md đầy đủ
+        cut = len(chunks) > limit
+        chunks = chunks[:limit]
         title = "📣 Điều phối viên báo" if notify else ("⚠️ Điều phối viên chưa trả lời được (lỗi)" if failed else "💬 Điều phối viên")
         if direct:  # tin hub của lệnh @agent (id đã kiểm ID_RE)
             title = f"📣 Lệnh trực tiếp → {direct}"
@@ -432,7 +474,7 @@ class ManagerChat:
         await finish(True)
         if conv:
             self._put(self.CONVCHAT, conv, str(chat))
-        if overflow:  # quá MAX_CHUNKS tin → kèm bản đầy đủ thành tệp .md (đã che secret)
+        if overflow:  # dài hơn MỘT tin (document) / MAX_CHUNKS tin (split) → kèm bản đầy đủ thành tệp .md (đã che secret)
             from ..notify.telegram import visible
             from ..redact import redact_str
 

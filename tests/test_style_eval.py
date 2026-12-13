@@ -170,3 +170,82 @@ def test_rpc_and_cli_surface(tmp_path):
     with pytest.raises(HubError):
         rpc.methods()["eval.style"]({"options": {"skip": ["khong_co"]}})
     assert "không có câu trả lời" in _style_text(rpc.methods()["eval.style"]({"since": "1d", "agent_id": "khac"}))
+
+
+# ------------------------------------------------------------------ plan-reply-ux A7: luật notify_budget + số đo notify
+def test_notify_budget_rule_roles():
+    long_vi = "Việc đã xong và cần anh duyệt bản này trước khi gửi. " * 20  # ~1.060 ký tự
+    assert len(long_vi) > 900
+    r = S.check_style(long_vi, "", role="notify")
+    assert "notify_budget" in r.checked and [v.rule for v in r.violations] == ["notify_budget"]
+    assert "tin chủ động" in r.violations[0].detail
+    assert S.check_style(long_vi, "").violations[0].rule == "notify_budget"  # không vai trò + không yêu cầu = tin chủ động
+    card = S.check_style(long_vi[:850], "", role="card")
+    assert "notify_budget" in card.checked and card.passed  # thẻ hub: trần 900
+    assert [v.rule for v in S.check_style(long_vi, "", role="card").violations] == ["notify_budget"]
+    for role in ("manager", "tick"):  # trả lời trong lượt / nhịp: không áp
+        assert "notify_budget" not in S.check_style(long_vi, "", role=role).checked
+    assert "notify_budget" not in S.check_style(long_vi, "viết báo cáo dài về việc này").checked  # có yêu cầu (golden)
+    o = S.StyleOptions.from_spec({"notify_budget": 2000, "skip": []})
+    assert S.check_style(long_vi, "", o, role="notify").passed
+    assert "notify_budget" not in S.check_style(long_vi, "", S.StyleOptions(skip=("notify_budget",)), role="notify").checked
+    with pytest.raises(ValueError):
+        S.validate_spec({"card_budget": -1})
+
+
+def test_percentile_and_channel_kind():
+    from cfharness.evals.style_report import channel_kind, percentile
+
+    assert percentile([], 0.5) is None
+    assert percentile([5], 0.9) == 5
+    assert percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.5) == 5 and percentile(list(range(1, 11)), 0.9) == 9
+    assert [channel_kind(c) for c in ("telegram:42", "telegram:-100", "slack:D1", "web", "web:x", "cli", None)] == \
+        ["telegram", "telegram_group", "slack", "web", "web", "cli", "other"]
+
+
+def test_notify_stats_per_user_message_lengths_and_ok_then_fail_pairs(tmp_path):
+    from cfharness.audit import AuditLog
+    from cfharness.evals.style_report import score_replies
+    from cfharness.learning_ops.cli import _style_text
+    from cfharness.store import Store
+
+    store = Store(tmp_path / "hub.db")
+    store.conn.execute("INSERT INTO manager_conversations (id, channel, agent_id, title, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                       ("mc_tttttttttt", "telegram:42", "mgr", "t", "2026-11-13T00:00:00.000Z", "2026-11-13T00:00:00.000Z"))
+    _conv(store, "mc_wwwwwwwwww")
+    store.conn.execute("INSERT INTO manager_conversations (id, channel, agent_id, title, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                       ("mc_hhhhhhhhhh", "heartbeat", "mgr", "t", "2026-11-13T00:00:00.000Z", "2026-11-13T00:00:00.000Z"))
+    _msg(store, "mc_tttttttttt", "user", "BRD v4 xong chưa?", "r_000000000001")
+    _msg(store, "mc_tttttttttt", "manager", "Đang làm.", "r_000000000001")
+    for n, rid in ((100, None), (200, "r_000000000002"), (300, None), (4000, "r_000000000003")):
+        _msg(store, "mc_tttttttttt", "notify", "x" * n, rid)
+    _msg(store, "mc_wwwwwwwwww", "user", "hi", "r_000000000004")
+    _msg(store, "mc_wwwwwwwwww", "user", "hi lần 2", "r_000000000005")
+    _msg(store, "mc_wwwwwwwwww", "notify", "y" * 50, None)
+    _msg(store, "mc_hhhhhhhhhh", "notify", "z" * 9999, None)  # hội thoại nhịp: bỏ
+    au = AuditLog(store)
+    au.record("manager.notify", "mgr", None, {"text": "✅ Xong việc \"BRD v4\"", "task_id": "t_1", "conversation_id": "mc_tttttttttt"}, actor="hub")
+    au.record("manager.notify", "mgr", "r_000000000006", {"text": "BRD v4 chưa vào được thư mục chung (404).", "task_id": "t_1",
+                                                          "conversation_id": "mc_tttttttttt"}, actor="manager:mgr")
+    au.record("manager.notify", "mgr", None, {"text": "✅ Xong việc \"B\"", "task_id": "t_2", "conversation_id": "mc_tttttttttt"}, actor="hub")
+    au.record("manager.notify", "mgr", "r_000000000007", {"text": "Bản B đã gửi cho khách.", "task_id": "t_2"}, actor="manager:mgr")
+    au.record("manager.notify_rejected", "mgr", "r_000000000007", {"reason": "already_reported", "task_id": "t_2"}, actor="manager:mgr")
+    au.record("manager.notify_rejected", "mgr", "r_000000000007", {"reason": "progress_not_a_message"}, actor="manager:mgr")
+    r = score_replies(store, since="1d", limit=1)  # số đo không theo `limit`
+    ns = r["notify_stats"]
+    o = ns["overall"]
+    assert (o["user"], o["notify"], o["hub_cards"], o["per_user_message"]) == (3, 5, 3, 1.67)
+    tg = ns["by_channel"]["telegram"]
+    assert (tg["user"], tg["notify"], tg["per_user_message"], tg["p50"], tg["p90"], tg["max"]) == (1, 4, 4.0, 200, 4000, 4000)
+    assert ns["by_channel"]["web"]["notify"] == 1 and "heartbeat" not in ns["by_channel"]
+    assert ns["ok_then_fail"] == 1  # t_1: ✅ rồi "chưa vào được" ; t_2: tin sau không báo hỏng
+    assert ns["rejected"] == {"already_reported": 1, "progress_not_a_message": 1}
+    big = [it for it in score_replies(store, since="1d")["items"] if it["chars"] == 4000][0]
+    assert big["role"] == "notify" and [v["rule"] for v in big["violations"]] == ["notify_budget"]
+    card = [it for it in score_replies(store, since="1d")["items"] if it["chars"] == 300][0]
+    assert card["role"] == "card"
+    txt = _style_text(r)
+    assert "5 notify / 3 tin người = 1.67" in txt and "telegram" in txt and "p90 4000" in txt
+    assert "✅ rồi lỗi" in txt and ": 1" in txt and "already_reported=1" in txt
+    assert "notify_stats" not in score_replies(store, run_id="r_000000000003")  # chế độ một run: không số đo khoảng
+    assert score_replies(store, since="1d", agent_id="khac")["notify_stats"]["overall"]["notify"] == 0

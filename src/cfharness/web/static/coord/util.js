@@ -144,3 +144,38 @@ export function newIdem() {
   const r = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
   return "i" + (++idemN) + "-" + r.replace(/[^a-z0-9]/gi, "").slice(0, 20);
 }
+
+/** Thẻ việc hỏi lại ở `/api/manager/flow?work=` (server nhận ≤ max id): thẻ gần khung nhìn rồi thẻ chưa nạp (mới trước), rồi thẻ còn sống
+ * ngoài khung nhìn xoay vòng theo `rot`; thẻ đã kết thúc không hỏi lại. → [ids, rot mới]. */
+export function pickWork(ids, near, got, rot, max) {
+  const ord = [...ids].reverse().filter((id) => !(got[id] && (got[id].end || got[id].skip)));
+  const a = ord.filter((id) => near.has(id)).concat(ord.filter((id) => !near.has(id) && !got[id])).slice(0, max);
+  const b = ord.filter((id) => !a.includes(id)), r = b.length ? rot % b.length : 0, n = Math.min(b.length, max - a.length);
+  return [a.concat(b.slice(r), b.slice(0, r)).slice(0, max), r + n];
+}
+
+/** Dải "Việc của cuộc trò chuyện này" (C2): "▶ 3 đang chạy · 🙋 1 cần bạn · ✓ 5 xong · ✕ 1 lỗi" — chỉ phần khác 0. */
+export function stripText(c) {
+  const p = [], add = (n, s) => { if (n) p.push(s.replace("#", n)); };
+  add(c.running, "▶ # đang chạy"); add(c.waiting, "⏳ # đang chờ"); add(c.need, "🙋 # cần bạn"); add(c.done, "✓ # xong"); add(c.failed, "✕ # lỗi");
+  return p.join(" · ");
+}
+
+const ENDS = { done: 1, archived: 1, completed: 1 };
+/** Khung SSE `work` (C4: id + từ khoá trạng thái) → ảnh chụp flow mới với thẻ việc / mục của dải / task con mang id đó đã đổi tại chỗ.
+ * Không có gì đổi → trả lại chính `f`. Số trên dải tính lại ở lần hỏi kế tiếp (main hẹn ngay sau). */
+export function patchWork(f, m) {
+  if (!f || !m || !m.id) return f;
+  let hit = false;
+  const end = !!m.ended_at || !!ENDS[m.state];
+  const up = (x) => { hit = true; return { ...x, state: m.state, label: m.label, tone: m.tone, live: !end && (/^(queued|running|waiting_human)$/.test(m.state) || !!x.live), end, ended_at: m.ended_at || (end ? x.ended_at : null) }; };
+  const work = {};
+  for (const k in f.work || {}) {
+    let w = f.work[k];
+    if (k === m.id) w = up(w);
+    if (w.subs && w.subs.some((s) => s.id === m.id)) w = { ...w, subs: w.subs.map((s) => (s.id === m.id ? up(s) : s)) };
+    work[k] = w;
+  }
+  const cw = f.conv_work && f.conv_work.map((x) => (x.id === m.id ? up(x) : x));
+  return hit ? { ...f, work, conv_work: cw } : f;
+}

@@ -574,17 +574,60 @@ def cloud_ok(hub: Any) -> bool:
         return False
 
 
+class _CloudAuthBlocked(Exception):
+    """Lượt cloud của việc nền khi `auth_block` đang bật — `routed_oneshot` bắt và bỏ lượt (không spawn `claude`)."""
+
+
+class _CloudGate:
+    """Bọc runtime của việc nền: lượt CLOUD (req.provider == "cloud") không chạy khi `claude` chưa đăng nhập (`RunManager.auth_block`)
+    — cùng cổng với `RunManager.submit` cho run (plan-reply-ux D2). Lượt local (Ollama) không cần tài khoản → đi thẳng."""
+
+    def __init__(self, hub: Any, runtime: Any) -> None:
+        self.hub, self.runtime = hub, runtime
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.runtime, name)
+
+    async def oneshot(self, req: Any) -> Any:
+        cloud = (getattr(req, "provider", None) or "cloud") == "cloud"
+        runs = getattr(self.hub, "runs", None)
+        if cloud and runs is not None and getattr(runs, "auth_block", None):
+            raise _CloudAuthBlocked()
+        res = await self.runtime.oneshot(req)
+        if cloud and runs is not None and res is not None and not getattr(res, "ok", True):
+            note = getattr(runs, "note_auth_failure", None)  # lỗi đăng nhập của lượt một-lần cũng dựng auth_block như run
+            if note is not None:
+                await note(str(getattr(res, "error", "") or ""), run_id=None)  # kiểm lại bằng runtime chính của hub (`claude auth status`)
+        return res
+
+
 async def routed_oneshot(hub: Any, kind: str, runtime: Any, req: Any, **kw: Any) -> tuple[Any, Route]:
     """Điểm gọi DUY NHẤT của việc nền một lượt (graph_extract, graph_mirror, eval_judge, curator): định tuyến qua `hub.routing`
-    (không có — hub tối giản trong test — thì gọi thẳng như trước PR4)."""
-    routing = getattr(hub, "routing", None)
-    if routing is None:
-        if kw.get("labelled"):  # PR5: nội dung có nhãn không bao giờ cloud — không có bộ định tuyến thì bỏ lượt
-            return None, Route("skip", "local_only_no_routing", local_only=True)
-        if not cloud_ok(hub):
-            return None, Route("skip", "no_cloud_ai", local_only=True)
-        return await runtime.oneshot(req), Route("cloud", "no_routing")
-    return await routing.oneshot(kind, runtime, req, **kw)
+    (không có — hub tối giản trong test — thì gọi thẳng như trước PR4).
+
+    plan-reply-ux D2: loại việc đang bị ngắt mạch (`hub.kind_breaker`) → bỏ lượt `kind_paused`; lượt cloud khi `claude` chưa đăng nhập
+    → bỏ lượt `auth_block`; lượt hỏng được đếm cho cầu dao theo loại; lỗi đăng nhập dựng `auth_block`."""
+    from .kind_breaker import record as _kind_record
+
+    kb = getattr(hub, "kind_breaker", None)
+    if kb is not None and kb.paused(kind):
+        return None, Route("skip", "kind_paused")
+    gated = _CloudGate(hub, runtime)
+    try:
+        routing = getattr(hub, "routing", None)
+        if routing is None:
+            if kw.get("labelled"):  # PR5: nội dung có nhãn không bao giờ cloud — không có bộ định tuyến thì bỏ lượt
+                return None, Route("skip", "local_only_no_routing", local_only=True)
+            if not cloud_ok(hub):
+                return None, Route("skip", "no_cloud_ai", local_only=True)
+            res, route = await gated.oneshot(req), Route("cloud", "no_routing")
+        else:
+            res, route = await routing.oneshot(kind, gated, req, **kw)
+    except _CloudAuthBlocked:
+        return None, Route("skip", "auth_block")
+    if res is not None and not getattr(res, "ok", True) and (getattr(res, "provider", None) or "cloud") == "cloud":
+        _kind_record(hub, kind, "failed", getattr(res, "error", "") or "")  # lượt local hỏng: cầu dao Ollama riêng (provider_fallback)
+    return res, route
 
 
 def is_p2(run: dict[str, Any] | None) -> bool:

@@ -278,10 +278,11 @@ class IntegrationRpc:
         try:
             while True:
                 waiter.clear()
+                store = self.hub.store  # long-poll đọc lại event của run mỗi vòng → luồng đọc, không chặn event loop (plan-reply-ux D4)
                 if full:
-                    evs = self.hub.store.query_events(run_id=rid)
+                    evs = await store.read(store.query_events, run_id=rid)
                 else:
-                    evs = self.hub.store.query_events(run_id=rid, epoch=cur_epoch, since_seq=after)
+                    evs = await store.read(store.query_events, run_id=rid, epoch=cur_epoch, since_seq=after)
                 evs = [e for e in evs if LEVEL_RANK.get(e.level, 0) <= max_rank]
                 run = self.hub.store.get_run(rid) or run
                 finished = run["status"] in TERMINAL

@@ -209,6 +209,8 @@ async def test_tick_runs_one_workstream_at_a_time_and_notifies_its_conversation(
     res = await manager_run(d, text="sảnh")
     d.hub.agents.create({"id": "w1", "name": "w1"})
     d.hub.agents.create({"id": "w2", "name": "w2"})
+    for x in ("w1", "w2"):  # task không tự chạy xong (hub sẽ gửi thẻ kết quả → cổng notify `already_reported`)
+        d.hub.agents.set_paused(x, True)
     wa = await rpc(d, "workstream.create", {"title": "A", "key": "EP-A", "state": "STATE OF A"})
     wb = await rpc(d, "workstream.create", {"title": "B", "key": "EP-B"})
     ta = await tool(d, res["run_id"], "task_create", {"title": "a", "body": "x", "assignee": "w1", "workstream": "EP-A"})
@@ -228,11 +230,11 @@ async def test_tick_runs_one_workstream_at_a_time_and_notifies_its_conversation(
     hb = d.hub.store.conn.execute("SELECT channel, workstream_id FROM manager_conversations WHERE id=?", (tk["conversation_id"],)).fetchone()
     assert tuple(hb) == ("heartbeat", wa["id"])
     # task giao từ SẢNH nhưng thuộc luồng A → thông báo về hội thoại của luồng A (chưa có → hội thoại web của luồng), không về sảnh
-    n = await tool(d, tk["run_id"], "notify_owner", {"text": "A vướng", "task_id": ta["task_id"]})
+    n = await tool(d, tk["run_id"], "notify_owner", {"text": "A vướng", "task_id": ta["task_id"], "kind": "need_human"})
     assert n["conversation_id"] != res["conversation_id"]
     conv_a = d.hub.store.conn.execute("SELECT channel, workstream_id, title FROM manager_conversations WHERE id=?", (n["conversation_id"],)).fetchone()
     assert tuple(conv_a) == ("web", wa["id"], "EP-A · A")
-    n2 = await tool(d, tk["run_id"], "notify_owner", {"text": "báo luồng A"})  # không task_id → luồng của nhịp
+    n2 = await tool(d, tk["run_id"], "notify_owner", {"text": "báo luồng A", "kind": "need_human"})  # không task_id → luồng của nhịp
     assert n2["conversation_id"] == n["conversation_id"]
     reps = [e.payload for e in d.hub.store.query_events(types=["manager.reply"]) if e.payload.get("kind") == "notify"]
     assert [r["conversation_guessed"] for r in reps[-2:]] == [False, False]

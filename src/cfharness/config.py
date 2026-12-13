@@ -42,6 +42,10 @@ DEFAULTS: dict[str, Any] = {
         "default_max_budget_usd": None,
         # grace (giây) khi dừng: SIGINT → chờ → SIGTERM → SIGKILL (FR-RT-07)
         "stop_grace_s": 10,
+        # plan-reply-ux D2: ≥ threshold run CÙNG loại việc nền lỗi CÙNG lỗi trong window_s → dừng loại đó pause_s + một event
+        # run.repeated_failure (kind_breaker.py). Chỉ việc nền — run người giao không bao giờ bị dừng ở đây.
+        "kind_breaker": {"enabled": True, "threshold": 5, "window_s": 600, "pause_s": 1800,
+                         "kinds": ["eval", "eval_judge", "curator", "graph_extract", "graph_mirror", "review", "schedule"]},
     },
     "retention": {
         "soft_delete_days": 30,  # Q-17
@@ -210,7 +214,7 @@ DEFAULTS: dict[str, Any] = {
             "busy_indicator": "reaction",  # "status" ("đang xử lý…" trong thread, lỗi → ⏳) | "reaction" (chỉ icon ⏳ trên tin người)
             "manager_progress": True,  # P7: tin tiến độ + nút Dừng khi điều phối viên làm việc cho tin Slack (chat/slack/progress.py)
             "manager_progress_edit_s": 3,  # P7: sửa tin tiến độ tối đa 1 lần / khoảng này (gộp event)
-            "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
+            "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "auth.blocked", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
                        "budget.warning", "budget.exceeded",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
@@ -232,7 +236,7 @@ DEFAULTS: dict[str, Any] = {
             "allowed_chat_ids": [],  # CHỈ các chat này được nhận thông báo + điều khiển hub
             "allowed_user_ids": [],  # WT-4: from.id được phép (ghi lúc ghép nối); nhóm CHỈ nhận người trong danh sách này
             "allow_groups": False,  # nhóm phải bật rõ ràng; mặc định chỉ chat riêng
-            "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
+            "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "auth.blocked", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
                        "budget.warning", "budget.exceeded",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
@@ -298,6 +302,8 @@ DEFAULTS: dict[str, Any] = {
         "auto_resume_enabled": True,
         "auto_resume_kinds": ["adhoc"],
         "auto_resume_max_attempts": 3,
+        # quá giờ (timed_out) thường do việc quá lớn → tự resume tối đa N lượt vì timeout trong chuỗi (≤ trần chung), 0 = không bao giờ
+        "auto_resume_timeout_max_attempts": 1,
         "auto_resume_backoff_s": 30,
         "auto_resume_backoff_max_s": 900,
     },
@@ -356,6 +362,16 @@ DEFAULTS: dict[str, Any] = {
         # task người giao xong → hub TỰ gửi báo cáo (Đã làm / Còn mở / Cần bạn) về hội thoại đã giao việc, không chờ điều phối viên
         # quyết có notify_owner hay không (task_report.py). Tắt = như cũ: chỉ điều phối viên báo.
         "auto_report_tasks": True,
+        # plan-reply-ux P2: báo cáo việc xong = thẻ kết quả ngắn + tài liệu `reports/` trong workspace hội thoại (manager/reports.py)
+        "report": {
+            "card_max_chars": 900,  # trần thẻ kết quả hub gửi người (task_report.owner_report); phần vượt chỉ ở tài liệu
+            "summary_max_chars": 4000,  # trần `tasks.result_summary` (A3); bản đầy đủ ở tài liệu / kết quả run (0 = không cắt)
+            # P3 (A4/A5): cổng notify_owner của điều phối viên + trả lời cuối quá dài (manager/notify_gate.py, ManagerService)
+            "notify_max_chars": 800,  # notify_owner dài hơn → đoạn đầu + tài liệu reports/ (tool nhận `stored_as_document`; 0 = tắt)
+            "reply_max_chars": 3000,  # trả lời cuối lượt chat web/cli dài hơn → đoạn đầu + tài liệu (0 = tắt)
+            "reply_max_chars_chat": 2500,  # như trên cho Telegram/Slack
+            "dedup_window_s": 1800,  # hub đã gửi thẻ kết quả của task trong ngần này giây → chỉ nhận "Đính chính:" ngắn
+        },
         "approval_wait_min": 2,  # approval chờ người lâu hơn N phút → sự kiện cho tick (điều phối viên xin phép người bằng nút)
         "crash_repeat": 2,  # run crashed/failed lặp ≥ N lần/giờ cùng agent → sự kiện
         "max_pending_events": 40,  # trần sự kiện đưa vào một prompt tick (cũ hơn bị gộp đếm)
@@ -388,6 +404,10 @@ DEFAULTS: dict[str, Any] = {
         # lệnh trực tiếp `@agent` / `@team` trong ô chat điều phối (manager/direct.py): enabled = phân tích token `@` ở đầu tin của người;
         # note_to_manager = lượt chat kế của điều phối viên nhận khối tóm tắt lệnh trực tiếp + kết quả (không tốn lượt riêng)
         "direct": {"enabled": True, "note_to_manager": True},
+        # plan-reply-ux D1 (manager/turn_errors.py): lượt chat hỏng vì hạn mức / đăng nhập / mạng → tin tiếng Việt + tự chạy lại câu hỏi
+        # MỘT lần khi Claude dùng được lại (không chạy nếu người đã gửi tin mới). network_delay_s = chờ trước khi thử lại lỗi mạng;
+        # fallback_s = hẹn dự phòng cho hạn mức khi không biết giờ reset
+        "turn_retry": {"enabled": True, "network_delay_s": 60, "fallback_s": 900},
     },
     # M3 — team & điều phối (FR-TK-*, FR-RT-12/16, FR-OB-03)
     "tasks": {
@@ -406,6 +426,13 @@ DEFAULTS: dict[str, Any] = {
         # cost-guardrails: run task `interrupted` (daemon dừng) được requeue không tính lỗi; quá N lần LIÊN TIẾP → task blocked
         # + event task.requeue_exhausted (0 = không giới hạn, như trước)
         "max_interrupted_requeues": 5,
+        # run làm việc của task chạm giới hạn thời gian (timed_out) → false: task `blocked` ngay (việc có thể quá lớn — chia nhỏ /
+        # tăng giới hạn rồi unblock), không retry như lỗi tạm thời; true: hành vi cũ (retry --resume, tính circuit breaker)
+        "retry_timed_out": False,
+        # plan-reply-ux D3 (dispatch/stuck.py): task mở/blocked không đổi quá N giờ và không có run sống → event `task.stale` cho điều
+        # phối viên (KHÔNG tự huỷ); quét mỗi stale_check_s giây. 0 = tắt bộ dò
+        "stale_after_h": 24,
+        "stale_check_s": 600,
     },
     "ratelimit": {
         "throttle_utilization": 0.9,  # FR-RT-16: ≥ 90% → giảm đồng thời
@@ -729,6 +756,11 @@ DEFAULTS: dict[str, Any] = {
         "secret_allow": [".env.example", ".env.sample", ".env.template", ".env.dist", ".env.default", ".env.defaults", "*.pub"],
         "cloud_download": True,  # cho tải file về khi dùng web qua link public (xem trong trình duyệt luôn được)
         "max_download_mb": 10,  # trần tải về / ảnh / PDF (1–50 MB)
+    },
+    # Trả lời dài của điều phối viên trên Telegram/Slack (plan-reply-ux B4, chat/manager_chat.py): `document` = MỘT tin (khối đầu) + bản đầy đủ
+    # thành tệp `.md`; `split` = hành vi cũ (tới `MAX_CHUNKS` tin "i/n", quá nữa mới kèm tệp). Chỉ hình thức hiển thị (không thuộc SECURITY_KEYS).
+    "chat": {
+        "long_reply": "document",
     },
     # Tệp đính kèm gửi điều phối viên (web/Telegram/Slack) — docs/dev-notes/pdf-attachments.md. Hub luôn trích bản chữ `.txt` của PDF
     # (pypdf, tiến trình con có hạn giờ); PDF dài hơn `split_pages` trang còn được tách thành các phần `<tên>.p001-050.pdf`.
@@ -1173,13 +1205,34 @@ RUNTIME_CHOICES: dict[str, tuple[Any, ...]] = {
 }
 
 
+LONG_REPLY_MODES = ("document", "split")
+
+
 def validate_setting(key: str, value: Any) -> None:
     """Kiểm tối thiểu các khoá quan trọng; khoá lạ vẫn cho ghi (mở rộng sau)."""
+    if key in ("chat", "chat.long_reply"):  # plan-reply-ux B4
+        v = value.get("long_reply", "document") if key == "chat" and isinstance(value, dict) else value
+        if key == "chat" and not isinstance(value, dict):
+            raise ValueError("chat phải là một nhánh cấu hình (dict)")
+        if v not in LONG_REPLY_MODES:
+            raise ValueError("chat.long_reply phải là " + " hoặc ".join(LONG_REPLY_MODES))
     if key in ("perf.slow_ms", "perf.window_min", "perf.loop_lag_warn_ms", "perf.loop_stall_dump_s"):  # đo hiệu năng (perf.py)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             raise ValueError(f"{key} phải là số ≥ 0")
         if key == "perf.window_min" and not 1 <= value <= 60:
             raise ValueError("perf.window_min phải từ 1 tới 60 (dữ liệu chỉ giữ 60 phút trong RAM)")
+    if key.startswith("runs.kind_breaker"):  # plan-reply-ux D2 (kind_breaker.py)
+        sub = key[len("runs.kind_breaker"):].lstrip(".")
+        vals = value if not sub and isinstance(value, dict) else {sub: value} if sub else None
+        if vals is None:
+            raise ValueError("runs.kind_breaker phải là mapping {enabled, threshold, window_s, pause_s, kinds}")
+        for k, v in vals.items():
+            if k == "enabled" and not isinstance(v, bool):
+                raise ValueError("runs.kind_breaker.enabled phải là true/false")
+            if k in ("threshold", "window_s", "pause_s") and (isinstance(v, bool) or not isinstance(v, int) or v < 1):
+                raise ValueError(f"runs.kind_breaker.{k} phải là số nguyên ≥ 1")
+            if k == "kinds" and not (isinstance(v, list) and all(isinstance(x, str) and x for x in v)):
+                raise ValueError("runs.kind_breaker.kinds phải là danh sách tên loại run")
     if key in ("notify", "notify.slack", "notify.telegram", "notify.slack.events", "notify.telegram.events"):
         from . import notify_events  # PR4 plan-chat-setup-web: chỉ nhận loại event kênh gửi được (có nhãn)
 

@@ -7,7 +7,7 @@
 <ul class="peer-list">
   {% for p in rows %}
   <li class="peer">
-    <span class="peer-who"><b>{{ p.name or ('@' ~ p.username if p.username else ('Nhóm' if p.group and kind == 'telegram' else ('Kênh' if p.group else 'Chưa rõ tên'))) }}</b>{% if p.name and p.username %} <span class="muted">@{{ p.username }}</span>{% endif %}
+    <span class="peer-who"><b>{{ p.name or ('@' ~ p.username if p.username else ('Nhóm' if p.group and kind == 'telegram' else ('Kênh' if p.group else 'Chưa rõ tên'))) }}</b>{% if p.name and p.username %} <span class="muted">@{{ p.username }}</span>{% endif %}{% if p.unreachable %} <span class="pill warn" title="Hub ngừng gửi thông báo tới chat này tới khi chat nhắn lại bot">{{ p.unreachable }}</span>{% endif %}
       <span class="muted small">· {% if p.at %}từ {{ m.rel(p.at) }}{% else %}thêm trước khi hub lưu tên{% endif %} · <code>{{ p.chat_id }}</code>{% if p.user_id and p.user_id != p.chat_id %} <code>{{ p.user_id }}</code>{% endif %}</span></span>
     <span class="actions">{{ m.act(revoke, "Gỡ", {"chat_id": p.chat_id}, "btn sm ghost", confirm="Gỡ " ~ (p.name or p.username or p.chat_id) ~ " (" ~ p.chat_id ~ ")? Người/chat này không nhận thông báo và không điều khiển được cfharness nữa.", next=next) }}</span>
   </li>

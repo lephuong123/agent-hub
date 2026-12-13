@@ -146,7 +146,7 @@ async def telegram_ctx(request: Request) -> dict[str, Any]:
     except (RpcError, DaemonUnavailable, OSError):
         allow_groups = False
     return {"tg": st, "tg_stage": _stage(st), "tg_pair": _pair(request, st), "tg_pending": await _pending(request, st),
-            "tg_peers": P.chat_peers((st or {}).get("peers")), "tg_chan": P.channel_state("telegram", st),
+            "tg_peers": P.chat_peers((st or {}).get("peers"), (st or {}).get("unreachable_chats")), "tg_chan": P.channel_state("telegram", st),
             "tg_botfather": BOTFATHER_URL, "tg_name_hint": bot_name_hint(), "tg_token_pattern": TOKEN_PATTERN, "tg_allow_groups": allow_groups}
 
 

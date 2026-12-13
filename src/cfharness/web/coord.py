@@ -34,15 +34,17 @@ VENDOR = {
     "dompurify": "vendor/dompurify-3.4.18/purify.es.mjs",
 }
 ISLAND_DIR = "coord"
+LAZY_DIR = "coord/lazy"  # module NẠP LƯỜI (import động) — ngoài ngân sách JS tải đầu trang, có ngân sách riêng (test_coord_verify_r1)
 ENTRY = "coord/main.js"
 
 
 def import_map() -> str:
     """JSON import map (chuỗi CỐ ĐỊNH theo mtime tệp — băm CSP tính trên đúng chuỗi này)."""
     imports = {k: static_url(v) for k, v in VENDOR.items()}
-    for f in sorted((HERE / "static" / ISLAND_DIR).glob("*.js")):
-        rel = f"{ISLAND_DIR}/{f.name}"
-        imports[f"/static/{rel}"] = static_url(rel)
+    for d in (ISLAND_DIR, LAZY_DIR):
+        for f in sorted((HERE / "static" / d).glob("*.js")):
+            rel = f"{d}/{f.name}"
+            imports[f"/static/{rel}"] = static_url(rel)
     return json.dumps({"imports": imports}, separators=(",", ":"), sort_keys=True)
 
 
@@ -82,10 +84,12 @@ async def coord_js(request: Request) -> Response:
     from .jsmin import minify
 
     name = request.path_params["name"]
-    f = HERE / "static" / ISLAND_DIR / name
+    sub = LAZY_DIR if request.url.path.startswith(f"/static/{LAZY_DIR}/") else ISLAND_DIR
+    f = HERE / "static" / sub / name
     if not name.endswith(".js") or "/" in name or "\\" in name or name.startswith(".") or not f.is_file():
         return PlainTextResponse("Không có tệp này", status_code=404)
     mt = f.stat().st_mtime
+    name = f"{sub}/{name}"
     hit = _MIN.get(name)
     if hit is None or hit[0] != mt:
         src = f.read_text(encoding="utf-8")
@@ -100,4 +104,4 @@ async def coord_js(request: Request) -> Response:
 def routes() -> list[Any]:
     from starlette.routing import Route
 
-    return [Route("/static/coord/{name}", coord_js)]
+    return [Route("/static/coord/{name}", coord_js), Route(f"/static/{LAZY_DIR}/{{name}}", coord_js)]

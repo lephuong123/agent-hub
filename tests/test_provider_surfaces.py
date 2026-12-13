@@ -157,6 +157,25 @@ async def test_status_waiting_private_and_fallback_today(dmn):
     assert "1 run riêng tư đang chờ" in text and "Fallback sang cloud hôm nay: 2" in text
 
 
+async def test_budget_wait_display_state(dmn):
+    """plan-reply-ux D7: run `waiting_human` đã quyết duyệt hết, chờ ngân sách → `provider.waits`/`run.get` mang `budget_wait`,
+    trạng thái hiển thị "Chờ ngân sách" (không còn "Chờ duyệt" khi không còn gì để duyệt)."""
+    from cfharness.web import present as P
+
+    d = dmn
+    h = d.hub
+    h.agents.create({"id": "w1", "name": "W"})
+    h.store.insert_run({"id": "r_bw", "agent_id": "w1", "kind": "adhoc", "prompt": "x", "status": "waiting_human", "queued_at": now_iso()})
+    h.store.state_set(h.runs.BUDGET_WAIT_KEY, {"r_bw": {"since": now_iso(), "scope": "agent", "owner": "w1", "reason": "budget_exceeded"}})
+    assert (await rpc(d, "provider.waits"))["queue_wait"] == {"r_bw": "budget_wait"}
+    run = await rpc(d, "run.get", {"id": "r_bw"})
+    assert run["queue_wait"] == "budget_wait" and P.run_state(run) == "budget_wait"
+    assert P.RUN_STATUS["budget_wait"][0] == "Chờ ngân sách"
+    # còn approval đang chờ → vẫn "Chờ duyệt"
+    assert P.run_state(run, {"ap_run": {"r_bw": "waiting_human"}}) == "waiting_human"
+    assert P.display_state("run", "waiting_human") == "waiting_human"
+
+
 # ============================================================================ CLI (thin client)
 def test_cli_parser_and_set_value_parsing(capsys):
     from cfharness.cli import build_parser

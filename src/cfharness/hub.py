@@ -37,6 +37,9 @@ class Hub:
         self.bus.add_listener(self._persist)
         self.bus.add_listener(self.aggregator.apply)
         self.runs = RunManager(self, runtime)
+        from .kind_breaker import attach as _attach_kind_breaker
+
+        _attach_kind_breaker(self)  # plan-reply-ux D2: ngắt mạch theo loại việc nền (hub.kind_breaker)
         self.agents = AgentService(self.store, paths, self.config, self.publish, active_runs=self.runs.active_runs)
         self.agents.hub = self  # MGR-1: validate_workspace cần config/guard/paths của hub
         # M1 luồng A: self.secrets, self.audit, self.claude_redact (mcp_client/wiring.py)

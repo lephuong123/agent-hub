@@ -205,7 +205,9 @@ async def test_send_with_image_and_text_file_attachments(menv):
     assert p["channel"] == "web" and p["text"] == "xem giúp tôi"
     assert [i["name"] for i in p["images"]] == ["chup man hinh.png"] and base64.b64decode(p["images"][0]["data_b64"]) == PNG_1PX
     assert [f["name"] for f in p["files"]] == ["ghi chú.md"] and base64.b64decode(p["files"][0]["data_b64"]) == md
-    # chỉ ảnh, không chữ → vẫn gửi (daemon tự điền nội dung)
+    # chỉ ảnh, không chữ → vẫn gửi (daemon tự điền nội dung). Chờ lượt đầu xong: hội thoại đang bận thì daemon từ chối (Conflict)
+    from cfharness.runs import TERMINAL_STATUSES
+    assert await until(lambda: (menv.hub.store.get_run(j["run_id"]) or {}).get("status") in TERMINAL_STATUSES, 10)
     r = await post_files(menv, [("a.png", PNG_1PX, "image/png")], conv=j["conversation_id"])
     assert r.status_code == 200, r.text
     assert seen[-1]["text"] == "" and len(seen[-1]["images"]) == 1 and "files" not in seen[-1]
