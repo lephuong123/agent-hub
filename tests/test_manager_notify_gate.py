@@ -81,7 +81,8 @@ async def test_chat_turn_into_own_conversation_rejected_use_final_reply_tool_and
     assert not _notifies(d)
     rej = _rejections(d)
     assert [r[0]["reason"] for r in rej] == ["use_final_reply", "use_final_reply"]
-    assert rej[0][1] != "denied" and rej[0][2] == "use_final_reply"  # không làm nổ cảnh báo an ninh denied_burst and "text" not in rej[0][0]  # chỉ metadata, không chữ
+    assert rej[0][1] != "denied" and rej[0][2] == "use_final_reply"  # không làm nổ cảnh báo an ninh denied_burst
+    assert "text" not in rej[0][0]  # chỉ metadata, không chữ
     assert rej[0][0]["conversation_id"] == res["conversation_id"] and rej[0][0]["chars"] > 0
     assert not _failed_action_cards(d)  # lỗi tool cho điều phối viên, không vẽ thẻ "thất bại" cho người
 
