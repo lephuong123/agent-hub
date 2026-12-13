@@ -462,6 +462,8 @@ class TaskDispatcher:
         backoff = " OR (wait_reason='backoff' AND COALESCE(rate_limit_hits, 0) > 0)" if switched else ""
         for t in self._rows("SELECT * FROM tasks WHERE (wait_reason='rate_limit_reset'" + backoff + ") AND status IN ('ready','triage','review') "
                             "AND current_run_id IS NULL AND deleted_at IS NULL"):
+            if t.get("wait_reason") == "backoff" and not self._last_run_rate_limited(t["id"]):
+                continue  # backoff vì crash/lỗi (dù từng gặp hạn mức trước đó) — đổi tài khoản không liên quan, giữ lịch
             self.tasks.update(t["id"], {"not_before": now})
             woke += 1
         unblocked = 0
@@ -473,6 +475,11 @@ class TaskDispatcher:
         if woke or unblocked:
             log.info("đổi tài khoản Claude %s → %s: %d task chạy lại sớm, %d task hết blocked", payload.get("from"), payload.get("to"), woke, unblocked)
         return {"woken": woke, "unblocked": unblocked}
+
+    def _last_run_rate_limited(self, task_id: str) -> bool:
+        """Run gần nhất của task kết thúc `rate_limited` (backoff hiện tại là vì hạn mức, không phải crash/lỗi)."""
+        row = self.conn.execute("SELECT outcome FROM runs WHERE task_id=? ORDER BY queued_at DESC, rowid DESC LIMIT 1", (task_id,)).fetchone()
+        return bool(row is not None and row[0] == "rate_limited")
 
     def _run_reset(self, run: dict[str, Any]) -> tuple[datetime | None, str]:
         """Thời điểm reset cho một run kết thúc `rate_limited`: event `ratelimit.update` cuối của run → cổng/trạng thái toàn hub → chữ lỗi."""

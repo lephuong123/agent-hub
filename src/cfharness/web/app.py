@@ -1311,7 +1311,7 @@ async def runs_data(request: Request) -> dict[str, Any]:
         runs = await rpc(request, "run.list", params)
     agents = [a["id"] for a in await rpc(request, "agent.list", {})]
     idx = await need_idx(request) if any(P.is_live_run(r) for r in runs or []) else {}
-    if any(r.get("status") == "queued" for r in runs or []):  # PR6: run xếp hàng vì model local (RAM của daemon) → "Chờ model local"
+    if any(r.get("status") in ("queued", "waiting_human") for r in runs or []):  # PR6 + D7 (chờ ngân sách sau duyệt): run xếp hàng vì model local (RAM của daemon) → "Chờ model local"
         try:
             idx = {**idx, "wait_run": (await rpc(request, "provider.waits") or {}).get("queue_wait") or {}}
         except RpcError:

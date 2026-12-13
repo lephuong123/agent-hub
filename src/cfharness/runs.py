@@ -2129,6 +2129,9 @@ class RunManager:
         """Thử lại các lượt chạy tiếp sau duyệt đang chờ ngân sách (gọi định kỳ từ dispatcher). Run không còn `waiting_human`
         (người đã dừng/`run continue`) → bỏ khỏi hàng. Trả id run mới đã khởi tạo."""
         started: list[str] = []
+        # ESTOP / đóng băng / đang xuất gói: KHÔNG thử lại (lỗi Blocked không phải ngân sách sẽ giết lượt đang xếp hàng) — giữ hàng
+        if self.shutting_down or self.quiesced or self.estop.get("on") or self.frozen:
+            return started
         for rid in list(self.budget_waits()):
             run = self.store.get_run(rid)
             if run is None or run["status"] != "waiting_human" or run.get("continued_in_run_id"):

@@ -129,6 +129,8 @@ async def test_timed_out_resumed_at_most_once(make_hub):
     assert [r["outcome"] for r in runs] == ["timed_out", "timed_out"]  # gốc + đúng 1 lượt resume
     ex = [p for p in ar_events(hub, runs[-1]["id"]) if p["status"] == "exhausted"]
     assert ex and ex[0]["cause"] == "timeout" and ex[0]["max_attempts"] == 1
+    sc = [p for p in ar_events(hub, runs[0]["id"]) if p["status"] == "scheduled"]
+    assert sc and sc[0]["max_attempts"] == 1  # cùng trần với `exhausted`
 
 
 async def test_timed_out_not_resumed_when_cap_zero(make_hub):

@@ -201,7 +201,10 @@ class AutoResumer:
                 delay = max(delay, (reset - datetime.now(timezone.utc)).total_seconds())
         self._persist(run_id, time.time() + delay)
         self._arm(run_id, delay)
-        self._event(run, "scheduled", cause=cause, attempt=att + 1, max_attempts=int(self.cfg("auto_resume_max_attempts") or 0), delay_s=round(delay, 1))
+        mx = int(self.cfg("auto_resume_max_attempts") or 0)
+        if cause == "timeout":  # cùng trần với `exhausted` (trần riêng cho quá giờ)
+            mx = min(mx, int(self.cfg("auto_resume_timeout_max_attempts") or 0))
+        self._event(run, "scheduled", cause=cause, attempt=att + 1, max_attempts=mx, delay_s=round(delay, 1))
         return "scheduled"
 
     # -- lịch hẹn (bền qua restart)

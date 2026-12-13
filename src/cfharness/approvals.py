@@ -528,6 +528,12 @@ class ApprovalService:
             self.hub.publish(make_event("error", run["agent_id"], {"code": "resume_failed", "message": e.message}, run_id=run["id"]))
             return
         self._update(row["id"], {"resume_run_id": new["id"]})
+        if human_decided(row) and self.hub.runs._day_exhausted(run["agent_id"], new.get("team_id")):  # miễn trừ thực sự dùng → audit
+            from . import audit as _audit
+
+            _audit.record("budget.exempt_approved", run["agent_id"], new["id"],
+                          {"from_run_id": run["id"], "approvals": [row["id"]], "by": [row.get("resolved_by")],
+                           "max_budget_usd": new.get("max_budget_usd"), "actor": "hub", "late": True})
         self.hub.publish(make_event("run.resumed", run["agent_id"], {"from_run_id": run["id"], "run_id": new["id"], "reason": "approval", "ticket": row["id"],
                                                                     "late": True}, run_id=run["id"], session_id=run.get("session_id")))
 

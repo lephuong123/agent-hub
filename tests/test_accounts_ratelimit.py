@@ -216,6 +216,12 @@ async def test_on_account_switched_wakes_rate_limit_backoff(make_hub):
     other = hub.tasks.create({"team": "docs", "assignee": "researcher", "title": "other", "body": "y"})
     hub.tasks.update(rl["id"], {"status": "ready", "wait_reason": "backoff", "not_before": far, "rate_limit_hits": 2})
     hub.tasks.update(other["id"], {"status": "ready", "wait_reason": "backoff", "not_before": far, "rate_limit_hits": 0})
+    # backoff vì crash (run gần nhất `crashed`) dù TỪNG gặp hạn mức (rate_limit_hits còn > 0) → không đánh thức
+    crash = hub.tasks.create({"team": "docs", "assignee": "writer", "title": "crash", "body": "z"})
+    hub.tasks.update(crash["id"], {"status": "ready", "wait_reason": "backoff", "not_before": far, "rate_limit_hits": 1})
+    for tid, oc in ((rl["id"], "rate_limited"), (crash["id"], "crashed")):
+        r = hub.runs.submit("writer", "x")
+        hub.store.update_run(r["id"], {"task_id": tid, "status": "failed", "outcome": oc})
     assert hub.dispatcher.on_account_switched({"from": "a_one", "to": "a_one", "by": "human"}) == {"woken": 0, "unblocked": 0}
     assert hub.tasks.row(rl["id"])["not_before"] == far
     hub.store.state_set("claude_account_active", "a_two")
@@ -223,6 +229,7 @@ async def test_on_account_switched_wakes_rate_limit_backoff(make_hub):
     row = hub.tasks.row(rl["id"])
     assert row["rate_limit_hits"] == 2 and datetime.fromisoformat(row["not_before"].replace("Z", "+00:00")) <= datetime.now(timezone.utc)
     assert hub.tasks.row(other["id"])["not_before"] == far
+    assert hub.tasks.row(crash["id"])["not_before"] == far
 
 
 async def test_switch_runs_backoff_task_end_to_end(make_hub):

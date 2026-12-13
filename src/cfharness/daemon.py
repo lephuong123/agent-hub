@@ -367,6 +367,8 @@ class Daemon:
         chặn event loop (plan-reply-ux D4); không kèm = một dòng, đọc tại chỗ. `queue_wait` là trạng thái RAM → luôn đọc trên loop."""
         run = await self.hub.store.read(self._run_row, p) if p.get("events") else self._run_row(p)
         qw = self.hub.runs.queue_wait.get(run["id"]) if run.get("status") == "queued" else None
+        if run.get("status") == "waiting_human" and run["id"] in self.hub.runs.budget_waits():
+            qw = "budget_wait"  # plan-reply-ux D7: đã quyết duyệt, chờ ngân sách ngày để chạy tiếp
         if qw:  # plan-local-models PR6: lý do run còn xếp hàng (RAM) — trạng thái hiển thị "Chờ model local" (present.display_state)
             run["queue_wait"] = qw
         return run

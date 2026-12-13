@@ -349,6 +349,21 @@ async def test_budget_wait_dropped_when_run_stopped(make_hub):
     assert hub.runs.retry_budget_waits() == [] and rid not in hub.runs.budget_waits()
 
 
+async def test_budget_wait_survives_estop(make_hub):
+    """ESTOP bật trong lúc lượt chạy tiếp chờ ngân sách → không thử lại (không bị giết `resume_failed`), tắt ESTOP thì chạy tiếp."""
+    hub, _ = make_hub()
+    rid = await _paused_with_decision(hub, "manager:boss")
+    hub.runs.on_approval_resolved(rid)
+    assert rid in hub.runs.budget_waits()
+    await hub.runs.set_estop(True, reason="test")
+    hub.agents.update("a", {"limits": {"budget_usd_per_day": 5.0}})
+    assert hub.runs.retry_budget_waits() == []
+    assert rid in hub.runs.budget_waits() and hub.store.get_run(rid)["status"] == "waiting_human"
+    assert not [e for e in evs(hub, "error") if e.payload.get("code") == "resume_failed"]
+    await hub.runs.set_estop(False, reason="test")
+    assert len(hub.runs.retry_budget_waits()) == 1 and hub.store.get_run(rid)["status"] == "resumed"
+
+
 async def test_non_budget_block_still_fails_after_approval(make_hub):
     """Chặn KHÔNG phải ngân sách (ESTOP) → như trước: run failed + `resume_failed` (không xếp hàng vô thời hạn)."""
     hub, _ = make_hub()
@@ -382,8 +397,12 @@ async def test_late_human_approval_exempt_from_daily_budget(make_hub):
                             fingerprint="fp1", verdict={"klass": "destructive", "rule": "rm_rf", "reason": "test"}, channel="hook")
     hub.approvals._update(ap["id"], {"status": "allowed", "resolved_by": "user", "timeout_action": "deny_and_continue"})
     hub.approvals._resume_late(hub.approvals.get(ap["id"]), hub.store.get_run(r["id"]), "approved late")
-    assert hub.approvals.get(ap["id"]).get("resume_run_id")
+    new_id = hub.approvals.get(ap["id"]).get("resume_run_id")
+    assert new_id
     assert not [e for e in evs(hub, "error") if e.payload.get("code") == "resume_failed"]
+    rows = [x for x in hub.audit.query(limit=50) if x["kind"] == "budget.exempt_approved"]
+    assert len(rows) == 1 and rows[0]["run_id"] == new_id and rows[0]["data"]["from_run_id"] == r["id"]
+    assert rows[0]["data"]["approvals"] == [ap["id"]] and rows[0]["data"]["late"] is True
 
 
 def test_human_decided_classifier():

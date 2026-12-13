@@ -60,6 +60,8 @@ RUN_STATUS: dict[str, tuple[str, str]] = {
     "provider_down": ("Chờ model local hoạt động lại", "warn"),
     "provider_busy": ("Chờ slot model local", "info"),
     "external_busy": ("Chờ Ollama rảnh", "info"),
+    # plan-reply-ux D7: đã quyết duyệt hết nhưng lượt chạy tiếp chờ ngân sách ngày (`runs.approval_budget_wait`) — đè lên "waiting_human"
+    "budget_wait": ("Chờ ngân sách", "warn"),
 }
 QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy")
 TASK_STATUS: dict[str, tuple[str, str]] = {
@@ -136,12 +138,15 @@ def display_state(kind: str, status: str | None, *, approval: str | None = None,
                   queue_wait: str | None = None) -> str:
     """Khoá trạng thái hiển thị (hàm thuần, dùng chung). `kind` = "run" | "agent"; `approval` = trạng thái approval đang chờ
     (open | waiting_human) của run/agent đó; `question` = trạng thái câu hỏi đang chờ (open | with_manager); `queue_wait` = lý do run
-    còn xếp hàng vì model local (provider_down|provider_busy|external_busy — chỉ đè lên "queued").
+    còn xếp hàng vì model local (provider_down|provider_busy|external_busy — chỉ đè lên "queued") hoặc `budget_wait` (run
+    `waiting_human` đã quyết duyệt hết, chờ ngân sách ngày để chạy tiếp — chỉ đè khi không còn approval chờ).
     Run đã kết thúc giữ nguyên trạng thái kết thúc (Xong/Lỗi…) — việc chờ chỉ đè lên run còn sống."""
     s = status or ""
     if kind == "run":
         if s not in LIVE_RUN:
             return s
+        if s == "waiting_human" and not approval and queue_wait == "budget_wait":
+            return "budget_wait"  # không còn gì để duyệt — chỉ chờ ngân sách
         if approval or s == "waiting_human":
             return "waiting_human"
         if question in ("open", "with_manager"):
