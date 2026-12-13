@@ -1040,8 +1040,13 @@ class ManagerService:
             return
         outcome = run.get("outcome") or run.get("status")
         ok = outcome == "completed"
+        kind = opts.get("manager_kind") or "chat"
         if ok:
             text = str(run.get("summary") or "").strip() or "(không có nội dung)"
+            if kind != "tick":  # A5: trả lời cuối quá dài → đoạn đầu + toàn văn thành tài liệu reports/ (không cắt giữa khối mã)
+                short = self.long_to_doc(cid, text, limit=self.reply_limit(conv["channel"]), label="Trả lời đầy đủ",
+                                         title_default="Trả lời của điều phối viên", data_label=run.get("data_label"))
+                text = short[0] if short else text
         else:
             from ..chat.base import OUTCOME_VI
 
@@ -1052,7 +1057,6 @@ class ManagerService:
         sess = run.get("session_id") if ok or outcome == "cancelled" else None  # lỗi → session mới lần sau (mang theo tóm tắt)
         self.conn.execute("UPDATE manager_conversations SET session_id=?, session_turns=session_turns+1, last_run_id=?, updated_at=? WHERE id=?",
                           (sess, run["id"], now_iso(), cid))
-        kind = opts.get("manager_kind") or "chat"
         if ok:
             # manager đã nhìn trạng thái khi soạn câu trả lời → bỏ sự kiện "xong" xảy ra trước đó (không tốn một tick chỉ để NO_ACTION)
             end = str(run.get("ended_at") or now_iso())
@@ -1074,12 +1078,13 @@ class ManagerService:
             self.hub.store.state_set("manager_tick", tk)
 
     # ------------------------------------------------------------------ nhịp: gom sự kiện
-    def _report_task_done(self, t: dict[str, Any], *, direct: bool = False) -> bool:
+    def _report_task_done(self, t: dict[str, Any], *, direct: bool = False) -> str | None:
         """Task người giao xong → hub TỰ gửi báo cáo (Đã làm / Còn mở / Cần bạn) về hội thoại đã giao việc — không phụ thuộc điều
         phối viên có gọi notify_owner trong tick hay không (trước đây tick hay kết thúc NO_ACTION → người không nghe gì). Không biết
-        hội thoại gốc (task tạo từ CLI/web không qua hội thoại) → False: điều phối viên lo như cũ."""
+        hội thoại gốc (task tạo từ CLI/web không qua hội thoại) → None: điều phối viên lo như cũ. Đã gửi → CHÍNH chữ người đã thấy
+        (A4: sự kiện `task_done` của tick mang thẻ này — `posted_card`)."""
         if not direct and not self.cfg("auto_report_tasks", True):
-            return False  # lệnh `@team`: luôn báo (điều phối viên không được đánh thức để báo thay)
+            return None  # lệnh `@team`: luôn báo (điều phối viên không được đánh thức để báo thay)
         try:
             cid = self.origin_conversation(task_id=t["id"])
             conv = self._conv_row(cid) if cid else None
@@ -1087,7 +1092,7 @@ class ManagerService:
             log.debug("manager: không tra được hội thoại gốc của task", exc_info=True)
             conv = None
         if not conv or conv.get("channel") == HEARTBEAT_CHANNEL or (conv.get("archived_at") and not direct):
-            return False  # lệnh `@team` (direct): hội thoại đã lưu trữ vẫn nhận kết quả (không mất)
+            return None  # lệnh `@team` (direct): hội thoại đã lưu trữ vẫn nhận kết quả (không mất)
         from ..privacy import PRIVATE_TEXT, task_label
 
         if task_label(self.hub.store.conn, t["id"]):  # PR5: hội thoại điều phối viên = ngữ cảnh cloud + kênh chat → chỉ metadata
@@ -1110,8 +1115,8 @@ class ManagerService:
                 "ok": True, "conversation_guessed": False, "task_id": t["id"], "auto_report": True}))
         except Exception:  # pragma: no cover — gửi lỗi → để điều phối viên báo như cũ
             log.exception("không gửi được báo cáo task %s", t.get("id"))
-            return False
-        return True
+            return None
+        return text
 
     def report_cfg(self, key: str, default: int) -> int:
         try:
@@ -1133,6 +1138,27 @@ class ManagerService:
         except Exception:  # best-effort: thẻ vẫn gửi, chỉ thiếu tài liệu
             log.warning("manager: không ghi được tài liệu báo cáo cho hội thoại %s", conv_id, exc_info=True)
             return None
+
+    def reply_limit(self, channel: Any) -> int:
+        """A5: trần trả lời cuối của lượt — Telegram/Slack `reply_max_chars_chat` (2.500), kênh khác `reply_max_chars` (3.000)."""
+        ch = str(channel or "")
+        if ch.startswith(("telegram:", "slack:")):
+            return self.report_cfg("reply_max_chars_chat", 2500)
+        return self.report_cfg("reply_max_chars", 3000)
+
+    def long_to_doc(self, conv_id: str, text: str, *, limit: int, label: str, title_default: str,
+                    data_label: str | None = None) -> tuple[str, str] | None:
+        """Chữ > `limit` ký tự → `(tin ngắn, reports/<tên>.md)`: tin ngắn (đoạn đầu ≤ 600, không cắt giữa khối mã — `reports.lead_paragraph`) + toàn văn thành
+        tài liệu `reports/` (một dòng `[[file: …]]`). Không vượt / `limit` ≤ 0 / không ghi được tài liệu (nhãn local_only, lỗi
+        đĩa) → None: bên gọi giữ nguyên chữ (không bao giờ làm mất nội dung). Ghi đồng bộ: tin ≤ `MSG_MAX` (20.000 ký tự)."""
+        from . import reports
+
+        if limit <= 0 or len(text) <= limit:
+            return None
+        rel = self.store_report(conv_id, reports.title_of(text, title_default), text, data_label=data_label)
+        if not rel:
+            return None
+        return reports.shorten(reports.lead_paragraph(text), rel, text, label), rel
 
     def _task_card(self, t: dict[str, Any], conv_id: str) -> str:
         """A1: thẻ kết quả ngắn + toàn văn thành tài liệu `reports/` (một dòng `[[file: …]]`); CẢ tin (thẻ + đuôi tài liệu) ≤
@@ -1244,11 +1270,15 @@ class ManagerService:
             elif to == "done" and str(t.get("created_by") or "").startswith("schedule:"):
                 return  # task do lịch tạo: kết quả đã gửi về kênh của lịch (schedules/) — không tốn một nhịp chỉ để báo xong
             elif to == "done" and (not t.get("origin_task_id") or str(t.get("created_by") or "").startswith("manager:")):
-                posted = self._report_task_done(t)
-                self._push("task_done", f"td:{t['id']}", f"task {t['id']} '{t['title'][:80]}' DONE"
-                           + (" (cfharness ALREADY POSTED this report to the owner's conversation — do not repeat it)" if posted else "")
-                           + f": {task_report.digest(t.get('result_summary'), 700)}",
-                           cap=1000, task_id=t["id"], team_id=t.get("team_id"), reported=posted)
+                card = self._report_task_done(t)
+                if card:  # A4: người ĐÃ thấy thẻ này — đưa chính thẻ cho tick, không đưa lại tóm tắt (tránh tin thứ hai cho một việc)
+                    self._push("task_done", f"td:{t['id']}", f"task {t['id']} '{t['title'][:80]}' DONE — cfharness ALREADY POSTED "
+                               f"this result card to the owner's conversation: {' / '.join(x for x in card.splitlines() if x.strip())}",
+                               cap=1400, task_id=t["id"], team_id=t.get("team_id"), reported=True, posted=True, posted_card=card[:1200])
+                else:
+                    self._push("task_done", f"td:{t['id']}", f"task {t['id']} '{t['title'][:80]}' DONE"
+                               f": {task_report.digest(t.get('result_summary'), 700)}",
+                               cap=1000, task_id=t["id"], team_id=t.get("team_id"), reported=False, posted=False)
         elif ev.type == "task.circuit_open":
             self._push("task_circuit_open", f"tc:{ev.task_id}:{ev.seq}", f"task {ev.task_id}: circuit breaker opened (repeated failures)", task_id=ev.task_id)
         elif ev.type in ("run.failed",) and ev.source == "hub":

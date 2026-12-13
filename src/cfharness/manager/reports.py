@@ -106,9 +106,9 @@ def marker(rel_path: str) -> str:
     return f"[[file: {rel_path}]]"
 
 
-def attach_line(rel_path: str, text: str) -> str:
-    """"📄 Báo cáo đầy đủ (N từ)" + dòng đánh dấu — đuôi của thẻ kết quả."""
-    return f"📄 Báo cáo đầy đủ ({words(text):,} từ)".replace(",", ".") + "\n" + marker(rel_path)
+def attach_line(rel_path: str, text: str, label: str = "Báo cáo đầy đủ") -> str:
+    """"📄 Báo cáo đầy đủ (N từ)" + dòng đánh dấu — đuôi của thẻ kết quả (`label` khác cho trả lời/tin quá dài, P3)."""
+    return f"📄 {label} ({words(text):,} từ)".replace(",", ".") + "\n" + marker(rel_path)
 
 
 READ_MAX = 2 * 1024 * 1024
@@ -139,3 +139,93 @@ def read_report(conv_dir: str | Path, rel_path: str) -> str | None:
 
 ATTACH_RESERVE = len(attach_line(f"{REPORTS_DIR}/20261231-235959-{'x' * SLUG_MAX}-{MAX_TRIES}.md", "w " * 999_999))
 """Độ dài tối đa của đuôi "📄 Báo cáo đầy đủ" + `[[file: …]]` — trừ khỏi trần thẻ để CẢ tin ≤ `manager.report.card_max_chars`."""
+
+
+# ============================================================================ P3 (A4.5 / A5): chữ dài → đoạn đầu + tài liệu
+LEAD_MAX = 600
+"""Đoạn đầu giữ lại trong tin khi trả lời/tin chủ động quá dài (A5: "tới hết đoạn văn đầu tiên ≤ 600 ký tự")."""
+LEAD_FALLBACK = "Nội dung dài — xem tài liệu đính kèm."
+_FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+_SENT_END = re.compile(r"[.!?…](?=\s)")
+
+
+def blocks(text: str | None) -> list[tuple[str, bool]]:
+    """Tách markdown thành khối `(chữ, là_khối_mã)`: dòng trống NGOÀI khối mã ngăn đoạn; khối mã rào (``` / ~~~) là MỘT khối (kể
+    cả dòng trống bên trong, khối hở tới hết văn bản)."""
+    out: list[tuple[str, bool]] = []
+    cur: list[str] = []
+    fence: str | None = None
+
+    def flush(code: bool) -> None:
+        if cur and "\n".join(cur).strip():
+            out.append(("\n".join(cur).strip("\n"), code))
+        cur.clear()
+
+    for line in str(text or "").split("\n"):
+        m = _FENCE.match(line)
+        if fence is None:
+            if m:
+                flush(False)
+                fence = m.group(1)[0] * len(m.group(1))
+                cur.append(line)
+            elif not line.strip():
+                flush(False)
+            else:
+                cur.append(line)
+        else:
+            cur.append(line)
+            st = line.strip()
+            if st.startswith(fence) and not st.strip(fence[0]):
+                flush(True)
+                fence = None
+    flush(fence is not None)
+    return out
+
+
+def _cut_prose(block: str, limit: int) -> str:
+    """Cắt một đoạn văn (không phải khối mã) ≤ `limit` ký tự: ở cuối câu nếu được, không thì ở khoảng trắng + "…"; không để
+    `mã nội dòng` hở."""
+    if len(block) <= limit:
+        return block
+    room = block[: max(1, limit - 1)]
+    ends = [m.end() for m in _SENT_END.finditer(room) if m.end() >= limit // 3]
+    if ends:
+        cut = room[: ends[-1]]
+    else:
+        sp = room.rfind(" ")
+        cut = (room[:sp] if sp >= limit // 3 else room).rstrip() + "…"
+    if cut.count("`") % 2:
+        cut = cut[: cut.rfind("`")].rstrip() + "…"
+    return cut.strip()
+
+
+def lead_paragraph(text: str | None, limit: int = LEAD_MAX) -> str:
+    """Đoạn đầu của câu trả lời dài (A5) — tới hết đoạn văn ĐẦU TIÊN, ≤ `limit` ký tự. Đoạn đầu chỉ là một dòng tiêu đề (`#`) →
+    ghép đoạn kế nếu vừa. KHÔNG BAO GIỜ cắt giữa khối mã: khối mã đứng đầu mà dài hơn `limit` → bỏ (chuỗi rỗng — bên gọi dùng
+    `LEAD_FALLBACK`)."""
+    bs = blocks(text)
+    if not bs:
+        return ""
+    first, code = bs[0]
+    if code:
+        return first if len(first) <= limit else ""
+    if first.lstrip().startswith("#") and "\n" not in first.strip() and len(bs) > 1 and not bs[1][1]:
+        both = first.strip() + "\n\n" + bs[1][0]
+        if len(both) <= limit:
+            return both
+        return first.strip() + "\n\n" + _cut_prose(bs[1][0], max(1, limit - len(first.strip()) - 2))
+    return _cut_prose(first, limit)
+
+
+def title_of(text: str | None, default: str) -> str:
+    """Tên tài liệu từ dòng chữ đầu tiên (bỏ `#`, `*`, ≤ 60 ký tự); không có → `default`."""
+    for line in str(text or "").split("\n"):
+        t = re.sub(r"^[\s#>*_\-•]+|[*_`]+", "", line).strip()
+        if t and not _FENCE.match(line):
+            return t[:60]
+    return default
+
+
+def shorten(lead: str, rel_path: str, text: str, label: str) -> str:
+    """Tin ngắn = đoạn đầu (hoặc câu dự phòng) + "📄 <label> (N từ)" + `[[file: …]]`."""
+    return (lead.strip() or LEAD_FALLBACK) + "\n\n" + attach_line(rel_path, text, label)

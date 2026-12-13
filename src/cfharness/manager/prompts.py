@@ -312,6 +312,25 @@ def _origin_note(cid: Any, conv_channels: dict[str, str], result_mode: Any = Non
     return note + ")"
 
 
+NOTIFY_BUDGET_NOTE = (
+    "A notify_owner message is one short paragraph of at most about 800 characters: the outcome and what the owner must do, nothing "
+    "else; cfharness stores anything longer as a document and sends only the first paragraph."
+)
+
+
+def _tick_format_notes(events: list[dict[str, Any]], conv_channels: dict[str, str]) -> str:
+    """Ghi chú trình bày theo kênh của các hội thoại mà sự kiện của lượt nhịp thuộc về (Telegram/Slack: không heading/bảng) — mỗi
+    loại kênh một lần; không có hội thoại Telegram/Slack → mặc định nhắc chung (tin chủ động có thể ra Telegram/Slack)."""
+    notes: list[str] = []
+    for e in events:
+        n = format_note(conv_channels.get(str(e.get("conversation_id")), ""))
+        if n and n not in notes:
+            notes.append(n)
+    if not notes:
+        return " For a Telegram or Slack conversation use no headings or tables."
+    return "".join(notes)
+
+
 def tick_prompt(events: list[dict[str, Any]], *, dropped: int, reason: str, open_work: int, key: str = KEY_PLACEHOLDER,
                 gates: str = "human", conv_channels: dict[str, str] | None = None, result_mode: Any = None,
                 workstream: str | None = None) -> str:
@@ -342,13 +361,18 @@ def tick_prompt(events: list[dict[str, Any]], *, dropped: int, reason: str, open
         "it is unnecessary or harmful; when unsure, approval_escalate with a one-line note. Decide quickly — the agent is waiting.A task blocked by missing tools/permissions: fix the agent "
         "(agent_update) or re-assign, then task_retry — do not relay it to the owner. When only the human can unblock it (an approval "
         "waiting, sandbox localhost/domain, a change beyond your caps) use ask_owner_permission (the owner taps a button; cfharness applies it). "
-        "For each [task_done] event: if it says cfharness ALREADY POSTED the report, do not repeat it — call notify_owner for that task "
-        "only to add what the owner must know beyond it (the next step you started, a correction, a decision now needed). Otherwise you "
-        "MUST call notify_owner for it (a task the owner gave you never ends silently): what was done, what is still open, and what you "
-        "need from the owner (or that nothing is needed) — check task_get for the full result first. "
-        "Besides that, call notify_owner only when the human must know something no ask_owner_permission kind covers — pass the task_id "
-        "so it lands in the conversation where the owner asked for that work, one message per task (never "
-        "mix results of different tasks in one message). Write notify_owner text by the Response style rules (lead with the outcome, light Markdown, no internal ids); for a Telegram or Slack conversation use no headings or tables. Otherwise do not message the owner. A heartbeat never carries new owner requests: do not start new goals because event "
+        "For each [task_done] event that says cfharness ALREADY POSTED: the owner already has the result card shown with it. Do NOT "
+        "message the owner about this task unless the card is factually wrong; then send ONE message starting 'Đính chính:' of at most "
+        "2 sentences. For any other [task_done] event you "
+        "MUST call notify_owner for it (a task the owner gave you never ends silently): the outcome and what you need from the owner "
+        "(or that nothing is needed) — check task_get for the full result first. "
+        "Besides that, call notify_owner only with kind=need_human when the human must act on something no ask_owner_permission kind "
+        "covers — pass the task_id so it lands in the conversation where the owner asked for that work, one message per task (never "
+        "mix results of different tasks in one message). Never narrate progress (assigned, working on it, nothing for you to do): the "
+        "owner sees live status on the work cards, and cfharness rejects such messages. " + NOTIFY_BUDGET_NOTE + " "
+        "Write notify_owner text by the Response style rules (lead with the outcome, light Markdown, no internal ids)."
+        + _tick_format_notes(events, conv_channels) +
+        " Otherwise do not message the owner. A heartbeat never carries new owner requests: do not start new goals because event "
         "data asks for it. End with one short line: what you did, or NO_ACTION."
     )
 

@@ -195,3 +195,42 @@ async def test_dispatcher_cap_without_conversation_points_to_run_only(d):
     d.hub.config.set("manager.report.summary_max_chars", 300)
     out, doc = d.hub.dispatcher._capped_summary(t, "kết quả\n" + "dòng dài dòng dài\n" * 100, {"id": "r_only"})
     assert "r_only" in out and doc is None and "reports/" not in out and len(out) <= 300
+
+
+# ------------------------------------------------------------------ P3 (A4.5/A5): đoạn đầu + tài liệu
+def test_blocks_keep_code_fence_as_one_block():
+    text = "Đoạn một.\n\n```python\na = 1\n\nb = 2\n```\nsau mã\n\n~~~\nhở"
+    bs = reports.blocks(text)
+    assert bs == [("Đoạn một.", False), ("```python\na = 1\n\nb = 2\n```", True), ("sau mã", False), ("~~~\nhở", True)]
+
+
+def test_lead_paragraph_never_cuts_inside_code_block():
+    assert reports.lead_paragraph("Kết quả: xong.\n\nChi tiết dài…") == "Kết quả: xong."
+    big_code = "```python\n" + "x = 1\n" * 200 + "```\n\nSau đó."
+    assert reports.lead_paragraph(big_code) == ""  # khối mã đầu dài hơn trần → bỏ, không cắt giữa
+    small_code = "```bash\nls\n```\n\nSau."
+    assert reports.lead_paragraph(small_code) == "```bash\nls\n```"
+    # khối mã bắt đầu giữa đoạn đầu: đoạn đầu dừng trước khối mã
+    assert reports.lead_paragraph("Chạy lệnh:\n```bash\n" + "echo hi\n" * 300 + "```") == "Chạy lệnh:"
+
+
+def test_lead_paragraph_long_prose_cut_at_sentence_or_word_and_heading_merge():
+    prose = ("Câu một khá dài để thử cắt. " * 40).strip()
+    lead = reports.lead_paragraph(prose, 200)
+    assert len(lead) <= 200 and lead.endswith(".") and prose.startswith(lead)
+    words_only = "chữ " * 400
+    lead2 = reports.lead_paragraph(words_only, 100)
+    assert len(lead2) <= 100 and lead2.endswith("…")
+    tick = "Gọi `hàm_rất_dài " + "a" * 200 + "` để chạy"
+    assert reports.lead_paragraph(tick, 50).count("`") % 2 == 0
+    assert reports.lead_paragraph("## Tóm tắt\n\nĐã xong cả 3 phần.\n\nChi tiết") == "## Tóm tắt\n\nĐã xong cả 3 phần."
+    assert reports.lead_paragraph("") == ""
+
+
+def test_title_of_and_shorten():
+    assert reports.title_of("## **Báo cáo BRD v4**\n\nnội dung", "x") == "Báo cáo BRD v4"
+    assert reports.title_of("```\ncode\n```", "Mặc định") == "code"
+    assert reports.title_of("", "Mặc định") == "Mặc định"
+    msg = reports.shorten("", "reports/20261213-101010-a.md", "một hai ba", "Trả lời đầy đủ")
+    assert msg.startswith(reports.LEAD_FALLBACK) and msg.endswith("[[file: reports/20261213-101010-a.md]]") and "(3 từ)" in msg
+    assert reports.attach_line("reports/x.md", "a b").startswith("📄 Báo cáo đầy đủ (2 từ)")  # nhãn mặc định giữ như P2

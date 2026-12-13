@@ -409,12 +409,17 @@ MANAGER_TOOLS: dict[str, dict[str, Any]] = {
         "owner message, then continue the blocked work right away (task_retry …).",
         {"kind": {"type": "string", "enum": ["approve_action", "sandbox_localhost", "sandbox_domain", "agent_update"]}, "approval_id": _S,
          "agent": _S, "domain": _S, "changes": _O, "reason": _S}, ["kind"]),
-    "notify_owner": _t("Send a short message to the human owner (Vietnamese) on their conversation channel. Use when you need a human "
-                       "decision or when a goal is done. kind: info|need_human|done. In a heartbeat, pass task_id (the task the message is "
-                       "about) so it reaches the conversation/thread where the owner asked for that work; one message per task — do not "
-                       "bundle results of different tasks. If that conversation is a shared Slack channel thread, the text is posted "
-                       "there for everyone: write it as the thread reply, not as a private report about the thread. The result's "
-                       "delivered_to says where it went.", {"text": _S, "kind": _S, "task_id": _S}, ["text"]),
+    "notify_owner": _t("Send ONE short message to the human owner (Vietnamese) on their conversation channel, only from a heartbeat: "
+                       "the result of a FINISHED task (pass its task_id, or run_id for a finished run you started), or kind=need_human "
+                       "when the owner must act and no ask_owner_permission kind fits. kind: info|need_human|done. One short paragraph "
+                       "(at most ~800 characters): the outcome and what the owner must do; longer text is stored as a document "
+                       "(stored_as_document). cfharness rejects (tool error with the reason): messages in a conversation turn (your "
+                       "final reply is the message), progress narration, a second message about the same task in one turn, and any "
+                       "message about a task whose result card cfharness already posted — except one 'Đính chính: …' of at most 300 "
+                       "characters when that card is factually wrong. The task_id routes it to the conversation/thread where the owner "
+                       "asked for that work; never bundle results of different tasks. If that conversation is a shared Slack channel "
+                       "thread, the text is posted there for everyone: write it as the thread reply, not as a private report about the "
+                       "thread. The result's delivered_to says where it went.", {"text": _S, "kind": _S, "task_id": _S, "run_id": _S}, ["text"]),
 }
 # Lịch chạy tự động (schedules/) — khối riêng (gộp nhánh dễ). Quyền kiểm ở daemon: schedules/service.manager_check.
 _SCHED_EXPR = ("expr: 5-field cron ('*/30 * * * *', '0 8 * * 1-5') or 'every 30m', 'daily 08:00', 'weekdays 08:30', 'weekly mon,thu 09:00', "

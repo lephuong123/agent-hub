@@ -14,6 +14,8 @@ Luật (mỗi luật một mã; `skip` để bỏ luật):
 - `language`     : yêu cầu tiếng Việt (hoặc không có yêu cầu — mặc định chủ hub viết tiếng Việt) → phần chữ (bỏ mã, đường dẫn, URL)
                    phải "chủ yếu tiếng Việt": tỉ lệ từ có dấu tiếng Việt ≥ `min_vi_ratio`. Yêu cầu bằng ngôn ngữ khác → bỏ qua.
 - `hr`           : không có đường kẻ ngang (`---`, `***`, `___`).
+- `notify_budget`: tin CHỦ ĐỘNG (vai trò `notify`, hoặc không có yêu cầu và không nêu vai trò) ≤ `notify_budget` ký tự (800); thẻ kết quả
+                   của hub (vai trò `card`) ≤ `card_budget` (900) — plan-reply-ux A7. Trả lời trong lượt (`manager`) / nhịp không áp.
 
 Điểm = số luật đạt / số luật áp dụng; đạt khi không vi phạm luật nào.
 """
@@ -26,7 +28,8 @@ from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from typing import Any
 
-RULES = ("internal_id", "hub_header", "no_action", "fence_lang", "length", "language", "hr")
+RULES = ("internal_id", "hub_header", "no_action", "fence_lang", "length", "language", "hr", "notify_budget")
+NOTIFY_ROLES = ("notify", "card")
 
 # Tiền tố id do hub sinh (`"<p>_" + uuid4().hex[:n]` / `secrets.token_hex(n)` — runs.py, tasks.py, manager/service.py, …):
 # r_ (12 hex) run, t_ (10) task, c_ (10) bình luận task, mc_ (10) hội thoại điều phối, conv_ (8) hội thoại web stub,
@@ -52,13 +55,15 @@ class StyleOptions:
     min_vi_ratio: float = 0.2  # tỉ lệ từ có dấu tiếng Việt tối thiểu để coi là "chủ yếu tiếng Việt"
     min_words: int = 6  # ít từ hơn → không đủ để kết luận ngôn ngữ (bỏ luật language)
     default_lang: str = "vi"  # ngôn ngữ chủ hub khi không có yêu cầu (tin chủ động, nhịp)
+    notify_budget: int = 800  # tin chủ động (notify) của điều phối viên: tối đa ngần này ký tự (= manager.report.notify_max_chars)
+    card_budget: int = 900  # thẻ kết quả hub tự gửi: tối đa ngần này ký tự (= manager.report.card_max_chars)
     skip: tuple[str, ...] = ()
 
     @classmethod
     def from_spec(cls, spec: dict[str, Any] | None) -> "StyleOptions":
         s = spec or {}
         o = cls()
-        for k in ("short_request_chars", "short_budget", "min_words"):
+        for k in ("short_request_chars", "short_budget", "min_words", "notify_budget", "card_budget"):
             if s.get(k) is not None:
                 setattr(o, k, int(s[k]))
         if s.get("min_vi_ratio") is not None:
@@ -92,7 +97,7 @@ class StyleReport:
 def validate_spec(spec: dict[str, Any]) -> dict[str, Any]:
     """Kiểm tham số checker `response_style`. Sai → ValueError (checkers.py đổi thành HubError)."""
     s = dict(spec)
-    for k in ("short_request_chars", "short_budget", "min_words"):
+    for k in ("short_request_chars", "short_budget", "min_words", "notify_budget", "card_budget"):
         if s.get(k) is not None and (not isinstance(s[k], int) or isinstance(s[k], bool) or s[k] < 0):
             raise ValueError(f"{k} phải là số nguyên ≥ 0")
     if s.get("min_vi_ratio") is not None:
@@ -172,8 +177,19 @@ def detect_lang(text: str, *, min_words: int = 2, min_ratio: float = 0.15) -> st
 
 
 # ============================================================================ chấm
-def check_style(reply: str, request: str = "", options: StyleOptions | None = None) -> StyleReport:
-    """Chấm `reply` (markdown người đọc) theo RESPONSE_STYLE. `request` = tin người (rỗng: tin chủ động/nhịp)."""
+def notify_budget_for(role: str, request: str, o: StyleOptions) -> int | None:
+    """Trần ký tự của luật `notify_budget`: `card` → `card_budget`, `notify` (hoặc không vai trò + không yêu cầu) → `notify_budget`;
+    vai trò khác (`manager`, `tick`, `user`) → None (không áp)."""
+    if role == "card":
+        return o.card_budget
+    if role == "notify" or (not role and not str(request or "").strip()):
+        return o.notify_budget
+    return None
+
+
+def check_style(reply: str, request: str = "", options: StyleOptions | None = None, *, role: str = "") -> StyleReport:
+    """Chấm `reply` (markdown người đọc) theo RESPONSE_STYLE. `request` = tin người (rỗng: tin chủ động/nhịp). `role` = `notify` |
+    `card` (thẻ kết quả của hub) | `manager` (trả lời trong lượt) | `tick` | "" (không rõ)."""
     o = options or StyleOptions()
     reply = str(reply or "")
     request = str(request or "")
@@ -227,6 +243,12 @@ def check_style(reply: str, request: str = "", options: StyleOptions | None = No
     if on("hr"):
         if any(t.type == "hr" for t in toks):
             v.append(Violation("hr", "có đường kẻ ngang"))
+    budget = notify_budget_for(role, request, o)
+    if budget is not None and budget > 0 and on("notify_budget"):
+        n = len(reply.strip())
+        if n > budget:
+            what = "thẻ kết quả" if role == "card" else "tin chủ động"
+            v.append(Violation("notify_budget", f"{what} {n} ký tự > {budget}"))
     failed = {x.rule for x in v}
     score = 1.0 if not checked else (len(checked) - len(failed)) / len(checked)
     return StyleReport(round(score, 4), not v, v, checked, stats)

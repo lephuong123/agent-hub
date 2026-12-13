@@ -113,6 +113,7 @@ PARAMS = {
     "approval.stats": [{}, {"days": 365}],
     "audit.list": [{}, {"principal": "os:boss"}],
     "audit.activity": [{}],
+    "eval.style": [{}, {"since": "30d", "limit": 5}],
 }
 
 

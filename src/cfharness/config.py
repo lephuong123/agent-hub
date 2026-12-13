@@ -360,6 +360,11 @@ DEFAULTS: dict[str, Any] = {
         "report": {
             "card_max_chars": 900,  # trần thẻ kết quả hub gửi người (task_report.owner_report); phần vượt chỉ ở tài liệu
             "summary_max_chars": 4000,  # trần `tasks.result_summary` (A3); bản đầy đủ ở tài liệu / kết quả run (0 = không cắt)
+            # P3 (A4/A5): cổng notify_owner của điều phối viên + trả lời cuối quá dài (manager/notify_gate.py, ManagerService)
+            "notify_max_chars": 800,  # notify_owner dài hơn → đoạn đầu + tài liệu reports/ (tool nhận `stored_as_document`; 0 = tắt)
+            "reply_max_chars": 3000,  # trả lời cuối lượt chat web/cli dài hơn → đoạn đầu + tài liệu (0 = tắt)
+            "reply_max_chars_chat": 2500,  # như trên cho Telegram/Slack
+            "dedup_window_s": 1800,  # hub đã gửi thẻ kết quả của task trong ngần này giây → chỉ nhận "Đính chính:" ngắn
         },
         "approval_wait_min": 2,  # approval chờ người lâu hơn N phút → sự kiện cho tick (điều phối viên xin phép người bằng nút)
         "crash_repeat": 2,  # run crashed/failed lặp ≥ N lần/giờ cùng agent → sự kiện

@@ -56,6 +56,7 @@ OFFLOAD_READS = frozenset({
     "report.get", "report.hangs", "report.kpi", "report.overhead", "report.cost",  # báo cáo quét `runs`/`events` — 0,1–0,6 s
     "approval.stats",
     "audit.list", "audit.activity",
+    "eval.style",  # chấm phong cách + số đo notify (plan-reply-ux A7) — quét `manager_messages` + audit `manager.notify` theo khoảng
     # `system.list/get` KHÔNG ở đây: handler async, đọc backend trong thread riêng + singleflight (systems/service.snapshot) — không
     # giữ luồng đọc DB 1–3 s chờ PowerShell/launchctl.
 })

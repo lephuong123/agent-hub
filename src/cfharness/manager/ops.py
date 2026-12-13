@@ -99,7 +99,8 @@ class ManagerOps:
             res = await self._maybe_await(fn(args))
         except HubError as e:
             data = e.data if isinstance(e.data, dict) else {}
-            if data.get("reason") != "manager_forbidden" and not data.get("manager_denied"):
+            if data.get("reason") not in ("manager_forbidden", "notify_rejected") and not data.get("manager_denied"):  # cổng notify:
+                # lỗi tool cho điều phối viên, đã audit riêng — không vẽ thẻ "thất bại" cho người
                 self._action(op, args, ok=False, error=e.message)
             raise
         return res
@@ -824,7 +825,10 @@ class ManagerOps:
         conv, _ = self._target_conv()
         return conv["id"] if conv else None
 
-    def op_notify_owner(self, a: dict[str, Any]) -> Any:
+    async def op_notify_owner(self, a: dict[str, Any]) -> Any:
+        import asyncio
+
+        from . import notify_gate
         from .service import TEXT_MAX
 
         text = str(a.get("text") or "").strip()
@@ -834,11 +838,22 @@ class ManagerOps:
         # của run/task, không luồng thì ở Sảnh (`guessed` — Slack gửi DM, không chen vào thread của việc khác)
         conv, guessed = self._target_conv(a.get("task_id"), heartbeat_ok=True)
         cid = conv["id"] if conv else None
+        why = notify_gate.check(self, a, text, cid)  # A4: cổng mã — một việc = một tin, tiến độ không thành tin
+        if why:
+            notify_gate.audit_rejection(self, why, a, text, cid)
+            raise HubError(notify_gate.MESSAGES[why], data={"reason": "notify_rejected", "code": why})
+        stored = None
+        if cid and len(text) > self.svc.report_cfg("notify_max_chars", 800) > 0:  # A4.5: dài → đoạn đầu + tài liệu (thread: không chặn loop)
+            short = await asyncio.to_thread(self.svc.long_to_doc, cid, text, limit=self.svc.report_cfg("notify_max_chars", 800),
+                                            label="Chi tiết", title_default="Tin của điều phối viên", data_label=self.run.get("data_label"))
+            if short:
+                text, stored = short
         mid = self.svc._add_msg(cid, "notify", text, self.run["id"]) if cid else None
         # cất vào hội thoại nhịp (Sảnh chưa có cuộc nào của người) → kênh chat coi như chưa có hội thoại: gửi mọi chat như trước
         chan = conv["channel"] if conv and conv["channel"] != "heartbeat" else None
         kind = str(a.get("kind") or "info")
-        audit_id = self.hub.audit.record("manager.notify", self.mid, self.run["id"], {"text": text[:1000], "kind": kind, "conversation_id": cid},
+        audit_id = self.hub.audit.record("manager.notify", self.mid, self.run["id"], {"text": text[:1000], "kind": kind, "conversation_id": cid,
+                                                                                  "task_id": a.get("task_id") or None},
                                          actor=self.actor, channel="manager", target=cid, summary="manager.notify")
         self.hub.publish(make_event("manager.reply", self.mid, {"conversation_id": cid, "run_id": self.run["id"], "text": text[:TEXT_MAX],
                                                                **({"message_id": mid} if mid else {}),
@@ -847,8 +862,13 @@ class ManagerOps:
                                                                "conversation_guessed": bool(conv) and guessed},
                                     run_id=self.run["id"]))
         self._action("notify_owner", a, summary=f"báo người: {text[:120]}", audit_id=audit_id, conversation_id=cid)
-        return {"delivered_to": chan, "conversation_id": cid,
-                "note": None if chan else ("no human conversation yet — kept in the heartbeat log" if conv else "no human conversation yet — stored as event only")}
+        out = {"delivered_to": chan, "conversation_id": cid,
+               "note": None if chan else ("no human conversation yet — kept in the heartbeat log" if conv else "no human conversation yet — stored as event only")}
+        if stored:
+            out["stored_as_document"] = stored
+            out["note"] = ((out["note"] + "; ") if out["note"] else "") + (
+                "text was longer than the message budget: the owner got the first paragraph plus the full text as a document")
+        return out
 
 
     # ================================================================== LUỒNG VIỆC (workstreams.py)
