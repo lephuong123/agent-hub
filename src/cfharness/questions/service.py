@@ -372,12 +372,20 @@ class QuestionService:
             if t is None or t["status"] in ("done", "archived"):
                 self._mark_resumed(q, None)
                 return True
+            stuck = getattr(getattr(self.hub, "dispatcher", None), "stuck", None)
             if t["status"] != "blocked":
+                if q["source"] == "block_command" and stuck is not None and not stuck.has_live_run(t) and not self.pending_for_task(t["id"]):
+                    # câu hỏi lệnh của task không blocked (không có run nào sẽ đưa nó về blocked) → đẩy đi tiếp ngay, không chờ mãi
+                    self._mark_resumed(q, None)
+                    stuck.after_command(t["id"], q["id"])
+                    return True
                 return False  # run hỏi chưa kết thúc → task.status blocked sẽ gọi lại
             if self.pending_for_task(t["id"]):
                 return False  # còn câu hỏi khác của task chưa trả lời
             self.hub.tasks.unblock(t["id"])
             self._mark_resumed(q, None)
+            if q["source"] == "block_command" and stuck is not None:
+                stuck.after_command(t["id"], q["id"])
             return True
         if run is not None and run.get("status") in ("queued", "running", "waiting_human"):
             return False

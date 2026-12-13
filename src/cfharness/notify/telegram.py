@@ -437,6 +437,7 @@ class TelegramNotifier(QueuedNotifier):
         chats = self.bot.security_chats() if ev.type.startswith(("web.", "audit.")) else self.bot.route_chats(ev.run_id or p.get("run_id"), p.get("conversation_id"))
         dead = self.bot.unreachable() if hasattr(self.bot, "unreachable") else {}
         lost: list[str] = []
+        fresh = 0  # chat MỚI phát hiện không tới được trong lượt này (chat đã biết thì không báo lại)
         for chat in chats:
             if chat in msg["done"]:
                 continue
@@ -454,6 +455,7 @@ class TelegramNotifier(QueuedNotifier):
                     self.bot.mark_unreachable(chat, why, str(e))
                 msg["done"].add(chat)
                 lost.append(chat)
+                fresh += 1
                 continue
             except _Resolved as r:
                 return {"chats": n, "skipped": str(r)}
@@ -461,7 +463,9 @@ class TelegramNotifier(QueuedNotifier):
                 self.bot.mark_reachable(chat)
             msg["done"].add(chat)
             n += 1
-        if lost and n == 0:
+        if lost and n == 0 and fresh:
+            # chỉ báo `notify.failed` khi VỪA phát hiện chat chết; mọi chat đã được đánh dấu từ trước → im lặng (đã hiện ở Cài đặt + doctor),
+            # không thêm một cảnh báo + một event cho mỗi thông báo
             raise TelegramError(f"không chat nào nhận được ({len(lost)} chat không tới được: chưa /start bot hoặc đã chặn bot)", permanent=True)
         return {"chats": n, **({"unreachable": len(lost)} if lost else {})}
 

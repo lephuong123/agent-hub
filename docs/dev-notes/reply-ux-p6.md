@@ -28,6 +28,12 @@ Plan gốc: `plan-reply-ux.md` (nhánh kế hoạch), phần D1, D3, D5. Không 
 - `block_reason` có lệnh cho người (khối ```, dòng `$ `, hoặc backtick giống lệnh khi có từ gợi ý "chạy/lệnh/run/manually…") → câu hỏi
   `source=block_command`, `human_only` (không qua điều phối viên), phương án "Đã chạy xong" → trả lời = bình luận + gỡ blocked. Một lần mỗi
   nội dung lý do (`hub_state tasks.block_questions`, băm) — người huỷ câu hỏi thì không hỏi lại.
+- Task không `blocked` (ca thật: gốc `running` có lệnh trong `block_reason`), không run sống → mở câu hỏi rồi chuyển `blocked` (giữ lý do;
+  điều phối viên không nhận `task_blocked` trùng vì đã có câu hỏi). Còn run sống → chưa hỏi. "Đã chạy xong" → gỡ blocked +
+  `stuck.after_command`: gốc đã tách việc → `_refresh_root` ngay (gộp/ghép khi task con xong); task về hàng chờ → `kick`; còn đứng yên
+  không run → mục `task_owner_done` cho điều phối viên. Nhánh dự phòng trong `_try_continue`: câu hỏi `block_command` của task không blocked,
+  không run sống → `after_command` (không chờ một `task.status blocked` sẽ không bao giờ đến). Người HUỶ câu hỏi → điều phối viên nhận
+  `task_blocked` ngay (trước đó bị nén). Trả lời/huỷ xoá mục `tasks.stale_reported` của task.
 - RPC đọc `task.stuck{hours?, limit?}` (HUMAN_ONLY, OFFLOAD_READS) + CLI `cfharness task stuck [--hours] [--json]` (∈ HUB_HUMAN_ONLY_CLI):
   lý do `dep_gone|blocked|stale|needs_command|waiting_on_stuck`, lệnh cần chạy, câu hỏi đang chờ, lệnh gợi ý — không đổi gì.
 - Lệch plan: nhóm "Đứng yên" trên dải việc web (C2) thuộc P5.
@@ -36,10 +42,12 @@ Plan gốc: `plan-reply-ux.md` (nhánh kế hoạch), phần D1, D3, D5. Không 
 - `permanent_chat_error`: 400 "chat not found" → `chat_not_found`; 403 bot bị chặn/đá/người dùng xoá tài khoản → `blocked`.
 - `TelegramNotifier._send` gửi TỪNG chat: lỗi vĩnh viễn → `bot.mark_unreachable` (`hub_state telegram.unreachable`), bỏ chat đó, gửi tiếp
   chat khác; chat đã đánh dấu bị bỏ qua hẳn. Không chat nào nhận được → `TelegramError(permanent=True)` → `QueuedNotifier` không thử lại
-  (`notify.failed{permanent: true}`). Lỗi tạm thời (5xx, 429, mạng) vẫn backoff như cũ.
+  (`notify.failed{permanent: true}`) — CHỈ khi lượt đó vừa phát hiện chat chết; mọi chat đã đánh dấu từ trước → trả `{chats: 0,
+  unreachable: n}` im lặng (không một cảnh báo + một event cho mỗi thông báo). Lỗi tạm thời (5xx, 429, mạng) vẫn backoff như cũ.
 - Gỡ dấu: chat nhắn bot (qua allowlist), `record_peer` (cho phép lại), hoặc gửi thành công.
 - Hiển thị: `telegram.status.unreachable_chats` (id + mã lý do + giờ) → nhãn cạnh người được phép ở Cài đặt → Telegram; `hub doctor`
-  mục `telegram_unreachable` (warning; error khi không còn chat nào nhận).
+  mục `telegram_unreachable` (warning; error khi không chat nào trong tập nhận cảnh báo an ninh — cùng luật `security_chats()`: nhóm
+  trong allowlist khi `allow_groups`, chưa có nhóm → chat riêng — còn tới được, hoặc không còn chat nào).
 - Lệch plan: chưa có banner web cho cảnh báo an ninh không có chat nhận (doctor đã báo error).
 
 Test: `tests/test_manager_retry.py`, `tests/test_task_stuck.py`, `tests/test_telegram_unreachable.py`.

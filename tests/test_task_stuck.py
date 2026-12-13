@@ -230,6 +230,73 @@ async def test_stale_running_root_with_command_in_block_reason_gets_question(hub
     assert q and "launchctl kickstart -k gui/501/io.x" in q[0]["text"]
 
 
+def _spy_manager(hub, monkeypatch):
+    pushed: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(hub.manager, "agent_id", lambda: "mgr")
+    monkeypatch.setattr(hub.manager, "_push", lambda kind, key, text, **kw: pushed.append((kind, key, text)))
+    return pushed
+
+
+async def test_stale_running_root_command_answer_moves_task_on(hub, monkeypatch):
+    """Review P6: trả lời "Đã chạy xong" cho task gốc `running` (không blocked) phải làm task đi tiếp — trước đây không làm gì."""
+    pushed = _spy_manager(hub, monkeypatch)
+    t = hub.tasks.create({"title": "gốc", "body": "x", "assignee": "w1"})
+    await settle(lambda: hub.tasks.row(t["id"])["status"] == "done")
+    reason = "Chạy tay giúp: `launchctl kickstart -k gui/501/io.x`"
+    hub.tasks.update(t["id"], {"status": "running", "block_reason": reason})
+    _age(hub, t["id"], 72)
+    hub.dispatcher.stuck.scan()
+    row = hub.tasks.row(t["id"])
+    assert row["status"] == "blocked" and row["block_reason"] == reason  # chuyển sang blocked, giữ nguyên lý do
+    assert not [p for p in pushed if p[0] in ("task_blocked", "task_stale")]  # đã có câu hỏi cho người — không làm phiền điều phối viên
+    q = hub.questions.pending_for_task(t["id"])[0]
+    hub.questions.answer(q["id"], keys=["1"], by="user", channel="web")
+    assert hub.questions.get(q["id"])["resumed_at"]
+    assert hub.tasks.row(t["id"])["status"] != "blocked"
+    await settle(lambda: hub.tasks.row(t["id"])["status"] == "done")  # dispatcher nhận lại task và chạy xong
+    assert t["id"] not in (hub.store.state_get(STALE_KEY) or {})
+
+
+async def test_command_answer_refreshes_decomposed_root(hub, monkeypatch):
+    """Task gốc đã tách việc, mọi task con xong nhưng gốc kẹt `running` vì lệnh người → trả lời xong thì gốc được gộp kết quả ngay."""
+    _spy_manager(hub, monkeypatch)
+    r = hub.tasks.create({"title": "gốc", "body": "x", "assignee": "w1"})
+    c = hub.tasks.create({"title": "con", "body": "x", "assignee": "w1"})
+    await settle(lambda: hub.tasks.row(r["id"])["status"] == "done" and hub.tasks.row(c["id"])["status"] == "done")
+    hub.tasks.update(c["id"], {"origin_task_id": r["id"]})
+    hub.tasks.update(r["id"], {"kind": "root", "decomposed": 1, "status": "running", "result_summary": None,
+                               "block_reason": "Bạn chạy tay:\n$ git -C ~/repo push origin main"})
+    _age(hub, r["id"], 30)
+    _age(hub, c["id"], 30)
+    hub.dispatcher.stuck.scan()
+    assert hub.tasks.row(r["id"])["status"] == "blocked"
+    q = hub.questions.pending_for_task(r["id"])[0]
+    hub.questions.answer(q["id"], keys=["1"], by="user", channel="cli")
+    assert hub.tasks.row(r["id"])["status"] == "done"
+
+
+async def test_command_question_cancel_tells_coordinator(hub, monkeypatch):
+    pushed = _spy_manager(hub, monkeypatch)
+    t = hub.tasks.create({"title": "x", "body": "x", "assignee": "w1"})
+    await settle(lambda: hub.tasks.row(t["id"])["status"] == "done")
+    hub.tasks.set_status(t["id"], "blocked", reason="Cần chạy:\n$ launchctl kickstart -k gui/501/io.cfh")
+    assert not [p for p in pushed if p[0] == "task_blocked"]
+    q = hub.questions.pending_for_task(t["id"])[0]
+    hub.questions.cancel(q["id"], reason="không chạy", by="user")
+    hit = [p for p in pushed if p[0] == "task_blocked"]
+    assert len(hit) == 1 and t["id"] in hit[0][2] and q["id"] in hit[0][2]
+
+
+async def test_after_command_running_without_live_run_tells_coordinator(hub, monkeypatch):
+    """Nhánh dự phòng: task không blocked, không run sống sau "Đã chạy xong" → điều phối viên nhận mục, không treo im lặng."""
+    pushed = _spy_manager(hub, monkeypatch)
+    t = hub.tasks.create({"title": "x", "body": "x", "assignee": "w1"})
+    await settle(lambda: hub.tasks.row(t["id"])["status"] == "done")
+    hub.tasks.update(t["id"], {"status": "running"})
+    hub.dispatcher.stuck.after_command(t["id"], "q_x")
+    assert [p for p in pushed if p[0] == "task_owner_done" and t["id"] in p[2]]
+
+
 # ------------------------------------------------------------------ danh sách cho chủ hub (CHỈ ĐỌC)
 async def test_stuck_list_reasons_and_suggestions_readonly(hub):
     p = hub.tasks.create({"title": "cha", "body": "HOLD", "assignee": "w1"})

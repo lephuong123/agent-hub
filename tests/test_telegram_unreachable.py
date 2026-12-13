@@ -70,6 +70,11 @@ async def test_all_chats_dead_fails_permanently_without_retry(make, tg):
     assert len(fails) == 1 and fails[0].payload["permanent"] is True and fails[0].payload["retry_in_s"] is None
     assert _sends(tg, BOSS) == 1
     assert d.hub.store.state_get(KEY)[str(BOSS)]["reason"] == "blocked"
+    # Review P6: chat đã biết là chết → sự kiện sau KHÔNG thêm notify.failed/cảnh báo, không gọi API
+    d.hub.publish(make_event("guard.blocked", "coder", {"detail": "x2", "preview": "y"}, run_id="r3b"))
+    await until(lambda: _notify(d, "notify.sent", "r3b"))
+    assert not _notify(d, "notify.failed", "r3b") and _sends(tg, BOSS) == 1
+    assert _notify(d, "notify.sent", "r3b")[0].payload["unreachable"] == 1
     await stop(d)
 
 
@@ -116,4 +121,26 @@ def test_hub_doctor_reports_unreachable_chats(hub_home):
     c.commit()
     c.close()
     it = [x for x in doctor(hub_home)["checks"] if x["id"] == "telegram_unreachable"][0]
-    assert it["level"] == "error" and "KHÔNG còn chat nào" in it["detail"]
+    assert it["level"] == "error" and "KHÔNG chat nào nhận cảnh báo an ninh" in it["detail"]
+
+
+def test_hub_doctor_unreachable_level_follows_security_chats(hub_home):
+    """Review P6: mức lỗi tính trên tập chat nhận cảnh báo an ninh (nhóm riêng của hub khi `allow_groups`), không trên cả allowlist."""
+    import yaml
+
+    from cfharness.hub import Hub
+    from cfharness.hub_doctor import run as doctor
+
+    grp = "-100123"
+    hub_home.config.write_text(yaml.safe_dump({"notify": {"telegram": {"allowed_chat_ids": [str(BOSS), str(OTHER), grp], "allow_groups": True}}}))
+    h = Hub(hub_home)
+    h.store.state_set(KEY, {grp: {"reason": "blocked"}})  # nhóm an ninh chết, chat riêng còn sống → vẫn là LỖI
+    h.store.close()
+    it = [x for x in doctor(hub_home)["checks"] if x["id"] == "telegram_unreachable"][0]
+    assert it["level"] == "error" and "KHÔNG chat nào nhận cảnh báo an ninh" in it["detail"] and "2 chat khác" in it["detail"]
+    c = sqlite3.connect(hub_home.db)  # chat riêng chết, nhóm an ninh còn sống → chỉ cảnh báo
+    c.execute("UPDATE hub_state SET value=? WHERE key=?", (json.dumps({str(BOSS): {"reason": "blocked"}, str(OTHER): {"reason": "chat_not_found"}}), KEY))
+    c.commit()
+    c.close()
+    it = [x for x in doctor(hub_home)["checks"] if x["id"] == "telegram_unreachable"][0]
+    assert it["level"] == "warning" and "1 chat khác vẫn nhận" in it["detail"]
