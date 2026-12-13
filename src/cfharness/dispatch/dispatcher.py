@@ -173,6 +173,9 @@ class TaskDispatcher:
         # plan-local-models PR3 (§4.3 d): task chờ slot Ollama (provider_busy|external_busy) từ lúc nào (RAM, đồng hồ đơn điệu)
         self._busy_since: dict[str, float] = {}
         hub.bus.add_listener(self._on_bus)
+        from .stuck import StuckTasks
+
+        self.stuck = StuckTasks(self)  # plan-reply-ux D3: phụ thuộc đã mất, task đứng yên, lệnh cho người trong block_reason
 
     # ------------------------------------------------------------------ infra
     @property
@@ -611,6 +614,7 @@ class TaskDispatcher:
             self._dispatch_triage()
             self._dispatch_review()
             self._dispatch_ready()
+            self.stuck.maybe_scan()
         finally:
             self._ticking = False
 
@@ -694,6 +698,10 @@ class TaskDispatcher:
             ps = self.tasks.parents(t["id"])
             if all((self.tasks.maybe(p) or {}).get("status") == "done" for p in ps):
                 self.tasks.set_status(t["id"], "ready", reason="mọi task cha đã done")
+                continue
+            gone = self.stuck.gone_parents(t)  # D3: cha đã huỷ/xoá → không bao giờ chạy được → blocked{dep_gone}, không chờ mãi
+            if gone:
+                self.tasks.set_status(t["id"], "blocked", reason=self.stuck.dep_gone_reason(gone))
 
     def _due(self, t: dict[str, Any]) -> bool:
         nb = _parse(t.get("not_before"))

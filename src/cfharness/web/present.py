@@ -1375,11 +1375,17 @@ def epoch_iso(v: Any) -> str | None:
     return v if isinstance(v, str) and parse_ts(v) is not None else None
 
 
-def chat_peers(peers: Any) -> list[dict[str, Any]]:
+UNREACHABLE_VI = {"chat_not_found": "không gửi được: chat chưa từng nhắn /start cho bot", "blocked": "không gửi được: đã chặn bot / rời nhóm"}
+
+
+def chat_peers(peers: Any, unreachable: Any = None) -> list[dict[str, Any]]:
     """`status.peers` → hàng "Tên (@username) · thời điểm · id · Gỡ". Tên/username là DỮ LIỆU người ngoài: một dòng ≤ 60 ký tự, bỏ ký tự
-    điều khiển/bidi (`termsafe.one_line`; template vẫn autoescape). Id chỉ nhận đúng dạng (số Telegram / D…, C…, U… của Slack)."""
+    điều khiển/bidi (`termsafe.one_line`; template vẫn autoescape). Id chỉ nhận đúng dạng (số Telegram / D…, C…, U… của Slack).
+    `unreachable` (`status.unreachable_chats`, plan-reply-ux D5) → `p.unreachable` = nhãn tiếng Việt cố định theo mã lý do."""
     from ..termsafe import one_line
 
+    dead = {str(u.get("chat_id")): UNREACHABLE_VI.get(str(u.get("reason")), UNREACHABLE_VI["chat_not_found"])
+            for u in (unreachable if isinstance(unreachable, list) else []) if isinstance(u, dict)}
     out = []
     for p in peers if isinstance(peers, list) else []:
         if not isinstance(p, dict):
@@ -1390,7 +1396,7 @@ def chat_peers(peers: Any) -> list[dict[str, Any]]:
         uid = str(p.get("user_id") or "")
         out.append({"chat_id": cid, "user_id": uid if _CH_ID_RE.match(uid) else "",
                     "name": one_line(p.get("name") or "", 60), "username": one_line(str(p.get("username") or "").lstrip("@"), 60),
-                    "at": epoch_iso(p.get("at")), "group": cid.startswith("-") or cid[:1] in ("C", "G")})
+                    "at": epoch_iso(p.get("at")), "group": cid.startswith("-") or cid[:1] in ("C", "G"), "unreachable": dead.get(cid)})
     return out
 
 

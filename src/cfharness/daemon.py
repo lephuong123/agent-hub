@@ -51,6 +51,7 @@ OFFLOAD_READS = frozenset({
     "run.list",  # danh sách run (trang Run, TUI)
     "events.query",  # replay transcript một run / agent (đổi tab, mở run) — ~100 ms với run 4k event
     "task.list",  # bảng việc — mỗi task thêm 3 truy vấn con
+    "task.stuck",  # task treo (plan-reply-ux D3): quét mọi task mở + run sống + cha
     "learn.feed",  # quét `events` theo ts + LIKE — 0,4–0,7 s
     "learn.proposals",
     "report.get", "report.hangs", "report.kpi", "report.overhead", "report.cost",  # báo cáo quét `runs`/`events` — 0,1–0,6 s

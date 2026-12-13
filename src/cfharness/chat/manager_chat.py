@@ -317,11 +317,20 @@ class ManagerChat:
                         self.bot._spawn(self._deliver(c, None, None, str(p.get("text") or ""), notify=True, agent=ev.agent_id,
                                                       failed=p.get("ok") is False, truncated=bool(p.get("truncated"))))
                     return
-            self.bot._spawn(self._deliver(chat, conv, None if notify else run, str(p.get("text") or ""), notify=notify,
+            self.bot._spawn(self._deliver(chat, conv, None if notify else run, str(p.get("text") or "") + self._fail_hint(p), notify=notify,
                                           reply_to=reply_to, agent=ev.agent_id, failed=p.get("ok") is False, root_ok=root_sched,
                                           truncated=bool(p.get("truncated")), direct=self._direct_target(p)))
         elif t in TERMINAL_RUN_EVENTS and ev.source == "hub" and ev.run_id and ev.run_id in self._st(self.RUNS):
             self.bot._spawn(self._no_reply(ev.run_id, t))
+
+    def _fail_hint(self, p: dict[str, Any]) -> str:
+        """Lượt điều phối viên hỏng vì hạn mức / đăng nhập (manager/turn_errors.py) → thêm lối tắt của kênh: lệnh xem + đổi tài khoản."""
+        cls = p.get("fail_class") if p.get("ok") is False else None
+        if cls == "rate_limit":
+            return f"\nĐổi tài khoản ngay trong chat: {self.bot.cmd('taikhoan')}."
+        if cls == "auth":
+            return f"\nXem tài khoản Claude: {self.bot.cmd('taikhoan')}."
+        return ""
 
     @staticmethod
     def _direct_target(p: dict[str, Any]) -> str | None:

@@ -85,6 +85,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "team.create", "team.update", "team.archive", "team.restore", "team.member_set", "team.member_rm",
         # V2-N1: bề mặt quản trị luồng CLI thêm sau (revert về revision cũ = nâng quyền; purge = xoá vĩnh viễn; archive/pause = DoS)
         "agent.archive", "agent.revert", "agent.pause", "agent.resume", "trash.restore", "trash.purge", "task.archive", "task.reassign",
+        # plan-reply-ux D3: danh sách task treo (đọc) của chủ hub — kèm block_reason/lệnh người phải chạy; agent dùng task_show/hub-self
+        "task.stuck",
         # Telegram (chat/rpc.py): token bot, allowlist chat, gửi tin — agent không được tự ghép chat của nó vào allowlist
         "telegram.setup", "telegram.pending", "telegram.allow", "telegram.revoke", "telegram.disable", "telegram.test", "telegram.repair",
         # Slack 2 chiều (chat/slack/rpc.py): như Telegram — token bot/app, allowlist DM + người, gửi tin

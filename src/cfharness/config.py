@@ -388,6 +388,10 @@ DEFAULTS: dict[str, Any] = {
         # lệnh trực tiếp `@agent` / `@team` trong ô chat điều phối (manager/direct.py): enabled = phân tích token `@` ở đầu tin của người;
         # note_to_manager = lượt chat kế của điều phối viên nhận khối tóm tắt lệnh trực tiếp + kết quả (không tốn lượt riêng)
         "direct": {"enabled": True, "note_to_manager": True},
+        # plan-reply-ux D1 (manager/turn_errors.py): lượt chat hỏng vì hạn mức / đăng nhập / mạng → tin tiếng Việt + tự chạy lại câu hỏi
+        # MỘT lần khi Claude dùng được lại (không chạy nếu người đã gửi tin mới). network_delay_s = chờ trước khi thử lại lỗi mạng;
+        # fallback_s = hẹn dự phòng cho hạn mức khi không biết giờ reset
+        "turn_retry": {"enabled": True, "network_delay_s": 60, "fallback_s": 900},
     },
     # M3 — team & điều phối (FR-TK-*, FR-RT-12/16, FR-OB-03)
     "tasks": {
@@ -406,6 +410,10 @@ DEFAULTS: dict[str, Any] = {
         # cost-guardrails: run task `interrupted` (daemon dừng) được requeue không tính lỗi; quá N lần LIÊN TIẾP → task blocked
         # + event task.requeue_exhausted (0 = không giới hạn, như trước)
         "max_interrupted_requeues": 5,
+        # plan-reply-ux D3 (dispatch/stuck.py): task mở/blocked không đổi quá N giờ và không có run sống → event `task.stale` cho điều
+        # phối viên (KHÔNG tự huỷ); quét mỗi stale_check_s giây. 0 = tắt bộ dò
+        "stale_after_h": 24,
+        "stale_check_s": 600,
     },
     "ratelimit": {
         "throttle_utilization": 0.9,  # FR-RT-16: ≥ 90% → giảm đồng thời

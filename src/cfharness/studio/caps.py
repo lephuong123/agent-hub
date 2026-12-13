@@ -47,7 +47,7 @@ METHOD_CAPS: Mapping[str, C] = {
     "run.logs": C.READ, "run.wait": C.READ, "runtime_account.list": C.READ, "schedule.get": C.READ, "schedule.list": C.READ,
     "schedule.preview": C.READ, "secret.list": C.READ, "session.index_status": C.READ, "session.search": C.READ, "slack.status": C.READ,
     "studio.me": C.READ, "studio.portal_login": C.READ, "studio.status": C.READ, "system.get": C.READ, "system.list": C.READ,
-    "task.events": C.READ, "task.get": C.READ, "task.list": C.READ, "team.get": C.READ, "team.list": C.READ, "telegram.status": C.READ,
+    "task.events": C.READ, "task.get": C.READ, "task.list": C.READ, "task.stuck": C.READ, "team.get": C.READ, "team.list": C.READ, "telegram.status": C.READ,
     "telemetry.status": C.READ, "template.get": C.READ, "template.list": C.READ, "trash.list": C.READ, "tui.agent_state": C.READ,
     "tui.snapshot": C.READ, "update.check": C.READ, "update.status": C.READ, "web.notify": C.READ, "workspace.leases": C.READ,
     "workspace.locks": C.READ, "workstream.get": C.READ, "workstream.list": C.READ, "worktree.list": C.READ,

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 from ..aiotasks import track
 from .. import auth as _auth
 from ..events import TERMINAL_RUN_EVENTS, HubEvent, iso
+from ..store import now_iso
 from ..hub_freeze import frozen
 from ..notify.base import clip
 from ..notify.telegram import CHUNK, MAX_CHUNKS, CallbackStore, esc, fit, full_action, is_heavy, split_chunks, to_plain
@@ -352,6 +353,7 @@ class ChatBot:
                "at": old.get("at") or time.time()}
         peers[str(chat_id)] = rec
         self.hub.store.state_set(self.peers_key(), peers)
+        self.mark_reachable(chat_id)  # cho phép (lại) chat → bỏ dấu "không tới được" cũ (D5)
         return rec
 
     def forget_peer(self, chat_id: Any) -> None:
@@ -371,6 +373,36 @@ class ChatBot:
             r = rec.get(cid) if isinstance(rec.get(cid), dict) else {}
             out.append({"chat_id": cid, "user_id": r.get("user_id"), "name": r.get("name"), "username": r.get("username"), "at": r.get("at")})
         return sorted(out, key=lambda x: (-(x["at"] or 0), x["chat_id"]))
+
+    # ------------------------------------------------------------------ chat không tới được (plan-reply-ux D5)
+    UNREACHABLE_REASONS = ("chat_not_found", "blocked")
+
+    def unreachable_key(self) -> str:
+        return f"{self.NAME}.unreachable"
+
+    def unreachable(self) -> dict[str, dict[str, Any]]:
+        """`{chat_id: {reason, at, error}}` — chat mà nền tảng báo lỗi VĨNH VIỄN (chưa từng /start, chặn bot, bị đá khỏi nhóm): thông báo
+        bỏ qua chat đó (không thử lại 5 lần mỗi sự kiện) tới khi chat nhắn lại bot / được cho phép lại / gửi tay thành công."""
+        return {k: v for k, v in self._state(self.unreachable_key()).items() if isinstance(v, dict) and k in self.allowed()}
+
+    def mark_unreachable(self, chat_id: Any, reason: str, error: str = "") -> bool:
+        """Đánh dấu chat không tới được. True nếu MỚI đánh dấu (lần đầu → log/event một lần)."""
+        from ..termsafe import one_line
+
+        st = self._state(self.unreachable_key())
+        new = str(chat_id) not in st
+        st[str(chat_id)] = {"reason": reason if reason in self.UNREACHABLE_REASONS else "chat_not_found", "at": now_iso(),
+                            "error": one_line(error, 160), "count": int((st.get(str(chat_id)) or {}).get("count") or 0) + 1}
+        self.hub.store.state_set(self.unreachable_key(), st)
+        if new:
+            log.warning("%s: chat %s không tới được (%s) — ngừng gửi thông báo tới chat này", self.NAME, chat_id, reason)
+        return new
+
+    def mark_reachable(self, chat_id: Any) -> None:
+        st = self._state(self.unreachable_key())
+        if st.pop(str(chat_id), None) is not None:
+            self.hub.store.state_set(self.unreachable_key(), st)
+            log.info("%s: chat %s tới được lại", self.NAME, chat_id)
 
     def _watch(self, run_id: str, chat_id: Any, thread: Any = _FROM_CTX) -> None:
         """Theo dõi run để báo kết quả vào `chat_id`. `thread`: tin để trả lời (Slack kênh chung: kết quả vào đúng thread) — không

@@ -8,6 +8,10 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+- **Lỗi của điều phối viên dễ hiểu và không mất câu hỏi; việc treo và chat Telegram chết hiện ra cho bạn:** lượt chat hỏng vì hết hạn mức / hết phiên đăng nhập Claude / mất mạng giờ báo bằng tiếng Việt (giờ mở lại hạn mức, chỗ đổi tài khoản hoặc đăng nhập lại) và điều phối viên TỰ trả lời lại câu hỏi đó một lần khi Claude dùng được lại (trừ khi bạn đã gửi tin mới); task phụ thuộc việc đã huỷ/xoá chuyển "bị chặn" thay vì chờ mãi, task đứng yên quá 24 giờ được báo cho điều phối viên (không tự huỷ), lý do chặn có lệnh bạn phải chạy tay thành câu hỏi "Cần bạn" có khối lệnh copy được, `cfharness task stuck` liệt kê việc treo để bạn quyết; Telegram không thử lại 5 lần vào chat chưa /start bot hoặc đã chặn bot — đánh dấu ở Cài đặt → Telegram và `hub doctor`, vẫn gửi tới chat còn sống.
+
 ## v0.2.50 — 2026-12-07
 
 Tiếp đợt sửa "hub đứng, chat với điều phối viên không trả lời": ba việc nền còn chặn vòng xử lý chính của daemon được đưa ra ngoài.

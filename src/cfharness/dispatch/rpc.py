@@ -338,6 +338,8 @@ class OrchestrationRpc:
             "task.list": lambda p: h.tasks.list(team=p.get("team"), status=p.get("status"), assignee=p.get("assignee"), origin=p.get("origin"),
                                                 include_archived=bool(p.get("include_archived")), limit=int(p.get("limit") or 200)),
             "task.get": lambda p: h.tasks.get(_req(p, "id")),
+            # plan-reply-ux D3: task treo cho chủ hub quyết (CHỈ ĐỌC, không tự huỷ) — HUMAN_ONLY, chạy trên luồng đọc (OFFLOAD_READS)
+            "task.stuck": lambda p: h.dispatcher.stuck.stuck_list(p.get("hours"), int(p.get("limit") or 200)),
             "task.comment": self.task_comment,
             "task.block": lambda p: h.tasks.block(_req(p, "id"), p.get("reason") or "blocked by human"),
             "task.unblock": lambda p: h.tasks.unblock(_req(p, "id")),

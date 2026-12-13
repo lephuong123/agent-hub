@@ -331,6 +331,7 @@
     "task.reassigned": "summary",
     "task.requeue_exhausted": "summary",
     "task.signal": "summary",
+    "task.stale": "summary",
     "task.status": "summary",
     "team.archived": "summary",
     "team.created": "summary",

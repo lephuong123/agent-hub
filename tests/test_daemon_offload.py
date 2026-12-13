@@ -103,6 +103,7 @@ PARAMS = {
     "run.list": [{}, {"agent": "w1", "limit": 3}, {"status": "completed"}],
     "events.query": [{"run_id": "r_1"}, {"agent_id": "w1", "limit": 5, "order": "desc"}, {"agent_id": "w1", "types": ["tool.start"]}],
     "task.list": [{}],
+    "task.stuck": [{}, {"hours": 1}],  # plan-reply-ux D3
     "learn.feed": [{}, {"agent": "w1", "days": 3}],
     "learn.proposals": [{}],
     "report.get": [{}, {"since": "7d"}],

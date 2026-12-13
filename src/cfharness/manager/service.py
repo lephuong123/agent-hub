@@ -273,6 +273,9 @@ class ManagerService:
         from .direct import DirectService
 
         self.direct = DirectService(self)  # lệnh trực tiếp `@agent` / `@team` (manager/direct.py)
+        from .turn_errors import TurnRetry
+
+        self.retry = TurnRetry(self)  # lượt chat hỏng vì hạn mức/đăng nhập/mạng → tự chạy lại một lần (plan-reply-ux D1)
 
     # ------------------------------------------------------------------ cấu hình
     def _slack_reply_mode(self) -> str:
@@ -871,6 +874,7 @@ class ManagerService:
             return {"conversation_id": conv["id"], "run_id": r["id"], "steered": True, "seq": (res or {}).get("seq"),
                     "workstream_id": conv.get("workstream_id")}
         run = self._submit(conv, prompts.chat_prompt(channel, conv["id"], prompt_text, result_only=ro, workstream=wsl), kind="chat", budget=self.cfg("chat_budget_usd"))
+        self.retry.clear(conv["id"], "newer_message")  # người gửi tin mới → không chạy lại câu hỏi cũ đang chờ (D1)
         self._user_msg(conv, text, run["id"], aid)
         self.mark_read(conv["id"])
         self.conn.execute("UPDATE manager_conversations SET turns=turns+1 WHERE id=?", (conv["id"],))
@@ -1027,6 +1031,7 @@ class ManagerService:
                     return
             if ev.type == "agent.purged" and ev.agent_id:  # MGR-12: dọn trạng thái manager gắn theo id
                 self.perms.forget_agent(ev.agent_id)
+            self.retry.on_event(ev)
             self._collect(ev)
         except Exception:  # pragma: no cover — listener không được làm hỏng bus
             log.exception("manager listener lỗi với %s", ev.type)
@@ -1040,14 +1045,25 @@ class ManagerService:
             return
         outcome = run.get("outcome") or run.get("status")
         ok = outcome == "completed"
+        fail: dict[str, Any] = {}
         if ok:
             text = str(run.get("summary") or "").strip() or "(không có nội dung)"
         else:
             from ..chat.base import OUTCOME_VI
+            from .turn_errors import classify, fail_text
 
-            # chữ hub cho người (P1-10): không ghép run id (đã có ở payload `run_id`); giữ tiền tố `chatview.FAIL_PREFIX`
-            text = (f"(Điều phối viên không trả lời được: {OUTCOME_VI.get(str(outcome), str(outcome))}"
-                    + (f" — {str(run.get('error'))[:300]}" if run.get("error") else "") + ")")
+            cls = classify(run, auth_block=getattr(self.hub.runs, "auth_block", None))
+            if cls:  # D1: lỗi tạm thời (hạn mức/đăng nhập/mạng) → chữ tiếng Việt + giữ câu hỏi chờ để tự chạy lại một lần
+                retry_at = self.retry.retry_at(run, cls)
+                held = self.retry.hold(run, conv, cls, retry_at) if self.retry.should_hold(run, conv, cls) else None
+                text = fail_text(cls, retry_at=retry_at, will_retry=held is not None,
+                                 network_delay_s=float(self.retry.cfg("network_delay_s", 60)))
+                fail = {"fail_class": cls, "will_retry": held is not None,
+                        **({"retry_at": retry_at.astimezone(timezone.utc).isoformat()} if retry_at else {})}
+            else:
+                # chữ hub cho người (P1-10): không ghép run id (đã có ở payload `run_id`); giữ tiền tố `chatview.FAIL_PREFIX`
+                text = (f"(Điều phối viên không trả lời được: {OUTCOME_VI.get(str(outcome), str(outcome))}"
+                        + (f" — {str(run.get('error'))[:300]}" if run.get("error") else "") + ")")
         mid = self._add_msg(cid, "manager", text, run["id"])
         sess = run.get("session_id") if ok or outcome == "cancelled" else None  # lỗi → session mới lần sau (mang theo tóm tắt)
         self.conn.execute("UPDATE manager_conversations SET session_id=?, session_turns=session_turns+1, last_run_id=?, updated_at=? WHERE id=?",
@@ -1065,7 +1081,7 @@ class ManagerService:
                                                                        "message_id": mid,
                                                                        **({"truncated": True} if len(text) > TEXT_MAX else {}),
                                                                        "channel": conv["channel"], "kind": "tick" if kind == "tick" else "reply", "ok": ok,
-                                                                       "outcome": outcome,
+                                                                       "outcome": outcome, **fail,
                                                                        **({"schedule_id": opts["schedule_id"]} if kind == "schedule" and opts.get("schedule_id") else {})},
                                    run_id=run["id"]))
         if kind == "tick":
@@ -1159,7 +1175,7 @@ class ManagerService:
         if self.pending:
             self._first_pending = time.monotonic() - float(self.cfg("event_debounce_s", 45)) - 1.0
 
-    _COLLECT_TYPES = frozenset({"task.status", "task.circuit_open", "run.failed", "run.completed", "learning.digest"})
+    _COLLECT_TYPES = frozenset({"task.status", "task.circuit_open", "task.stale", "run.failed", "run.completed", "learning.digest"})
 
     def _collect(self, ev: HubEvent) -> None:
         if ev.type not in self._COLLECT_TYPES:  # plan-api-caching PR1: delta/progress không chạm DB (state_get) ở mỗi event
@@ -1203,6 +1219,15 @@ class ManagerService:
                            + (" (cfharness ALREADY POSTED this report to the owner's conversation — do not repeat it)" if posted else "")
                            + f": {task_report.digest(t.get('result_summary'), 700)}",
                            cap=1000, task_id=t["id"], team_id=t.get("team_id"), reported=posted)
+        elif ev.type == "task.stale" and ev.task_id:  # D3 (dispatch/stuck.py): việc đứng yên không run sống — điều phối viên quyết, hub không tự huỷ
+            t = self.hub.tasks.maybe(ev.task_id)
+            if t is None:
+                return
+            self._push("task_stale", f"ts:{t['id']}:{p.get('updated_at')}",
+                       f"task {t['id']} '{t['title'][:80]}' STALE: {p.get('status')} with no change for {p.get('idle_h')}h and no live run"
+                       + (f" (block reason: {str(t.get('block_reason') or '')[:200]})" if t.get("block_reason") else "")
+                       + ". Decide: task_retry / reassign to another agent / cancel it, or ask_owner_permission if only the owner can unblock it."
+                       " Never leave it silently.", cap=600, task_id=t["id"], team_id=t.get("team_id"))
         elif ev.type == "task.circuit_open":
             self._push("task_circuit_open", f"tc:{ev.task_id}:{ev.seq}", f"task {ev.task_id}: circuit breaker opened (repeated failures)", task_id=ev.task_id)
         elif ev.type in ("run.failed",) and ev.source == "hub":
@@ -1241,6 +1266,7 @@ class ManagerService:
             return
         if self._task is None or self._task.done():
             self._task = loop.create_task(self._loop(), name="manager-heartbeat")
+            self.retry.start()
 
     async def stop(self) -> None:
         if self._task is not None:
