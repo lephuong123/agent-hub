@@ -196,7 +196,7 @@ def test_minified_island_parses_and_store_checks_pass(tmp_path):
         chk.write_text(m, encoding="utf-8")
         r = subprocess.run([NODE, "--check", str(chk)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         assert r.returncode == 0, (f.name, r.stderr)
-    for script in ("coord_store_check.mjs", "coord_timeline_check.mjs", "coord_work_check.mjs"):
+    for script in ("coord_store_check.mjs", "coord_timeline_check.mjs", "coord_work_check.mjs", "coord_doccard_check.mjs"):
         r = subprocess.run([NODE, str(ROOT / "tests" / script), str(tmp_path)], capture_output=True, text=True, encoding="utf-8", timeout=120)
         assert r.returncode == 0 and "ALL OK" in r.stdout, (script, r.stdout[-2000:], r.stderr)
 

@@ -344,6 +344,53 @@ async def test_stop_button_route_guards_scope_and_audit(mheld):
     assert (await c.post("/manager/stop", data={"run": run})).status_code in (401, 403)
 
 
+async def test_retry_now_button_on_pending_fail_message_and_route_guards(menv):
+    """F1: tin lỗi tạm thời của hub mang `fail` (+ `retry` khi câu hỏi còn chờ) trong ảnh chụp island; POST /manager/retry_now qua
+    post_guard (CSRF + khoá phiên) → `manager.retry_now` (HUMAN_ONLY), audit kênh web; câu hỏi chạy lại một lần."""
+    import time as _t
+
+    from cfharness.manager.turn_errors import STATE_KEY, fail_text
+
+    e = menv
+    if e.stub is not None:
+        pytest.skip("daemon chưa có manager.* thật")
+    await e.login()
+    await designate(e)
+    j = await send(e, "có bản v4 chưa?")
+    conv, run = j["conversation_id"], j["run_id"]
+    await e.hub.runs.wait(run, 20)
+    assert await until(lambda: any(m["role"] == "manager" for m in e.hub.manager.history(conv)))
+    m = e.hub.manager
+    uid = [x for x in m.history(conv) if x["role"] == "user"][-1]["id"]
+    m._add_msg(conv, "manager", fail_text("auth", will_retry=True), run)
+    e.hub.store.state_set(STATE_KEY, {conv: {"message_id": uid, "run_id": run, "class": "auth", "channel": "web", "at": "x",
+                                             "failed_ts": _t.time(), "due": None}})
+    s = await snap(e, f"?c={conv}")
+    it = [x for x in s["items"] if x["kind"] == "manager"][-1]
+    assert it["fail"] == "auth" and it["retry"] is True
+    assert (await e.client.post("/manager/retry_now", data={"csrf": e.csrf, "c": conv})).status_code == 403  # thiếu khoá phiên
+    assert (await e.post("/manager/retry_now", {"c": conv, "csrf": "sai"})).status_code == 403
+    assert conv in e.hub.store.state_get(STATE_KEY)
+    r = await e.post("/manager/retry_now", {"c": conv}, headers={"X-Ahub-Fetch": "1"})
+    assert r.status_code == 200 and r.json()["ok"] is True and r.json()["result"] == "submitted", r.text
+    assert conv not in (e.hub.store.state_get(STATE_KEY) or {})
+    rows = audit_rows(e, "manager.retry_now")
+    assert rows and rows[-1]["channel"] == "web" and rows[-1]["actor"] == "user"
+    r = await e.post("/manager/retry_now", {"c": conv}, headers={"X-Ahub-Fetch": "1"})
+    assert r.json()["ok"] is False and r.json()["result"] == "none" and r.json()["message"]
+
+
+def test_auth_banner_links_accounts_page_as_button():
+    from pathlib import Path
+
+    t = (Path(P.__file__).parent / "templates" / "base.html").read_text(encoding="utf-8")
+    assert '<a class="btn sm" href="/settings/accounts">Đăng nhập lại hoặc đổi tài khoản</a>' in t
+    st = Path(P.__file__).parent / "static" / "coord"
+    assert 'n="FailActs"' in (st / "views.js").read_text(encoding="utf-8")  # tin lỗi tạm thời → phần nạp lười (ngoài ngân sách tải đầu)
+    js = (st / "lazy" / "work.js").read_text(encoding="utf-8")
+    assert "export function FailActs" in js and "Thử lại ngay" in js and 'href="/settings/accounts"' in js and "/manager/retry_now" in js
+
+
 def test_manager_templates_have_no_handlers_and_template_scan_covers_them():
     from pathlib import Path
 

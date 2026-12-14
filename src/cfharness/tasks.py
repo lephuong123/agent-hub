@@ -75,6 +75,11 @@ class TaskService:
         r = self.conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         return self.store._row("tasks", r)
 
+    @staticmethod
+    def finished(t: dict[str, Any] | None) -> bool:
+        """Task đã xong và kết quả còn hiệu lực cho task con: `done`, hoặc `done` rồi mới lưu trữ (`archived` còn `done_at`)."""
+        return bool(t) and (t["status"] == "done" or (t["status"] == "archived" and bool(t.get("done_at"))))  # type: ignore[index]
+
     def parents(self, task_id: str) -> list[str]:
         return [r[0] for r in self.conn.execute("SELECT parent_id FROM task_links WHERE child_id=? ORDER BY created_at", (task_id,))]
 
@@ -433,7 +438,7 @@ class TaskService:
             status, kind = "triage", "root"
         else:
             kind = "task"
-            status = "ready" if all(self.row(p)["status"] == "done" for p in parents) else "todo"
+            status = "ready" if all(self.finished(self.row(p)) for p in parents) else "todo"
         now = now_iso()
         row = {
             "id": tid, "team_id": team_id, "assignee_agent_id": assignee if not decompose else None, "role": data.get("role"), "kind": kind,
@@ -474,7 +479,7 @@ class TaskService:
         if c["status"] not in ("todo", "ready", "triage"):
             raise HubError(f"task con {c['id']} đang {c['status']} — chỉ link khi con chưa chạy")
         self.conn.execute("INSERT OR IGNORE INTO task_links(parent_id, child_id, created_at) VALUES (?,?,?)", (p["id"], c["id"], now_iso()))
-        if c["status"] == "ready" and p["status"] != "done":
+        if c["status"] == "ready" and not self.finished(p):
             self.set_status(c["id"], "todo", reason=f"phụ thuộc {p['id']}")
         self.publish("task.linked", c, {"parent_id": p["id"]})
         return self.get(c["id"])
@@ -506,6 +511,8 @@ class TaskService:
         if to == "done":
             data["done_at"] = now_iso()
             data.setdefault("block_reason", None)
+        elif frm in ("done", "archived") and to != "archived":
+            data.setdefault("done_at", None)  # mở lại (retry) → không còn "đã xong"; done → archived giữ done_at (`finished`)
         if to == "blocked":
             data["block_reason"] = reason
         if to in ("ready", "done", "blocked", "archived") and "wait_reason" not in data:
@@ -546,7 +553,7 @@ class TaskService:
         elif t["kind"] == "root":
             out = self.set_status(t["id"], "triage", reason="unblock", consecutive_failures=0, not_before=None)
         else:
-            to = "ready" if all(self.row(p)["status"] == "done" for p in self.parents(t["id"])) else "todo"
+            to = "ready" if all(self.finished(self.maybe(p)) for p in self.parents(t["id"])) else "todo"
             out = self.set_status(t["id"], to, reason="unblock", consecutive_failures=0, not_before=None)
         self.hub.dispatcher.kick()
         return out

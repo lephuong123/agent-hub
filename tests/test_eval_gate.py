@@ -148,6 +148,22 @@ async def test_llm_judge_in_gate(make_hub, tmp_path):
     assert len(judges) == 4 and v.cost_usd > 0
 
 
+async def test_gate_defers_when_eval_judge_kind_paused(make_hub, tmp_path):
+    """F6: `eval_judge` đang ngắt mạch + golden task cần judge → gate hoãn, KHÔNG chạy run eval/judge (trước đây judge bị bỏ lượt → điểm
+    0 giả có thể làm eval_failed / tự rollback). Golden task chấm tất định vẫn chạy bình thường."""
+    h, rt = make_hub(**{"eval.judge": {"model": "haiku", "budget_usd": 0.05, "timeout_s": 30, "binary": str(write_fake_judge(tmp_path))}})
+    h.evals.golden.add({"agent_id": "a", "prompt": "say", "checker": {"kind": "all", "checks": [
+        {"kind": "regex", "pattern": "42"}, {"kind": "llm_judge", "rubric": "Output must contain the word GOOD.", "pass_threshold": 0.5}]}})
+    for _ in range(5):
+        h.kind_breaker.record("eval_judge", "failed", "API Error: 500")
+    p = {"id": "p4", "scope": "agent", "agent_id": "a", "target": "config", "op": "patch", "candidate": {"soul": "GOOD-SOUL"}}
+    v = await h.evals.gate.check(p)
+    assert v.status == "deferred_no_eval" and "eval_judge" in v.reason
+    assert not [r for r in h.store.list_runs(agent_id="a", limit=100) if r["kind"] in ("eval", "eval_judge")]
+    h.kind_breaker.clear("eval_judge")
+    assert (await h.evals.gate.check(p)).status == "passed"
+
+
 async def test_post_apply_rolls_back_on_drop(make_hub):
     h, rt = make_hub()
     add_golden(h)

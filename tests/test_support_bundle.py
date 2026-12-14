@@ -116,13 +116,13 @@ def test_forbidden_files_absent_even_when_present(hub, hub_home):
 def test_secret_in_log_and_config_masked_and_counted(hub, hub_home):
     _plant_logs(hub_home)
     hub_home.config.write_text(
-        "notify:\n  slack:\n    channel: '#x " + SECRET + "'\n  telegram:\n    bot_token: plain-bot-token-value\n    allowed_chat_ids: [12345, 678]\n"
+        "notify:\n  slack:\n    channel: '#x " + SECRET + "'\n  telegram:\n    bot_token: plain-bot-token-value\n    allowed_chat_ids: [7319824650, 678]\n"
         "web:\n  public_origin: https://hub.example.test\n  port: 8765\n  totp_required: true\nlearning:\n  review_digest_over_tokens: 9000\n")
     res = SB.create(hub_home, since="24h")
     mem = _members(Path(res["path"]))
     for name, data in mem.items():
         assert SECRET.encode() not in data and GH_TOKEN.encode() not in data, name
-        assert b"plain-bot-token-value" not in data and b"hub.example.test" not in data and b"12345" not in data or name.startswith("logs/"), name
+        assert b"plain-bot-token-value" not in data and b"hub.example.test" not in data and b"7319824650" not in data or name.startswith("logs/"), name
     rep = json.loads(mem["MANIFEST.json"])["redaction_report"]
     assert rep["files"].get("logs/hub.log", 0) >= 1 and rep["files"].get("logs/daemon.out", 0) >= 1
     assert rep["files"].get("meta/config.json", 0) >= 1 and rep["total"] == sum(rep["files"].values())

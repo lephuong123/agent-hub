@@ -147,13 +147,16 @@ async def test_progress_narration_rejected_finished_work_and_need_human_allowed(
     await _rejected(d, rid, {"text": "Run đang chạy", "run_id": live["id"]}, "progress_not_a_message")
     ok = await tool(d, rid, "notify_owner", {"text": "Connector hết đăng nhập — cần anh đăng nhập lại thu-muc-ai.", "kind": "need_human"})
     assert ok["conversation_id"]
-    # run (không phải điều phối viên) đã kết thúc → được báo kết quả
     await wait_status(d, live["id"], ("completed",))
+    # F2: run lạ đã kết thúc (không thuộc hội thoại/task đang báo) không mở đường cho tin
+    await _rejected(d, rid, {"text": "Kiểm tra ping xong: ổn.", "run_id": live["id"]}, "progress_not_a_message")
+    # run (không phải điều phối viên) điều phối viên giao TỪ hội thoại này, đã kết thúc → được báo kết quả
+    d.hub.manager.remember_origin("run", live["id"], res["conversation_id"])
     assert (await tool(d, rid, "notify_owner", {"text": "Kiểm tra ping xong: ổn.", "run_id": live["id"]}))["conversation_id"]
     # chính run tick không tính là "run đã kết thúc"
     await _rejected(d, rid, {"text": "x", "run_id": rid}, "progress_not_a_message")
     reasons = [r[0]["reason"] for r in _rejections(d)]
-    assert reasons.count("progress_not_a_message") == 5
+    assert reasons.count("progress_not_a_message") == 6
 
 
 # ------------------------------------------------------------------ luật 5: quá dài → đoạn đầu + tài liệu
@@ -285,3 +288,86 @@ def test_hub_self_notify_owner_schema_documents_gate():
     t = hub_self.MANAGER_TOOLS["notify_owner"]
     blob = json.dumps(t, ensure_ascii=False)
     assert "run_id" in blob and "Đính chính" in blob and "stored_as_document" in blob and "progress narration" in blob
+
+
+# ------------------------------------------------------------------ F2 plan-reply-ux-followups: cứng hoá đường báo cáo
+async def test_concurrent_notifies_for_one_task_send_only_one(d):
+    """Hai notify cùng lúc cho một việc (cả hai đều dài → có `await` ghi tài liệu giữa kiểm và ghi): đúng MỘT tin, tin kia
+    bị `one_per_task`, không để lại tài liệu mồ côi."""
+    d.hub.config.set("manager.auto_report_tasks", False)
+    res, tid = await _setup(d)
+    d.hub.tasks.set_status(tid, "done", reason="ok", result_summary="xong")
+    run = await _tick(d)
+    long = "Login đã sửa xong.\n\n" + "\n".join(f"- bước {i}: chi tiết thay đổi ở mô-đun xác thực" for i in range(60))
+    got = await asyncio.gather(*(tool(d, run["id"], "notify_owner", {"text": long, "task_id": tid, "kind": "done"}) for _ in range(2)),
+                               return_exceptions=True)
+    oks = [g for g in got if not isinstance(g, BaseException)]
+    errs = [g for g in got if isinstance(g, HubError)]
+    assert len(oks) == 1 and len(errs) == 1 and errs[0].data["code"] == "one_per_task"
+    assert len([p for p in _notifies(d) if p.get("run_id") == run["id"]]) == 1
+    m = d.hub.manager
+    docs = list((Path(m._conv_cwd(m.agent_id(), res["conversation_id"])) / "reports").glob("*.md"))
+    assert [f"reports/{p.name}" for p in docs] == [oks[0]["stored_as_document"]]
+
+
+async def test_hub_card_posted_while_doc_is_written_rejects_notify(d, monkeypatch):
+    """Hub gửi thẻ kết quả của việc trong lúc notify dài đang ghi tài liệu (thread) → kiểm lại sau `await` → `already_reported`,
+    tài liệu vừa ghi bị gỡ."""
+    res, tid = await _setup(d)
+    d.hub.config.set("manager.auto_report_tasks", False)
+    d.hub.tasks.set_status(tid, "done", reason="ok", result_summary="Đã sửa login.")
+    run = await _tick(d)
+    m = d.hub.manager
+    real = m.long_to_doc
+
+    def slow(*a, **kw):
+        out = real(*a, **kw)
+        d.hub.audit.record("manager.notify", m.agent_id(), None, {"text": "thẻ", "kind": "task_report", "task_id": tid},
+                           actor="hub", channel="manager", summary="hub.task_report")  # thẻ hub "đến" giữa chừng
+        return out
+
+    monkeypatch.setattr(m, "long_to_doc", slow)
+    long = "Login đã sửa xong.\n\n" + "chi tiết " * 300
+    await _rejected(d, run["id"], {"text": long, "task_id": tid, "kind": "done"}, "already_reported")
+    reports_dir = Path(m._conv_cwd(m.agent_id(), res["conversation_id"])) / "reports"
+    assert reports_dir.is_dir() and not list(reports_dir.glob("*.md"))
+
+
+async def test_long_to_doc_with_cwd_never_touches_db(d, tmp_path, monkeypatch):
+    """Đường thread của notify dài: `cwd` tra sẵn (Store.read) → `long_to_doc` không đọc DB (kết nối ghi không dùng từ thread pool)."""
+    m = d.hub.manager
+    monkeypatch.setattr(m, "agent_id", lambda: (_ for _ in ()).throw(AssertionError("đọc DB từ thread")))
+    cwd = tmp_path / "conv-x"
+    short = m.long_to_doc("x", "Mở đầu.\n\n" + "chữ " * 400, limit=200, label="Chi tiết", title_default="Tin", cwd=str(cwd))
+    assert short and short[1].startswith("reports/") and (cwd / short[1]).is_file()
+    assert m.store_report("x", "t", "nội dung", data_label="local_only", cwd=str(cwd)) is None
+
+
+async def test_task_card_error_falls_back_to_manager_report(d, monkeypatch):
+    """Dựng thẻ kết quả lỗi → hub không gửi gì và không làm mất tin: sự kiện `task_done` cho nhịp mang tóm tắt (`reported=False`)."""
+    res, tid = await _setup(d)
+    m = d.hub.manager
+    m.pending.clear()
+    monkeypatch.setattr(m, "_task_card", lambda *a, **kw: (_ for _ in ()).throw(ValueError("hỏng")))
+    d.hub.tasks.set_status(tid, "done", reason="ok", result_summary="Đã sửa login.")
+    assert not [p for p in _notifies(d) if p.get("auto_report")]
+    ev = [e for e in m.pending if e["kind"] == "task_done" and e.get("task_id") == tid]
+    assert ev and ev[0]["reported"] is False and "Đã sửa login" in ev[0]["summary"]
+
+
+def test_rejected_counts_respects_agent_and_conversation_filters(hub_home):
+    from cfharness.hub import Hub
+
+    hub = Hub(hub_home)
+    try:
+        for aid, conv, reason in (("boss", "mc_aaa1", "use_final_reply"), ("boss", "mc_bbb2", "one_per_task"),
+                                  ("khac", "mc_aaa1", "already_reported")):
+            hub.audit.record("manager.notify_rejected", aid, None, {"reason": reason, "conversation_id": conv},
+                             actor=f"manager:{aid}", channel="manager")
+        since = "2000-01-01T00:00:00Z"
+        assert notify_gate.rejected_counts(hub.store.conn, since) == {"use_final_reply": 1, "one_per_task": 1, "already_reported": 1}
+        assert notify_gate.rejected_counts(hub.store.conn, since, agent_id="boss") == {"use_final_reply": 1, "one_per_task": 1}
+        assert notify_gate.rejected_counts(hub.store.conn, since, conversation_id="mc_aaa") == {"use_final_reply": 1, "already_reported": 1}
+        assert notify_gate.rejected_counts(hub.store.conn, "2999-01-01T00:00:00Z") == {}
+    finally:
+        hub.store.close()

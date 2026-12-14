@@ -122,7 +122,7 @@ def format_message(ev: HubEvent) -> str | None:
         return f"❌ *{agent}* lỗi {p.get('count')} lần liên tiếp: {_clip(p.get('error'), 200)}"
     if ev.type == "auth.blocked":  # plan-reply-ux D2: chữ CỐ ĐỊNH — không đưa thông điệp lỗi/đường dẫn từ payload ra kênh ngoài
         return ("🔑 Mất đăng nhập Claude — run cloud và việc nền đã tạm dừng. Đăng nhập lại: web → Cài đặt → Tài khoản Claude, "
-                "hoặc `claude auth login` rồi `cfharness doctor`; đổi sang tài khoản khác cũng tự mở khoá (lệnh taikhoan).")
+                "hoặc `cfharness account login` trên máy chạy hub; đổi sang tài khoản khác cũng tự mở khoá (lệnh taikhoan).")
     # cost-guardrails: cảnh báo/vượt ngân sách ngày — phát một lần/ngày/scope (runs._budget_warn, cost_guard.flag_once)
     if ev.type in ("budget.warning", "budget.exceeded"):
         scope = {"hub": "toàn hub", "team": "team", "agent": "agent", "manager": "điều phối viên"}.get(str(p.get("scope")), str(p.get("scope")))
@@ -134,6 +134,10 @@ def format_message(ev: HubEvent) -> str | None:
         if ev.type == "budget.warning":
             return f"💰 {scope}{owner} đã dùng ${used:.2f}/${lim:.2f} ngân sách hôm nay ({p.get('pct')}%)."
         return f"💸 {scope}{owner} đã hết ngân sách hôm nay (${used:.2f}/${lim:.2f}) — run mới bị chặn tới ngày mai; việc đang chờ duyệt vẫn giữ."
+    if ev.type == "run.resume_deferred":  # plan-reply-ux D7 / followups F3: chữ CỐ ĐỊNH, chỉ tên agent + phạm vi từ danh sách trắng
+        scope = {"hub": "toàn hub", "team": "team", "agent": "agent", "manager": "điều phối viên"}.get(str(p.get("scope")), "")
+        return (f"💰 Đã duyệt — lượt chạy tiếp của *{agent}* đang chờ ngân sách ngày{(' (' + scope + ')') if scope else ''}. "
+                "Hub tự chạy tiếp khi có ngân sách (sang ngày mới hoặc nâng trần ngân sách).")
     # plan-local-models PR3: model local đổi trạng thái — chữ CỐ ĐỊNH, không đưa lỗi/đường dẫn/URL từ payload ra kênh ngoài
     if ev.type == "provider.down":
         return "🔌 Model local (Ollama) không phản hồi — việc không riêng tư tạm chạy trên Claude cloud (nếu bật fallback); việc local_only chờ."

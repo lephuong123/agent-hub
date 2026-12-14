@@ -1371,6 +1371,7 @@ a.tx-line-a:hover { text-decoration: none; } a.tx-line-a:hover b { text-decorati
 .tx-cutnote { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; color: var(--warn); font-size: var(--fs-xs); }
 .tx-cutnote .ic { flex: none; margin-top: 1px; }
 .tx-cutnote code { overflow-wrap: anywhere; }
+.mm-fail { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; } /* F1: Thử lại ngay / Tài khoản Claude trên tin lỗi tạm thời */
 
 /* Sao chép cả tin / output tool (văn bản gốc trong <template class="tx-src">) */
 .tx-acts { display: flex; align-items: center; gap: 2px; margin-top: 2px; min-height: 26px; opacity: 0; transition: opacity .15s; }

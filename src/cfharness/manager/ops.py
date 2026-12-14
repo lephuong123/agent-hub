@@ -7,6 +7,7 @@ event `manager.action`. Từ chối → audit `manager.denied` + `manager.action
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,8 @@ from ..store import now_iso
 
 if TYPE_CHECKING:
     from .service import ManagerService
+
+log = logging.getLogger(__name__)
 
 READ_RUN_FIELDS = ("id", "agent_id", "kind", "status", "outcome", "task_id", "team_id", "cost_usd", "queued_at", "started_at", "ended_at", "session_id", "parent_run_id")
 
@@ -826,10 +829,7 @@ class ManagerOps:
         return conv["id"] if conv else None
 
     async def op_notify_owner(self, a: dict[str, Any]) -> Any:
-        import asyncio
-
         from . import notify_gate
-        from .service import TEXT_MAX
 
         text = str(a.get("text") or "").strip()
         if not text:
@@ -838,14 +838,38 @@ class ManagerOps:
         # của run/task, không luồng thì ở Sảnh (`guessed` — Slack gửi DM, không chen vào thread của việc khác)
         conv, guessed = self._target_conv(a.get("task_id"), heartbeat_ok=True)
         cid = conv["id"] if conv else None
-        why = notify_gate.check(self, a, text, cid)  # A4: cổng mã — một việc = một tin, tiến độ không thành tin
-        if why:
-            notify_gate.audit_rejection(self, why, a, text, cid)
-            raise HubError(notify_gate.MESSAGES[why], data={"reason": "notify_rejected", "code": why})
+        async with notify_gate.lock_for(self.svc, cid or self.run["id"]):  # F2: kiểm trùng → ghi tin là MỘT bước với notify khác cùng hội thoại
+            return await self._notify_locked(a, text, conv, cid, guessed)
+
+    async def _notify_locked(self, a: dict[str, Any], text: str, conv: dict[str, Any] | None, cid: str | None, guessed: bool) -> Any:
+        import asyncio
+
+        from . import notify_gate
+        from .service import TEXT_MAX
+
+        def reject_if_needed(text: str) -> None:
+            why = notify_gate.check(self, a, text, cid)  # A4: cổng mã — một việc = một tin, tiến độ không thành tin
+            if why:
+                notify_gate.audit_rejection(self, why, a, text, cid)
+                raise HubError(notify_gate.MESSAGES[why], data={"reason": "notify_rejected", "code": why})
+
+        reject_if_needed(text)
         stored = None
         if cid and len(text) > self.svc.report_cfg("notify_max_chars", 800) > 0:  # A4.5: dài → đoạn đầu + tài liệu (thread: không chặn loop)
+            try:  # F2: đọc DB trên luồng đọc, chỉ ghi tệp ở thread — không dùng kết nối ghi từ thread pool
+                cwd = await self.hub.store.read(self.svc.report_dir, cid)
+            except Exception:  # best-effort: không có thư mục hội thoại → gửi nguyên chữ (không mất nội dung)
+                log.debug("manager: không tra được thư mục hội thoại %s", cid, exc_info=True)
+                cwd = None
             short = await asyncio.to_thread(self.svc.long_to_doc, cid, text, limit=self.svc.report_cfg("notify_max_chars", 800),
-                                            label="Chi tiết", title_default="Tin của điều phối viên", data_label=self.run.get("data_label"))
+                                            label="Chi tiết", title_default="Tin của điều phối viên", data_label=self.run.get("data_label"),
+                                            cwd=cwd) if cwd else None
+            try:  # đã await (đọc DB/ghi tài liệu): hub có thể đã gửi thẻ kết quả của chính việc này → luôn kiểm lại trước khi ghi tin
+                reject_if_needed(text)
+            except HubError:
+                if short:
+                    self.svc.drop_report(cwd, short[1])
+                raise
             if short:
                 text, stored = short
         mid = self.svc._add_msg(cid, "notify", text, self.run["id"]) if cid else None

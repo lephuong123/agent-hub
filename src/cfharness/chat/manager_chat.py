@@ -109,6 +109,7 @@ class ManagerChat:
         self.PICK = f"{n}.mgr_directpick"    # id ngẫu nhiên → yêu cầu @ chờ chọn đích {chat, conv, body, cands, exp}
         self.hub = bot.hub
         self.sent_replies = 0
+        self._typing_on: set[str] = set()  # lượt đang có vòng "đang gõ…" (không chạy hai vòng cho một lượt)
 
     # ------------------------------------------------------------------ trạng thái nhỏ (hub_state)
     def _st(self, key: str) -> dict[str, Any]:
@@ -273,19 +274,45 @@ class ManagerChat:
     async def _typing(self, chat_id: str, run_id: str, api: Any, *, reply_to: Any = None) -> None:
         """T-D: "đang gõ…" lặp mỗi `TYPING_EVERY_S` tới khi điều phối viên trả lời (RUNS bị gỡ) hoặc quá `TYPING_MAX_S`.
         Nền tảng tự đặt nhịp (`bot.TYPING_EVERY_S`/`TYPING_MAX_S`; Slack: trạng thái sống 2 phút → 90 s)."""
+        if run_id in self._typing_on:
+            return
+        self._typing_on.add(run_id)
         every = float(getattr(self.bot, "TYPING_EVERY_S", None) or TYPING_EVERY_S)
         limit = float(getattr(self.bot, "TYPING_MAX_S", None) or TYPING_MAX_S)
         t0 = asyncio.get_running_loop().time()
         fails = 0
-        while run_id in self._st(self.RUNS) and asyncio.get_running_loop().time() - t0 < limit and self._turn_live(run_id):
-            try:  # không bắt buộc (không phải mọi Bot API giả/thật đều có)
-                await self.bot.typing(api, chat_id, reply_to=reply_to)
-                fails = 0
-            except Exception:  # best-effort: typing không bắt buộc; lỗi lẻ (mạng) → thử lại nhịp sau, lỗi liên tiếp → bỏ
-                fails += 1
-                if fails >= TYPING_FAIL_MAX:
-                    return
-            await asyncio.sleep(every)
+        try:
+            while run_id in self._st(self.RUNS) and asyncio.get_running_loop().time() - t0 < limit and self._turn_live(run_id):
+                try:  # không bắt buộc (không phải mọi Bot API giả/thật đều có)
+                    await self.bot.typing(api, chat_id, reply_to=reply_to)
+                    fails = 0
+                except Exception:  # best-effort: typing không bắt buộc; lỗi lẻ (mạng) → thử lại nhịp sau, lỗi liên tiếp → bỏ
+                    fails += 1
+                    if fails >= TYPING_FAIL_MAX:
+                        return
+                await asyncio.sleep(every)
+        finally:
+            self._typing_on.discard(run_id)
+
+    def _tracked_root(self, run_id: str) -> str | None:
+        """Lượt điều phối viên do chat này khởi tạo (khoá RUNS) mà `run_id` là chính nó hoặc run tiếp nối của nó (theo `parent_run_id`)."""
+        runs = self._st(self.RUNS)
+        rid: str | None = run_id
+        for _ in range(6):
+            if not rid:
+                return None
+            if rid in runs:
+                return rid
+            rid = (self.hub.store.get_run(rid) or {}).get("parent_run_id")
+        return None
+
+    def _typing_resume(self, run_id: str) -> None:
+        """followups F3: người duyệt giữa lượt → run tiếp nối chạy → bật lại "đang gõ…" (vòng cũ đã dừng khi lượt chờ duyệt)."""
+        root = self._tracked_root(run_id)
+        meta = self._st(self.RUNS).get(root) if root else None
+        api = self.bot.api() if meta else None
+        if root and meta and api is not None and meta.get("chat"):
+            self.bot._spawn(self._typing(str(meta["chat"]), root, api, reply_to=meta.get("reply_to")))
 
     def _turn_live(self, run_id: str) -> bool:
         """Lượt điều phối viên còn đang làm (queued/running, kể cả run tiếp nối sau duyệt). Dừng chờ duyệt / đã kết thúc → thôi
@@ -345,6 +372,8 @@ class ManagerChat:
                                           truncated=bool(p.get("truncated")), direct=self._direct_target(p)))
         elif t in TERMINAL_RUN_EVENTS and ev.source == "hub" and ev.run_id and ev.run_id in self._st(self.RUNS):
             self.bot._spawn(self._no_reply(ev.run_id, t))
+        elif t == "run.resumed" and ev.run_id:
+            self._typing_resume(ev.run_id)
 
     def _fail_hint(self, p: dict[str, Any]) -> str:
         """Lượt điều phối viên hỏng vì hạn mức / đăng nhập (manager/turn_errors.py) → thêm lối tắt của kênh: lệnh xem + đổi tài khoản."""

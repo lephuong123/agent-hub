@@ -51,3 +51,22 @@ Plan gốc: `plan-reply-ux.md` (nhánh kế hoạch), phần D1, D3, D5. Không 
 - Lệch plan: chưa có banner web cho cảnh báo an ninh không có chat nhận (doctor đã báo error).
 
 Test: `tests/test_manager_retry.py`, `tests/test_task_stuck.py`, `tests/test_telegram_unreachable.py`.
+
+## F5 (plan-reply-ux-followups) — hết ca biên
+- Chạy lại lượt chat: `ATTACH_OPT` (`run_opts.manager_attach_note`) = ghi chú ảnh/tệp của tin gốc (`images_note` + `files_note`, chỉ
+  đường dẫn trong cwd hội thoại) → `attach_note` của mục chờ (chỉ khi tin được giữ là tin ĐẦU của run; tin steer không mang ghi chú) →
+  nối vào prompt lượt chạy lại.
+- Lớp `auth`: hẹn dò `claude auth status` mỗi `manager.turn_retry.auth_probe_s` (300 s; 0 = chỉ chờ event). Tới hạn → `_probe_auth`
+  (async, ngoài luồng gọi; `fire` trả `waiting:auth_probe`); đăng nhập được → gỡ `auth_block` nếu còn (`auto_recheck`) + `fire(cid,
+  "auth_probe")`; không → hẹn lại. Chữ ký `fire(cid, why)` không đổi.
+- `TaskService.finished(t)`: `done`, hoặc `archived` còn `done_at` (xong rồi mới lưu trữ) — dùng ở `_promote`, `gone_parents`,
+  `unblock`, `create`, `link`. Mở lại task đã xong/lưu trữ (retry) xoá `done_at`.
+- `human_commands`: chỉ dòng `$ …`, khối mã shell (```bash/sh/zsh/console/powershell…) có dòng đầu giống lệnh, hoặc khối không khai
+  ngôn ngữ có dòng đầu "lệnh + đối số" (không kết thúc `:`) KÈM từ gợi ý. Bỏ `lệnh` trong backtick một dòng.
+- `questions.open(actor=)`: câu hỏi từ lý do chặn ghi audit actor `hub:stuck`, kênh `hub`.
+- Banner "Cảnh báo an ninh không gửi được": `ChatBot.security_undeliverable()` (kênh bật + mọi `security_chats` ∈ `unreachable`) →
+  `estop.get.alerts_undeliverable` (chỉ tên kênh) → `badge.alerts_lost` → `base.html` (mọi trang trừ Cài đặt).
+- Phê duyệt muộn (`deny_and_continue`) do điều phối viên/hub quyết chạm trần ngày → `hub_state approvals.late_budget_wait` + event
+  `run.resume_deferred{late, approval_id}`; `RunManager.retry_budget_waits` gọi `ApprovalService.retry_late_budget_waits`.
+- Tự resume vì quá giờ: `auto_resume.attempt_no` — `attempt` của `scheduled|started|run.resumed` đếm lượt resume vì timeout (cùng
+  thước đo `max_attempts` của trần timeout), bắt đầu từ 1.

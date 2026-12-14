@@ -71,6 +71,39 @@ def test_cap_summary_keeps_outcome_open_need_and_pointer():
     assert len(within) <= 400 and within.endswith(ptr)
 
 
+def test_cap_summary_cuts_once_at_paragraph_sentence_never_inside_emoji_or_table_row():
+    """F2: cắt MỘT lần theo đoạn → dòng → câu → khoảng trắng; bảng Markdown giữ nguyên hàng, khối mã đóng lại, cụm emoji nguyên vẹn."""
+    # đoạn: cắt ở ranh giới đoạn (không giữa đoạn) khi giữ được ≥ nửa trần
+    paras = "\n\n".join(f"Đoạn {i}: " + "nội dung khá dài. " * 8 for i in range(30))
+    out = r.cap_summary(paras, 900)
+    body = out.rpartition("\n\n")[0]
+    assert len(out) <= 900 and body.endswith("…") and body[:-1].rstrip().endswith("nội dung khá dài.")
+    # một dòng rất dài không xuống dòng → cắt ở hết câu, không giữa chữ
+    line = " ".join(f"Câu số {i} kết thúc ở đây." for i in range(200))
+    out = r.cap_summary(line, 500)
+    assert len(out) <= 500 and out.partition("\n…")[0].endswith("ở đây.")
+    # bảng: mỗi hàng là một dòng → không cắt giữa hàng
+    table = "Kết quả đo.\n\n| cột A | cột B |\n|---|---|\n" + "".join(f"| hàng {i} | giá trị {i} |\n" for i in range(300))
+    out = r.cap_summary(table, 700)
+    rows = [ln for ln in out.splitlines() if ln.startswith("|")]
+    assert rows and all(ln.endswith("|") for ln in rows) and len(out) <= 700
+    # khối mã có dòng trống bên trong: không coi là ranh giới đoạn, đóng khối khi cắt trong khối
+    code = "Đã chạy.\n\n```python\n" + "x = 1\n\n" * 400 + "```\n"
+    out = r.cap_summary(code, 600)
+    assert out.count("```") % 2 == 0 and len(out) <= 600
+    # emoji ghép (ZWJ, màu da, cờ) liền nhau không khoảng trắng: không bao giờ tách cụm
+    for unit in ("👨\u200d👩\u200d👧\u200d👦", "👍🏽", "🇻🇳", "❤️"):
+        out = r.cap_summary(unit * 400, 300)
+        head = out.partition("\n…")[0]
+        assert len(out) <= 300 and head and len(head) % len(unit) == 0 and head == unit * (len(head) // len(unit)), unit
+    # có khung: phần "Đã làm" bị cắt một lần, câu kết quả + Còn mở + Cần bạn nguyên vẹn, tổng ≤ trần
+    rep = "Xong.\n\n**Đã làm**\n" + "Một câu dài về việc đã làm. " * 200 + "\n\n**Còn mở**\n- A\n\n**Cần bạn**\n- Duyệt PR #7"
+    out = r.cap_summary(rep, 800)
+    p = r.parse(out)
+    assert len(out) <= 800 and p["outcome"] == "Xong." and p["open"] == "- A" and p["need"] == "- Duyệt PR #7"
+    assert p["done"].endswith("…") and p["done"][:-1].rstrip().endswith("việc đã làm.")
+
+
 def test_hub_doc_only_from_hub_keys_never_agent_text():
     doc = "reports/20261212-101010-a.md"
     assert r.hub_doc({r.HUB_DOC_KEY: doc}) == doc

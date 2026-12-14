@@ -7,6 +7,7 @@ tạm dừng kind đó `pause_s` giây + MỘT event `run.repeated_failure{kind,
 (`Route("skip", "kind_paused")`). Hết hạn → tự mở; `auth.cleared` (đăng nhập lại / đổi tài khoản) → mở mọi kind ngay.
 
 Mặc định chỉ việc NỀN (`DEFAULT_KINDS`) — run người giao (adhoc/task/manager) không bao giờ bị dừng ở đây (dispatcher có cầu dao riêng).
+Lượt của LỊCH đích điều phối viên là run `kind=manager` + `run_opts.manager_kind=schedule` → tính là loại `schedule` (`breaker_kind`).
 Trạng thái dừng ở `hub_state runs.kind_breaker` (sống qua restart); cửa sổ đếm lỗi chỉ ở RAM. Payload event chỉ metadata + lỗi đã cắt.
 """
 
@@ -38,6 +39,14 @@ def error_sig(error: Any) -> str:
     """Chữ ký lỗi để so "cùng lỗi": bỏ id/mã/số (run id, request id, thời điểm, mã HTTP vẫn giữ chữ), chữ thường, gộp khoảng trắng."""
     s = _ID.sub("#", str(error or "").lower())
     return " ".join(s.split())[:160]
+
+
+def breaker_kind(kind: str | None, run_opts: Any = None) -> str | None:
+    """Loại mà cầu dao đếm/chặn cho một run: lượt lịch của điều phối viên (run `manager`, `manager_kind=schedule`) = `schedule`
+    (cùng loại với lịch đích agent); lượt chat/nhịp của điều phối viên giữ `manager` (người giao — không bao giờ bị dừng ở đây)."""
+    if kind == "manager" and isinstance(run_opts, dict) and run_opts.get("manager_kind") == "schedule":
+        return "schedule"
+    return kind
 
 
 def _iso(ts: float) -> str:

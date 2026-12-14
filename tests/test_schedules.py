@@ -127,11 +127,14 @@ class Script(MgrScript):
     def __init__(self) -> None:
         super().__init__()
         self.hold_sched = False
+        self.fail_sched = False
 
     def __call__(self, spec):
         p = spec.prompt
         if "SCHEDULED JOB" in p.split("\n", 1)[0] or ("SCHEDULED JOB" in p and p.startswith("[cfharness · key")):
             self.specs.append(spec)
+            if self.fail_sched:
+                return {"text": "x", "subtype": "error_during_execution", "error_text": "boom", "cost": 0.001}
             return {"text": "Báo cáo lịch: OK", "cost": 0.001, "hold": self.hold_sched}
         if "HOLD" in p:
             self.specs.append(spec)
@@ -392,6 +395,25 @@ async def test_manager_kind_runs_in_conversation_and_replies_to_channel(env):
     r = await rpc(d, "schedule.run_now", {"id": s["id"]})
     assert r["fired"] and r["manual"] and r["conversation_id"] == cid
     await ended(d, r["run_id"])
+
+
+async def test_manager_kind_counts_toward_and_respects_kind_breaker(env):
+    """F6: lượt lịch đích điều phối viên lỗi → đếm vào cầu dao loại `schedule`; đang ngắt → lượt sau bị bỏ (skipped), không spawn."""
+    d = env
+    await designate(d)
+    d.hub.config.set("runs.kind_breaker.threshold", 1)
+    d.script.fail_sched = True
+    s = await rpc(d, "schedule.create", {"kind": "manager", "expr": "every 30m", "prompt": "x", "deliver_to": {"channel": "telegram:42"}})
+    at(d, 2026, 10, 19, 7, 30)
+    out = d.hub.schedules.tick()
+    assert (await ended(d, out[0]["run_id"]))["status"] == "failed"
+    await until(lambda: d.hub.kind_breaker.paused("schedule"))
+    assert [p for p in evs(d, "run.repeated_failure") if p.get("kind") == "schedule"]
+    n_specs = len(d.script.specs)
+    with pytest.raises(HubError, match="tạm dừng"):
+        await rpc(d, "schedule.run_now", {"id": s["id"]})
+    assert fires(d, s["id"])[-1]["status"] == "skipped" and "tạm dừng" in fires(d, s["id"])[-1]["reason"]
+    assert len(d.script.specs) == n_specs  # không spawn
 
 
 async def test_manager_kind_waits_when_conversation_busy(env):

@@ -98,6 +98,23 @@ async def test_conv_work_tasks_parts_runs_and_windows(d):
         await rpc(d, "manager.conv_work", {"conversation_id": "mc_khongco"})
 
 
+async def test_conv_work_over_get_many_cap_and_budget_wait(d):
+    """followups F3: hội thoại có > GET_MANY_MAX task vẫn đủ mục (chia lô); run đã duyệt chờ ngân sách → "Chờ ngân sách", nhóm "đang chờ"."""
+    h = d.hub
+    conv = h.manager._new_conv("web", "boss", "chat")["id"]
+    n = h.tasks.GET_MANY_MAX + 7
+    for i in range(n):
+        add_task(h, f"t_many{i:03d}", conv=conv, status="todo", created=900 - i)
+    add_task(h, "t_bw", conv=conv, status="running", created=100)
+    add_run(h, "r_bw", task="t_bw", status="waiting_human", queued=50)
+    h.store.state_set(h.runs.BUDGET_WAIT_KEY, {"r_bw": {"since": iso(10), "reason": "budget_exceeded"}})
+    res = await rpc(d, "manager.conv_work", {"conversation_id": conv, "limit": 100})
+    by = {it["id"]: it for it in res["items"]}
+    assert len(by) == n + 1 and all(f"t_many{i:03d}" in by for i in range(n))
+    assert by["t_bw"]["state"] == "budget_wait" and by["t_bw"]["label"] == "Chờ ngân sách" and by["t_bw"]["bucket"] == "waiting"
+    assert CW.bucket("budget_wait") == "waiting"
+
+
 def test_conv_work_is_human_only_and_offloaded(d):
     assert "manager.conv_work" in auth.HUMAN_ONLY
     for m in ("manager.conv_work", "task.get_many", "flow.snapshot"):
@@ -234,12 +251,29 @@ def test_act_item_registers_target_and_feed_keeps_map_across_epoch():
     ev = _ev("manager.action", agent_id="boss", run_id="r_m",
              payload={"tool": "task_create", "target": "task:t_new", "summary": "giao", "conversation_id": "mc_b", "ok": True})
     feed.conv.convert(ev, F.Scope(conv="mc_b"))
-    assert feed.work_ids.get("t_new") == "mc_b"
+    assert feed.work_ids.get("t_new") == ("mc_b",)
     feed.conv = F.Converter(feed.work_ids)  # đổi epoch: Converter mới vẫn thấy bản đồ id → hội thoại
     assert feed.conv.convert(_ev("task.status", payload={"task_id": "t_new", "to": "running"}))[0][0]["id"] == "t_new"
     for i in range(F.WORK_IDS_MAX + 5):
         feed.conv.note_work([f"t_{i}"], "mc_b")
     assert len(feed.work_ids) == F.WORK_IDS_MAX
+
+
+def test_work_frames_one_per_conversation_and_budget_wait():
+    """followups F3: một task hiện ở hai hội thoại → khung `work` tới cả hai; run chờ ngân sách sau duyệt → khung `budget_wait`."""
+    c = F.Converter(OrderedDict())
+    c.mgr = "boss"
+    c.note_work(["t_1"], "mc_a")
+    c.note_work(["t_1", "r_9"], "mc_b")
+    c.note_work(["t_1"], "mc_a")  # ghi lại → không lặp, mc_a mới nhất
+    assert c.work["t_1"] == ("mc_b", "mc_a")
+    out = c.convert(_ev("task.status", payload={"task_id": "t_1", "to": "running"}), conv_ws={"mc_a": "_", "mc_b": "w_1"})
+    assert sorted((m["conv"], m["ws"], sc.conv) for m, sc in out) == [("mc_a", "_", "mc_a"), ("mc_b", "w_1", "mc_b")]
+    for i in range(F.WORK_CONVS_MAX + 3):
+        c.note_work(["t_1"], f"mc_x{i}")
+    assert len(c.work["t_1"]) == F.WORK_CONVS_MAX and c.work["t_1"][-1] == f"mc_x{F.WORK_CONVS_MAX + 2}"
+    (msg, _), = c.convert(_ev("run.resume_deferred", run_id="r_9", source="hub", payload={"reason": "budget", "scope": "agent"}))
+    assert msg["id"] == "r_9" and msg["state"] == "budget_wait" and msg["label"] == "Chờ ngân sách" and msg["ended_at"] is None
 
 
 def test_work_frame_documented_in_island_contract():

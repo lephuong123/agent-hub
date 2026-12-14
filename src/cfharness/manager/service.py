@@ -40,6 +40,7 @@ from ..store import now_iso
 from .. import task_report
 from . import prompts
 from .permissions import ManagerPermissions, task_spec
+from .turn_errors import fail_class_of
 
 if TYPE_CHECKING:
     from ..daemon import Daemon
@@ -507,9 +508,16 @@ class ManagerService:
         has_notify = any(r["role"] == "notify" for r in rows)
         marks = self.direct.message_marks() if has_notify else {}
         nmarks = (self.hub.store.state_get(self.NOTIFY_KEY) or {}) if has_notify else {}
+        pend = self.retry.get(cid) or {}
         out = []
         for r in rows:
             row = {"id": r["id"], "role": r["role"], "text": r["text"], "run_id": r["run_id"], "ts": r["ts"]}
+            if r["role"] == "manager":  # F1: tin lỗi tạm thời (chữ hub `fail_text`) → web vẽ nút Tài khoản / Thử lại ngay
+                fc = fail_class_of(r["text"])
+                if fc:
+                    row["fail_class"] = fc
+                    if pend.get("run_id") and pend.get("run_id") == r["run_id"]:
+                        row["retry"] = True
             mk = (marks.get(str(r["id"])) or nmarks.get(str(r["id"]))) if r["role"] == "notify" else None
             if mk:  # lệnh trực tiếp @agent/@team (manager/direct.py) hoặc notify gắn task (mark_notify): notify_kind + đích, không cần cột mới
                 row.update({k: v for k, v in mk.items() if v is not None})
@@ -859,8 +867,9 @@ class ManagerService:
             from ..pdf_support import pdf_render_available
 
             pdf_render = await asyncio.to_thread(pdf_render_available, self.hub.config)  # dò pdftoppm (cache; hết hạn → chạy `-v`) ngoài event loop
-        prompt_text = (text + (prompts.images_note(saved_imgs) if saved_imgs else "")
-                       + (prompts.files_note(saved_docs, extracted, pdf_render=pdf_render, pdf_info=pdf_info) if saved_docs else ""))
+        attach = ((prompts.images_note(saved_imgs) if saved_imgs else "")  # ghi chú đính kèm — giữ cho lượt chạy lại (turn_errors.ATTACH_OPT)
+                  + (prompts.files_note(saved_docs, extracted, pdf_render=pdf_render, pdf_info=pdf_info) if saved_docs else ""))
+        prompt_text = text + attach
         if saved_imgs:
             text = f"{text}\n📎 {len(saved_imgs)} ảnh: " + ", ".join(f.rsplit("/", 1)[-1] for f in saved_imgs)
         if saved_docs:
@@ -906,7 +915,10 @@ class ManagerService:
             self.mark_read(conv["id"])
             return {"conversation_id": conv["id"], "run_id": r["id"], "steered": True, "seq": (res or {}).get("seq"),
                     "workstream_id": conv.get("workstream_id")}
-        run = self._submit(conv, prompts.chat_prompt(channel, conv["id"], prompt_text, result_only=ro, workstream=wsl), kind="chat", budget=self.cfg("chat_budget_usd"))
+        from .turn_errors import ATTACH_OPT
+
+        run = self._submit(conv, prompts.chat_prompt(channel, conv["id"], prompt_text, result_only=ro, workstream=wsl), kind="chat",
+                           budget=self.cfg("chat_budget_usd"), extra_opts={ATTACH_OPT: attach} if attach else None)
         self.retry.clear(conv["id"], "newer_message")  # người gửi tin mới → không chạy lại câu hỏi cũ đang chờ (D1)
         self._user_msg(conv, text, run["id"], aid)
         self.mark_read(conv["id"])
@@ -1144,11 +1156,11 @@ class ManagerService:
             return None  # lệnh `@team` (direct): hội thoại đã lưu trữ vẫn nhận kết quả (không mất)
         from ..privacy import PRIVATE_TEXT, task_label
 
-        if task_label(self.hub.store.conn, t["id"]):  # PR5: hội thoại điều phối viên = ngữ cảnh cloud + kênh chat → chỉ metadata
-            text = f"Task {t['id']} đã xong. {PRIVATE_TEXT}"
-        else:
-            text = self._task_card(t, conv["id"])
-        try:
+        try:  # F2: lỗi dựng thẻ (đọc/ghi tài liệu, báo cáo lạ) → None = điều phối viên báo như cũ, không mất tin
+            if task_label(self.hub.store.conn, t["id"]):  # PR5: hội thoại điều phối viên = ngữ cảnh cloud + kênh chat → chỉ metadata
+                text = f"Task {t['id']} đã xong. {PRIVATE_TEXT}"
+            else:
+                text = self._task_card(t, conv["id"])
             mid = self._add_msg(conv["id"], "notify", text, None)
             if direct:
                 self.direct.mark_message(mid, "direct_done", "team", t.get("team_id"), task_id=t["id"])
@@ -1164,7 +1176,7 @@ class ManagerService:
                     "need_human": task_report.needs_owner(t)} if direct else
                    {"notify_kind": "need_human" if task_report.needs_owner(t) else "done"}),
                 "ok": True, "conversation_guessed": False, "task_id": t["id"], "auto_report": True}))
-        except Exception:  # pragma: no cover — gửi lỗi → để điều phối viên báo như cũ
+        except Exception:  # dựng thẻ / gửi lỗi → để điều phối viên báo như cũ
             log.exception("không gửi được báo cáo task %s", t.get("id"))
             return None
         return text
@@ -1175,20 +1187,48 @@ class ManagerService:
         except (TypeError, ValueError):
             return default
 
-    def store_report(self, conv_id: str, title: str | None, text: str, *, data_label: str | None = None) -> str | None:
+    def report_dir(self, conv_id: str) -> str | None:
+        """Thư mục hội thoại (cwd của điều phối viên) CHỈ tính từ DB, không tạo — để bên gọi đọc DB trên luồng đọc
+        (`Store.read`) rồi ghi tệp ở thread khác (`long_to_doc(cwd=…)`). Không có điều phối viên → None."""
+        aid = self.agent_id()
+        if not aid:
+            return None
+        return str(Path(self.hub.agents.get_row(aid)["home_path"]) / "workspaces" / f"conv-{conv_id}")
+
+    def store_report(self, conv_id: str, title: str | None, text: str, *, data_label: str | None = None,
+                     cwd: str | None = None) -> str | None:
         """B1 plan-reply-ux: tài liệu báo cáo vào `workspaces/conv-<cid>/reports/` của agent điều phối → `reports/<tên>.md`
         (tương đối theo cwd hội thoại — đúng gốc mà `[[file: …]]` của Telegram/Slack và `/files/view` đọc). Không có điều phối viên /
         ghi lỗi → None (bên gọi gửi thẻ không kèm tài liệu); nhãn local_only → None, không ghi nội dung."""
         from . import reports
 
-        aid = self.agent_id()
-        if not aid or data_label:
+        if data_label:
             return None
         try:
-            return reports.store_report(self._conv_cwd(aid, conv_id), title, text, data_label=data_label)
+            if cwd is None:  # không truyền `cwd` → tra DB tại chỗ (chỉ gọi trên event loop)
+                aid = self.agent_id()
+                if not aid:
+                    return None
+                cwd = self._conv_cwd(aid, conv_id)
+            else:
+                Path(cwd).mkdir(parents=True, exist_ok=True)
+            return reports.store_report(cwd, title, text, data_label=data_label)
         except Exception:  # best-effort: thẻ vẫn gửi, chỉ thiếu tài liệu
             log.warning("manager: không ghi được tài liệu báo cáo cho hội thoại %s", conv_id, exc_info=True)
             return None
+
+    @staticmethod
+    def drop_report(cwd: str | None, rel: str | None) -> None:
+        """Gỡ tài liệu `reports/…` vừa ghi cho một tin không được gửi (cổng notify từ chối sau khi đã ghi) — không để tệp mồ côi."""
+        from . import reports
+
+        head, _, name = str(rel or "").partition("/")
+        if not cwd or head != reports.REPORTS_DIR or not reports.NAME_RE.match(name):
+            return
+        try:
+            os.unlink(Path(cwd) / reports.REPORTS_DIR / name)
+        except OSError:  # best-effort: tệp đã không còn
+            pass
 
     def reply_limit(self, channel: Any) -> int:
         """A5: trần trả lời cuối của lượt — Telegram/Slack `reply_max_chars_chat` (2.500), kênh khác `reply_max_chars` (3.000)."""
@@ -1198,15 +1238,16 @@ class ManagerService:
         return self.report_cfg("reply_max_chars", 3000)
 
     def long_to_doc(self, conv_id: str, text: str, *, limit: int, label: str, title_default: str,
-                    data_label: str | None = None) -> tuple[str, str] | None:
+                    data_label: str | None = None, cwd: str | None = None) -> tuple[str, str] | None:
         """Chữ > `limit` ký tự → `(tin ngắn, reports/<tên>.md)`: tin ngắn (đoạn đầu ≤ 600, không cắt giữa khối mã — `reports.lead_paragraph`) + toàn văn thành
         tài liệu `reports/` (một dòng `[[file: …]]`). Không vượt / `limit` ≤ 0 / không ghi được tài liệu (nhãn local_only, lỗi
-        đĩa) → None: bên gọi giữ nguyên chữ (không bao giờ làm mất nội dung). Ghi đồng bộ: tin ≤ `MSG_MAX` (20.000 ký tự)."""
+        đĩa) → None: bên gọi giữ nguyên chữ (không bao giờ làm mất nội dung). Ghi đồng bộ: tin ≤ `MSG_MAX` (20.000 ký tự).
+        Gọi từ thread pool → PHẢI truyền `cwd` (`report_dir` qua `Store.read`): khi đó hàm không đụng DB."""
         from . import reports
 
         if limit <= 0 or len(text) <= limit:
             return None
-        rel = self.store_report(conv_id, reports.title_of(text, title_default), text, data_label=data_label)
+        rel = self.store_report(conv_id, reports.title_of(text, title_default), text, data_label=data_label, cwd=cwd)
         if not rel:
             return None
         return reports.shorten(reports.lead_paragraph(text), rel, text, label), rel

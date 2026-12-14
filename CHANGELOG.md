@@ -10,6 +10,13 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- Báo cáo việc xong không còn bị mất hay gửi trùng ở ca biên: lỗi dựng thẻ thì điều phối viên báo thay, hai tin cùng lúc cho một việc chỉ còn một, tóm tắt dài cắt gọn theo đoạn/câu (không cắt giữa bảng, khối mã hay emoji).
+- Ngắt mạch việc nền phủ cả lịch của điều phối viên (lỗi lặp → tự tạm dừng như lịch của agent); cổng eval hoãn thay vì chấm điểm 0 khi bộ chấm LLM đang bị ngắt mạch.
+- **Lỗi, chờ, treo — bớt ca biên:** câu hỏi điều phối viên tự trả lời lại sau lỗi tạm thời vẫn thấy ảnh/tệp bạn gửi kèm, và lỗi đăng nhập thoáng qua được dò lại định kỳ (`manager.turn_retry.auth_probe_s`) thay vì chờ cả ngày; việc có việc cha đã xong rồi mới lưu trữ không còn bị báo "bị chặn"; chỉ hỏi "chạy lệnh giúp" khi lý do chặn có khối lệnh hoặc dòng `$ …`; banner trên mọi trang khi cảnh báo an ninh không gửi tới chat nào; điều phối viên cho phép muộn mà hết ngân sách ngày thì chờ ngân sách thay vì báo lỗi.
+- Trang Điều phối: thẻ việc và dải việc luôn cập nhật (nhiều thẻ, việc ở nhiều cuộc trò chuyện, hội thoại > 50 việc); bấm việc mở panel bên phải; "Chờ ngân sách" hiện cả ở trang Điều phối, `/luotchay` và tin Telegram/Slack; "đang gõ…" bật lại sau khi bạn duyệt giữa lượt.
+- Văn phòng 3D: tài liệu báo cáo trong chat hiện thành dòng "📄 tên — mở", bấm để đọc ngay trên màn hình; trên web, tin chỉ gồm một khối mã và tin nhịp định kỳ không còn bị thu gọn "Xem đầy đủ" (ngưỡng chỉnh ở `manager.report.collapse_chars`).
+- **Mất đăng nhập Claude — bấm một nút thay vì đọc hướng dẫn:** tin Telegram/Slack có nút «Đăng nhập lại» (mở trang Tài khoản Claude, khi đã đặt `web.public_origin`) và «Đổi tài khoản» (khi có hơn một tài khoản); tin này luôn được gửi kể cả khi bạn đã tự chọn danh sách sự kiện (tắt bằng `notify.<kênh>.auth_alerts: false`). Trên web, tin lỗi của điều phối viên có nút «Thử lại ngay» và link trang Tài khoản Claude.
+
 ---
 
 ## v0.2.51 — 2026-12-13

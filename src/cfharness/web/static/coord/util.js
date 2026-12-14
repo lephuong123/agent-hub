@@ -167,15 +167,17 @@ const ENDS = { done: 1, archived: 1, completed: 1 };
 export function patchWork(f, m) {
   if (!f || !m || !m.id) return f;
   let hit = false;
-  const end = !!m.ended_at || !!ENDS[m.state];
-  const up = (x) => { hit = true; return { ...x, state: m.state, label: m.label, tone: m.tone, live: !end && (/^(queued|running|waiting_human)$/.test(m.state) || !!x.live), end, ended_at: m.ended_at || (end ? x.ended_at : null) }; };
+  const end = !!m.ended_at || !!ENDS[m.state], lv = !end && /^(queued|running|waiting_human|budget_wait)$/.test(m.state);
+  // run ĐỨNG SAU thẻ task (`run_id`): chỉ trạng thái còn sống đổi thẻ (run xong ≠ task xong — chờ lần hỏi kế tiếp)
+  const is = (x, k) => (k || x.id) === m.id || (lv && x.run_id === m.id);
+  const up = (x) => { hit = true; return { ...x, state: m.state, label: m.label, tone: m.tone, live: lv || (!end && !!x.live), end, ended_at: m.ended_at || (end ? x.ended_at : null) }; };
   const work = {};
   for (const k in f.work || {}) {
     let w = f.work[k];
-    if (k === m.id) w = up(w);
+    if (is(w, k)) w = up(w);
     if (w.subs && w.subs.some((s) => s.id === m.id)) w = { ...w, subs: w.subs.map((s) => (s.id === m.id ? up(s) : s)) };
     work[k] = w;
   }
-  const cw = f.conv_work && f.conv_work.map((x) => (x.id === m.id ? up(x) : x));
+  const cw = f.conv_work && f.conv_work.map((x) => (is(x) ? up(x) : x));
   return hit ? { ...f, work, conv_work: cw } : f;
 }

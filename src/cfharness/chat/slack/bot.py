@@ -203,6 +203,8 @@ class SlackChatNotifier(QueuedNotifier):
             except Exception:
                 log.debug("không đọc được approval trước khi gửi Slack", exc_info=True)
             return {"approval_id": aid, "kind": ev.type, "payload": dict(p), "done": set()}
+        if ev.type == "auth.blocked":  # F1: tin hệ thống chữ hub + nút Đăng nhập lại / Đổi tài khoản (ChatBot.auth_blocked_message)
+            return {"auth_blocked": True, "approval_id": None, "done": set()}
         text = _slack_format(ev)
         if not text:
             return None
@@ -228,6 +230,8 @@ class SlackChatNotifier(QueuedNotifier):
                 if row.get("status") not in ("open", "waiting_human"):
                     return {"chats": n, "skipped": "resolved"}
                 await self.bot.send_approval(api, chat, row, kind=msg["kind"], payload=msg.get("payload"))
+            elif msg.get("auth_blocked"):
+                await self.bot.send_auth_blocked(api, chat)
             else:
                 res = await self.bot._send(api, chat, msg["text"])  # chữ thuần → escape (giữ *đậm*/`mã` của định dạng cũ)
                 if msg.get("lane_root"):
@@ -1117,6 +1121,9 @@ class SlackBot(ChatBot):
         await self.run_command(cid, (name or "help").lower(), rest.strip(), api)
 
     async def _on_actions(self, p: dict[str, Any], api: SlackApi) -> None:
+        acts0 = p.get("actions") or []
+        if acts0 and isinstance(acts0[0], dict) and str(acts0[0].get("action_id") or "").startswith("cfh_url_"):
+            return  # nút mở link (render.buttons_blocks): Slack mở URL phía người dùng — không phải lệnh, không tiêu nonce nào
         user = p.get("user") or {}
         uid = str(user.get("id") or "") or None
         _UID.set(uid)

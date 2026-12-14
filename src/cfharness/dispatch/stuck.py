@@ -3,12 +3,12 @@
 Bằng chứng hub thật: task `todo` đứng 11–12 ngày vì phụ thuộc task cha đã archived; task gốc `running` nhiều ngày với `block_reason`
 là lệnh người phải chạy tay (sandbox chặn `git add`/`launchctl`) — chỉ nằm trong chữ, không thành "Cần bạn". Ở đây:
 
-- `gone_parents(t)`: cha `archived` / đã xoá (`deleted_at`) / không còn → dispatcher (`_promote`) chuyển task con `todo` sang
+- `gone_parents(t)`: cha `archived` (chưa từng xong — `done` rồi mới lưu trữ thì vẫn tính là xong) / đã xoá (`deleted_at`) / không còn → dispatcher (`_promote`) chuyển task con `todo` sang
   `blocked` với lý do bắt đầu bằng `DEP_GONE` (event `task.status` → điều phối viên nhận `task_blocked`), không chờ mãi.
 - `scan()` (gọi từ `TaskDispatcher.tick`, tối đa mỗi `tasks.stale_check_s`): task mở/blocked không đổi > `tasks.stale_after_h` và
   không có run sống (của chính nó hay task con) → event `task.stale` (một lần cho mỗi `updated_at`) để điều phối viên giao lại / huỷ /
   xin phép người. KHÔNG BAO GIỜ tự huỷ task.
-- `block_reason` chứa LỆNH cho người (khối ```…```, dòng `$ …`, hoặc `lệnh` trong backtick kèm từ gợi ý) → câu hỏi cho NGƯỜI (không qua
+- `block_reason` chứa LỆNH cho người (khối ```bash …```, khối không khai ngôn ngữ kèm từ gợi ý, dòng `$ …` — `human_commands`) → câu hỏi cho NGƯỜI (không qua
   điều phối viên) có khối lệnh copy được + phương án "Đã chạy xong" → trả lời = bình luận + gỡ blocked (questions/service.py nối tiếp)
   + `after_command` (gốc đã tách việc → `_refresh_root`; còn đứng yên → báo điều phối viên). Task chưa blocked, không run sống → chuyển
   `blocked` sau khi mở câu hỏi. Người huỷ câu hỏi → điều phối viên nhận `task_blocked`.
@@ -38,10 +38,11 @@ MAX_COMMANDS = 5
 CMD_MAX = 500
 DONE_LABEL = "Đã chạy xong"
 
-_FENCE = re.compile(r"```[^\n`]*\n?(.*?)```", re.S)
+_FENCE = re.compile(r"```([^\n`]*)\n?(.*?)```", re.S)
 _DOLLAR = re.compile(r"^[ \t]*\$[ \t]+(\S.*)$", re.M)
-_INLINE = re.compile(r"`([^`\n]{3,300})`")
-_CMD_START = re.compile(r"^(?:sudo\s+)?[A-Za-z][\w.+-]*(?:\s+\S+)+$")
+_CMD_START = re.compile(r"^(?:sudo\s+)?[A-Za-z][\w.+-]*(?:\s+\S+)+$")  # lệnh + ít nhất một đối số
+_CMD_WORD = re.compile(r"^(?:sudo\s+)?[A-Za-z][\w.+/-]*(?:\s+.*)?$")  # khối shell khai rõ: cho cả lệnh một từ (`make`)
+SHELL_LANGS = frozenset({"bash", "sh", "shell", "zsh", "fish", "console", "terminal", "powershell", "pwsh", "ps1", "cmd", "bat"})
 _CUE = re.compile(r"chạy|chay|thực thi|thuc thi|gõ|lệnh|lenh|thủ công|bằng tay|terminal|\brun\b|execute|manually|command|sandbox", re.I)
 
 
@@ -59,18 +60,31 @@ def _parse(s: Any) -> datetime | None:
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
+def _first_line(chunk: str) -> str:
+    return next((ln.strip() for ln in chunk.splitlines() if ln.strip()), "")
+
+
 def human_commands(reason: Any) -> list[str]:
-    """Lệnh người phải chạy tay trong `block_reason` (tối đa MAX_COMMANDS, mỗi lệnh ≤ CMD_MAX ký tự). Không có → []."""
+    """Lệnh người phải chạy tay trong `block_reason` (tối đa MAX_COMMANDS, mỗi lệnh ≤ CMD_MAX ký tự). Không có → [].
+
+    Chặt (F5 — tránh mở câu hỏi "chạy lệnh" nhầm): chỉ nhận dòng `$ …`, khối mã khai ngôn ngữ shell (```bash …) có dòng đầu giống
+    lệnh, hoặc khối mã KHÔNG khai ngôn ngữ có dòng đầu giống lệnh (lệnh + đối số, không kết thúc bằng `:`) VÀ lý do có từ gợi ý chạy
+    lệnh. Không nhận `lệnh` trong backtick một dòng (tên tệp/khoá/lệnh trích dẫn), khối mã ngôn ngữ khác (python, json, log…)."""
     text = str(reason or "")
     if not text.strip():
         return []
+    cue = bool(_CUE.search(_FENCE.sub(" ", text)))
     out: list[str] = []
     for m in _FENCE.finditer(text):
-        out.append(m.group(1).strip())
-    rest = _FENCE.sub(" ", text)
-    out += [m.group(1).strip() for m in _DOLLAR.finditer(rest)]
-    if _CUE.search(text):
-        out += [m.group(1).strip() for m in _INLINE.finditer(rest) if _CMD_START.match(m.group(1).strip())]
+        lang, body = m.group(1).strip().lower(), m.group(2).strip()
+        first = _first_line(body)
+        if first.endswith(":"):
+            continue
+        if lang in SHELL_LANGS and _CMD_WORD.match(first.lstrip("$ ").strip()):
+            out.append(body)
+        elif not lang and cue and _CMD_START.match(first.lstrip("$ ").strip()):
+            out.append(body)
+    out += [m.group(1).strip() for m in _DOLLAR.finditer(_FENCE.sub(" ", text))]
     seen: list[str] = []
     for c in out:
         c = c.replace("```", "'''")[:CMD_MAX].strip()
@@ -98,7 +112,7 @@ class StuckTasks:
 
     # ------------------------------------------------------------------ phụ thuộc đã mất
     def gone_parents(self, t: dict[str, Any]) -> list[dict[str, Any]]:
-        """Cha của `t` không bao giờ `done` nữa: archived, đã xoá mềm, hoặc không còn trong DB. → [{id, status}]."""
+        """Cha của `t` không bao giờ `done` nữa: archived khi chưa xong, đã xoá mềm, hoặc không còn trong DB. → [{id, status}]."""
         out = []
         for pid in self.hub.tasks.parents(t["id"]):
             p = self.hub.tasks.maybe(pid)
@@ -106,7 +120,7 @@ class StuckTasks:
                 out.append({"id": pid, "status": "missing"})
             elif p.get("deleted_at"):
                 out.append({"id": pid, "status": "deleted"})
-            elif p["status"] == "archived":
+            elif p["status"] == "archived" and not self.hub.tasks.finished(p):  # done rồi mới lưu trữ → kết quả vẫn dùng được
                 out.append({"id": pid, "status": "archived"})
         return out
 
@@ -230,7 +244,8 @@ class StuckTasks:
                 f"(sandbox/quyền):\n\n{body}\n\nChạy xong thì chọn “{DONE_LABEL}” để việc chạy tiếp. Không muốn chạy: huỷ câu hỏi này và "
                 "nhắn điều phối viên cách xử lý khác.")
         try:
-            q = qs.open(run, text, [DONE_LABEL], allow_free_text=True, source="block_command", task_id=t["id"], human_only=True)
+            q = qs.open(run, text, [DONE_LABEL], allow_free_text=True, source="block_command", task_id=t["id"], human_only=True,
+                         actor="hub:stuck")  # hub soạn câu hỏi từ lý do chặn — không phải agent hỏi
         except Exception:  # best-effort: không mở được câu hỏi → task vẫn blocked, điều phối viên vẫn nhận task_blocked/task.stale
             log.warning("không mở được câu hỏi lệnh cho người của task %s", t["id"], exc_info=True)
             return None

@@ -485,6 +485,8 @@ async def _nav_badge_core(request: Request) -> dict[str, Any]:
             "need": P.need_count(pend, qs),  # = approvals + questions (định nghĩa chung với 3D `hub.need`, present.need_count)
             "estop": bool((es or {}).get("on")), "admin_estop": bool((es or {}).get("admin")), "questions": len(qs),
             "auth_block": bool((es or {}).get("auth_block")),  # plan-reply-ux D2: banner "Mất đăng nhập Claude" (base.html)
+            # F5: kênh mà cảnh báo an ninh không tới chat nào (chỉ tên kênh đã biết) → banner base.html
+            "alerts_lost": [c for c in (es or {}).get("alerts_undeliverable") or [] if c in ("telegram", "slack")],
             "migrated_to": migrated}
 
 
@@ -1538,7 +1540,12 @@ async def _task_ctx(request: Request) -> dict[str, Any]:
 
 
 async def task_page(request: Request) -> Response:
-    return await render(request, "task.html", await _task_ctx(request))
+    ctx = await _task_ctx(request)
+    if request.query_params.get("panel") == "1":
+        # panel trượt bên phải của trang Điều phối (static/files.js, link việc của thẻ việc / dải việc — plan-reply-ux-followups F3):
+        # chỉ phần tóm tắt, không khung trang; thao tác ở trang đầy đủ.
+        return ws(request).templates.TemplateResponse(request, "_task_panel.html", ctx, headers={"Cache-Control": "no-store"})
+    return await render(request, "task.html", ctx)
 
 
 async def partial_task(request: Request) -> Response:

@@ -144,3 +144,26 @@ def test_hub_doctor_unreachable_level_follows_security_chats(hub_home):
     c.close()
     it = [x for x in doctor(hub_home)["checks"] if x["id"] == "telegram_unreachable"][0]
     assert it["level"] == "warning" and "1 chat khác vẫn nhận" in it["detail"]
+
+
+async def test_security_alerts_undeliverable_flag_for_web_banner(make, tg):
+    """F5: mọi chat nhận cảnh báo an ninh đều chết → estop.get mang `alerts_undeliverable` (chỉ tên kênh) → banner ở mọi trang."""
+    from test_telegram import rpc
+
+    d = await make(allowed=(BOSS, OTHER))
+    assert (await rpc(d, "estop.get"))["alerts_undeliverable"] == []
+    d.hub.telegram.mark_unreachable(BOSS, "blocked", "Forbidden: bot was blocked by the user")
+    assert d.hub.telegram.security_undeliverable() is False  # còn một chat sống
+    d.hub.telegram.mark_unreachable(OTHER, "chat_not_found", "Bad Request: chat not found")
+    r = await rpc(d, "estop.get")
+    assert r["alerts_undeliverable"] == ["telegram"] and "Forbidden" not in json.dumps(r)
+    d.hub.telegram.mark_reachable(OTHER)
+    assert (await rpc(d, "estop.get"))["alerts_undeliverable"] == []
+    await stop(d)
+
+
+def test_base_template_has_alerts_lost_banner():
+    from pathlib import Path
+
+    t = (Path(__file__).resolve().parents[1] / "src" / "cfharness" / "web" / "templates" / "base.html").read_text(encoding="utf-8")
+    assert "badge.alerts_lost" in t and 'id="alerts-lost-{{ ch }}"' in t and 'href="/settings/notifications/{{ ch }}"' in t

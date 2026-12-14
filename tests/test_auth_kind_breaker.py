@@ -262,6 +262,43 @@ async def test_kind_breaker_from_real_failing_eval_runs(make_hub, tmp_path):
     h.runs.submit("a", "người giao")
 
 
+def test_breaker_kind_maps_manager_schedule_turn():
+    assert KB.breaker_kind("manager", {"manager_kind": "schedule"}) == "schedule"
+    assert KB.breaker_kind("manager", {"manager_kind": "chat"}) == "manager"
+    assert KB.breaker_kind("manager", None) == "manager"
+    assert KB.breaker_kind("schedule", None) == "schedule"
+
+
+async def test_kind_breaker_covers_manager_schedule_turns(make_hub):
+    """F6: lượt lịch đích điều phối viên (run kind=manager, manager_kind=schedule) bị chặn khi loại `schedule` đang ngắt; lượt chat
+    của điều phối viên vẫn chạy. Tham số manager_kind tự khai (không do ManagerService tạo) bị gỡ → không né/không giả được."""
+    h = make_hub()
+    kb, _ = _breaker(h)
+    for _ in range(5):
+        kb.record("schedule", "failed", "boom")
+    assert kb.paused("schedule")
+    opts = {"hub_self": "manager", "manager_conversation": "c1", "manager_kind": "schedule"}
+    with pytest.raises(Blocked) as ei:
+        h.runs.submit("a", "x", kind="manager", run_opts=opts, manager_issue=True)
+    assert ei.value.data["kind_paused"]["kind"] == "schedule"
+    h.runs.submit("a", "x", kind="manager", run_opts={**opts, "manager_kind": "chat"}, manager_issue=True)
+    h.runs.submit("a", "x", kind="manager", run_opts=opts)  # không manager_issue: khoá manager bị gỡ → run thường
+
+
+async def test_eval_gate_defers_when_judge_kind_paused_and_task_uses_judge(make_hub):
+    """F6: golden task chấm bằng LLM judge + `eval_judge` đang ngắt → gate hoãn (trước đây judge bị bỏ lượt → điểm 0 giả)."""
+    h = make_hub()
+    gate = h.evals.gate
+    agent = h.store.get_agent("a")
+    judge_t = {"checker": {"kind": "all", "checks": [{"kind": "contains", "value": "x"}, {"kind": "llm_judge", "rubric": "r"}]}}
+    plain_t = {"checker": {"kind": "contains", "value": "x"}}
+    for _ in range(5):
+        h.kind_breaker.record("eval_judge", "failed", "API Error: 500")
+    assert gate._paused(agent, [judge_t]).startswith("kind_paused") and "eval_judge" in gate._paused(agent, [judge_t])
+    assert gate._paused(agent, [plain_t]) is None  # chấm tất định: không cần judge
+    assert gate._paused(agent) is None
+
+
 async def test_oneshot_failures_trip_kind_breaker(make_hub):
     h = make_hub()
     rt = _OneShot(error="API Error: 529 overloaded")
