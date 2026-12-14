@@ -111,6 +111,12 @@ def timeout_attempts(store: Any, run: dict[str, Any]) -> int:
     return sum(1 for r in chain_runs(store, run) if (r.get("resume_reason") or "") == f"{AUTO_REASON}timeout")
 
 
+def attempt_no(store: Any, run: dict[str, Any], cause: str) -> int:
+    """Số thứ tự (từ 1) của lượt tự resume SẮP chạy cho `run`, cùng thước đo với `max_attempts` của event: quá giờ đếm riêng các lượt
+    vì timeout (trần `auto_resume_timeout_max_attempts`), nguyên nhân khác đếm cả chuỗi (trần `auto_resume_max_attempts`)."""
+    return (timeout_attempts(store, run) if cause == "timeout" else chain_attempts(store, run)) + 1
+
+
 def chain_budget_left(store: Any, run: dict[str, Any]) -> float | None:
     """Ngân sách còn lại của CẢ chuỗi = `max_budget_usd` của run gốc − chi phí mọi run trong chuỗi; None = không giới hạn.
     Cả chuỗi tiêu tối đa một ngân sách run (không phải (1+trần)× như khi mỗi lượt nhận lại ngân sách đầy)."""
@@ -204,7 +210,7 @@ class AutoResumer:
         mx = int(self.cfg("auto_resume_max_attempts") or 0)
         if cause == "timeout":  # cùng trần với `exhausted` (trần riêng cho quá giờ)
             mx = min(mx, int(self.cfg("auto_resume_timeout_max_attempts") or 0))
-        self._event(run, "scheduled", cause=cause, attempt=att + 1, max_attempts=mx, delay_s=round(delay, 1))
+        self._event(run, "scheduled", cause=cause, attempt=attempt_no(self.hub.store, run, cause), max_attempts=mx, delay_s=round(delay, 1))
         return "scheduled"
 
     # -- lịch hẹn (bền qua restart)
@@ -296,7 +302,7 @@ class AutoResumer:
             return None
         if cause in PROVIDER_CAUSES and self._provider_defer(run, cause):
             return None
-        att = chain_attempts(self.hub.store, run) + 1
+        att = attempt_no(self.hub.store, run, cause)
         rr = f"{AUTO_REASON}{cause}"
         budget = chain_budget_left(self.hub.store, run)
         if budget is not None and budget <= 0:

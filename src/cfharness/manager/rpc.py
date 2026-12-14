@@ -31,6 +31,8 @@
   tone, bucket: need|running|waiting|done|failed, started_at, ended_at, duration_s, parts:{done, total}|null, run_id, live, href}],
   counts:{need, running, waiting, done, failed, total}}` — việc người giao trong hội thoại (manager/conv_work.py, plan-reply-ux C2).
 - `manager.message_get {message_id}` → `{id, conversation_id, role, text, run_id, ts}` (đọc, HUMAN_ONLY, luồng đọc — "Xem đầy đủ" tin dài trên web)
+- `manager.retry_now {conversation_id}` (HUMAN_ONLY, audit) → `{result: submitted|waiting:<lý do>|dropped:<lý do>|none, message}` — chạy lại
+  ngay câu hỏi đang chờ (`pending_retry`) của hội thoại; `manager.history` gắn `retry: {class}` vào tin lỗi của lượt đang chờ.
 - `manager.tick {force?}` (HUMAN_ONLY) → `{run_id|null, skipped?, reason?, events?, conversation_id?}`
 - `managerself.call {run_id, op, args}` — tool hub-self của run manager (daemon ràng run ↔ người gọi).
 - Lệnh trực tiếp (manager/direct.py, docs/dev-notes/plan-mention-direct.md §8b): tin bắt đầu bằng `@<agent>` / `@team:<team>` → hub giao thẳng
@@ -55,9 +57,9 @@ if TYPE_CHECKING:
     from ..daemon import Daemon
 
 MUTATING_MANAGER = ("manager.set", "manager.chat", "manager.tick", "managerself.call", "manager.conversation_update", "manager.conversation_read",
-                    "workstream.create", "workstream.update", "workstream.delete", "manager.archive", "manager.unarchive")
+                    "workstream.create", "workstream.update", "workstream.delete", "manager.archive", "manager.unarchive", "manager.retry_now")
 _AUDITED = ("manager.set", "manager.chat", "manager.tick", "manager.conversation_update", "workstream.create", "workstream.update",
-            "workstream.delete", "manager.archive", "manager.unarchive")  # managerself.call: từng thao tác bên trong tự audit
+            "workstream.delete", "manager.archive", "manager.unarchive", "manager.retry_now")  # managerself.call: từng thao tác bên trong tự audit
 
 
 def _req(p: dict[str, Any], key: str) -> Any:
@@ -119,6 +121,8 @@ def register_rpc(daemon: "Daemon") -> None:
         "manager.conv_work": lambda p: conv_work(daemon.hub, str(_req(p, "conversation_id")), int(p.get("limit") or 50)),
         "manager.message_get": lambda p: m.message_get(_req(p, "message_id")),  # đọc, HUMAN_ONLY, ∈ daemon.OFFLOAD_READS
         "manager.tick": lambda p: m.maybe_tick(force=bool(p.get("force", True))),
+        # "Thử lại ngay" câu hỏi đang chờ sau lượt hỏng vì hạn mức/đăng nhập/mạng (turn_errors, plan-reply-ux-followups F1) — HUMAN_ONLY
+        "manager.retry_now": lambda p: m.retry.retry_now(str(_req(p, "conversation_id"))),
         "managerself.call": lambda p: m.self_call(str(_req(p, "run_id")), str(_req(p, "op")), p.get("args") or {}),
         "manager.capabilities": lambda p: m.capabilities_info(),  # đọc; ghi = config.set manager.capabilities (HUMAN_ONLY, audit)
         # lệnh trực tiếp `@agent`/`@team`: gợi ý đích (đọc, HUMAN_ONLY — nhất quán với manager.*) — manager/direct.py

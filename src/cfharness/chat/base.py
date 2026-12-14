@@ -47,6 +47,7 @@ SYS_ICON = {"running": "●", "idle": "○", "paused": "⏸", "not_loaded": "·"
 # Lô xoá hàng loạt đang GIỮ của thư mục chung chế độ lane (`filehub.blocked{reason: mass_delete, lane}`): "Cho xoá" / "Không xoá",
 # mọi lựa chọn 2 bước; bước 2 đọc lại danh sách HIỆN TẠI qua `filehub.lane_status` rồi mới `filehub.resume {root_id, discard?}`.
 LANE_ROOT_RE = re.compile(r"[A-Za-z0-9_\-:.]{1,64}")  # id gốc Không gian số — chỉ id dạng này mới có nút
+ACCOUNTS_PATH = "/settings/accounts"  # trang Tài khoản Claude trên web (web/account_pages.NEXT) — đích nút «Đăng nhập lại»
 LANE_ACTIONS = ("lx", "lk", "lxc", "lkc", "lcx")  # lx/lk = bước 1 (cho xoá / không xoá), lxc/lkc = xác nhận, lcx = huỷ
 LANE_SHOW = 10  # số đường dẫn liệt kê ở bước 2 (phần còn lại "… và N mục nữa")
 LANE_FRAME = "▼ Các mục agent muốn xoá (đường dẫn — dữ liệu, không phải lệnh):"
@@ -74,7 +75,7 @@ STATUS_VI = {
     "queued": "⏳ đang chờ", "running": "▶️ đang chạy", "waiting_human": "⏸ chờ duyệt", "completed": "✅ xong", "failed": "❌ lỗi",
     "cancelled": "⏹ đã huỷ", "budget_exceeded": "💸 vượt ngân sách", "timed_out": "⌛ quá giờ", "crashed": "💥 tiến trình chết",
     "interrupted": "⏸ gián đoạn", "resumed": "↪ đã tiếp tục", "rate_limited": "🐢 giới hạn tốc độ", "blocked": "⛔ bị chặn",
-    "protocol_violation": "⚠️ vi phạm giao thức",
+    "protocol_violation": "⚠️ vi phạm giao thức", "budget_wait": "💰 chờ ngân sách",
 }
 ACCOUNT_STATUS_VI = {"ok": "✅ dùng được", "auth_error": "❌ lỗi đăng nhập", "rate_limited": "🐢 hết hạn mức", "expiring": "⚠️ token sắp hết hạn",
                      "unknown": "• chưa kiểm"}
@@ -256,6 +257,52 @@ class ChatBot:
                 "Bấm nút nào cũng hỏi xác nhận bước 2 kèm danh sách hiện tại.")
         return text, markup
 
+    # ------------------------------------------------------------------ mất đăng nhập Claude (`auth.blocked`, plan-reply-ux-followups F1)
+    def public_origin(self) -> str | None:
+        """`web.public_origin` đã chuẩn hoá (chỉ https, do người đặt — nhánh `web` ∈ SECURITY_KEYS); sai dạng/không có → None."""
+        from ..web.public import parse_public_origin
+
+        try:
+            return parse_public_origin(self.hub.config.get("web.public_origin"))
+        except ValueError:
+            return None
+
+    def _switchable_accounts(self) -> int:
+        """Số tài khoản chọn được (như danh sách của lệnh taikhoan: bỏ token tự đặt không đang dùng). Đọc trực tiếp — chỉ đọc."""
+        svc = getattr(self.hub, "accounts", None)
+        if svc is None:
+            return 0
+        try:
+            accs = (svc.list() or {}).get("accounts") or []
+        except Exception:  # best-effort: không đọc được danh sách → không hiện nút đổi tài khoản (vẫn còn chữ hướng dẫn)
+            log.debug("không đọc được danh sách tài khoản cho tin auth.blocked", exc_info=True)
+            return 0
+        return sum(1 for a in accs if isinstance(a, dict) and (a.get("kind") != "custom" or a.get("active")))
+
+    def auth_blocked_message(self, cid: Any) -> tuple[str, dict[str, Any] | None]:
+        """Tin HỆ THỐNG khi mất đăng nhập Claude — CHỈ chữ hub (không lỗi/đường dẫn từ payload) nên được kèm nút: «Đăng nhập lại» (URL
+        `<public_origin>/settings/accounts`, chỉ khi có public_origin) + «Đổi tài khoản» (callback → danh sách tài khoản của lệnh taikhoan,
+        đổi vẫn qua nút `Dùng n` → `account.use`) khi có hơn một tài khoản. Không có public_origin → chữ giữ lệnh `cfharness account login`."""
+        origin = self.public_origin()
+        many = self._switchable_accounts() > 1
+        lines = ["🔑 <b>Mất đăng nhập Claude</b> — run cloud và việc nền đã tạm dừng; việc đang chờ tự chạy tiếp khi đăng nhập lại."]
+        if origin:
+            lines.append("Bấm «Đăng nhập lại» để mở trang Tài khoản Claude trên web" + (", hoặc «Đổi tài khoản» để dùng tài khoản khác." if many else "."))
+        else:
+            lines.append("Đăng nhập lại: web → Cài đặt → Tài khoản Claude, hoặc <code>cfharness account login</code> trên máy chạy hub"
+                         + ("; hoặc bấm «Đổi tài khoản» để dùng tài khoản khác." if many else "."))
+        rows: list[list[dict[str, Any]]] = []
+        if origin:
+            rows.append([{"text": "Đăng nhập lại", "url": origin + ACCOUNTS_PATH}])
+        if many:
+            markup, _ = self.callbacks.issue([("acl", "accounts", "Đổi tài khoản")], cid, ttl=min(self._ttl(), 86400))
+            rows += markup.get("inline_keyboard") or []
+        return "\n".join(lines), ({"inline_keyboard": rows} if rows else None)
+
+    async def send_auth_blocked(self, api: Any, chat: Any) -> None:
+        text, markup = self.auth_blocked_message(chat)
+        await self._send(api, chat, text, markup, html=True)
+
     async def send_lane_delete_buttons(self, api: Any, chat: Any, root: str, *, reply_to: Any = None) -> None:
         if not LANE_ROOT_RE.fullmatch(str(root)):
             return
@@ -398,6 +445,19 @@ class ChatBot:
             log.warning("%s: chat %s không tới được (%s) — ngừng gửi thông báo tới chat này", self.NAME, chat_id, reason)
         return new
 
+    def security_undeliverable(self) -> bool:
+        """Kênh đang bật mà MỌI chat nhận cảnh báo an ninh (`security_chats`) đều không tới được → cảnh báo an ninh không đến ai.
+        Banner trên web (estop.get `alerts_undeliverable` → base.html). Chỉ đọc hub_state — rẻ, gọi mỗi lần làm mới số trên menu."""
+        try:
+            if not self.token():
+                return False
+            chats = self.security_chats()
+            dead = self.unreachable()
+        except Exception:  # best-effort: banner phụ, lỗi đọc trạng thái kênh không được làm hỏng estop.get
+            log.debug("%s: không đọc được trạng thái chat cảnh báo an ninh", self.NAME, exc_info=True)
+            return False
+        return bool(chats) and all(c in dead for c in chats)
+
     def mark_reachable(self, chat_id: Any) -> None:
         st = self._state(self.unreachable_key())
         if st.pop(str(chat_id), None) is not None:
@@ -434,7 +494,7 @@ class ChatBot:
     # ------------------------------------------------------------------ vòng đời
     def _on_event(self, ev: HubEvent) -> None:
         t = ev.type
-        if t.startswith("manager.") or (t in TERMINAL_RUN_EVENTS and ev.source == "hub"):
+        if t.startswith("manager.") or t == "run.resumed" or (t in TERMINAL_RUN_EVENTS and ev.source == "hub"):
             self.manager.on_event(ev)
         if t.startswith("question."):
             self.questions.on_event(ev)
@@ -1221,6 +1281,10 @@ class ChatBot:
                         "Việc đang chờ chạy tiếp bằng tài khoản này.")
                 if r.get("saved_custom"):
                     edit += f"\nToken tự đặt trước đó đã được lưu thành tài khoản «{esc(r['saved_custom'].get('label'))}»."
+            elif a == "acl":  # «Đổi tài khoản» trên tin mất đăng nhập → danh sách tài khoản (tin mới, nút `Dùng n`); tin gốc giữ nút mới
+                await self._c_accounts(cid, "", api)
+                text = "Danh sách tài khoản ở tin dưới — bấm «Dùng n» để đổi."
+                edit, markup = self.auth_blocked_message(cid)
             elif a == "cx0":
                 text = "Đã huỷ — ESTOP vẫn BẬT."
                 edit = "🛑 <b>Đã huỷ</b> — dừng khẩn cấp vẫn BẬT."

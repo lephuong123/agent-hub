@@ -213,4 +213,4 @@ def notify_stats(conn, since: str, *, agent_id: str | None = None, conversation_
 
     return {"overall": fold(tot), "by_channel": {k: fold(v) for k, v in sorted(per.items())},
             "ok_then_fail": ok_then_fail_pairs(conn, since, agent_id=agent_id, conversation_id=conversation_id),
-            "rejected": rejected_counts(conn, since)}
+            "rejected": rejected_counts(conn, since, agent_id=agent_id, conversation_id=conversation_id)}

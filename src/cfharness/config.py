@@ -214,9 +214,10 @@ DEFAULTS: dict[str, Any] = {
             "busy_indicator": "reaction",  # "status" ("đang xử lý…" trong thread, lỗi → ⏳) | "reaction" (chỉ icon ⏳ trên tin người)
             "manager_progress": True,  # P7: tin tiến độ + nút Dừng khi điều phối viên làm việc cho tin Slack (chat/slack/progress.py)
             "manager_progress_edit_s": 3,  # P7: sửa tin tiến độ tối đa 1 lần / khoảng này (gộp event)
+            "auth_alerts": True,  # F1/Q3: `auth.blocked` (mất đăng nhập Claude) luôn gửi, KHÔNG qua `events`; false = không bao giờ gửi
             "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "auth.blocked", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
-                       "budget.warning", "budget.exceeded",
+                       "budget.warning", "budget.exceeded", "run.resume_deferred",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
                        "provider.route_paused", "provider.route_resumed",  # PR7: rollback tự động tạm ngưng / người bật lại tuyến local
                        "filehub.changed", "filehub.deleted", "filehub.conflict", "filehub.secret_warning", "filehub.blocked", "filehub.lane.roots"],  # M4-B: digest + nhắc chọn golden task (Q-23)
@@ -236,9 +237,10 @@ DEFAULTS: dict[str, Any] = {
             "allowed_chat_ids": [],  # CHỈ các chat này được nhận thông báo + điều khiển hub
             "allowed_user_ids": [],  # WT-4: from.id được phép (ghi lúc ghép nối); nhóm CHỈ nhận người trong danh sách này
             "allow_groups": False,  # nhóm phải bật rõ ràng; mặc định chỉ chat riêng
+            "auth_alerts": True,  # F1/Q3: `auth.blocked` (mất đăng nhập Claude) luôn gửi, KHÔNG qua `events`; false = không bao giờ gửi
             "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "auth.blocked", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
-                       "budget.warning", "budget.exceeded",
+                       "budget.warning", "budget.exceeded", "run.resume_deferred",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
                        "provider.route_paused", "provider.route_resumed",  # PR7: rollback tự động tạm ngưng / người bật lại tuyến local
                        # thư mục chung Không gian số (filehub/): run đổi/xoá tệp, bản xung đột, tệp có thể chứa bí mật, chiều đẩy lên bị chặn
@@ -371,6 +373,7 @@ DEFAULTS: dict[str, Any] = {
             "reply_max_chars": 3000,  # trả lời cuối lượt chat web/cli dài hơn → đoạn đầu + tài liệu (0 = tắt)
             "reply_max_chars_chat": 2500,  # như trên cho Telegram/Slack
             "dedup_window_s": 1800,  # hub đã gửi thẻ kết quả của task trong ngần này giây → chỉ nhận "Đính chính:" ngắn
+            "collapse_chars": 4000,  # web: trả lời/notify dài hơn → thu gọn + "Xem đầy đủ" (không áp cho tin chỉ là một khối mã; 0 = tắt)
         },
         "approval_wait_min": 2,  # approval chờ người lâu hơn N phút → sự kiện cho tick (điều phối viên xin phép người bằng nút)
         "crash_repeat": 2,  # run crashed/failed lặp ≥ N lần/giờ cùng agent → sự kiện
@@ -407,7 +410,7 @@ DEFAULTS: dict[str, Any] = {
         # plan-reply-ux D1 (manager/turn_errors.py): lượt chat hỏng vì hạn mức / đăng nhập / mạng → tin tiếng Việt + tự chạy lại câu hỏi
         # MỘT lần khi Claude dùng được lại (không chạy nếu người đã gửi tin mới). network_delay_s = chờ trước khi thử lại lỗi mạng;
         # fallback_s = hẹn dự phòng cho hạn mức khi không biết giờ reset
-        "turn_retry": {"enabled": True, "network_delay_s": 60, "fallback_s": 900},
+        "turn_retry": {"enabled": True, "network_delay_s": 60, "fallback_s": 900, "auth_probe_s": 300},
     },
     # M3 — team & điều phối (FR-TK-*, FR-RT-12/16, FR-OB-03)
     "tasks": {

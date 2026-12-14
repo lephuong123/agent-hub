@@ -210,7 +210,58 @@ async def test_flow_endpoint_conv_work_counts_recent_and_registers_ids(held):
     assert isinstance(j["recent"], list) and j["work"][run["id"]]["started_at"]
     # id đã ghi vào Feed → event trạng thái của chúng thành khung `work` cho đúng hội thoại
     feed = e.app.state.mgr_feed
-    assert feed.work_ids.get(run["id"]) == conv
+    assert feed.work_ids.get(run["id"]) == (conv,)
     # tham số lạ: conv sai định dạng bị bỏ (không lỗi, không dải)
     j2 = (await e.client.get("/api/manager/flow?conv=../etc")).json()
     assert "conv_work" not in j2 and "need" in j2
+
+
+async def test_flow_chunks_get_many_notes_run_behind_card_and_budget_wait(held, monkeypatch):
+    """followups F3: `task.get_many` chia lô theo trần của daemon; run đứng sau thẻ task được ghi vào Feed (khung `work`); run đã duyệt
+    chờ ngân sách → thẻ "Chờ ngân sách" (như /runs)."""
+    e = held
+    await e.login()
+    h = e.hub
+    for aid in ("boss", "ag0"):
+        if h.store.get_agent(aid) is None:
+            h.agents.create({"id": aid, "name": aid, "model": "haiku"})
+    conv = h.manager._new_conv("web", "boss", "chat")["id"]
+    now = "2026-12-13T00:00:00Z"
+    tids = [f"t_chunk{i}" for i in range(5)]
+    for t in tids:
+        h.store._insert("tasks", {"id": t, "title": "Việc " + t, "status": "running", "assignee_agent_id": "ag0", "created_at": now, "updated_at": now})
+    h.store.insert_run({"id": "r_chunkbw", "agent_id": "ag0", "task_id": tids[0], "kind": "task", "status": "waiting_human", "prompt": "x",
+                        "queued_at": now, "started_at": now})
+    h.store.state_set(h.runs.BUDGET_WAIT_KEY, {"r_chunkbw": {"since": now, "reason": "budget_exceeded"}})
+    monkeypatch.setattr(FL, "MANY_CHUNK", 2)
+    client = e.app.state.web.client
+    orig, seen = client.call, []
+
+    async def call(method, params=None, **kw):
+        if method == "task.get_many":
+            seen.append(list((params or {}).get("ids") or []))
+        return await orig(method, params, **kw)
+
+    monkeypatch.setattr(client, "call", call)
+    j = (await e.client.get(f"/api/manager/flow?conv={conv}&work={','.join(tids)}")).json()
+    assert [len(x) for x in seen] == [2, 2, 1] and set(j["work"]) == set(tids)
+    w = j["work"][tids[0]]
+    assert w["run_id"] == "r_chunkbw" and w["state"] == "budget_wait" and w["label"] == "Chờ ngân sách"
+    assert e.app.state.mgr_feed.work_ids.get("r_chunkbw") == (conv,)
+
+
+async def test_task_panel_mode_for_side_panel(held):
+    """followups F3: link việc trong dải/thẻ mở panel phải (`a[data-xpanel]`) → `/tasks/<id>?panel=1` là thẻ `fview-card`, không khung trang."""
+    e = held
+    await e.login()
+    now = "2026-12-13T00:00:00Z"
+    e.hub.store._insert("tasks", {"id": "t_panel1", "title": "Viết <b>báo cáo</b>", "status": "running", "assignee_agent_id": "ag0",
+                                  "created_at": now, "updated_at": now})
+    r = await e.client.get("/tasks/t_panel1?panel=1")
+    assert r.status_code == 200 and 'class="card fview-card' in r.text and 'id="fpanel"' not in r.text
+    assert "Viết &lt;b&gt;báo cáo&lt;/b&gt;" in r.text and 'href="/tasks/t_panel1"' in r.text and r.headers["cache-control"] == "no-store"
+    full = await e.client.get("/tasks/t_panel1")
+    assert 'id="fpanel"' in full.text  # trang đầy đủ giữ nguyên
+    lz = (COORD / "lazy" / "work.js").read_text(encoding="utf-8")
+    assert lz.count('data-xpanel=""') >= 4 and "IntersectionObserver" in lz and "export function near()" in lz
+    assert "LZ.value.near()" in (COORD / "views.js").read_text(encoding="utf-8")

@@ -84,10 +84,16 @@ class ChatFlows:
         rows = await self.bot.call(cid, "run.list", {"agent": rest.split()[0] if rest else None, "limit": 10})
         if not rows:
             return "Chưa có run nào."
+        try:  # lý do run còn chờ (RAM): đã duyệt nhưng chờ ngân sách — cùng nhãn với web (/runs, Điều phối)
+            waits = (await self.bot.call(cid, "provider.waits") or {}).get("queue_wait") or {}
+        except Exception:  # best-effort: daemon cũ / lỗi đọc → hiện trạng thái thô như trước
+            waits = {}
         lines = [f"🗂 <b>{len(rows)} lượt chạy gần nhất</b>"]
         btns = []
         for i, r in enumerate(rows, 1):
             st = r.get("outcome") or r.get("status")
+            if r.get("status") == "waiting_human" and waits.get(r.get("id")) == "budget_wait":
+                st = "budget_wait"
             lines.append(f"{i}. {esc(r.get('agent_id'))} — {esc(STATUS_VI.get(str(st), str(st)))}"
                          f" · {esc(str(r.get('queued_at') or '')[5:16].replace('T', ' '))}")
             btns.append(("fr", str(r["id"]), str(i)))

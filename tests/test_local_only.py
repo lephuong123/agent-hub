@@ -287,13 +287,13 @@ async def test_r06_shared_tiers_hide_labelled_from_cloud(hub):
     from cfharness.knowledge.graph.provider import provider_for
 
     hub.learning.graph_write("cl", [{"action": "add_fact", "src": "Kho Z", "relation": "has", "dst": "Mã cửa",
-                                     "fact": "Kho Z có mã cửa 9911"}], created_by="user", data_label="local_only")
+                                     "fact": "Kho Z có mã cửa QXZ-77"}], created_by="user", data_label="local_only")
     gp = provider_for(hub)
     facts = lambda hide: [f.get("fact") or f.get("text") for f in gp.recall("cl", {"query": "Kho Z mã cửa"}, hide_labelled=hide)["facts"]]
-    assert any("9911" in str(x) for x in facts(False)) and not any("9911" in str(x) for x in facts(True))
-    assert "9911" not in gp.prefetch("Kho Z mã cửa là gì", agent_id="cl")  # agent cloud, không có run → ẩn
+    assert any("QXZ-77" in str(x) for x in facts(False)) and not any("QXZ-77" in str(x) for x in facts(True))
+    assert "QXZ-77" not in gp.prefetch("Kho Z mã cửa là gì", agent_id="cl")  # agent cloud, không có run → ẩn
     assert P.HIDE_LABELLED not in hub.knowledge.versions.graph_hidden("cl")  # ghim canary chỉ là canary
-    assert "9911" not in json.dumps(hub.knowledge.versions.graph_snapshot("cl"), ensure_ascii=False)
+    assert "QXZ-77" not in json.dumps(hub.knowledge.versions.graph_snapshot("cl"), ensure_ascii=False)
 
 
 async def test_r07_task_flow_and_session_search(hub):

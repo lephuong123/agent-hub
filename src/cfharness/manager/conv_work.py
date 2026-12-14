@@ -32,7 +32,7 @@ DIRECT_WINDOW_S = 7 * 24 * 3600
 BUCKETS = ("need", "running", "waiting", "done", "failed")
 _NEED = frozenset({"waiting_human", "asking"})
 _RUNNING = frozenset({"running", "review", "with_manager", "working"})
-_WAITING = frozenset({"queued", "triage", "todo", "ready", "interrupted", "waiting", *P.QUEUE_WAIT_STATES})
+_WAITING = frozenset({"queued", "triage", "todo", "ready", "interrupted", "waiting", "budget_wait", *P.QUEUE_WAIT_STATES})
 _DONE = frozenset({"done", "completed", "archived", "resumed"})
 
 
@@ -126,10 +126,17 @@ def conv_work(hub: "Hub", cid: str, limit: int = 50, *, now: float | None = None
     limit = max(1, min(int(limit or 50), LIMIT_MAX))
     conn = hub.store.conn
     idx = P.need_index(hub.approvals.list("pending", limit=500), hub.questions.list("pending", limit=500))  # type: ignore[attr-defined]
+    # lý do run còn chờ (như `provider.waits`): model local + `budget_wait` (đã duyệt, chờ ngân sách — plan-reply-ux D7)
+    waits = {rid: why for rid, why in dict(getattr(hub.runs, "queue_wait", {}) or {}).items() if why in P.QUEUE_WAIT_STATES}
+    waits.update({rid: "budget_wait" for rid in hub.runs.budget_waits()})
+    idx["wait_run"] = waits
 
     tids = [r[0] for r in conn.execute("SELECT id FROM tasks WHERE manager_conversation_id=? AND deleted_at IS NULL "
                                        "ORDER BY created_at DESC LIMIT ?", (cid, LIMIT_MAX))]
-    tasks = hub.tasks.get_many(tids) if tids else {}  # type: ignore[attr-defined]
+    tasks: dict[str, dict[str, Any]] = {}
+    step = hub.tasks.GET_MANY_MAX  # type: ignore[attr-defined]
+    for i in range(0, len(tids), step):  # trần mỗi lần gọi của get_many < LIMIT_MAX → chia lô (plan-reply-ux-followups F3)
+        tasks.update(hub.tasks.get_many(tids[i:i + step]))  # type: ignore[attr-defined]
     items = [task_item(tasks[t], idx, now) for t in tids if t in tasks]
 
     tracked = (hub.store.state_get("manager_tracked") or {}).get("run_conv") or {}

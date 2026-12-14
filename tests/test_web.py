@@ -971,3 +971,16 @@ async def test_agent_save_lowering_keeps_local_only_when_update_fails(env):
     assert env.hub.store.get_agent("lo")["data_policy"] == "local_only"
     r = await env.post("/agents/lo/save", base)  # chỉ gỡ → được
     assert r.status_code == 303 and env.hub.store.get_agent("lo")["data_policy"] is None
+
+
+async def test_banner_when_security_alerts_cannot_be_delivered(env, monkeypatch):
+    """F5: kênh chat bật mà mọi chat nhận cảnh báo an ninh đều chết → banner trên mọi trang (trang chủ = Điều phối), trừ Cài đặt
+    (trang kênh đã có danh sách chat không tới được)."""
+    await env.login()
+    assert 'id="alerts-lost-' not in (await env.client.get("/agents")).text
+    monkeypatch.setattr(env.hub.telegram, "security_undeliverable", lambda: True)
+    for path in ("/agents", "/manager"):
+        env.app.state.web.badge_gen += 1  # bỏ cache số trên menu (2 s theo phiên)
+        html = (await env.client.get(path)).text
+        assert 'id="alerts-lost-telegram"' in html and 'href="/settings/notifications/telegram"' in html, path
+    assert 'id="alerts-lost-telegram"' not in (await env.client.get("/settings")).text

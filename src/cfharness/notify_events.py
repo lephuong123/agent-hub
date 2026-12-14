@@ -30,6 +30,7 @@ _GROUPS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
         ("auth.blocked", "Mất đăng nhập Claude — run cloud tạm dừng"),
         ("budget.warning", "Sắp chạm ngân sách"),
         ("budget.exceeded", "Đã vượt ngân sách"),
+        ("run.resume_deferred", "Đã duyệt nhưng lượt chạy tiếp chờ ngân sách"),
     )),
     ("learning", "Học & digest", "agent tự học, bản tin hằng ngày", (
         ("learning.digest", "Bản tin học hằng ngày"),

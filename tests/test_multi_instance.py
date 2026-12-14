@@ -349,10 +349,10 @@ def test_doctor_multi_reports_and_never_prints_tokens(tmp_path, capsys):
     home = tmp_path / "hub"
     hp = P.HubPaths(home)
     hp.ensure()
-    (home / "secrets" / "TELEGRAM_BOT_TOKEN").write_text("123456:AAAA-bi-mat-tuyet-doi")
+    (home / "secrets" / "TELEGRAM_BOT_TOKEN").write_text("8123456790:AAAA-bi-mat-tuyet-doi")
     rc = main(["--home", str(home), "doctor", "multi", "--json"])
     out = capsys.readouterr().out
-    assert "bi-mat-tuyet-doi" not in out and "123456" not in out
+    assert "bi-mat-tuyet-doi" not in out and "8123456790" not in out
     data = json.loads(out)
     checks = {c["check"]: c for c in data["checks"]}
     assert "vân tay sha256:" in checks["token Telegram bot"]["detail"]

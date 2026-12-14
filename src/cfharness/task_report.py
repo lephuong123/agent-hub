@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Callable
 
 DONE, OPEN, NEED = "done", "open", "need"
@@ -99,26 +100,71 @@ def _close_fence(text: str) -> str:
     return text + "\n```" if text.count("```") % 2 else text
 
 
-def _cut_lines(text: str, limit: int) -> str:
-    """Cắt ở ranh giới dòng (≤ limit ký tự, kể cả dấu "…"), đóng khối mã nếu đang mở — không để khối mã hở."""
+_SENT_END = re.compile(r"[.!?…。！？](?:[\"'”’)\]]*)(?=\s)")
+_JOINERS = {"\u200d", "\ufe0f", "\ufe0e", "\u20e3"}
+
+
+def _glued(text: str, i: int) -> bool:
+    """Cắt NGAY TRƯỚC `text[i]` có tách một cụm ký tự (emoji ZWJ, dấu kết hợp, bộ chọn biến thể, màu da, cờ) không."""
+    if i <= 0 or i >= len(text):
+        return False
+    c, prev = text[i], text[i - 1]
+    if c in _JOINERS or prev == "\u200d" or unicodedata.combining(c) or 0x1F3FB <= ord(c) <= 0x1F3FF or 0xE0020 <= ord(c) <= 0xE007F:
+        return True
+    if 0x1F1E6 <= ord(c) <= 0x1F1FF:  # cờ = cặp ký tự vùng: cắt giữa cặp khi số ký tự vùng liền trước là lẻ
+        n, j = 0, i - 1
+        while j >= 0 and 0x1F1E6 <= ord(text[j]) <= 0x1F1FF:
+            n, j = n + 1, j - 1
+        return n % 2 == 1
+    return False
+
+
+def _fence_open(prefix: str) -> bool:
+    return sum(1 for ln in prefix.splitlines() if ln.strip().startswith("```")) % 2 == 1
+
+
+def _cut_point(text: str, room: int) -> int:
+    """Vị trí cắt ≤ `room`, MỘT lượt, theo thứ tự ưu tiên: hết đoạn (dòng trống, ngoài khối mã) → hết dòng → hết câu → khoảng trắng →
+    giữa chữ (không tách cụm emoji/dấu). Mốc ưu tiên cao chỉ được chọn khi giữ được ≥ nửa `room` (không bỏ quá nhiều chữ)."""
+    half = room // 2
+    head = text[:room + 1]
+    para = [m.start() for m in re.finditer(r"\n[ \t]*\n", head) if m.start() <= room and not _fence_open(text[:m.start()])]
+    lines = [m.start() for m in re.finditer(r"\n", head) if m.start() <= room]
+    sents = [m.end() for m in _SENT_END.finditer(head) if m.end() <= room]
+    spaces = [m.start() for m in re.finditer(r"[ \t]", head) if m.start() <= room]
+    for cands in (para, lines, sents, spaces):
+        good = [c for c in cands if c >= half]
+        if good:
+            return max(good)
+    best = max([c for cands in (para, lines, sents, spaces) for c in cands if c > 0] or [0])
+    if best:
+        return best
+    i = min(room, len(text))
+    while i > 1 and _glued(text, i):
+        i -= 1
+    return i
+
+
+def _cut_text(text: str, limit: int) -> str:
+    """Cắt MỘT lần ≤ `limit` ký tự (kể cả "\n…" và dòng đóng khối mã nếu cắt trong khối mã) — `_cut_point`; không để khối mã hở,
+    không cắt giữa hàng bảng (bảng Markdown là từng dòng) hay giữa cụm emoji."""
     if len(text) <= limit:
         return text
     room = max(1, limit - 6)  # chỗ cho "\n…" + "\n```"
-    out: list[str] = []
-    n = 0
-    for line in text.splitlines():
-        if n + len(line) + 1 > room:
-            break
-        out.append(line)
-        n += len(line) + 1
-    body = "\n".join(out).rstrip() or text[:room].rstrip()
+    body = text[:_cut_point(text, room)].rstrip()
     return _close_fence(body + "\n…")
+
+
+def _block(k: str, items: list[str], none: str) -> str:
+    body = "\n".join(f"- {i}" for i in items) if items else f"- {none}"
+    return f"**{LABELS[k]}**\n{body}"
 
 
 def cap_summary(text: str | None, limit: int, pointer: str = "") -> str:
     """`tasks.result_summary` ≤ `limit` ký tự (+ dòng trỏ bản đầy đủ). Có khung → rút phần "Đã làm" trước, giữ câu kết quả +
-    "Còn mở" + "Cần bạn" (thẻ kết quả của hub đọc ba thứ này); không đủ chỗ → cắt theo dòng. `limit` ≤ 0 = không cắt. Kết quả ≤
-    `limit` (kể cả dòng trỏ) trừ khi `limit` quá nhỏ để chứa dòng trỏ — khi đó ≤ `limit` + dòng trỏ."""
+    "Còn mở" + "Cần bạn" (thẻ kết quả của hub đọc ba thứ này); không đủ chỗ → cắt cả văn bản. Mỗi đường cắt đúng MỘT lần, theo
+    đoạn/dòng/câu (`_cut_text`) — không dựng chuỗi rồi tách lại. `limit` ≤ 0 = không cắt. Kết quả ≤ `limit` (kể cả dòng trỏ) trừ khi
+    `limit` quá nhỏ để chứa dòng trỏ — khi đó ≤ `limit` + dòng trỏ."""
     s = (text or "").strip()
     if limit <= 0 or len(s) <= limit:
         return s
@@ -128,14 +174,14 @@ def cap_summary(text: str | None, limit: int, pointer: str = "") -> str:
     p = parse(s)
     out = ""
     if p["structured"]:
-        rest = render(p["outcome"], [], _bullets(p[OPEN]), _bullets(p[NEED]))
-        room = budget - len(rest) - 4
+        head = [p["outcome"].strip()] if p["outcome"].strip() else []
+        tail = [_block(OPEN, _bullets(p[OPEN]), "Không có"), _block(NEED, _bullets(p[NEED]), "Không cần gì")]
+        label = f"**{LABELS[DONE]}**\n"
+        room = budget - len("\n\n".join([*head, label, *tail]))
         if room > 80:
-            done = _cut_lines(p[DONE], room)
-            head = [p["outcome"].strip()] if p["outcome"].strip() else []
-            out = "\n\n".join([*head, f"**{LABELS[DONE]}**\n{done}", *rest.split("\n\n")[len(head) + 1:]])
-    if not out or len(out) > budget:
-        out = _cut_lines(s, budget)
+            out = "\n\n".join([*head, label + _cut_text(p[DONE] or "—", room), *tail])
+    if not out:
+        out = _cut_text(s, budget)
     return out + "\n\n" + note
 
 
@@ -273,12 +319,8 @@ def _bullets(text: str) -> list[str]:
 
 
 def render(outcome: str, done: list[str], open_: list[str], need: list[str]) -> str:
-    def block(k: str, items: list[str], none: str) -> str:
-        body = "\n".join(f"- {i}" for i in items) if items else f"- {none}"
-        return f"**{LABELS[k]}**\n{body}"
-
     parts = [outcome.strip()] if outcome.strip() else []
-    parts += [block(DONE, done, "—"), block(OPEN, open_, "Không có"), block(NEED, need, "Không cần gì")]
+    parts += [_block(DONE, done, "—"), _block(OPEN, open_, "Không có"), _block(NEED, need, "Không cần gì")]
     return "\n\n".join(parts)
 
 
@@ -402,7 +444,7 @@ def owner_report(task: dict[str, Any], *, card_max: int = 900,
         omitted |= not agent_line or _flat_len(p["outcome"]) > n
     card = "\n".join(x for x in (head, agent_line, open_block, need_block, note) if x)
     if len(card) > cap:  # an toàn cuối: dòng 1 + phần cố định đã vượt trần
-        card = _cut_lines(card, cap)
+        card = _cut_text(card, cap)
         omitted = True
     if not omitted:
         return card, None

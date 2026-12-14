@@ -227,6 +227,19 @@ async def test_giaoviec_picker_force_reply_starts_run(make, tg):
     await stop(d)
 
 
+async def test_luotchay_shows_budget_wait(make, tg):
+    """followups F3: run đã duyệt nhưng chờ ngân sách (waiting_human + `runs.approval_budget_wait`) → "💰 chờ ngân sách" như web."""
+    d = await make()
+    d.hub.agents.create({"id": "coder", "name": "Coder"})
+    await until(lambda: tg.calls_of("getUpdates"))
+    d.hub.store.insert_run({"id": "r_bwtg", "agent_id": "coder", "kind": "adhoc", "status": "waiting_human", "prompt": "x",
+                            "queued_at": "2026-12-13T00:00:00Z"})
+    d.hub.store.state_set(d.hub.runs.BUDGET_WAIT_KEY, {"r_bwtg": {"since": "2026-12-13T00:00:00Z", "reason": "budget_exceeded"}})
+    await say(tg, BOSS, "/luotchay")
+    assert "💰 chờ ngân sách" in texts(tg, BOSS)[-1]
+    await stop(d)
+
+
 async def test_stop_picker(make, tg):
     d = await make(runtime=FakeRuntime(hold=True))
     rid = await held_run(d)

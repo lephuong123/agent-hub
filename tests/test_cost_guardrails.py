@@ -405,6 +405,47 @@ async def test_late_human_approval_exempt_from_daily_budget(make_hub):
     assert rows[0]["data"]["approvals"] == [ap["id"]] and rows[0]["data"]["late"] is True
 
 
+async def test_late_manager_approval_over_budget_waits_for_budget(make_hub):
+    """F5: điều phối viên cho phép muộn (không miễn trần) mà hết ngân sách ngày → CHỜ ngân sách (run.resume_deferred late), không
+    `resume_failed`; ngân sách mở lại → retry_budget_waits chạy tiếp đúng một lần."""
+    hub, _ = make_hub()
+    hub.agents.create({"id": "a", "name": "a", "limits": {"budget_usd_per_day": 0.01}})
+    r = hub.runs.submit("a", "work", budget_usd=0.005)
+    await until(lambda: hub.store.get_run(r["id"])["status"] in ("completed", "failed"))
+    hub.store.update_run(r["id"], {"cost_usd": 0.02})
+    ap = hub.approvals.open(hub.store.get_run(r["id"]), tool_name="Bash", tool_input={"command": "rm -rf build"}, tool_use_id="tu1",
+                            fingerprint="fp1", verdict={"klass": "destructive", "rule": "rm_rf", "reason": "test"}, channel="hook")
+    hub.approvals._update(ap["id"], {"status": "allowed", "resolved_by": "manager:boss", "timeout_action": "deny_and_continue"})
+    assert hub.approvals._resume_late(hub.approvals.get(ap["id"]), hub.store.get_run(r["id"]), "approved late") is None
+    assert not hub.approvals.get(ap["id"]).get("resume_run_id")
+    assert not [e for e in evs(hub, "error") if e.payload.get("code") == "resume_failed"]
+    assert ap["id"] in hub.approvals.late_budget_waits()
+    dfr = [e for e in evs(hub, "run.resume_deferred") if e.payload.get("late")]
+    assert len(dfr) == 1 and dfr[0].payload["reason"] == "budget" and dfr[0].run_id == r["id"]
+    assert hub.runs.retry_budget_waits() == []  # vẫn hết ngân sách → giữ hàng, không báo lại
+    assert ap["id"] in hub.approvals.late_budget_waits() and len([e for e in evs(hub, "run.resume_deferred") if e.payload.get("late")]) == 1
+    hub.agents.update("a", {"limits": {"budget_usd_per_day": 5.0}})
+    started = hub.runs.retry_budget_waits()
+    assert len(started) == 1 and hub.approvals.get(ap["id"])["resume_run_id"] == started[0]
+    assert ap["id"] not in hub.approvals.late_budget_waits()
+    assert hub.runs.retry_budget_waits() == []
+
+
+async def test_late_budget_wait_dropped_when_approval_no_longer_allowed(make_hub):
+    hub, _ = make_hub()
+    hub.agents.create({"id": "a", "name": "a", "limits": {"budget_usd_per_day": 0.01}})
+    r = hub.runs.submit("a", "work", budget_usd=0.005)
+    await until(lambda: hub.store.get_run(r["id"])["status"] in ("completed", "failed"))
+    hub.store.update_run(r["id"], {"cost_usd": 0.02})
+    ap = hub.approvals.open(hub.store.get_run(r["id"]), tool_name="Bash", tool_input={"command": "rm -rf build"}, tool_use_id="tu1",
+                            fingerprint="fp1", verdict={"klass": "destructive", "rule": "rm_rf", "reason": "test"}, channel="hook")
+    hub.approvals._update(ap["id"], {"status": "allowed", "resolved_by": "manager:boss", "timeout_action": "deny_and_continue"})
+    hub.approvals._resume_late(hub.approvals.get(ap["id"]), hub.store.get_run(r["id"]), "approved late")
+    hub.approvals._update(ap["id"], {"ticket_used_at": "2026-12-14T00:00:00Z"})
+    hub.agents.update("a", {"limits": {"budget_usd_per_day": 5.0}})
+    assert hub.runs.retry_budget_waits() == [] and not hub.approvals.late_budget_waits()
+
+
 def test_human_decided_classifier():
     from cfharness.runs import human_decided
 

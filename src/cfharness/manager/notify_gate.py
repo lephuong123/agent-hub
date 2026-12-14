@@ -6,9 +6,12 @@ Prompt chỉ NÓI; cổng này BẮT BUỘC (`ManagerOps.op_notify_owner` gọi 
 2. `already_reported`       — hub đã gửi thẻ kết quả của `task_id` trong `manager.report.dedup_window_s` (mặc định 1.800 s): chỉ nhận tin
                               bắt đầu bằng "Đính chính" / "Correction" và ≤ `CORRECTION_MAX` ký tự.
 3. `one_per_task`           — ≤ 1 notify cho mỗi `task_id` trong một run.
-4. `progress_not_a_message` — tin không gắn việc ĐÃ KẾT THÚC (task `done|archived`, hoặc run `run_id` đã kết thúc) và không phải
-                              `kind=need_human` → tường thuật tiến độ ("đã giao…", "đang làm…") — hiển thị bằng thẻ việc, không thành tin.
+4. `progress_not_a_message` — tin không gắn việc ĐÃ KẾT THÚC (task `done|archived`, hoặc run `run_id` đã kết thúc THUỘC đúng task /
+                              hội thoại đang báo — F2) và không phải `kind=need_human` → tường thuật tiến độ ("đã giao…", "đang làm…")
+                              — hiển thị bằng thẻ việc, không thành tin.
 5. (không từ chối) > `manager.report.notify_max_chars` (800) → hub tự rút thành đoạn đầu + tài liệu `reports/` (`stored_as_document`).
+
+Kiểm trùng → ghi tin chạy dưới `lock_for(svc, hội thoại)` và kiểm lại sau mỗi `await` (F2: hai notify cùng lúc cho một việc).
 
 Bị từ chối → `HubError(data={"reason": "notify_rejected", "code": <luật>})` (lỗi tool cho điều phối viên — thông điệp tiếng Anh, prompt
 gửi agent) + audit `manager.notify_rejected{reason}` (chỉ metadata: mã luật, task, hội thoại, độ dài — không chữ) để đo.
@@ -16,10 +19,12 @@ gửi agent) + audit `manager.notify_rejected{reason}` (chỉ metadata: mã lu�
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import re
 from datetime import timedelta
-from typing import Any
+from typing import Any, AsyncIterator
 
 from ..events import iso, utcnow
 
@@ -71,11 +76,17 @@ def _finished_task(hub: Any, task_id: Any) -> bool:
     return bool(t) and str(t.get("status")) in FINISHED_TASK
 
 
-def _finished_run(hub: Any, run_id: Any, own_run: str) -> bool:
-    if not run_id or str(run_id) == own_run:
+def _finished_run(ops: Any, run_id: Any, task_id: str | None, cid: str | None) -> bool:
+    """Run `run_id` đã kết thúc, không phải run điều phối viên, VÀ thuộc việc đang báo: cùng `task_id`, hoặc hội thoại gốc của run
+    (run do điều phối viên giao / task của run) là chính hội thoại nhận tin `cid`. Run lạ đã xong không mở đường cho tin tiến độ."""
+    if not run_id or str(run_id) == ops.run["id"]:
         return False
-    r = hub.store.get_run(str(run_id))
-    return bool(r) and r.get("kind") != "manager" and str(r.get("status")) not in LIVE_RUN
+    r = ops.hub.store.get_run(str(run_id))
+    if not r or r.get("kind") == "manager" or str(r.get("status")) in LIVE_RUN:
+        return False
+    if task_id and r.get("task_id") == task_id:
+        return True
+    return bool(cid) and ops.svc.origin_conversation(task_id=r.get("task_id"), run_id=r["id"]) == cid
 
 
 def check(ops: Any, a: dict[str, Any], text: str, cid: str | None) -> str | None:
@@ -93,9 +104,26 @@ def check(ops: Any, a: dict[str, Any], text: str, cid: str | None) -> str | None
             return "already_reported"
         if notified_in_run(conn, run["id"], task_id):
             return "one_per_task"
-    if kind != "need_human" and not _finished_task(ops.hub, task_id) and not _finished_run(ops.hub, a.get("run_id"), run["id"]):
+    if kind != "need_human" and not _finished_task(ops.hub, task_id) and not _finished_run(ops, a.get("run_id"), task_id, cid):
         return "progress_not_a_message"
     return None
+
+
+@contextlib.asynccontextmanager
+async def lock_for(svc: Any, key: str) -> AsyncIterator[None]:
+    """Khoá theo hội thoại (asyncio, trên event loop của daemon) quanh "kiểm trùng → ghi tin". Tự dọn khi không còn ai chờ."""
+    locks: dict[str, list[Any]] = svc.__dict__.setdefault("_notify_locks", {})
+    ent = locks.get(key)
+    if ent is None:
+        ent = locks[key] = [asyncio.Lock(), 0]
+    ent[1] += 1
+    try:
+        async with ent[0]:
+            yield
+    finally:
+        ent[1] -= 1
+        if ent[1] <= 0 and locks.get(key) is ent:
+            del locks[key]
 
 
 def audit_rejection(ops: Any, reason: str, a: dict[str, Any], text: str, cid: str | None) -> None:
@@ -106,13 +134,23 @@ def audit_rejection(ops: Any, reason: str, a: dict[str, Any], text: str, cid: st
                          error_code=reason)  # KHÔNG outcome=denied: quy tắc hiển thị, không phải từ chối an ninh (audit_watch denied_burst)
 
 
-def rejected_counts(conn: Any, since: str) -> dict[str, int]:
-    """Đếm lần bị từ chối theo luật từ `since` (đo hành vi — `cfharness eval style`)."""
+def rejected_counts(conn: Any, since: str, *, agent_id: str | None = None, conversation_id: str | None = None) -> dict[str, int]:
+    """Đếm lần bị từ chối theo luật từ `since` (đo hành vi — `cfharness eval style`), cùng bộ lọc agent / hội thoại (tiền tố id)
+    với phần còn lại của `notify_stats`."""
     out: dict[str, int] = {}
-    for (data,) in conn.execute("SELECT data FROM audit_log WHERE kind='manager.notify_rejected' AND ts>=?", (since,)):
+    q = "SELECT data FROM audit_log WHERE kind='manager.notify_rejected' AND ts>=?"
+    args: list[Any] = [since]
+    if agent_id:
+        q += " AND agent_id=?"
+        args.append(agent_id)
+    for (data,) in conn.execute(q, args):
         try:
-            r = str(json.loads(data or "{}").get("reason") or "?")
+            d = json.loads(data or "{}")
+            r = str(d.get("reason") or "?")
+            conv = str(d.get("conversation_id") or "")
         except (ValueError, TypeError, AttributeError):
-            r = "?"
+            r, conv = "?", ""
+        if conversation_id and not conv.startswith(conversation_id):
+            continue
         out[r] = out.get(r, 0) + 1
     return out

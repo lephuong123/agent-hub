@@ -58,5 +58,16 @@ ok("stripText rỗng", U.stripText({}) === "");
   ok("patchWork chạy lại sau khi xong", d.work.t_1.end === false && d.work.t_1.ended_at === null);
 }
 
+// ---------------------------------------------------------------- run ĐỨNG SAU thẻ task (followups F3)
+{
+  const f = { work: { t_1: { id: "t_1", run_id: "r_5", label: "Đang chạy", live: true, end: false } },
+              conv_work: [{ id: "t_1", run_id: "r_5", label: "Đang chạy", live: true }], need: {} };
+  const a = U.patchWork(f, { id: "r_5", state: "waiting_human", label: "Chờ duyệt", tone: "danger", ended_at: null });
+  ok("run sau thẻ task chờ duyệt → thẻ đổi", a.work.t_1.label === "Chờ duyệt" && a.work.t_1.live === true && a.conv_work[0].label === "Chờ duyệt");
+  const b = U.patchWork(f, { id: "r_5", state: "budget_wait", label: "Chờ ngân sách", tone: "warn", ended_at: null });
+  ok("run sau thẻ task chờ ngân sách → thẻ đổi, vẫn sống", b.work.t_1.label === "Chờ ngân sách" && b.work.t_1.live === true && b.work.t_1.end === false);
+  ok("run sau thẻ task xong → thẻ task giữ nguyên (chờ trạng thái task)", U.patchWork(f, { id: "r_5", state: "completed", label: "Xong", tone: "ok", ended_at: "x" }) === f);
+}
+
 if (fails) { console.log(fails + " FAIL"); process.exit(1); }
 console.log("ALL OK");

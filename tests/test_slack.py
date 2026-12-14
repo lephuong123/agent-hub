@@ -547,6 +547,31 @@ async def test_slash_taikhoan_switches_account(make, sk):
     assert au and au[0]["channel"] == f"slack:{DM_BOSS}"
 
 
+async def test_auth_blocked_relogin_url_and_switch_button(make, sk):
+    """F1/Q1+Q3 (Slack): `auth.blocked` = chữ hub + nút URL «Đăng nhập lại» + «Đổi tài khoản» (→ danh sách tài khoản), kể cả khi `events`
+    tự đặt không có auth.blocked. Bấm nút URL (Slack vẫn gửi block_actions) → bot bỏ qua: không audit từ chối, không tin mới."""
+    from cfharness.events import make_event
+
+    d = await make(sl_cfg={"events": ["approval.open"]}, cfg={"web": {"public_origin": "https://an.example.com"}})
+    d.hub.accounts.add_token("Công việc", "sk-ant-oat01-" + "A" * 40)
+    d.hub.publish(make_event("auth.blocked", None, {"message": "Failed to authenticate /Users/an/.claude/.credentials.json"}))
+    m = await until(lambda: next((x for x in sk.sent(DM_BOSS) if "Mất đăng nhập Claude" in sk.text_of(x)), None))
+    assert ".credentials" not in str(m)
+    btns = sk.buttons(m)
+    assert btns[0]["url"] == "https://an.example.com/settings/accounts" and "value" not in btns[0]
+    assert btns[1]["text"]["text"] == "Đổi tài khoản"
+    n = len(sk.sent(DM_BOSS))
+    eid = sk._push("interactive", {"type": "block_actions", "user": {"id": BOSS, "team_id": TEAM}, "team": {"id": TEAM},
+                                   "channel": {"id": DM_BOSS}, "message": {"ts": m["_ts"]},
+                                   "actions": [{"action_id": btns[0]["action_id"], "type": "button", "url": btns[0]["url"]}]})
+    await deliver(sk, eid)
+    assert len(sk.sent(DM_BOSS)) == n and not d.hub.audit.query(kind="slack.callback_rejected")
+    await deliver(sk, sk.press(DM_BOSS, BOSS, btns[1]["value"], m["_ts"]))
+    lst = await until(lambda: next((x for x in sk.sent(DM_BOSS) if "Tài khoản Claude" in sk.text_of(x)
+                                    and any(b["text"]["text"].startswith("Dùng") for b in sk.buttons(x))), None))
+    assert lst
+
+
 async def test_team_ok_fail_closed_when_workspace_not_pinned(make):
     """S7: chưa ghim `notify.slack.team_id` (token đặt tay, không qua `slack setup`) → không nhận envelope của MỌI workspace:
     dùng workspace của token (`auth.test`); chưa biết workspace nào → từ chối."""

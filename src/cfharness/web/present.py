@@ -1323,6 +1323,10 @@ def mgr_message(m: dict[str, Any]) -> dict[str, Any] | None:
     out = {"kind": kind, "text": text, "ts": m.get("ts") or m.get("created_at"), "run_id": m.get("run_id"), "id": m.get("id"),
            "notify": role == "notify" or bool(m.get("notify")), "tick": role == "tick",
            "cut": cut_note("Tin", len(text), m.get("run_id")) if cut else ""}
+    if kind == "manager" and m.get("fail_class") in ("auth", "rate_limit", "network"):  # F1: tin lỗi tạm thời do hub viết
+        out["fail_class"] = m["fail_class"]
+        if m.get("retry") is True:
+            out["retry"] = True
     d = direct_meta(m) if out["notify"] else None
     if d:
         out["direct"] = d

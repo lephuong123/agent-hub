@@ -725,7 +725,7 @@ class TaskDispatcher:
     def _promote(self) -> None:
         for t in self._rows("SELECT * FROM tasks WHERE status='todo' AND deleted_at IS NULL"):
             ps = self.tasks.parents(t["id"])
-            if all((self.tasks.maybe(p) or {}).get("status") == "done" for p in ps):
+            if all(self.tasks.finished(self.tasks.maybe(p)) for p in ps):  # cha done rồi lưu trữ vẫn tính là xong (F5)
                 self.tasks.set_status(t["id"], "ready", reason="mọi task cha đã done")
                 continue
             gone = self.stuck.gone_parents(t)  # D3: cha đã huỷ/xoá → không bao giờ chạy được → blocked{dep_gone}, không chờ mãi

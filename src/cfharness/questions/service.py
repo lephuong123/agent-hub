@@ -183,8 +183,9 @@ class QuestionService:
     # ------------------------------------------------------------------ mở
     def open(self, run: dict[str, Any], text: Any, options: Any = None, *, multi: bool = False, allow_free_text: bool = True,
              source: str = "ask_tool", conversation_id: str | None = None, task_id: str | None = None,
-             action: dict[str, Any] | None = None, human_only: bool = False) -> dict[str, Any]:
-        """`human_only`: câu hỏi chỉ người trả lời được (vd lệnh người phải chạy tay — dispatch/stuck.py) → không qua điều phối viên."""
+             action: dict[str, Any] | None = None, human_only: bool = False, actor: str | None = None) -> dict[str, Any]:
+        """`human_only`: câu hỏi chỉ người trả lời được (vd lệnh người phải chạy tay — dispatch/stuck.py) → không qua điều phối viên.
+        `actor`: ai MỞ câu hỏi cho audit — mặc định agent của run (`agent:<id>`, kênh `agent`); hub tự soạn (vd `hub:stuck`) → kênh `hub`."""
         body = clean(text, TEXT_MAX)
         if not body:
             raise HubError("câu hỏi cần nội dung (question)")
@@ -222,7 +223,7 @@ class QuestionService:
         self.hub.store._insert("questions", row)
         q = self.get(qid)
         self._event("question.open", q, self.wire(q))
-        self._audit("question.open", q, {"source": source, "routed_to": q["routed_to"], "options": len(opts)}, actor=f"agent:{run['agent_id']}", channel="agent")
+        self._audit("question.open", q, {"source": source, "routed_to": q["routed_to"], "options": len(opts)}, actor=actor or f"agent:{run['agent_id']}", channel="hub" if actor and actor.startswith("hub") else "agent")
         if mid:
             self._push_manager(q)
         return q

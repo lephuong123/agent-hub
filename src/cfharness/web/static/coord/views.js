@@ -229,7 +229,7 @@ function FileChip({ f, agent }) {
 }
 
 // Thẻ tài liệu (B2 plan-reply-ux): dòng `[[file: …]]` của tin → "📄 tên · N từ — Mở (panel /files/view) · Tải .md"; server dựng `path` an toàn.
-function DocCard({ d, agent }) {
+export function DocCard({ d, agent }) {
   const q = (d.run ? "run=" + encodeURIComponent(d.run) : "agent=" + encodeURIComponent(agent)) + "&path=" + encodeURIComponent(d.path);
   return html`<div class="mm-doc" data-path=${d.path}><${Icon} n="log" /><b>${d.name}</b>${d.words ? html`<span class="muted small">${d.words.toLocaleString("vi")} từ</span>` : null}
     <a class="fchip-view btn sm" href=${"/files/view?" + q} target="_blank" rel="noopener">Mở</a><a class="btn ghost sm" href=${"/files/raw?" + q + "&dl=1"}><${Icon} n="download" c="sm" />Tải ${/\.md$/i.test(d.name) ? ".md" : "về"}</a></div>`;
@@ -358,6 +358,7 @@ function Item({ it, p, run, last, cont }) {
           ? html`<${Icon} n="alert" c="sm" />Điều phối viên báo` : it.tick ? "Điều phối viên · kiểm tra định kỳ" : "Điều phối viên"}${it.task_id ? html`<${TaskPill} id=${it.task_id} k=${it.notify_kind} />` : null}</div>
         <div class=${"ti msg tx-msg mm-md" + (it.full ? " mm-long" : "")}><${Md} it=${it} />
           ${it.full ? html`<a class="mm-more" href=${it.full} data-xpanel data-ptitle="Tin của điều phối viên">Xem đầy đủ</a>` : null}
+          ${it.fail ? html`<${Lz} n="FailActs" it=${it} p=${p} />` : null}
           ${it.cut ? html`<p class="tx-cutnote"><${Icon} n="info" c="sm" /><span>${it.cut}${it.run_id ? html` <code>cfharness runs logs ${it.run_id}</code>` : null}</span></p>` : null}</div>
         ${(it.docs || []).map((d) => html`<${DocCard} key=${d.path} d=${d} agent=${fa} />`)}
         ${files.length && fa ? html`<div class="mm-files" aria-label="Tệp được nhắc tới">${files.map((f) => html`<${FileChip} key=${f.path} f=${f} agent=${fa} />`)}</div>` : null}
@@ -840,8 +841,7 @@ async function load() {
   clearTimeout(T);
   if (document.hidden) return;  // main gọi lại khi tab hiện (visibilitychange → status)
   let f = null, ids;
-  const near = new Set();
-  for (const e of document.querySelectorAll(".wcard[data-w]")) if (e.offsetParent && !e.closest("[data-cv]")) near.add(e.dataset.w);
+  const near = LZ.value ? LZ.value.near() : new Set();  // thẻ trong khung nhìn (IntersectionObserver ở lazy/work.js)
   [ids, rot] = pickWork(want, near, got, rot, 12);
   const p = ui.store && ui.store.active.value, conv = p && p.conv.value, q = [];
   if (conv) q.push("conv=" + encodeURIComponent(conv));
@@ -895,7 +895,7 @@ const NK = { done: ["Xong", "ok"], need_human: ["Cần bạn", "ask"] };
 function TaskPill({ id, k }) {
   if (!want.has(id)) { want.add(id); flowSoon(50); }
   const w = ((flow.value || {}).work || {})[id], [l, t] = w ? [w.label, w.tone] : NK[k] || ["Việc", "muted"];
-  return html`<span class=${"pill " + t}>${l}</span><a class="mm-task" href=${"/tasks/" + encodeURIComponent(id)}>Mở việc</a>`;
+  return html`<span class=${"pill " + t}>${l}</span><a class="mm-task" href=${"/tasks/" + encodeURIComponent(id)} data-xpanel="" data-ptitle="Việc">Mở việc</a>`;
 }
 
 // ------------------------------------------------------------------ dải "Việc của cuộc trò chuyện này" (C2) — ghim trên ô nhập

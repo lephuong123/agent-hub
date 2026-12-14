@@ -168,6 +168,10 @@ xác nhận + bước 2. Không có đường ghi nào "nhẹ" hơn 2D.
 - Live: `GET /sse/office/chat?c=<conv>` → JSON: `{"t":"delta","run","text"}`, `{"t":"reply","run","conv","text","notify"}`,
   `{"t":"action","run","tool","summary","ok"}`, `{"t":"question","conv","id"}`, `{"t":"run_end","run","outcome"}`, `{"t":"tick"}`
   (mirror `web/manager._converter` nhưng KHÔNG HTML). Chữ ở đây là DỮ LIỆU agent → client chỉ `fillText`.
+- Tài liệu báo cáo (F4 plan-reply-ux-followups): tin `manager` / khung `reply` có dòng `[[file: …]]` → chữ đã gỡ dòng đó + `docs:[{name, words,
+  path, run?}]` (cùng bộ tách với island 2D `manager_feed.doc_cards`). Cảnh vẽ "📄 tên — mở" (fillText, nút canvas + nút DOM ẩn song sinh);
+  bấm → `GET /office/chat/doc?path=…[&run=…]` → `{name, kind, text, truncated}` (JSON, ≤ 40.000 ký tự; `file.read` HUMAN_ONLY tự audit, gốc
+  = điều phối viên hiện tại hoặc cwd của run — không nhận `agent` từ client) → xem trong chính màn hình chat, nút "← Quay lại". Không link 2D.
 - Đăng xuất trong 3D: POST `/logout` (csrf) rồi xoá `ahub_k` + `cfh_view` → `/login`.
 
 ### Giao diện 3D

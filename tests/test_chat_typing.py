@@ -86,3 +86,33 @@ async def test_typing_follows_continuation_and_stops_on_waiting_human(hub):
     assert mc._turn_live("r_unknown")  # chưa thấy run (bot test, DB chưa ghi) → coi như còn
     _run(hub, "r3", "queued")
     assert mc._turn_live("r3")
+
+
+async def test_typing_restarts_after_human_approves_mid_turn(hub):
+    """followups F3: vòng "đang gõ…" dừng khi lượt chờ duyệt; người duyệt → `run.resumed` → bật lại vòng cho lượt gốc (không chạy hai vòng)."""
+    from cfharness.events import make_event
+
+    bot = FakeBot(hub)
+    tasks: list[asyncio.Task] = []
+    bot.api = lambda: object()
+    bot._spawn = lambda coro: tasks.append(asyncio.ensure_future(coro))
+    mc = ManagerChat(bot)
+    _run(hub, "r1", "waiting_human")
+    mc._put(mc.RUNS, "r1", {"chat": "7", "reply_to": 3})
+    await asyncio.wait_for(mc._typing("7", "r1", None), 2)  # chờ duyệt → không gõ
+    assert bot.calls == 0
+    _run(hub, "r2", "running", parent_run_id="r1")
+    hub.store.update_run("r1", {"status": "resumed", "continued_in_run_id": "r2"})
+    mc.on_event(make_event("run.resumed", "boss", {"from_run_id": "r1", "run_id": "r2", "reason": "approval"}, run_id="r1"))
+    mc.on_event(make_event("run.resumed", "boss", {"from_run_id": "r1", "run_id": "r2", "reason": "approval"}, run_id="r1"))
+    for _ in range(200):
+        if bot.calls >= 3:
+            break
+        await asyncio.sleep(0.01)
+    assert bot.calls >= 3 and mc._typing_on == {"r1"}
+    # lượt tiếp nối của lượt tiếp nối (duyệt lần 2) vẫn tìm về lượt gốc; run lạ (không do chat khởi tạo) → không làm gì
+    _run(hub, "r3", "queued", parent_run_id="r2")
+    assert mc._tracked_root("r3") == "r1" and mc._tracked_root("r_khac") is None
+    hub.store.update_run("r2", {"status": "completed"})
+    await asyncio.wait_for(asyncio.gather(*tasks), 2)
+    assert mc._typing_on == set()

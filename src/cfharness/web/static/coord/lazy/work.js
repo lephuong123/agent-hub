@@ -4,12 +4,34 @@
  * - "Đội đang làm gì" (panel phải — vốn vẽ ở khung hình sau) + "Vừa xong" (plan-reply-ux C5);
  * - danh sách "Việc của cuộc trò chuyện này" mở từ dải trên ô nhập (C2), nhóm Cần bạn → Đang chạy → Đang chờ → Xong (24 h) → Lỗi;
  * - thẻ việc sống dưới khối "Đã làm N việc" (Xem/Nhắn thêm/Dừng) + task con trong thẻ (C3), thu gọn mặc định.
- * Link task mở trang việc (trang /tasks chưa có chế độ panel); link run mở diễn biến trong panel trượt (`a[data-xpanel]`).
+ * - nút trên tin lỗi tạm thời của hub (plan-reply-ux-followups F1): "Thử lại ngay" (POST /manager/retry_now) + link trang Tài khoản Claude.
+ * Link task/run mở trong panel trượt bên phải (`a[data-xpanel]` → `/tasks/<id>?panel=1` / `/runs/<id>?panel=1`); giữ phím → tab mới.
+ * `near()`: id thẻ việc đang nằm trong khung nhìn (IntersectionObserver) — views.js ưu tiên làm mới các thẻ này (pickWork).
  * Chữ đều là dữ liệu: children của htm (textContent). Link chỉ từ `href` server dựng (/tasks/<id>, /runs/<id>) hoặc id đã qua regex server.
  */
-import { html, ui, Icon, Time, Hidden, Act, Look, Approval, Question, flow, tray, trayOpen, workOpen } from "../views.js";
+import { html, ui, Icon, Time, Hidden, Act, Look, Approval, Question, flow, flowSoon, tray, trayOpen, workOpen } from "../views.js";
 import { relText } from "../util.js";
+import { postForm } from "../api.js";
 import { groupWork, whenText } from "./group.js";
+
+// thẻ việc trong khung nhìn; thẻ vừa cuộn tới mà chưa nạp / còn sống → hỏi lại sớm. Không có IntersectionObserver → mọi thẻ đang hiển thị.
+const vis = new WeakSet(), io = typeof IntersectionObserver == "function" ? new IntersectionObserver((es) => {
+  for (const e of es) {
+    if (!e.isIntersecting) { vis.delete(e.target); continue; }
+    vis.add(e.target);
+    const w = ((flow.value || {}).work || {})[e.target.dataset.w];
+    if (!w || w.live) flowSoon(300);
+  }
+}) : null;
+export function near() {
+  const s = new Set();
+  prune();
+  for (const e of document.querySelectorAll(".wcard[data-w]")) if (io ? vis.has(e) : e.offsetParent && !e.closest("[data-cv]")) s.add(e.dataset.w);
+  return s;
+}
+// thẻ đã gỡ khỏi DOM → thôi theo dõi (trang sống lâu, không giữ tham chiếu thẻ cũ)
+const obs = new Set(), prune = () => { for (const o of obs) if (!o.isConnected) { io.unobserve(o); obs.delete(o); } };
+const seen = (el) => { if (!io) return; prune(); if (el) { obs.add(el); io.observe(el); } };
 
 function Ava({ id }) { return html`<span class="avatar sm" aria-hidden="true">${(id || "?").slice(0, 1)}</span>`; }
 
@@ -63,8 +85,8 @@ export function TeamSide() {
 export function WorkCard({ t }) {
   const w = ((flow.value || {}).work || {})[t.id] || { title: t.label, label: "đang tải…", tone: "muted", href: t.href };
   if (w.skip) return null;
-  return html`<article class=${"wcard" + (w.live ? " live" : "") + (w.end ? " end" : "")} data-tone=${w.tone} data-w=${t.id}>
-    <div class="wcard-head"><${Ava} id=${w.agent} /><div class="wcard-t"><a href=${w.href}>${w.title}</a>
+  return html`<article class=${"wcard" + (w.live ? " live" : "") + (w.end ? " end" : "")} data-tone=${w.tone} data-w=${t.id} ref=${seen}>
+    <div class="wcard-head"><${Ava} id=${w.agent} /><div class="wcard-t"><a href=${w.href} data-xpanel="" data-ptitle=${w.title}>${w.title}</a>
       <div class="wcard-m">${w.agent ? html`<span>${w.agent}</span>` : null}<span class=${"pill " + (w.tone || "muted")}>${w.label}</span>${w.step ? html`<span class="wcard-step">${w.step}</span>` : null}<${Time} ts=${w.ended_at || w.started_at} /></div></div></div>
     ${w.subs && w.subs.length ? html`<${Subs} w=${w} />` : null}
     ${w.result ? html`<p class="wcard-res">${w.result}</p>` : null}
@@ -80,7 +102,7 @@ export function WorkCard({ t }) {
 // ------------------------------------------------------------------ danh sách "Việc của cuộc trò chuyện này" (C2)
 function Row({ it }) {
   return html`<li class="cwork-row" data-tone=${it.tone}><${Ava} id=${it.agent} />
-    <div class="cwork-b"><a href=${it.href} data-xpanel=${it.kind === "run" ? "" : undefined} data-ptitle=${it.title}>${it.title}</a>
+    <div class="cwork-b"><a href=${it.href} data-xpanel="" data-ptitle=${it.title}>${it.title}</a>
       <div class="wcard-m">${it.agent ? html`<span>${it.agent}</span>` : null}<span class=${"pill " + (it.tone || "muted")}>${it.label}</span>
         ${it.parts ? html`<span>${it.parts.done}/${it.parts.total} phần xong</span>` : null}<span>${whenText(it, relText)}</span>
         ${it.step ? html`<span class="wcard-step">${it.step}</span>` : null}</div></div></li>`;
@@ -100,9 +122,24 @@ export function WorkList() {
 export function Subs({ w }) {
   const s = w.subs || [], p = w.parts || { done: 0, total: s.length };
   return html`<details class="wcard-subs"><summary>${p.done}/${p.total} phần xong<${Icon} n="chev-down" c="sm chev" /></summary>
-    <ul>${s.map((x) => html`<li key=${x.id}><${Ava} id=${x.agent} /><a href=${x.href}>${x.title}</a>
+    <ul>${s.map((x) => html`<li key=${x.id}><${Ava} id=${x.agent} /><a href=${x.href} data-xpanel="" data-ptitle=${x.title}>${x.title}</a>
       <span class=${"pill " + (x.tone || "muted")}>${x.label}</span>${x.agent ? html`<span class="muted">${x.agent}</span>` : null}
       ${x.step ? html`<span class="wcard-step">${x.step}</span>` : null}</li>`)}</ul>
-    ${p.total > s.length ? html`<p class="muted small">… và ${p.total - s.length} phần khác — <a href=${w.href}>mở việc</a></p>` : null}</details>`;
+    ${p.total > s.length ? html`<p class="muted small">… và ${p.total - s.length} phần khác — <a href=${w.href} data-xpanel="" data-ptitle=${w.title}>mở việc</a></p>` : null}</details>`;
 }
 
+
+// ------------------------------------------------------------------ tin lỗi tạm thời (F1): "Thử lại ngay" + trang Tài khoản Claude
+// `it.retry` = câu hỏi còn chờ tự trả lời lại (server gắn); còn phải chờ (mất đăng nhập / hạn mức) → giữ nút + báo lý do ở ô lỗi.
+export function FailActs({ it, p }) {
+  const set = (o) => { p.items.value = p.items.value.map((x) => (x.id === it.id ? { ...x, ...o } : x)); };
+  async function go() {
+    set({ busy: true });
+    let j;
+    try { j = await postForm("/manager/retry_now", { c: p.conv.value || "" }); } catch (_) { j = { error: "Không gửi được — kiểm tra kết nối rồi thử lại." }; }
+    set({ busy: false, retry: !j.ok && /^(waiting|$)/.test(j.result || "") });
+    if (!j.ok) p.sendErr.value = j.error || j.message || "";
+  }
+  return html`<p class="mm-fail">${it.retry ? html`<button type="button" class="btn sm primary" disabled=${it.busy} onClick=${go}><${Icon} n="refresh" c="sm" /><span>Thử lại ngay</span></button>` : null}
+    ${it.fail !== "network" ? html`<a class="btn sm" href="/settings/accounts">Tài khoản Claude</a>` : null}</p>`;
+}
