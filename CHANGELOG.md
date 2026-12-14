@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **Đo được mọi kiểu chờ:** run xếp hàng vì thư mục/repo đang bị run khác giữ giờ hiện "Chờ thư mục (run khác đang giữ)" trên web thay vì chỉ "Xếp hàng"; task đang chờ hiện đã chờ bao lâu ("đã chờ 12m03"); `cfharness report` có thêm thời gian task không chạy theo lý do, thời gian chờ khoá thư mục và thời gian guard/chờ duyệt theo từng tool (tách khỏi thời gian tool chạy thật). Lưu ý khi cập nhật: migration v43 (bảng `task_waits`, cột `tasks.wait_since`) chạy tự động.
+
 ---
 
 ## v0.2.51 — 2026-12-13

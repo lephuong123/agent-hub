@@ -18,6 +18,8 @@ import json
 import logging
 import os
 import re
+import time
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -148,6 +150,30 @@ class GuardService:
         from .locks import BrowserLock
 
         self.browser = BrowserLock(hub.store)  # Claude in Chrome: Chrome THẬT của người dùng chung → giới hạn số run cùng lúc
+        # đo thời gian chờ 2026-12: thời gian `guard.check` theo (run, tool_use_id) trong RAM → RunManager gắn vào `tool.complete`
+        # (`guard_ms`, `approval_wait_ms`). Có trần; tool không bao giờ có tool.complete (run chết) bị đẩy ra theo FIFO.
+        self._timings: OrderedDict[tuple[str, str], dict[str, int]] = OrderedDict()
+
+    TIMINGS_MAX = 2000
+
+    def pop_timing(self, run_id: str | None, tool_use_id: str | None) -> dict[str, int] | None:
+        """Thời gian guard của một lời gọi tool (lấy một lần): `{guard_ms, approval_wait_ms?, guard_checks}` hoặc None."""
+        if not run_id or not tool_use_id:
+            return None
+        return self._timings.pop((str(run_id), str(tool_use_id)), None)
+
+    def _note_timing(self, run_id: str, tool_use_id: Any, guard_ms: int, approval_ms: int | None) -> None:
+        if not run_id or not isinstance(tool_use_id, str) or not tool_use_id:
+            return
+        key = (run_id, tool_use_id[:128])
+        cur = self._timings.pop(key, None) or {"guard_ms": 0, "guard_checks": 0}
+        cur["guard_ms"] += guard_ms  # cùng tool hỏi 2 lần (hook + permission-prompt-tool) → cộng dồn
+        cur["guard_checks"] += 1
+        if approval_ms is not None:
+            cur["approval_wait_ms"] = cur.get("approval_wait_ms", 0) + approval_ms
+        self._timings[key] = cur
+        while len(self._timings) > self.TIMINGS_MAX:
+            self._timings.popitem(last=False)
 
     # ------------------------------------------------------------------ context
     def enabled(self) -> bool:
@@ -1216,6 +1242,19 @@ class GuardService:
         return {**res, "decision": decision}
 
     async def check(self, p: dict[str, Any]) -> dict[str, Any]:
+        """`guard.check` — bọc `_check` để đo thời gian (gồm cả lúc GIỮ chờ duyệt) theo tool_use_id (đo thời gian chờ 2026-12)."""
+        timing: dict[str, int] = {}
+        t0 = time.monotonic()
+        try:
+            return await self._check(p, timing)
+        finally:
+            try:
+                self._note_timing(str(p.get("run_id") or ""), p.get("tool_use_id"), int((time.monotonic() - t0) * 1000),
+                                  timing.get("approval_wait_ms"))
+            except Exception:  # best-effort: đo thời gian không bao giờ đổi quyết định guard
+                log.debug("guard: không ghi được thời gian check", exc_info=True)
+
+    async def _check(self, p: dict[str, Any], timing: dict[str, int]) -> dict[str, Any]:
         run_id = str(p.get("run_id") or "")
         channel = str(p.get("channel") or "hook")
         tool_name = str(p.get("tool_name") or "")
@@ -1302,7 +1341,9 @@ class GuardService:
             timeout = min(timeout, float(max_wait))
         if row["status"] == "waiting_human":
             timeout = 0.0
+        th = time.monotonic()
         outcome = await ap.hold(aid, timeout)
+        timing["approval_wait_ms"] = int((time.monotonic() - th) * 1000)
         if outcome == "allowed":
             cur = self.hub.store.get_run(run_id) or run
             blockers = [pat for pat in (self.hub.runs.static_deny_for(run_id)) if pattern_matches(pat, tool_name, tool_input)]

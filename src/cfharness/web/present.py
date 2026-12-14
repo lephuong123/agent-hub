@@ -60,10 +60,12 @@ RUN_STATUS: dict[str, tuple[str, str]] = {
     "provider_down": ("Chờ model local hoạt động lại", "warn"),
     "provider_busy": ("Chờ slot model local", "info"),
     "external_busy": ("Chờ Ollama rảnh", "info"),
+    # đo thời gian chờ 2026-12: run xếp hàng vì thư mục/repo đang bị session khác giữ (RunManager.queue_wait) — chỉ đè lên "queued"
+    "workspace_locked": ("Chờ thư mục (run khác đang giữ)", "info"),
     # plan-reply-ux D7: đã quyết duyệt hết nhưng lượt chạy tiếp chờ ngân sách ngày (`runs.approval_budget_wait`) — đè lên "waiting_human"
     "budget_wait": ("Chờ ngân sách", "warn"),
 }
-QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy")
+QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy", "workspace_locked")
 TASK_STATUS: dict[str, tuple[str, str]] = {
     "triage": ("Mới", "warn"),
     "todo": ("Cần làm", "info"),
@@ -286,6 +288,14 @@ def ago(s: str | None, now: float | None = None) -> str:
     if t is None:
         return "—"
     return fmt_dur((now or time.time()) - t) + " trước"
+
+
+def waited(s: str | None, now: float | None = None) -> str:
+    """Đã chờ bao lâu kể từ mốc `s` (vd `tasks.wait_since`) — "" khi không có mốc (đo thời gian chờ 2026-12)."""
+    t = parse_ts(s)
+    if t is None:
+        return ""
+    return fmt_dur((now or time.time()) - t)
 
 
 def first_line(s: str | None, n: int = 120) -> str:

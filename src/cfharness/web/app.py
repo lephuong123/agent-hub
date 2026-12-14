@@ -2618,7 +2618,7 @@ def make_templates() -> Jinja2Templates:
                         "question_view": P.question_view, "run_title": P.run_title, "static": static_url, "cut_note": P.cut_note,
                         "run_state": P.run_state, "agent_state": P.agent_state, "board_columns": P.board_columns, "run_kind": P.run_kind,
                         "destructive_why": P.destructive_why, "provider_badge": P.provider_badge, "privacy_badge": P.privacy_badge})
-    env.filters.update({"cost": P.fmt_cost, "tok": P.fmt_tokens, "dur": P.fmt_dur, "ts": P.fmt_ts, "ago": P.ago, "first": P.first_line,
+    env.filters.update({"cost": P.fmt_cost, "tok": P.fmt_tokens, "dur": P.fmt_dur, "ts": P.fmt_ts, "ago": P.ago, "waited": P.waited, "first": P.first_line,
                         "tool": P.short_tool, "md": lambda s: Markup(P.md(s)), "usd": lambda v: "—" if v is None else f"${float(v):.4f}",
                         "j": lambda v: json.dumps(v, ensure_ascii=False, indent=2, default=str), "iso": P.iso_ts, "avatar": P.avatar_tone,
                         "fpaths": P.mentioned_paths, "pname": P.path_name})
