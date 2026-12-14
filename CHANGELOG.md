@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- Báo cáo việc xong không còn bị mất hay gửi trùng ở ca biên: lỗi dựng thẻ thì điều phối viên báo thay, hai tin cùng lúc cho một việc chỉ còn một, tóm tắt dài cắt gọn theo đoạn/câu (không cắt giữa bảng, khối mã hay emoji).
+
 ---
 
 ## v0.2.51 — 2026-12-13
