@@ -169,8 +169,14 @@ async def test_auth_failure_waits_for_auth_cleared(d):
     d.hub.store.state_set("auth_block", {"message": "x", "run_id": res["run_id"], "at": "2026-12-12T00:00:00Z"})  # hub chặn đăng nhập
     p = _replies(d, res["run_id"])[-1]
     assert p["fail_class"] == "auth" and "retry_at" not in p and p["will_retry"] is True
-    assert d.hub.store.state_get(STATE_KEY)[cid]["due"] is None  # không hẹn giờ — chờ đăng nhập lại
-    assert d.hub.manager.retry.fire(cid, "timer") == "waiting:auth"
+    assert d.hub.store.state_get(STATE_KEY)[cid]["due"] is not None  # F5: hẹn dò `claude auth status` (không chỉ chờ event)
+    assert d.hub.manager.retry.fire(cid, "timer") == "waiting:auth_probe"  # dò: runtime giả không xác định → hẹn lại
+    for _ in range(50):
+        if cid in d.hub.manager.retry._handles:
+            break
+        await asyncio.sleep(0.02)
+    assert d.hub.store.state_get(STATE_KEY)[cid]["due"] > time.time() + 100
+    assert d.hub.manager.retry.fire(cid, "run.completed") == "waiting:auth"  # cờ chặn còn → chờ
     assert len(_manager_runs(d, cid)) == 1
     d.hub.runs.clear_auth_block(by="human")  # → event auth.cleared → chạy lại
     for _ in range(100):
@@ -267,3 +273,78 @@ async def test_pending_retry_expires_after_a_day(d):
     d.hub.store.state_set(STATE_KEY, {cid: {**e, "failed_ts": e["failed_ts"] - 2 * 86400}})
     assert d.hub.manager.retry.fire(cid, "auth.cleared") == "dropped:expired"
     assert cid not in (d.hub.store.state_get(STATE_KEY) or {})
+
+
+async def test_auth_probe_retries_when_login_works_again_without_auth_block(d, monkeypatch):
+    """F5: lỗi đăng nhập thoáng qua không dựng `auth_block` → không bao giờ có `auth.cleared`; hẹn dò `claude auth status` → chạy lại."""
+    d.hub.config.set("manager.turn_retry", {"enabled": True, "network_delay_s": 60, "fallback_s": 900, "auth_probe_s": 0.1})
+    res = await _failed_turn(d, AUTH_ERR)
+    cid = res["conversation_id"]
+    d.hub.store.state_set("auth_block", None)  # thoáng qua: `claude auth status` vẫn đăng nhập → hub không chặn (không có auth.cleared)
+    assert d.hub.store.state_get(STATE_KEY)[cid]["class"] == "auth"
+    state = {"ok": None}
+
+    async def auth_ok(_rt):
+        return state["ok"]
+
+    monkeypatch.setattr(d.hub.runs, "_auth_ok", auth_ok)
+    await asyncio.sleep(0.35)  # vài lượt dò: chưa xác định → hẹn lại, không chạy
+    assert len(_manager_runs(d, cid)) == 1 and cid in (d.hub.store.state_get(STATE_KEY) or {})
+    state["ok"] = True
+    for _ in range(100):
+        if len(_manager_runs(d, cid)) == 2:
+            break
+        await asyncio.sleep(0.02)
+    assert len(_manager_runs(d, cid)) == 2 and cid not in (d.hub.store.state_get(STATE_KEY) or {})
+    row = d.hub.store.conn.execute("SELECT data FROM audit_log WHERE kind='manager.turn_retry' ORDER BY id DESC LIMIT 1").fetchone()
+    assert "auth_probe" in row[0]
+
+
+async def test_auth_probe_clears_stale_auth_block(d, monkeypatch):
+    res = await _failed_turn(d, AUTH_ERR)
+    cid = res["conversation_id"]
+    d.hub.store.state_set("auth_block", {"message": "x", "run_id": res["run_id"], "at": "2026-12-12T00:00:00Z"})
+
+    async def auth_ok(_rt):
+        return True
+
+    monkeypatch.setattr(d.hub.runs, "_auth_ok", auth_ok)
+    assert d.hub.manager.retry.fire(cid, "timer") == "waiting:auth_probe"
+    for _ in range(100):
+        if len(_manager_runs(d, cid)) == 2:
+            break
+        await asyncio.sleep(0.02)
+    assert len(_manager_runs(d, cid)) == 2 and not d.hub.runs.auth_block
+    assert [e for e in d.hub.store.query_events(types=["auth.cleared"]) if e.payload.get("by") == "auto_recheck"]
+
+
+async def test_retry_keeps_attachment_notes_of_original_message(d):
+    """F5: tin lưu trong DB chỉ có tên tệp — lượt chạy lại phải mang lại ghi chú đính kèm (đường dẫn) của tin gốc."""
+    import base64
+
+    from cfharness.manager.turn_errors import ATTACH_OPT
+
+    png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                        "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+    d.script.plan.append(fail(RATE_ERR))
+    res = await rpc(d, "manager.chat", {"channel": "web", "text": "xem ảnh này", "images": [{"name": "a.png", "data_b64": base64.b64encode(png).decode()}],
+                                        "files": [{"name": "ghi chu.txt", "data_b64": base64.b64encode(b"hello").decode()}]})
+    await wait_status(d, res["run_id"], ("failed", "rate_limited", "crashed"))
+    await asyncio.sleep(0.05)
+    cid = res["conversation_id"]
+    first = d.hub.store.get_run(res["run_id"])
+    note = first["run_opts"][ATTACH_OPT]
+    assert "image(s)" in note and "file(s)" in note
+    assert d.hub.store.state_get(STATE_KEY)[cid]["attach_note"] == note
+    assert d.hub.manager.retry.fire(cid, "account.switched") == "submitted"
+    retry = _manager_runs(d, cid)[-1]
+    assert note in retry["prompt"] and "AUTOMATIC RETRY" in retry["prompt"] and "xem ảnh này" in retry["prompt"]
+    assert ATTACH_OPT not in retry["run_opts"]
+
+
+async def test_no_attachment_note_without_attachments(d):
+    from cfharness.manager.turn_errors import ATTACH_OPT
+
+    res = await _failed_turn(d, RATE_ERR)
+    assert ATTACH_OPT not in d.hub.store.get_run(res["run_id"])["run_opts"]
+    assert "attach_note" not in d.hub.store.state_get(STATE_KEY)[res["conversation_id"]]

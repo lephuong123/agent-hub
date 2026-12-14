@@ -859,8 +859,9 @@ class ManagerService:
             from ..pdf_support import pdf_render_available
 
             pdf_render = await asyncio.to_thread(pdf_render_available, self.hub.config)  # dò pdftoppm (cache; hết hạn → chạy `-v`) ngoài event loop
-        prompt_text = (text + (prompts.images_note(saved_imgs) if saved_imgs else "")
-                       + (prompts.files_note(saved_docs, extracted, pdf_render=pdf_render, pdf_info=pdf_info) if saved_docs else ""))
+        attach = ((prompts.images_note(saved_imgs) if saved_imgs else "")  # ghi chú đính kèm — giữ cho lượt chạy lại (turn_errors.ATTACH_OPT)
+                  + (prompts.files_note(saved_docs, extracted, pdf_render=pdf_render, pdf_info=pdf_info) if saved_docs else ""))
+        prompt_text = text + attach
         if saved_imgs:
             text = f"{text}\n📎 {len(saved_imgs)} ảnh: " + ", ".join(f.rsplit("/", 1)[-1] for f in saved_imgs)
         if saved_docs:
@@ -906,7 +907,10 @@ class ManagerService:
             self.mark_read(conv["id"])
             return {"conversation_id": conv["id"], "run_id": r["id"], "steered": True, "seq": (res or {}).get("seq"),
                     "workstream_id": conv.get("workstream_id")}
-        run = self._submit(conv, prompts.chat_prompt(channel, conv["id"], prompt_text, result_only=ro, workstream=wsl), kind="chat", budget=self.cfg("chat_budget_usd"))
+        from .turn_errors import ATTACH_OPT
+
+        run = self._submit(conv, prompts.chat_prompt(channel, conv["id"], prompt_text, result_only=ro, workstream=wsl), kind="chat",
+                           budget=self.cfg("chat_budget_usd"), extra_opts={ATTACH_OPT: attach} if attach else None)
         self.retry.clear(conv["id"], "newer_message")  # người gửi tin mới → không chạy lại câu hỏi cũ đang chờ (D1)
         self._user_msg(conv, text, run["id"], aid)
         self.mark_read(conv["id"])

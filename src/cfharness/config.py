@@ -407,7 +407,7 @@ DEFAULTS: dict[str, Any] = {
         # plan-reply-ux D1 (manager/turn_errors.py): lượt chat hỏng vì hạn mức / đăng nhập / mạng → tin tiếng Việt + tự chạy lại câu hỏi
         # MỘT lần khi Claude dùng được lại (không chạy nếu người đã gửi tin mới). network_delay_s = chờ trước khi thử lại lỗi mạng;
         # fallback_s = hẹn dự phòng cho hạn mức khi không biết giờ reset
-        "turn_retry": {"enabled": True, "network_delay_s": 60, "fallback_s": 900},
+        "turn_retry": {"enabled": True, "network_delay_s": 60, "fallback_s": 900, "auth_probe_s": 300},
     },
     # M3 — team & điều phối (FR-TK-*, FR-RT-12/16, FR-OB-03)
     "tasks": {

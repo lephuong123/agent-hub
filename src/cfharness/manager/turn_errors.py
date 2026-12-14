@@ -12,6 +12,10 @@ reach…") và phải gõ lại câu hỏi. Giờ:
   tài khoản (`account.switched`), mạng (sau `network_delay_s`), hoặc một run cloud khác vừa chạy xong (Claude dùng được lại).
   Không chạy lại nếu người đã gửi tin MỚI hơn trong hội thoại, hội thoại đã lưu trữ/đổi điều phối viên, hoặc lượt chạy lại
   chính nó lại hỏng (trần 1 lần / tin). Lịch hẹn bền qua restart (`start()` hẹn lại).
+- Lượt chạy lại giữ ghi chú ảnh/tệp đính kèm của tin gốc (`ATTACH_OPT` trong run_opts của lượt hỏng → `attach_note` của mục chờ);
+  tin người lưu trong DB chỉ có tên tệp, không có đường dẫn/bản trích mà điều phối viên cần để đọc.
+- Lớp `auth`: ngoài chờ event, hẹn dò `claude auth status` mỗi `auth_probe_s` (lỗi đăng nhập thoáng qua không dựng `auth_block`
+  → không bao giờ có `auth.cleared`; trước đây câu hỏi chờ tới khi hết hạn 24 h). Dò thấy đã đăng nhập → gỡ cờ chặn (nếu có) + chạy lại.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ log = logging.getLogger("cfharness.manager.retry")
 
 STATE_KEY = "manager.pending_retry"
 CLASSES = ("rate_limit", "auth", "network")
+ATTACH_OPT = "manager_attach_note"  # run_opts của lượt chat có ảnh/tệp: ghi chú đính kèm (đường dẫn trong cwd hội thoại) cho lượt chạy lại
 RETRY_OPT = "manager_retry_of"  # run_opts của lượt chạy lại: id tin người được chạy lại (không tạo lịch hẹn lần hai)
 BUSY_DELAY_S = 30.0  # hội thoại đang có lượt chạy lúc tới hạn → xét lại sau
 MAX_AGE_S = 24 * 3600  # câu hỏi chờ quá lâu (vd chờ đăng nhập lại cả ngày) → không tự trả lời nữa (người có thể đã quên ngữ cảnh)
@@ -142,13 +147,23 @@ class TurnRetry:
 
     def hold(self, run: dict[str, Any], conv: dict[str, Any], cls: str, retry_at: datetime | None) -> dict[str, Any] | None:
         """Đánh dấu tin người gần nhất của lượt hỏng là `pending_retry` + hẹn giờ. Không tìm thấy tin người → None."""
-        r = self.mgr.conn.execute("SELECT id FROM manager_messages WHERE conversation_id=? AND role='user' AND run_id=? ORDER BY id DESC LIMIT 1",
+        r = self.mgr.conn.execute("SELECT MAX(id), MIN(id) FROM manager_messages WHERE conversation_id=? AND role='user' AND run_id=?",
                                   (conv["id"], run["id"])).fetchone()
-        if r is None:
+        if r is None or r[0] is None:
             return None
-        due = retry_at.timestamp() if retry_at else (time.time() + float(self.cfg("fallback_s", 900)) if cls == "rate_limit" else None)
+        if retry_at:
+            due: float | None = retry_at.timestamp()
+        elif cls == "rate_limit":
+            due = time.time() + float(self.cfg("fallback_s", 900))
+        elif cls == "auth" and float(self.cfg("auth_probe_s", 300)) > 0:
+            due = time.time() + float(self.cfg("auth_probe_s", 300))  # hẹn dò đăng nhập (không chỉ chờ event)
+        else:
+            due = None
         entry = {"message_id": int(r[0]), "run_id": run["id"], "class": cls, "channel": conv["channel"], "at": now_iso(),
                  "failed_ts": time.time(), "due": due}
+        note = (run.get("run_opts") or {}).get(ATTACH_OPT)
+        if note and r[0] == r[1]:  # ghi chú thuộc tin ĐẦU của run (tin steer thêm vào run không mang theo ghi chú của nó)
+            entry["attach_note"] = str(note)
         self._save(conv["id"], entry)
         if due is not None:
             self._arm(conv["id"], due - time.time())
@@ -255,6 +270,8 @@ class TurnRetry:
             self.clear(cid, "message_gone")
             return "dropped:message"
         cls = e.get("class")
+        if cls == "auth" and why == "timer" and self._probe_auth(cid):
+            return "waiting:auth_probe"
         if cls == "auth" and why != "account.switched" and getattr(self.hub.runs, "auth_block", None):
             return "waiting:auth"
         if cls == "rate_limit" and why != "account.switched":
@@ -277,7 +294,7 @@ class TurnRetry:
         ch = conv["channel"]
         _w = mgr.ws.maybe(conv.get("workstream_id")) if conv.get("workstream_id") else None
         try:
-            run = mgr._submit(conv, prompts.chat_prompt(ch, cid, f"{note}\n\n{row[0]}", result_only=prompts.result_only(ch, mgr._slack_reply_mode()),
+            run = mgr._submit(conv, prompts.chat_prompt(ch, cid, f"{note}\n\n{row[0]}{e.get('attach_note') or ''}", result_only=prompts.result_only(ch, mgr._slack_reply_mode()),
                                                         workstream=mgr.ws.label(_w) if _w else None),
                               kind="chat", budget=mgr.cfg("chat_budget_usd"), extra_opts={RETRY_OPT: int(e["message_id"])})
         except Exception as ex:  # best-effort: ESTOP / đóng băng / ngân sách… → bỏ, người gửi lại tay (đã báo trong tin lỗi)
@@ -288,6 +305,37 @@ class TurnRetry:
         self._audit(cid, e, why, ok=True, run_id=run["id"])
         log.info("chạy lại câu hỏi của hội thoại %s (lớp %s, do %s) → run %s", cid, cls, why, run["id"])
         return "submitted"
+
+    def _probe_auth(self, cid: str) -> bool:
+        """Hẹn tới hạn của câu hỏi lớp `auth`: dò `claude auth status` NGOÀI luồng gọi (async). False = không có event loop → xử lý như cũ."""
+        from ..aiotasks import spawn
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        spawn(self._probe_auth_async(cid), name=f"manager-retry-auth-probe:{cid}")
+        return True
+
+    async def _probe_auth_async(self, cid: str) -> None:
+        runs = self.hub.runs
+        ok = await runs._auth_ok(None)
+        e = self.get(cid)
+        if e is None:
+            return
+        if ok is True:
+            if runs.auth_block:
+                log.info("chạy lại lượt chat: claude đã đăng nhập lại — gỡ cờ chặn")
+                runs.clear_auth_block(by="auto_recheck")
+                runs.tick()
+            self.fire(cid, "auth_probe")
+            return
+        delay = float(self.cfg("auth_probe_s", 300))
+        if delay <= 0:
+            self._save(cid, {**e, "due": None})
+            return
+        self._save(cid, {**e, "due": time.time() + delay})
+        self._arm(cid, delay)
 
     def _audit(self, cid: str, e: dict[str, Any], why: str, *, ok: bool, run_id: str | None = None, error: str | None = None) -> None:
         try:
