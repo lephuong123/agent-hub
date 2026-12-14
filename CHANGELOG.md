@@ -10,12 +10,28 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
-- Báo cáo việc xong không còn bị mất hay gửi trùng ở ca biên: lỗi dựng thẻ thì điều phối viên báo thay, hai tin cùng lúc cho một việc chỉ còn một, tóm tắt dài cắt gọn theo đoạn/câu (không cắt giữa bảng, khối mã hay emoji).
-- Ngắt mạch việc nền phủ cả lịch của điều phối viên (lỗi lặp → tự tạm dừng như lịch của agent); cổng eval hoãn thay vì chấm điểm 0 khi bộ chấm LLM đang bị ngắt mạch.
-- **Lỗi, chờ, treo — bớt ca biên:** câu hỏi điều phối viên tự trả lời lại sau lỗi tạm thời vẫn thấy ảnh/tệp bạn gửi kèm, và lỗi đăng nhập thoáng qua được dò lại định kỳ (`manager.turn_retry.auth_probe_s`) thay vì chờ cả ngày; việc có việc cha đã xong rồi mới lưu trữ không còn bị báo "bị chặn"; chỉ hỏi "chạy lệnh giúp" khi lý do chặn có khối lệnh hoặc dòng `$ …`; banner trên mọi trang khi cảnh báo an ninh không gửi tới chat nào; điều phối viên cho phép muộn mà hết ngân sách ngày thì chờ ngân sách thay vì báo lỗi.
+---
+
+## v0.2.52 — 2026-12-14
+
+Làm nốt phần còn lại của đợt "trả lời gọn, thấy việc đang chạy" (v0.2.51): mất đăng nhập Claude xử lý bằng một nút, thẻ việc trên web luôn cập nhật, báo cáo việc xong không còn mất/trùng ở ca biên. Kế hoạch: `docs/dev-notes/plan-reply-ux-followups.md` (#293). Thay đổi: #297.
+
+### Mất đăng nhập Claude
+- **Bấm một nút thay vì đọc hướng dẫn:** tin Telegram/Slack có nút «Đăng nhập lại» (mở trang Tài khoản Claude, khi đã đặt `web.public_origin`) và «Đổi tài khoản» (khi có hơn một tài khoản); tin này luôn được gửi kể cả khi bạn đã tự chọn danh sách sự kiện (tắt bằng `notify.<kênh>.auth_alerts: false`). Trên web, tin lỗi của điều phối viên có nút «Thử lại ngay» và link trang Tài khoản Claude. Ở Studio nhiều người, chỉ chủ cuộc trò chuyện bấm «Thử lại ngay» được.
+- Lỗi đăng nhập thoáng qua được dò lại định kỳ (`manager.turn_retry.auth_probe_s`) thay vì chờ cả ngày.
+
+### Theo dõi việc trên web
 - Trang Điều phối: thẻ việc và dải việc luôn cập nhật (nhiều thẻ, việc ở nhiều cuộc trò chuyện, hội thoại > 50 việc); bấm việc mở panel bên phải; "Chờ ngân sách" hiện cả ở trang Điều phối, `/luotchay` và tin Telegram/Slack; "đang gõ…" bật lại sau khi bạn duyệt giữa lượt.
 - Văn phòng 3D: tài liệu báo cáo trong chat hiện thành dòng "📄 tên — mở", bấm để đọc ngay trên màn hình; trên web, tin chỉ gồm một khối mã và tin nhịp định kỳ không còn bị thu gọn "Xem đầy đủ" (ngưỡng chỉnh ở `manager.report.collapse_chars`).
-- **Mất đăng nhập Claude — bấm một nút thay vì đọc hướng dẫn:** tin Telegram/Slack có nút «Đăng nhập lại» (mở trang Tài khoản Claude, khi đã đặt `web.public_origin`) và «Đổi tài khoản» (khi có hơn một tài khoản); tin này luôn được gửi kể cả khi bạn đã tự chọn danh sách sự kiện (tắt bằng `notify.<kênh>.auth_alerts: false`). Trên web, tin lỗi của điều phối viên có nút «Thử lại ngay» và link trang Tài khoản Claude.
+
+### Báo cáo, lỗi, việc treo — bớt ca biên
+- Báo cáo việc xong không còn bị mất hay gửi trùng: lỗi dựng thẻ thì điều phối viên báo thay, hai tin cùng lúc cho một việc chỉ còn một, tóm tắt dài cắt gọn theo đoạn/câu (không cắt giữa bảng, khối mã hay emoji).
+- Câu hỏi điều phối viên tự trả lời lại sau lỗi tạm thời vẫn thấy ảnh/tệp bạn gửi kèm; việc có việc cha đã xong rồi mới lưu trữ không còn bị báo "bị chặn"; chỉ hỏi "chạy lệnh giúp" khi lý do chặn có khối lệnh hoặc dòng `$ …`; banner trên mọi trang khi cảnh báo an ninh không gửi tới chat nào; điều phối viên cho phép muộn mà hết ngân sách ngày thì chờ ngân sách thay vì báo lỗi.
+- Ngắt mạch việc nền phủ cả lịch của điều phối viên (lỗi lặp → tự tạm dừng như lịch của agent); cổng eval hoãn thay vì chấm điểm 0 khi bộ chấm LLM đang bị ngắt mạch.
+
+### Lưu ý khi cập nhật
+- Không có migration. Tin "Mất đăng nhập Claude" giờ luôn được gửi; không muốn nhận thì `cfharness config set notify.telegram.auth_alerts false` (hoặc `notify.slack.auth_alerts`).
+- Nút «Đăng nhập lại» trong chat chỉ hiện khi đã đặt `web.public_origin`.
 
 ---
 
