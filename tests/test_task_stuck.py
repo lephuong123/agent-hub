@@ -36,7 +36,10 @@ def hub(hub_home):
     h.agents.create({"id": "w1", "name": "w1", "role": "worker"})
     h.rt = rt  # type: ignore[attr-defined]
     yield h
-    rt.release()
+    try:
+        rt.release()
+    except RuntimeError:  # loop của test đã đóng trước teardown fixture đồng bộ (thỉnh thoảng) — cổng giữ không còn ai chờ
+        pass
     h.runs.shutting_down = True
     h.store.close()
 
