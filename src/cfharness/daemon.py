@@ -132,7 +132,8 @@ class Daemon:
             "run.logs": self._run_logs,
             "estop.set": lambda p: self.hub.runs.set_estop(bool(_req(p, "on")), reason=p.get("reason"), stop_running=bool(p.get("stop_running"))),
             # + `auth_block` (chỉ bool): banner "Mất đăng nhập Claude" trên mọi trang web đi cùng lời gọi số menu sẵn có (plan-reply-ux D2)
-            "estop.get": lambda p: {**self.hub.runs.estop, "auth_block": bool(self.hub.runs.auth_block)},
+            "estop.get": lambda p: {**self.hub.runs.estop, "auth_block": bool(self.hub.runs.auth_block),
+                                    "alerts_undeliverable": self._alerts_undeliverable()},
             "config.get": self._config_get,
             "config.set": self._config_set,
             "events.query": self._events_query,
@@ -424,6 +425,10 @@ class Daemon:
         if key.startswith("hub."):
             self.hub.runs.tick()  # vd tăng max_concurrent_runs → khởi chạy run đang chờ ngay
         return {key: value}
+
+    def _alerts_undeliverable(self) -> list[str]:
+        """Kênh chat đang bật mà cảnh báo an ninh không tới chat nào (plan-reply-ux F5) — banner ở mọi trang web, chỉ tên kênh."""
+        return [n for n in ("telegram", "slack") if (b := getattr(self.hub, n, None)) is not None and b.security_undeliverable()]
 
     def _auth_reset(self, p: dict[str, Any]) -> dict[str, Any]:
         self.hub.runs.clear_auth_block()

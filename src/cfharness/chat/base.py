@@ -398,6 +398,19 @@ class ChatBot:
             log.warning("%s: chat %s không tới được (%s) — ngừng gửi thông báo tới chat này", self.NAME, chat_id, reason)
         return new
 
+    def security_undeliverable(self) -> bool:
+        """Kênh đang bật mà MỌI chat nhận cảnh báo an ninh (`security_chats`) đều không tới được → cảnh báo an ninh không đến ai.
+        Banner trên web (estop.get `alerts_undeliverable` → base.html). Chỉ đọc hub_state — rẻ, gọi mỗi lần làm mới số trên menu."""
+        try:
+            if not self.token():
+                return False
+            chats = self.security_chats()
+            dead = self.unreachable()
+        except Exception:  # best-effort: banner phụ, lỗi đọc trạng thái kênh không được làm hỏng estop.get
+            log.debug("%s: không đọc được trạng thái chat cảnh báo an ninh", self.NAME, exc_info=True)
+            return False
+        return bool(chats) and all(c in dead for c in chats)
+
     def mark_reachable(self, chat_id: Any) -> None:
         st = self._state(self.unreachable_key())
         if st.pop(str(chat_id), None) is not None:
