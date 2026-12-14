@@ -102,7 +102,7 @@ class LearningOps:
         gq = getattr(getattr(self.hub, "learning", None), "graph_quality", None)
         if gq is not None:  # graph memory PR quality: chốt độ tin cậy theo kết quả run (sau regression check) + consolidation đến hạn
             try:
-                g = gq.tick()
+                g = await gq.tick_async()
                 if g:
                     out["graph"] = g
             except Exception:  # pragma: no cover - vòng nền không được chết

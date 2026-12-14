@@ -162,8 +162,7 @@ class Curator:
     def idle_for_min(self) -> float:
         if self.hub.runs.active:
             return 0.0
-        r = self.hub.store.conn.execute("SELECT MAX(COALESCE(ended_at, queued_at)) FROM runs").fetchone()
-        last = _parse(r[0]) if r else None
+        last = _parse(self.hub.store.last_activity_at())
         if last is None:
             return 1e9
         return (datetime.now(timezone.utc) - last).total_seconds() / 60

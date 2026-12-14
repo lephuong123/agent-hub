@@ -158,28 +158,49 @@ class GraphQuality:
     def settle(self, *, now: datetime | None = None) -> dict[str, Any]:
         """Chốt các lượt dùng chưa chốt (và lật `up` → `down` khi run hoá ra xấu). Idempotent."""
         now = now or datetime.now(timezone.utc)
+        rows, bad = self._settle_read(now)
+        return self._settle_apply(rows, bad, now)
+
+    async def settle_async(self, *, now: datetime | None = None) -> dict[str, Any]:
+        """Như `settle` nhưng phần ĐỌC (lượt dùng trong lookback + run xấu: 3 truy vấn theo lô) chạy trên luồng đọc; phần ghi giữ trên
+        loop (writer duy nhất). Vòng nền dùng bản này (faults.log: `_bad_runs`/`settle` đứng loop)."""
+        now = now or datetime.now(timezone.utc)
+        rows, bad = await self.hub.store.read(self._settle_read, now)
+        return self._settle_apply(rows, bad, now)
+
+    def _settle_read(self, now: datetime) -> tuple[list[dict[str, Any]], dict[str, str]]:
         since = _iso(now - timedelta(days=float(self.cfg("lookback_days"))))
-        settle_before = now - timedelta(hours=float(self.cfg("settle_h")))
-        up, down = float(self.cfg("confidence_up")), float(self.cfg("confidence_down"))
         rows = [dict(r) for r in self.conn.execute(
             "SELECT u.id, u.fact_id, u.run_id, u.outcome, u.delta, r.status, r.ended_at FROM mem_fact_uses u LEFT JOIN runs r ON r.id=u.run_id "
             "WHERE (u.outcome IS NULL OR u.outcome='up') AND u.used_at>=?", (since,))]
-        bad = self._bad_runs(sorted({r["run_id"] for r in rows if r["run_id"]}))
+        return rows, self._bad_runs(sorted({r["run_id"] for r in rows if r["run_id"]}))
+
+    def _settle_apply(self, rows: list[dict[str, Any]], bad: dict[str, str], now: datetime) -> dict[str, Any]:
+        """Ghi theo `rows` đã đọc. Mỗi UPDATE kèm điều kiện `outcome` như lúc đọc và chỉ cộng độ tin cậy khi đúng một dòng đổi —
+        lượt chốt khác (RPC `learn.graph_settle`) chạy xen giữa lượt đọc (luồng đọc) và lượt ghi thì không cộng hai lần."""
+        settle_before = now - timedelta(hours=float(self.cfg("settle_h")))
+        up, down = float(self.cfg("confidence_up")), float(self.cfg("confidence_down"))
         stats = {"up": 0, "down": 0, "neutral": 0, "flipped": 0, "pending": 0}
         ts = _iso(now)
+
+        def mark(r: dict[str, Any], outcome: str, delta: float | None) -> bool:
+            sql = "UPDATE mem_fact_uses SET outcome=?, " + ("delta=?, " if delta is not None else "") + "settled_at=? WHERE id=? AND outcome IS ?"
+            args = [outcome, *([delta] if delta is not None else []), ts, r["id"], r["outcome"]]
+            return self.conn.execute(sql, args).rowcount == 1
+
         with self.hub.store.tx():
             for r in rows:
                 if r["run_id"] in bad:
                     delta = -down - (float(r["delta"] or 0) if r["outcome"] == "up" else 0.0)
-                    self._bump(r["fact_id"], delta)
-                    self.conn.execute("UPDATE mem_fact_uses SET outcome='down', delta=?, settled_at=? WHERE id=?", (-down, ts, r["id"]))
-                    stats["flipped" if r["outcome"] == "up" else "down"] += 1
+                    if mark(r, "down", -down):
+                        self._bump(r["fact_id"], delta)
+                        stats["flipped" if r["outcome"] == "up" else "down"] += 1
                     continue
                 if r["outcome"] == "up":
                     continue
                 if r["status"] is None and r["run_id"]:  # run không còn (đã purge) → trung lập
-                    self.conn.execute("UPDATE mem_fact_uses SET outcome='neutral', settled_at=? WHERE id=?", (ts, r["id"]))
-                    stats["neutral"] += 1
+                    if mark(r, "neutral", None):
+                        stats["neutral"] += 1
                     continue
                 if r["status"] not in TERMINAL:
                     stats["pending"] += 1
@@ -189,12 +210,12 @@ class GraphQuality:
                     stats["pending"] += 1  # còn trong thời gian chờ correction/rollback
                     continue
                 if r["status"] == "completed":
-                    self._bump(r["fact_id"], up)
-                    self.conn.execute("UPDATE mem_fact_uses SET outcome='up', delta=?, settled_at=? WHERE id=?", (up, ts, r["id"]))
-                    stats["up"] += 1
+                    if mark(r, "up", up):
+                        self._bump(r["fact_id"], up)
+                        stats["up"] += 1
                 else:
-                    self.conn.execute("UPDATE mem_fact_uses SET outcome='neutral', settled_at=? WHERE id=?", (ts, r["id"]))
-                    stats["neutral"] += 1
+                    if mark(r, "neutral", None):
+                        stats["neutral"] += 1
         return stats
 
     # ================================================================== consolidation
@@ -284,23 +305,25 @@ class GraphQuality:
         return {"scope": scope, "owner": owner, "ops": ops, "merges": sum(1 for o in ops if o["action"] == "merge_entity"),
                 "supersedes": sum(1 for o in ops if o["action"] == "supersede_fact"), "conf": conf}
 
-    def consolidate(self, *, dry_run: bool = False, scope: str | None = None, owner: str | None = None) -> dict[str, Any]:
-        """Một lượt consolidation mọi tầng (hoặc một tầng). Ghi qua pipeline (created_by=curator) — mỗi tầng một proposal."""
+    def consolidate(self, *, dry_run: bool = False, scope: str | None = None, owner: str | None = None,
+                    plans: dict[tuple[str, str], dict[str, Any] | None] | None = None) -> dict[str, Any]:
+        """Một lượt consolidation mọi tầng (hoặc một tầng). Ghi qua pipeline (created_by=curator) — mỗi tầng một proposal.
+        `plans` = kế hoạch đã dựng sẵn (`_plan_all`, luồng đọc — vòng nền); None = dựng tại chỗ như trước."""
         from ..errors import Blocked, HubError
 
         ks = self.hub.knowledge
         out: list[dict[str, Any]] = []
-        for sc, ow in self._tiers():
+        for sc, ow in (list(plans) if plans is not None else self._tiers()):
             if scope and sc != scope or (owner and ow != owner):
                 continue
             own = None if sc == "global" else ow
             from ..knowledge.graph import graph_key
 
-            if ks.is_pinned(sc, own, "graph", graph_key(sc, own)):
+            if (plans[(sc, ow)] is None) if plans is not None else ks.is_pinned(sc, own, "graph", graph_key(sc, own)):
                 out.append({"scope": sc, "owner": ow, "status": "skipped", "reason": "pinned"})
                 continue
-            plan = self.plan_tier(sc, ow)
-            if not plan["ops"]:
+            plan = plans[(sc, ow)] if plans is not None else self.plan_tier(sc, ow)
+            if not plan or not plan["ops"]:
                 continue
             item = {"scope": sc, "owner": ow, "merges": plan["merges"], "supersedes": plan["supersedes"], "ops": len(plan["ops"])}
             if dry_run:
@@ -345,6 +368,33 @@ class GraphQuality:
             c = self.consolidate()
             if c["tiers"]:
                 out["consolidate"] = c
+        return out
+
+    async def tick_async(self) -> dict[str, Any]:
+        """Như `tick` cho vòng nền `learning_ops`: phần đọc của settle + kế hoạch consolidation chạy trên luồng đọc."""
+        out: dict[str, Any] = {}
+        t = time.monotonic()
+        if t - self._last_settle >= float(self.cfg("settle_interval_s")):
+            self._last_settle = t
+            s = await self.settle_async()
+            if any(s[k] for k in ("up", "down", "flipped")):
+                out["settle"] = s
+        if self.consolidate_due():
+            plans = await self.hub.store.read(self._plan_all)
+            c = self.consolidate(plans=plans)
+            if c["tiers"]:
+                out["consolidate"] = c
+        return out
+
+    def _plan_all(self) -> dict[tuple[str, str], dict[str, Any] | None]:
+        """Kế hoạch consolidation của mọi tầng (CHỈ đọc — chạy được trên luồng đọc). None = tầng bị ghim (consolidate tự báo skipped)."""
+        from ..knowledge.graph import graph_key
+
+        ks = self.hub.knowledge
+        out: dict[tuple[str, str], dict[str, Any] | None] = {}
+        for sc, ow in self._tiers():
+            own = None if sc == "global" else ow
+            out[(sc, ow)] = None if ks.is_pinned(sc, own, "graph", graph_key(sc, own)) else self.plan_tier(sc, ow)
         return out
 
     # ================================================================== thống kê / lịch sử (CLI `learn graph`)

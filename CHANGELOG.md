@@ -55,6 +55,7 @@ Làm nốt phần còn lại của đợt "trả lời gọn, thấy việc đan
 ### Lưu ý khi cập nhật
 - Không có migration. Tin "Mất đăng nhập Claude" giờ luôn được gửi; không muốn nhận thì `cfharness config set notify.telegram.auth_alerts false` (hoặc `notify.slack.auth_alerts`).
 - Nút «Đăng nhập lại» trong chat chỉ hiện khi đã đặt `web.public_origin`.
+- **Hub bớt đứng hình (chat, web, Telegram không còn chờ hàng giây):** các việc nền đọc nhiều dữ liệu — đo "hub rảnh" của curation, chốt độ tin cậy memory graph, theo dõi hồi quy sau thay đổi tri thức, nhịp điều phối viên — giờ đọc ở luồng riêng thay vì trên vòng xử lý chính của daemon; mỗi lượt kiểm công cụ của agent (guard) không còn chạy `git` hay băm file trên vòng chính, không còn tính chi phí tài khoản Claude chỉ để tìm thư mục cấu hình; nhận diện người gọi và khởi chạy run bớt truy vấn thừa. Kết quả không đổi. Có test chặn tái phạm (`tests/test_event_loop_blocking.py`).
 
 ---
 

@@ -181,8 +181,17 @@ class CurationService:
     def idle_minutes(self) -> float:
         if self.hub.runs.active or self.hub.runs.queue:
             return 0.0
-        r = self.conn.execute("SELECT MAX(COALESCE(ended_at, queued_at)) FROM runs").fetchone()
-        last = _parse(r[0]) if r else None
+        return self._idle_from(self.hub.store.last_activity_at())
+
+    async def idle_minutes_async(self) -> float:
+        """Như `idle_minutes` nhưng phần đọc DB chạy trên luồng đọc (vòng nền `tick` — không chặn event loop)."""
+        if self.hub.runs.active or self.hub.runs.queue:
+            return 0.0
+        return self._idle_from(await self.hub.store.read(self.hub.store.last_activity_at))
+
+    @staticmethod
+    def _idle_from(ts: str | None) -> float:
+        last = _parse(ts)
         return 1e9 if last is None else (datetime.now(timezone.utc) - last).total_seconds() / 60
 
     # ------------------------------------------------------------------ đọc skill
@@ -664,7 +673,7 @@ class CurationService:
         out: dict[str, Any] = {}
         if not c.get("enabled", True) or self._busy or self.hub.runs.estop.get("on"):
             return out
-        if self.idle_minutes() < float(c.get("min_idle_min") or 0):
+        if await self.idle_minutes_async() < float(c.get("min_idle_min") or 0):
             return {"skipped": "not_idle"}
         now = now or datetime.now(timezone.utc)
         st = self.state()

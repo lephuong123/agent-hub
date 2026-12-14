@@ -249,7 +249,9 @@ class GuardService:
 
         return profiles.knob(self.hub.config, key)
 
-    def context_for(self, run: dict[str, Any] | None, cwd: str | None = None) -> GuardContext:
+    def context_for(self, run: dict[str, Any] | None, cwd: str | None = None, *, repo_deny: list[str] | None = None) -> GuardContext:
+        """`repo_deny` = mẫu chặn theo repo đã tính sẵn cho đúng cwd này (`check` tính trong thread — `git rev-parse`/`git remote -v`);
+        None = tính tại chỗ."""
         from . import profiles
 
         c = cwd or (run or {}).get("cwd") or os.getcwd()
@@ -271,7 +273,7 @@ class GuardService:
             checkpoint_root=((run or {}).get("checkpoint") or {}).get("root") if ((run or {}).get("checkpoint") or {}).get("kind") == "git" else None,
             manager_run=str(((run or {}).get("run_opts") or {}).get("hub_self") or "") == "manager",
             local_only=bool(run) and _run_local_only(self.hub, run),
-            repo_deny=tuple(self.repo_deny_patterns(c)),
+            repo_deny=tuple(self.repo_deny_patterns(c) if repo_deny is None else repo_deny),
             repo_deny_lookup=self.repo_deny_patterns,
             extra_write_roots=tuple(os.path.realpath(os.path.expanduser(str(x))) for x in ((self.hub.config.get("guard.sandbox") or {}).get("extra_allow_write") or []))
             + tuple(self.run_extra_write_roots(run, roots)),
@@ -977,12 +979,22 @@ class GuardService:
                 "message": f"[cfharness] Claude in Chrome is busy: another cfharness run is using the owner's Chrome ({who}).{fallback}"}
 
     # ------------------------------------------------------------------ lease theo file (workspace-parallel E, guard.repo_lock: files)
-    def lease_check(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext) -> dict[str, Any] | None:
+    async def lease_check_async(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext) -> dict[str, Any] | None:
+        """Như `lease_check` nhưng I/O (băm file, `git diff --cached`) chạy trong thread trước (`leases.io_needed` → `run_io`); phần đọc/ghi
+        `file_leases` vẫn đồng bộ trên loop (lấy lease nguyên tử, không await xen giữa)."""
+        from . import leases
+
+        need = leases.io_needed(self.hub, run, tool_name, tool_input, str(ctx.cwd))
+        io = await asyncio.to_thread(leases.run_io, need) if need else None
+        return self.lease_check(run, channel, tool_name, tool_input, ctx, io=io)
+
+    def lease_check(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext,
+                    io: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """Chế độ `files`: Edit/Write… lấy lease file; Bash đổi trạng thái chung cần độc quyền (guard/leases.py). None = đi tiếp luồng
         guard; dict = deny NGAY (không mở approval — điều phối, không phải quyền; trust full cũng chịu). Lỗi → ném ra (fail-closed)."""
         from . import leases
 
-        hit = leases.check(self.hub, run, tool_name, tool_input, str(ctx.cwd))
+        hit = leases.check(self.hub, run, tool_name, tool_input, str(ctx.cwd), io=io)
         if hit is None:
             return None
         v = Verdict("uncertain", hit["rule"], "file", hit["reason"][:500], [str(hit.get("path") or hit.get("key") or "")[:300]])
@@ -1280,8 +1292,11 @@ class GuardService:
             v = Verdict("uncertain", "estop", None, "ESTOP đang bật")
             self._record(run, channel, tool_name, tool_input, v, "deny")
             return {"decision": "deny", "reason": "[cfharness] Emergency stop is on — all tool calls are blocked. End your turn."}
-        ctx = self.context_for(run, p.get("cwd") if channel == "hook" and p.get("cwd") else None)
-        lease = self.lease_check(run, channel, tool_name, tool_input, ctx)  # điều phối file chung — TRƯỚC lối tắt trust (như khoá Chrome)
+        hook_cwd = p.get("cwd") if channel == "hook" and p.get("cwd") else None
+        # mẫu chặn theo repo chạy `git` (rev-parse + remote -v mỗi repo đã đặt) — tính trong thread, không chặn event loop ở mỗi lượt gọi tool
+        rd = await asyncio.to_thread(self.repo_deny_patterns, hook_cwd or run.get("cwd") or os.getcwd())
+        ctx = self.context_for(run, hook_cwd, repo_deny=rd)
+        lease = await self.lease_check_async(run, channel, tool_name, tool_input, ctx)  # điều phối file chung — TRƯỚC lối tắt trust (như khoá Chrome)
         if lease is not None:
             return lease
         heavy = self.heavy_check(run, channel, tool_name, tool_input, ctx)  # slot lệnh nặng / node_modules dùng chung — cũng TRƯỚC trust
