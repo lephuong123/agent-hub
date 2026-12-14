@@ -389,9 +389,10 @@ class RunManager:
                 f"Chi tiết: {ab.get('message', '')[:200]}",
                 data={"auth_block": ab},
             )
-        from .kind_breaker import check as _kind_check
+        from .kind_breaker import breaker_kind as _breaker_kind, check as _kind_check
 
-        _kind_check(self.hub, kind)  # plan-reply-ux D2: loại việc nền đang bị ngắt mạch vì lỗi lặp → Blocked{data.kind_paused}
+        # plan-reply-ux D2: loại việc nền đang bị ngắt mạch vì lỗi lặp → Blocked{data.kind_paused} (F6: cả lịch đích điều phối viên)
+        _kind_check(self.hub, _breaker_kind(kind, run_opts))
         if agent["status"] == "paused" and check_paused:
             why = (self.store.state_get("import_paused") or {}).get(agent_id) or {}  # hub import: workspace chưa có ở máy này (transfer_repos)
             extra = ""
@@ -1587,10 +1588,10 @@ class RunManager:
 
     def _record_kind(self, ar: ActiveRun, outcome: str, error: str | None) -> None:
         """plan-reply-ux D2: đếm lỗi theo LOẠI run cho cầu dao `hub.kind_breaker` (chỉ việc nền trong `runs.kind_breaker.kinds`)."""
-        from .kind_breaker import record
+        from .kind_breaker import breaker_kind, record
 
-        kind = (self.store.get_run(ar.run_id) or {}).get("kind")
-        record(self.hub, kind, outcome, error, run_id=ar.run_id, agent_id=ar.agent_id)
+        run = self.store.get_run(ar.run_id) or {}
+        record(self.hub, breaker_kind(run.get("kind"), run.get("run_opts")), outcome, error, run_id=ar.run_id, agent_id=ar.agent_id)
 
     def _check_truncation(self, ar: ActiveRun, h: RunHandle, res: dict[str, Any]) -> None:
         """PR2: Ollama cắt im lặng prompt vượt ngữ cảnh đang nạp còn ~một nửa → so input token từng lượt với ngữ cảnh THỰC (/api/ps) ở
