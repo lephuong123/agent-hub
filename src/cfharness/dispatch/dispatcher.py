@@ -24,7 +24,7 @@ Kết quả run (listener bus → `call_soon`, idempotent vì chỉ xử lý khi
   event `ratelimit.gate`): tới lúc reset dispatcher không claim task nào (`wait_reason=rate_limit_reset`). Không biết → backoff
   30 s nhân đôi tới 10 phút như cũ.
 - Nhiều tài khoản Claude (`docs/dev-notes/plan-claude-accounts.md`): cổng và trạng thái hạn mức tính THEO TÀI KHOẢN
-  (`hub_state.rate_limit_gates` / `rate_limit_by_account`, khoá = `runs.account_id` của run hoặc tài khoản đang dùng,
+  (`hub_state.rate_limit_gates` / `rate_limit_by_account`, khoá = `runs.account_key` của run (`claude:<id>` → id trần; `codex:<id>`) hoặc tài khoản đang dùng,
   `"_default"` khi chưa cấu hình). Dispatcher chỉ xét cổng của tài khoản ĐANG dùng; khoá cũ `rate_limit` / `rate_limit_gate`
   luôn là bản của tài khoản đang dùng. KHÔNG tự đổi tài khoản: chỉ phản ứng khi NGƯỜI đổi (event `account.switched`) —
   task chờ hạn mức reset chạy lại ngay, task `blocked` vì "claude chưa đăng nhập" về `ready`.
@@ -286,13 +286,19 @@ class TaskDispatcher:
         return self.store.state_get(ACTIVE_ACCOUNT_KEY) or DEFAULT_ACCOUNT
 
     def account_of_run(self, run_id: str | None) -> str:
-        """Tài khoản của một run: `runs.account_id` (ghi lúc spawn, migration v25). NULL = spawn lúc CHƯA cấu hình tài khoản
+        """Tài khoản của một run: `runs.account_key` (ghi lúc spawn, migration v44; trước đó `runs.account_id`, v25). NULL = spawn lúc CHƯA cấu hình tài khoản
         (con trỏ None) → `"_default"`, KHÔNG phải tài khoản đang dùng bây giờ (người có thể đã đổi sau khi run spawn). Chỉ khi
         không có run (event không gắn run / run không tồn tại) mới coi là tài khoản đang dùng."""
         if run_id:
-            row = self.conn.execute("SELECT account_id FROM runs WHERE id=?", (run_id,)).fetchone()
+            row = self.conn.execute("SELECT account_key, account_id FROM runs WHERE id=?", (run_id,)).fetchone()
             if row is not None:
-                return str(row[0]) if row[0] else DEFAULT_ACCOUNT
+                from ..runtime.accounts import gate_key, key_kind
+
+                # v44: run codex/grok → `account_key` (`codex:<id>`); run Claude → `account_id` (id trần, như trước v44) rồi tới
+                # `account_key` (`claude:<id>` → id trần); không có gì → `_default`
+                if key_kind(row[0]):
+                    return str(row[0])
+                return str(row[1]) if row[1] else (gate_key(row[0]) or DEFAULT_ACCOUNT)
         return self.active_account()
 
     def active_account_for(self, key: str | None) -> str:

@@ -1585,9 +1585,11 @@ async def costs_page(request: Request) -> Response:
     by_agent = await rpc(request, "report.cost", {"by": "agent", "since": since})
     by_day = await rpc(request, "report.cost", {"by": "day", "since": since})
     by_team = await rpc(request, "report.cost", {"by": "team", "since": since})
+    by_account = await rpc(request, "report.cost", {"by": "account", "since": since})
     rep = await rpc(request, "report.get", {"since": since})
     snap = await rpc(request, "tui.snapshot")
-    return await render(request, "costs.html", {"nav": "costs", "by_agent": by_agent, "by_day": by_day, "by_team": by_team, "rep": rep, "days": days,
+    return await render(request, "costs.html", {"nav": "costs", "by_agent": by_agent, "by_day": by_day, "by_team": by_team, "by_account": by_account,
+                                                "rep": rep, "days": days,
                                                 "hub": snap.get("hub") or {}})
 
 

@@ -27,6 +27,7 @@
   {% for r in by_agent.rows %}<tr><td><a href="/agents/{{ r.agent }}">{{ r.agent }}</a></td><td class="num">{{ r.runs }}</td><td class="num">{{ r.cost_usd|cost }}</td></tr>{% endfor %}
   </tbody></table>{% endif %}
   {% if by_team.rows %}<h3>Theo team</h3><table class="tbl"><tbody>{% for r in by_team.rows %}<tr><td>{{ '(không thuộc team)' if r.team == '(adhoc)' else r.team }}</td><td class="num">{{ r.runs }}</td><td class="num">{{ r.cost_usd|cost }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+  {% if by_account and by_account.rows %}<h3>Theo tài khoản AI</h3><table class="tbl"><tbody>{% for r in by_account.rows %}<tr><td>{% if r.account == '-' %}(không tài khoản — model local / chưa chạy){% else %}<code>{{ r.account }}</code>{% endif %}</td><td class="num">{{ r.runs }}</td><td class="num">{{ r.cost_usd|cost }}</td></tr>{% endfor %}</tbody></table>{% endif %}
 </section>
 </div>
 <div class="grid2">

@@ -1059,6 +1059,10 @@ MIGRATIONS: list[str] = [
     # chạy theo lý do". Duy trì bằng TRIGGER (mọi writer của `wait_reason`: TaskService, dispatcher, hub_transfer SQL thô). Python để chạy
     # lại an toàn (cột đã có → bỏ qua).
     "store.migrate_v43_task_waits",
+    # v44 — tài khoản theo runtime (PR-D0): `runs.runtime` (claude|codex|grok) + `runs.account_key` (`<kind>:<id>`, vd `claude:a_1234abcd`,
+    # `claude:_default`, `codex:machine`) + index (account_key, ended_at). `runs.account_id` từ nay CHỈ là tài khoản Claude (NULL cho run
+    # codex/grok). Backfill: xem `migrate_v44_runs_account_key`. Python để chạy lại an toàn.
+    "store.migrate_v44_runs_account_key",
 ]
 
 
@@ -1158,6 +1162,36 @@ def migrate_v39_privacy(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS runs_data_label ON runs(data_label) WHERE data_label IS NOT NULL")
     for t in PRIVACY_TRIGGERS:
         conn.execute(t)
+
+
+def migrate_v44_runs_account_key(conn: sqlite3.Connection) -> None:
+    """Backfill (chỉ run đã spawn — `started_at` có giá trị; run chưa spawn chưa có tài khoản):
+    - `runtime`: `account_id` dạng `codex:…`/`grok:…` (từ v0.2.4x) → runtime đó; không thì tên binary `argv_redacted[0]` chứa
+      `codex`/`grok` (binary khác → claude); không có argv thì `agents.runtime` hiện tại (NULL → claude).
+    - `account_key`: `codex:…`/`grok:…` giữ nguyên; run claude provider cloud → `claude:<account_id | _default>` (NULL = spawn lúc chưa
+      cấu hình tài khoản — đúng khoá cổng `_default` của dispatcher); run model local / codex·grok cũ không biết tài khoản → NULL.
+    - `account_id` của run KHÔNG phải claude → NULL (bản cũ ghi nhầm tài khoản Claude đang dùng cho run codex/grok → chi phí "hôm nay"
+      của tài khoản Claude bị cộng nhầm)."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
+    for c in ("runtime", "account_key"):
+        if c not in have:
+            conn.execute(f"ALTER TABLE runs ADD COLUMN {c} TEXT")
+    argv0 = "lower(CASE WHEN json_valid(r.argv_redacted) THEN COALESCE(json_extract(r.argv_redacted, '$[0]'), '') ELSE '' END)"
+    conn.execute(f"""UPDATE runs AS r SET runtime = CASE
+            WHEN r.account_id LIKE 'codex:%' THEN 'codex'
+            WHEN r.account_id LIKE 'grok:%' THEN 'grok'
+            WHEN {argv0} LIKE '%codex%' THEN 'codex'
+            WHEN {argv0} LIKE '%grok%' THEN 'grok'
+            WHEN {argv0} <> '' THEN 'claude'
+            ELSE COALESCE((SELECT a.runtime FROM agents a WHERE a.id = r.agent_id AND a.runtime IN ('claude', 'codex', 'grok')), 'claude') END
+        WHERE r.runtime IS NULL AND r.started_at IS NOT NULL""")
+    conn.execute("""UPDATE runs SET account_key = CASE
+            WHEN account_id LIKE 'codex:%' OR account_id LIKE 'grok:%' THEN account_id
+            WHEN runtime = 'claude' AND COALESCE(provider, 'cloud') = 'cloud' THEN 'claude:' || COALESCE(account_id, '_default')
+            END
+        WHERE account_key IS NULL AND started_at IS NOT NULL""")
+    conn.execute("UPDATE runs SET account_id = NULL WHERE account_id IS NOT NULL AND COALESCE(runtime, 'claude') <> 'claude'")
+    conn.execute("CREATE INDEX IF NOT EXISTS runs_account_key ON runs(account_key, ended_at)")
 
 
 # Migration bằng Python: phần tử MIGRATIONS là "module.hàm" trong gói cfharness (không khoảng trắng) với một trong các tiền tố này.

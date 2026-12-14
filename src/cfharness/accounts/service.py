@@ -184,9 +184,11 @@ class AccountService:
     # ------------------------------------------------------------------ dựng Account (KHÔNG có token)
     def _usage(self, account_id: str) -> tuple[float, str | None]:
         start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-        cost = self.store.conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE account_id=? AND ended_at >= ?",
-                                       (account_id, iso(start))).fetchone()[0]
-        last = self.store.conn.execute("SELECT MAX(started_at) FROM runs WHERE account_id=?", (account_id,)).fetchone()[0]
+        # v43: chỉ run CLAUDE của tài khoản này (`account_key = claude:<id>`) — run codex/grok không bao giờ cộng vào
+        key = f"claude:{account_id}"
+        cost = self.store.conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE account_key=? AND ended_at >= ?",
+                                       (key, iso(start))).fetchone()[0]
+        last = self.store.conn.execute("SELECT MAX(started_at) FROM runs WHERE account_key=?", (key,)).fetchone()[0]
         return round(float(cost or 0), 8), last
 
     def _rate_limit(self, account_id: str) -> dict[str, Any] | None:
