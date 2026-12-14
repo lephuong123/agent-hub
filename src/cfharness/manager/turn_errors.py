@@ -169,7 +169,7 @@ class TurnRetry:
             return None
         due = retry_at.timestamp() if retry_at else (time.time() + float(self.cfg("fallback_s", 900)) if cls == "rate_limit" else None)
         entry = {"message_id": int(r[0]), "run_id": run["id"], "class": cls, "channel": conv["channel"], "at": now_iso(),
-                 "failed_ts": time.time(), "due": due}
+                 "failed_ts": time.time(), "due": due, **({"reset_ts": retry_at.timestamp()} if retry_at and cls == "rate_limit" else {})}
         self._save(conv["id"], entry)
         if due is not None:
             self._arm(conv["id"], due - time.time())
@@ -281,9 +281,13 @@ class TurnRetry:
         if cls == "rate_limit" and why != "account.switched":
             disp = getattr(self.hub, "dispatcher", None)
             gate = disp.gate_peek() if disp is not None else None
-            if gate is not None:
-                self._save(cid, {**e, "due": gate.timestamp()})
-                self._arm(cid, gate.timestamp() - time.time())
+            due = gate.timestamp() if gate is not None else None
+            reset = float(e.get("reset_ts") or 0)
+            if due is None and why == "manual" and reset > time.time():  # người bấm sớm, cổng đã gỡ nhưng giờ mở lại thật còn trước mặt
+                due = reset  # → chờ: chạy lại lúc này gần chắc lỗi lần nữa mà trần 1 lần/tin thì câu hỏi mất
+            if due is not None:
+                self._save(cid, {**e, "due": due})
+                self._arm(cid, due - time.time())
                 return "waiting:rate_limit"
         if mgr._active_runs(aid, cid):
             self._save(cid, {**e, "due": time.time() + BUSY_DELAY_S})

@@ -312,3 +312,20 @@ async def test_retry_now_still_waits_while_auth_blocked(d):
     r = await rpc(d, "manager.retry_now", {"conversation_id": cid})
     assert r["result"] == "waiting:auth" and "đăng nhập" in r["message"]
     assert len(_manager_runs(d, cid)) == 1 and cid in d.hub.store.state_get(STATE_KEY)  # vẫn giữ câu hỏi chờ
+
+
+async def test_retry_now_early_press_waits_for_real_rate_limit_reset(d):
+    """Cổng hạn mức đã gỡ (gate_peek None) nhưng giờ mở lại thật của lượt hỏng còn ở phía trước → bấm "Thử lại ngay" vẫn chờ, không đốt
+    lượt chạy lại duy nhất của tin."""
+    res = await _failed_turn(d, RATE_ERR)
+    cid = res["conversation_id"]
+    reset = time.time() + 3600
+    e = d.hub.store.state_get(STATE_KEY)[cid]
+    d.hub.store.state_set(STATE_KEY, {cid: {**e, "reset_ts": reset, "due": reset}})
+    d.hub.store.state_set("rate_limit_gates", {})
+    r = await rpc(d, "manager.retry_now", {"conversation_id": cid})
+    assert r["result"] == "waiting:rate_limit"
+    assert len(_manager_runs(d, cid)) == 1 and abs(d.hub.store.state_get(STATE_KEY)[cid]["due"] - reset) < 2
+    d.hub.store.state_set(STATE_KEY, {cid: {**d.hub.store.state_get(STATE_KEY)[cid], "reset_ts": time.time() - 1}})
+    r = await rpc(d, "manager.retry_now", {"conversation_id": cid})
+    assert r["result"] == "submitted" and len(_manager_runs(d, cid)) == 2
