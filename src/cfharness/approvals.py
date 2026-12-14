@@ -496,8 +496,7 @@ class ApprovalService:
         if row["status"] != "allowed" or row.get("resume_run_id"):
             return
         run = self.hub.store.get_run(row["run_id"]) or {}
-        msg = (f"[cfharness] A human has now APPROVED request {row['id']} ({row['tool_name']}: `{row['preview']}`) that was denied earlier "
-               "because nobody answered in time. It is approved to run exactly ONCE: run exactly that same action now, then continue.")
+        msg = self._late_msg(row)
         if run.get("status") in ("queued", "running"):
             try:
                 spawn(self._steer_late(run["id"], msg), name=f"approval-steer-late:{run['id']}")
@@ -514,10 +513,17 @@ class ApprovalService:
         except Exception:  # run đã qua `result` → resume khi run kết thúc (listener `_on_event`)
             log.debug("không nhắn được vào run %s — resume khi kết thúc", run_id, exc_info=True)
 
-    def _resume_late(self, row: dict[str, Any], run: dict[str, Any], msg: str) -> None:
+    @staticmethod
+    def _late_msg(row: dict[str, Any]) -> str:
+        return (f"[cfharness] A human has now APPROVED request {row['id']} ({row['tool_name']}: `{row['preview']}`) that was denied earlier "
+                "because nobody answered in time. It is approved to run exactly ONCE: run exactly that same action now, then continue.")
+
+    def _resume_late(self, row: dict[str, Any], run: dict[str, Any], msg: str) -> dict[str, Any] | None:
         if not run or not run.get("session_id") or row.get("resume_run_id") or row.get("ticket_used_at"):
-            return
-        from .runs import human_decided
+            self._drop_late_budget(row["id"])
+            return None
+        from .errors import Blocked
+        from .runs import budget_block, human_decided
 
         try:
             new = self.hub.runs.submit(
@@ -525,8 +531,15 @@ class ApprovalService:
                 kind=run.get("kind") or "adhoc", resume_session_id=run["session_id"], parent_run_id=run["id"], resume_reason="approval",
                 resume_ticket_id=row["id"], check_paused=False, budget_exempt=human_decided(row))  # người cho phép muộn → miễn trần ngày (D7)
         except HubError as e:
+            if isinstance(e, Blocked) and budget_block(e):
+                # F5: quyết định KHÔNG miễn trần (điều phối viên/hub) chạm ngân sách ngày → chờ ngân sách như lượt chạy tiếp sau duyệt
+                # thường (runs._defer_budget), thử lại ở `retry_late_budget_waits` — không bỏ luôn bằng `resume_failed`
+                self._defer_late_budget(row, run, e)
+                return None
+            self._drop_late_budget(row["id"])
             self.hub.publish(make_event("error", run["agent_id"], {"code": "resume_failed", "message": e.message}, run_id=run["id"]))
-            return
+            return None
+        self._drop_late_budget(row["id"])
         self._update(row["id"], {"resume_run_id": new["id"]})
         if human_decided(row) and self.hub.runs._day_exhausted(run["agent_id"], new.get("team_id")):  # miễn trừ thực sự dùng → audit
             from . import audit as _audit
@@ -536,6 +549,48 @@ class ApprovalService:
                            "max_budget_usd": new.get("max_budget_usd"), "actor": "hub", "late": True})
         self.hub.publish(make_event("run.resumed", run["agent_id"], {"from_run_id": run["id"], "run_id": new["id"], "reason": "approval", "ticket": row["id"],
                                                                     "late": True}, run_id=run["id"], session_id=run.get("session_id")))
+        return new
+
+    # -- phê duyệt muộn chờ ngân sách (F5)
+    LATE_BUDGET_KEY = "approvals.late_budget_wait"
+
+    def late_budget_waits(self) -> dict[str, dict[str, Any]]:
+        return dict(self.hub.store.state_get(self.LATE_BUDGET_KEY, {}) or {})
+
+    def _defer_late_budget(self, row: dict[str, Any], run: dict[str, Any], e: Any) -> None:
+        waits = self.late_budget_waits()
+        data = e.data if isinstance(e.data, dict) else {}
+        first = row["id"] not in waits
+        waits[row["id"]] = {"since": (waits.get(row["id"]) or {}).get("since") or now_iso(), "run_id": run["id"],
+                            "scope": data.get("scope"), "owner": data.get("owner")}
+        self.hub.store.state_set(self.LATE_BUDGET_KEY, waits)
+        if first:
+            self.hub.publish(make_event("run.resume_deferred", run["agent_id"],
+                                        {"reason": "budget", "scope": data.get("scope"), "owner": data.get("owner"), "late": True,
+                                         "approval_id": row["id"]}, run_id=run["id"], session_id=run.get("session_id")))
+
+    def _drop_late_budget(self, approval_id: str) -> None:
+        waits = self.late_budget_waits()
+        if waits.pop(approval_id, None) is not None:
+            self.hub.store.state_set(self.LATE_BUDGET_KEY, waits)
+
+    def retry_late_budget_waits(self) -> list[str]:
+        """Thử lại các phê duyệt muộn đang chờ ngân sách (gọi từ `RunManager.retry_budget_waits`, cùng điều kiện ESTOP/đóng băng).
+        Approval không còn `allowed`/đã dùng vé, hoặc run gốc đang chạy lại → bỏ khỏi hàng. → id run mới đã khởi tạo."""
+        started: list[str] = []
+        for aid in list(self.late_budget_waits()):
+            try:
+                r: dict[str, Any] | None = self.get(aid)
+            except NotFound:
+                r = None
+            run = self.hub.store.get_run(r["run_id"]) if r else None
+            if r is None or run is None or r.get("status") != "allowed" or run.get("status") in ("queued", "running", "waiting_human"):
+                self._drop_late_budget(aid)
+                continue
+            new = self._resume_late(r, run, self._late_msg(r))
+            if new is not None:
+                started.append(new["id"])
+        return started
 
     def _on_event(self, ev: Any) -> None:
         """Run kết thúc: approval deny_and_continue đã được người cho phép nhưng chưa dùng vé → resume session (như waiting_human)."""

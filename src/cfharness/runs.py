@@ -2140,6 +2140,9 @@ class RunManager:
             new = self.on_approval_resolved(rid)
             if new is not None:
                 started.append(new["id"])
+        appr = getattr(self.hub, "approvals", None)
+        if appr is not None:  # F5: phê duyệt muộn (deny_and_continue) do điều phối viên quyết cũng chờ ngân sách
+            started += appr.retry_late_budget_waits()
         return started
 
     def unlock(self, *, path: str | None = None, key: str | None = None, force: bool = False) -> dict[str, Any]:
