@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **Lỗi, chờ, treo — bớt ca biên:** câu hỏi điều phối viên tự trả lời lại sau lỗi tạm thời vẫn thấy ảnh/tệp bạn gửi kèm, và lỗi đăng nhập thoáng qua được dò lại định kỳ (`manager.turn_retry.auth_probe_s`) thay vì chờ cả ngày; việc có việc cha đã xong rồi mới lưu trữ không còn bị báo "bị chặn"; chỉ hỏi "chạy lệnh giúp" khi lý do chặn có khối lệnh hoặc dòng `$ …`; banner trên mọi trang khi cảnh báo an ninh không gửi tới chat nào; điều phối viên cho phép muộn mà hết ngân sách ngày thì chờ ngân sách thay vì báo lỗi.
+
 ---
 
 ## v0.2.51 — 2026-12-13
