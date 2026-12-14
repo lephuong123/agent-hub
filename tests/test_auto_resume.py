@@ -372,3 +372,38 @@ async def test_chain_shares_one_budget(make_hub):
     assert hub.auto_resume.consider(spent["id"]) == "scheduled"
     assert hub.auto_resume.fire(spent["id"]) is None
     assert "ngân sách" in ar_events(hub, spent["id"])[-1]["reason"]
+
+
+def test_attempt_number_for_timeout_counts_only_timeout_resumes():
+    """F5: event `scheduled|started` của quá giờ đánh số theo cùng thước đo với `max_attempts` (trần riêng cho timeout), bắt đầu từ 1
+    — trước đây đếm cả các lượt resume vì lý do khác trong chuỗi (vd crash, crash, timeout → "lượt 3/1")."""
+    from cfharness.auto_resume import attempt_no
+
+    class S:
+        def __init__(self, rows):
+            self.rows = {r["id"]: r for r in rows}
+
+        def get_run(self, rid):
+            return self.rows.get(rid)
+
+    rows = [{"id": "r0"},
+            {"id": "r1", "parent_run_id": "r0", "resume_reason": "auto_resume:crash"},
+            {"id": "r2", "parent_run_id": "r1", "resume_reason": "auto_resume:crash"}]
+    st = S(rows)
+    assert attempt_no(st, rows[0], "timeout") == 1 and attempt_no(st, rows[0], "crash") == 1
+    assert attempt_no(st, rows[2], "timeout") == 1  # 2 lượt crash trước đó không tính vào trần timeout
+    assert attempt_no(st, rows[2], "crash") == 3
+    rows.append({"id": "r3", "parent_run_id": "r2", "resume_reason": "auto_resume:timeout"})
+    st = S(rows)
+    assert attempt_no(st, rows[3], "timeout") == 2 and attempt_no(st, rows[3], "network") == 4
+
+
+async def test_timeout_scheduled_event_attempt_starts_at_one(make_hub):
+    hub, _ = make_hub(lambda spec: {"hold": True, "text": "ok"})
+    hub.runs.submit("a", "quá lớn", max_runtime_s=0.2)
+    await settle(lambda: any(p["status"] == "exhausted" for p in ar_events(hub)), timeout=8)
+    runs = chain(hub)
+    sc = [p for p in ar_events(hub, runs[0]["id"]) if p["status"] in ("scheduled", "started")]
+    assert sc and all(p["attempt"] == 1 for p in sc)
+    resumed = [e.payload for e in hub.store.query_events(run_id=runs[0]["id"]) if e.type == "run.resumed"]
+    assert resumed and resumed[0]["attempt"] == 1
