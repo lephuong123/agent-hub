@@ -18,9 +18,10 @@ Giai đoạn 2 (duyệt + chat ngay trong 3D):
 - `GET /office/approval/{id}`, `GET /office/question/{id}`: chi tiết ĐẦY ĐỦ (thao tác người sắp cho phép / chữ câu hỏi) — CHỈ ở đây, không
   bao giờ trong `/sse/office`.
 - `GET /office/chat`, `GET /sse/office/chat`: hội thoại kênh `web` với điều phối viên, JSON (bản JSON của `web/manager._converter`, không HTML).
+  Dòng `[[file: …]]` của tin → `docs` (thẻ "📄 tên — mở" vẽ bằng fillText); `GET /office/chat/doc`: chữ tài liệu đó, JSON (`file.read`).
 
 Module này không đọc/ghi `hub.db`; chỉ gọi RPC (đọc: `tui.snapshot`, `question.*`, `team.list`, `task.list`, `manager.*`, `approval.get`,
-`hub.status`, `events.query`; ghi: chỉ qua `ACTIONS` ở trên). Cảnh 3D không có link sang trang 2D.
+`hub.status`, `events.query`, `file.read`; ghi: chỉ qua `ACTIONS` ở trên). Cảnh 3D không có link sang trang 2D.
 """
 
 from __future__ import annotations
@@ -458,13 +459,32 @@ async def office_question(request: Request) -> Response:
 CHAT_LIMIT = 50
 
 
-def chat_messages(timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Thuần: dòng thời gian của trang Điều phối (`manager._timeline`) → tin JSON phẳng (≤ 50 gần nhất). Chữ là DỮ LIỆU agent."""
+DOC_TEXT_MAX = 40_000  # chữ tài liệu vẽ trong màn hình chat 3D (fillText theo dòng) — phần sau báo "đã cắt"
+
+
+def chat_docs(text: str, conv: str | None, run_id: str | None) -> tuple[str, list[dict[str, Any]]]:
+    """F4: dòng `[[file: …]]` của tin điều phối viên → (chữ đã gỡ dòng đánh dấu, [{name, words, path, run?}]) — CÙNG bộ tách với island 2D
+    (`manager_feed.doc_cards`). Cảnh 3D vẽ "📄 tên — mở" bằng fillText và đọc nội dung qua `GET /office/chat/doc` (JSON)."""
+    from .manager_feed import doc_cards
+
+    clean, docs = doc_cards(text, conv, run_id)
+    return clean, [{"name": one_line(d.get("name"), 80) or "tài liệu", "words": d.get("words") if isinstance(d.get("words"), int) else None,
+                    "path": d["path"], **({"run": d["run"]} if d.get("run") else {})} for d in docs]
+
+
+def chat_messages(timeline: list[dict[str, Any]], conv: str | None = None) -> list[dict[str, Any]]:
+    """Thuần: dòng thời gian của trang Điều phối (`manager._timeline`) → tin JSON phẳng (≤ 50 gần nhất). Chữ là DỮ LIỆU agent.
+    Tin điều phối viên có dòng `[[file: …]]` → `docs` (`chat_docs`)."""
     out: list[dict[str, Any]] = []
     for it in timeline:
         k = it.get("kind")
         if k in ("user", "manager", "note"):
-            out.append({"kind": k, "text": str(it.get("text") or ""), "ts": it.get("ts"), "run_id": it.get("run_id")})
+            m = {"kind": k, "text": str(it.get("text") or ""), "ts": it.get("ts"), "run_id": it.get("run_id")}
+            if k == "manager":
+                m["text"], docs = chat_docs(m["text"], conv, it.get("run_id"))
+                if docs:
+                    m["docs"] = docs
+            out.append(m)
         elif k in ("actions", "action"):
             for a in it.get("items") or [it]:
                 out.append({"kind": "action", "text": str(a.get("summary") or ""), "ts": a.get("ts"), "run_id": a.get("run_id"),
@@ -503,7 +523,41 @@ async def office_chat(request: Request) -> Response:
     msgs = [m for m in (P.mgr_message(x) for x in raw if isinstance(x, dict)) if m]
     acts = await _actions(request, aid)
     conv_qs = [q for q in await questions(request, "all", agent_id=aid) if q.get("conversation_id") == cid and q.get("status") != "cancelled"]
-    body.update({"conversation_id": cid, "messages": chat_messages(_timeline(msgs, acts, conv_qs, cid))})
+    body.update({"conversation_id": cid, "messages": chat_messages(_timeline(msgs, acts, conv_qs, cid), cid)})
+    return JSONResponse(body, headers=NO_STORE)
+
+
+async def office_chat_doc(request: Request) -> Response:
+    """`GET /office/chat/doc?path=<…>[&run=<id>]` — nội dung tài liệu của thẻ "📄 tên — mở" trong màn hình chat 3D, dạng JSON
+    `{name, kind, text, truncated, words}` (không HTML; client chỉ fillText). Đọc qua RPC `file.read` của daemon (HUMAN_ONLY, tự audit) với
+    gốc của ĐIỀU PHỐI VIÊN hiện tại (không nhận `agent` từ client) hoặc cwd của run; daemon kiểm gốc/symlink/bí mật."""
+    import base64
+
+    from .manager import mgr_state
+
+    q = request.query_params
+    path, run = str(q.get("path") or ""), str(q.get("run") or "").strip()
+    if not path or len(path) > 1024 or len(run) > 80 or (run and safe_id(run) != run):
+        return _err("Tham số không hợp lệ")
+    try:
+        params: dict[str, Any] = {"path": path, "max_bytes": DOC_TEXT_MAX * 4}
+        if run:
+            params["run_id"] = run
+        else:
+            aid = (await mgr_state(request, with_row=False)).get("agent_id")
+            if not aid:
+                return _err("Chưa có điều phối viên", 404)
+            params["agent_id"] = aid
+        info = await rpc(request, "file.read", params, audit=True) or {}
+    except (RpcError, DaemonUnavailable, OSError) as e:
+        return _err(err_text(e), _rpc_status(e))
+    body: dict[str, Any] = {"name": one_line(info.get("name") or path.rsplit("/", 1)[-1], 120) or "tài liệu", "kind": str(info.get("kind") or ""),
+                            "text": "", "truncated": bool(info.get("truncated"))}
+    if body["kind"] == "text":
+        text = base64.b64decode(info.get("data_b64") or "").decode("utf-8", errors="replace")
+        if len(text) > DOC_TEXT_MAX:
+            text, body["truncated"] = text[:DOC_TEXT_MAX], True
+        body["text"] = text
     return JSONResponse(body, headers=NO_STORE)
 
 
@@ -527,7 +581,9 @@ def chat_frames(conv: str | None = None) -> Callable[[dict[str, Any]], list[dict
             if other(p.get("conversation_id")):
                 return []
             notify = p.get("kind") == "notify" or bool(p.get("notify"))
-            return [{"t": "reply", "run": run, "conv": p.get("conversation_id"), "text": str(p.get("text") or ""), "notify": notify}]
+            text, docs = chat_docs(str(p.get("text") or ""), p.get("conversation_id") or conv, run)
+            out = {"t": "reply", "run": run, "conv": p.get("conversation_id"), "text": text, "notify": notify}
+            return [out | {"docs": docs} if docs else out]
         if t == "manager.action":
             it = P.mgr_action_item(ev)
             return [{"t": "action", "run": rid, "tool": it["tool"] or None, "summary": it["summary"], "ok": bool(it["ok"])}]
@@ -575,8 +631,9 @@ def routes() -> list[Any]:
         Route("/office/approval/{id}", office_approval),
         Route("/office/question/{id}", office_question),
         Route("/office/chat", office_chat),
+        Route("/office/chat/doc", office_chat_doc),
         Route("/sse/office/chat", sse_office_chat),
     ]
 
 
-__all__ = ["routes", "office_frames", "chat_frames", "chat_messages", "OFFICE_ACTIONS", "build_state", "safe_tool", "task_line", "one_line", "ALLOWED"]
+__all__ = ["routes", "office_frames", "chat_frames", "chat_messages", "chat_docs", "OFFICE_ACTIONS", "build_state", "safe_tool", "task_line", "one_line", "ALLOWED"]

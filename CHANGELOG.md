@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- Văn phòng 3D: tài liệu báo cáo trong chat hiện thành dòng "📄 tên — mở", bấm để đọc ngay trên màn hình; trên web, tin chỉ gồm một khối mã và tin nhịp định kỳ không còn bị thu gọn "Xem đầy đủ" (ngưỡng chỉnh ở `manager.report.collapse_chars`).
+
 ---
 
 ## v0.2.51 — 2026-12-13

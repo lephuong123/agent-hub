@@ -2,20 +2,21 @@
  * Lịch sử: GET /office/chat?c=… ; gửi: POST /manager/send (X-Ahub-Fetch, CSRF + khoá phiên — như web 2D); trực tiếp: SSE /sse/office/chat?c=…
  * (delta / reply / action / question / run_end / tick — KHÔNG HTML). Chữ điều phối viên là DỮ LIỆU: chỉ fillText.
  * Gõ chữ qua <textarea> THẬT (sr-only, nhận focus) → IME tiếng Việt chạy bình thường; canvas vẽ lại theo `input`.
- * Enter gửi (trừ khi đang ghép chữ IME), Shift+Enter xuống dòng. */
+ * Enter gửi (trừ khi đang ghép chữ IME), Shift+Enter xuống dòng.
+ * Tài liệu báo cáo (`docs` của tin — server đã gỡ dòng `[[file: …]]`): dòng "📄 tên — mở" → GET /office/chat/doc (JSON) → xem ngay trên màn hình. */
 import * as THREE from '../vendor/three-0.169.0/three.module.min.js';
 import { FONT, roundRect } from './util.js';
-import { Panel, COLORS as C, wrapLines, clean } from './ui.js';
+import { Panel, COLORS as C, wrapLines, clean, lineItems } from './ui.js';
 import { TextSprite } from './boards.js';
 
 const MAX_TEXT = 8000;
 
 export function createChat(o) {
   // o: {api, srRoot, toast(msg, ok), onExpired(), managerActor(), onOpenChange(open)}
-  const st = { open: false, available: null, managerId: null, managerName: '', conv: null, convs: [], messages: [], pending: new Map(), showList: false, sending: false, loading: false, err: '' };
+  const st = { open: false, available: null, managerId: null, managerName: '', conv: null, convs: [], messages: [], pending: new Map(), showList: false, sending: false, loading: false, err: '', doc: null };
   let es = null, esConv = undefined, retryT = 0;
 
-  const panel = new Panel({ title: 'Chat với điều phối viên', pxW: 1600, pxH: 914, srRoot: o.srRoot, modal: false, build, onEscape: () => close() });
+  const panel = new Panel({ title: 'Chat với điều phối viên', pxW: 1600, pxH: 914, srRoot: o.srRoot, modal: false, build, onEscape: () => (st.doc ? closeDoc() : close()) });
   panel.mesh.userData.chat = true;
   panel.sr.hidden = true;
 
@@ -116,7 +117,7 @@ export function createChat(o) {
       st.pending.set(f.run, (st.pending.get(f.run) || '') + String(f.text || ''));
     } else if (f.t === 'reply' && mine(f.conv)) {
       st.pending.delete(f.run);
-      st.messages.push({ kind: 'manager', text: String(f.text || ''), run_id: f.run, notify: !!f.notify });
+      st.messages.push({ kind: 'manager', text: String(f.text || ''), run_id: f.run, notify: !!f.notify, docs: Array.isArray(f.docs) ? f.docs : [] });
     } else if (f.t === 'action') {
       st.messages.push({ kind: 'action', text: (f.tool ? f.tool + ' — ' : '') + String(f.summary || ''), run_id: f.run, ok: f.ok !== false });
     } else if (f.t === 'question' && mine(f.conv)) {
@@ -152,6 +153,23 @@ export function createChat(o) {
     setTimeout(() => { panel.draw(); panel.focus('input'); }, 0);
   }
 
+  // tài liệu báo cáo: đọc chữ qua JSON, vẽ trong chính màn hình chat (không link sang trang 2D)
+  async function openDoc(d) {
+    const doc = st.doc = { name: String(d.name || 'tài liệu'), loading: true, text: '', err: '' };
+    panel.dirty = true;
+    const res = await o.api.getJSON('/office/chat/doc?path=' + encodeURIComponent(d.path || '') + (d.run ? '&run=' + encodeURIComponent(d.run) : ''));
+    if (st.doc !== doc) return;
+    doc.loading = false; panel.dirty = true;
+    if (res.status === 401) { o.onExpired(); return; }
+    const r = res.data || {};
+    if (res.error) doc.err = res.error;
+    else if (r.kind !== 'text') doc.err = 'Tệp này không phải văn bản — mở ở giao diện 2D để xem.';
+    else { doc.text = String(r.text || ''); doc.truncated = !!r.truncated; }
+    const s = panel.scroll.doc; if (s) { s.y = 0; s.stick = false; }
+    setTimeout(() => { panel.draw(); panel.focus('docback'); }, 0);
+  }
+  function closeDoc() { st.doc = null; panel.dirty = true; setTimeout(() => { panel.draw(); panel.focus('input'); }, 0); }
+
   function newConv() {
     st.conv = null; st.messages = []; st.pending.clear(); st.showList = false;
     if (es) { es.close(); es = null; esConv = undefined; }
@@ -173,7 +191,7 @@ export function createChat(o) {
   }
   function close() {
     if (!st.open) return;
-    st.open = false; st.showList = false; panel.sr.hidden = true; panel.dirty = true;
+    st.open = false; st.showList = false; st.doc = null; panel.sr.hidden = true; panel.dirty = true;
     if (overlayCam) setOverlay(null);
     if (es) { es.close(); es = null; esConv = undefined; }
     clearTimeout(retryT);
@@ -192,7 +210,10 @@ export function createChat(o) {
     const lines = wrapLines(ctx, clean(text) || (kind === 'pending' ? '…' : ''), maxW - 40, 60);
     const bw = Math.min(maxW, Math.max(...lines.map((l) => ctx.measureText(l).width), 60) + 40);
     const head = kind === 'manager' || kind === 'pending' ? 30 : 0;
-    const h = lines.length * lh + 24 + head + 14;
+    const docs = kind === 'manager' && extra && Array.isArray(extra.docs) ? extra.docs.slice(0, 5) : [];
+    const docLabel = (d) => '📄 ' + clean(d.name) + (d.words ? ' · ' + Number(d.words).toLocaleString('vi') + ' từ' : '') + ' — mở';
+    const docW = docs.length ? Math.min(w - 20, Math.max(bw, ...docs.map((d) => { ctx.font = '700 22px ' + FONT; return ctx.measureText(docLabel(d)).width + 48; }))) : 0;
+    const h = lines.length * lh + 24 + head + 14 + docs.length * 58;
     return {
       h,
       draw: (c, x, y, ww) => {
@@ -208,6 +229,13 @@ export function createChat(o) {
           c.fillStyle = C.accent; c.font = '700 20px ' + FONT; c.fillText(kind === 'pending' ? 'Điều phối viên · đang trả lời…' : 'Điều phối viên' + (extra && extra.notify ? ' · thông báo' : ''), x + 20, y + 10);
           c.font = font; c.fillStyle = C.text;
           lines.forEach((l, i) => c.fillText(l + (kind === 'pending' && i === lines.length - 1 ? ' ▍' : ''), x + 20, y + 12 + head + i * lh));
+          // dòng tài liệu: vẽ chữ tại chỗ; dòng nằm trọn trong khung cuộn thành nút thật (sau ui.scroll — `hots`)
+          docs.forEach((d, j) => {
+            const dy = y + lines.length * lh + 24 + head + j * 58;
+            c.fillStyle = C.ghost; roundRect(c, x, dy, docW, 48, 16); c.fill();
+            c.fillStyle = C.text; c.font = '700 22px ' + FONT; c.textBaseline = 'middle'; c.fillText(docLabel(d), x + 20, dy + 25); c.textBaseline = 'top';
+            if (extra.hots) extra.hots.push({ key: 'doc' + extra.idx + '_' + j, x, y: dy, w: docW, h: 48, label: docLabel(d), d });
+          });
         } else {
           const col = kind === 'action' ? (extra && extra.ok === false ? C.danger : C.ok) : kind === 'question' ? '#7b5ea7' : C.muted;
           c.fillStyle = col;
@@ -267,18 +295,23 @@ export function createChat(o) {
     }
     const w = W - x0 - pad, inputH = narrow ? 170 : 150;
     const histH = H - top - inputH - 70;
+    if (st.doc) { buildDoc(ui, x0, top, W - x0 - pad, H - top - 40); return; }
     let items;
+    const hots = [];
     if (st.available === false) items = [bubble(ctx, 'note', 'Chưa có điều phối viên — chỉ định một agent ở giao diện 2D (trang Điều phối).', w)];
     else if (st.loading && !st.messages.length) items = [bubble(ctx, 'note', 'Đang tải hội thoại…', w)];
     else {
-      items = st.messages.map((m) => bubble(ctx, m.kind === 'user' ? 'user' : m.kind === 'manager' ? 'manager' : m.kind === 'action' ? 'action' : m.kind === 'question' ? 'question' : 'note',
-        m.kind === 'action' && m.tool && !String(m.text || '').startsWith(m.tool) ? m.tool + ' — ' + (m.text || '') : (m.text || ''), w, m));
+      items = st.messages.map((m, idx) => bubble(ctx, m.kind === 'user' ? 'user' : m.kind === 'manager' ? 'manager' : m.kind === 'action' ? 'action' : m.kind === 'question' ? 'question' : 'note',
+        m.kind === 'action' && m.tool && !String(m.text || '').startsWith(m.tool) ? m.tool + ' — ' + (m.text || '') : (m.text || ''), w, { ...m, idx, hots }));
       for (const [, t] of st.pending) items.push(bubble(ctx, 'pending', t, w));
       if (!items.length) items = [bubble(ctx, 'note', 'Hội thoại mới — nhắn cho điều phối viên bên dưới (Enter để gửi, Shift+Enter xuống dòng).', w)];
     }
     if (st.err) items.push(bubble(ctx, 'note', 'Lỗi: ' + st.err, w));
     const srHist = st.messages.slice(-10).map((m) => (m.kind === 'user' ? 'Bạn: ' : m.kind === 'manager' ? 'Điều phối viên: ' : '') + (m.text || '')).join('\n');
     ui.scroll('hist', x0, top, w, histH, items, 'Lịch sử hội thoại', srHist, { stick: true, bg: '#fbf8f1' });
+    for (const t of hots) {
+      if (t.y >= top && t.y + t.h <= top + histH) ui.button(t.key, t.x, t.y, t.w, t.h, t.label, { font: '700 22px ' + FONT, sr: 'Mở tài liệu ' + t.d.name, onClick: () => openDoc(t.d) });
+    }
     const openQ = [...st.messages].reverse().find((m) => m.kind === 'question' && m.id && (!m.status || m.status === 'open' || m.status === 'with_manager'));
     if (openQ && o.openQuestion) ui.button('ansq', x0 + w - 300, top + histH + 6, 300, 44, '❓ Trả lời câu hỏi', { kind: 'primary', font: '700 21px ' + FONT, onClick: () => o.openQuestion(openQ.id) });
     const busyLine = st.sending ? 'Đang gửi…' : st.pending.size ? 'Điều phối viên đang trả lời…' : '';
@@ -293,6 +326,19 @@ export function createChat(o) {
       },
     });
     ui.button('send', W - pad - sendW, fy, sendW, inputH, 'Gửi', { kind: 'primary', disabled: st.available === false || st.sending, onClick: send });
+  }
+
+  // xem tài liệu: tiêu đề + nút quay lại + hộp cuộn chữ (dòng tính một lần cho mỗi tài liệu × bề rộng)
+  function buildDoc(ui, x, y, w, h) {
+    const d = st.doc, ctx = ui.ctx;
+    ui.button('docback', x, y, 220, 56, '← Quay lại', { onClick: closeDoc });
+    ui.heading('doch', x + 240, y + 28, '📄 ' + d.name, 30, C.text, w - 260);
+    const msg = d.loading ? 'Đang tải tài liệu…' : d.err ? 'Lỗi: ' + d.err : '';
+    if (d.items === undefined || d.iw !== w || d.n !== d.text.length + msg.length) {
+      const body = msg || d.text + (d.truncated ? '\n\n— (đã cắt: tài liệu dài hơn, xem đầy đủ ở giao diện 2D)' : '');
+      d.items = lineItems(ctx, body, w - 100, '500 24px ' + FONT, msg ? C.muted : C.text, 34); d.iw = w; d.n = d.text.length + msg.length;
+    }
+    ui.scroll('doc', x, y + 72, w, h - 72, d.items, 'Tài liệu ' + d.name, (msg || d.text).slice(0, 20000), { bg: '#fbf8f1' });
   }
 
   // bong bóng lời nói + vẽ lại
