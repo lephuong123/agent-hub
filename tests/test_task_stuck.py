@@ -58,15 +58,29 @@ def test_human_commands_extraction():
     r = "Sandbox chặn git. Bạn chạy tay giúp:\n```bash\ngit add -A && git commit -m 'x'\n```\nrồi báo lại."
     assert human_commands(r) == ["git add -A && git commit -m 'x'"]
     assert human_commands("Cần chạy:\n$ launchctl kickstart -k gui/501/io.app\n$ ls") == ["launchctl kickstart -k gui/501/io.app", "ls"]
-    assert human_commands("Hãy chạy lệnh `sudo launchctl bootstrap system /Library/x.plist` trên máy") == [
-        "sudo launchctl bootstrap system /Library/x.plist"]
-    # backtick không kèm từ gợi ý chạy lệnh / không giống lệnh → không phải lệnh cho người
-    assert human_commands("file `STATE.md` thiếu mục `goal`") == []
-    assert human_commands("thiếu quyền ghi `src/a.py`") == []
-    assert human_commands("") == [] and human_commands(None) == []
+    # khối không khai ngôn ngữ: cần từ gợi ý chạy lệnh + dòng đầu giống lệnh
+    assert human_commands("Bạn chạy tay giúp:\n```\ngit -C ~/repo push origin main\n```") == ["git -C ~/repo push origin main"]
+    assert human_commands("Khối shell khai rõ, lệnh một từ:\n```sh\nmake\n```") == ["make"]
     many = "\n".join(f"$ echo {i}" for i in range(9))
     assert len(human_commands(many)) == 5
-    assert human_commands("```\n" + "x" * 900 + "\n```")[0] == "x" * 500
+    assert human_commands("```bash\n" + "x" * 900 + "\n```")[0] == "x" * 500
+
+
+def test_human_commands_negative_cases():
+    """F5: chặt hơn — chỉ khối mã shell / khối không ngôn ngữ kèm gợi ý / dòng `$ …`; không mở câu hỏi "chạy lệnh" nhầm."""
+    # backtick một dòng (kể cả có từ gợi ý) không còn là lệnh cho người
+    assert human_commands("Hãy chạy lệnh `sudo launchctl bootstrap system /Library/x.plist` trên máy") == []
+    assert human_commands("file `STATE.md` thiếu mục `goal`") == []
+    assert human_commands("thiếu quyền ghi `src/a.py`, sandbox chặn") == []
+    # khối mã ngôn ngữ khác / log / traceback
+    assert human_commands("Lệnh lỗi, code:\n```python\nimport os\nos.remove('x')\n```") == []
+    assert human_commands("Chạy thất bại:\n```\nTraceback (most recent call last):\n  File \"a.py\", line 1\n```") == []
+    assert human_commands("Kết quả:\n```json\n{\"ok\": false}\n```") == []
+    # khối không ngôn ngữ mà không có từ gợi ý chạy lệnh → chỉ là trích dẫn
+    assert human_commands("Thiếu dữ liệu, trích log:\n```\nERROR upstream timeout after 30s\n```") == []
+    assert human_commands("Bị chặn:\n```\n{\"ok\": false}\n```") == []
+    assert human_commands("") == [] and human_commands(None) == []
+    assert human_commands("Giá $ 30 mỗi tháng") == []  # `$` giữa dòng không phải dấu nhắc lệnh
 
 
 # ------------------------------------------------------------------ phụ thuộc đã mất
@@ -85,6 +99,36 @@ async def test_child_of_archived_parent_becomes_blocked_dep_gone(hub):
     hub.tasks.unblock(c["id"])
     hub.dispatcher.tick()
     assert hub.tasks.row(c["id"])["status"] == "blocked"
+
+
+async def test_parent_done_then_archived_does_not_block_child(hub):
+    """F5: cha đã `done` rồi mới lưu trữ — kết quả vẫn dùng được → con chạy bình thường, không `dep_gone`."""
+    p = hub.tasks.create({"title": "parent", "body": "x", "assignee": "w1"})
+    await settle(lambda: hub.tasks.row(p["id"])["status"] == "done")
+    await hub.tasks.archive(p["id"], reason="dọn bảng")
+    assert hub.tasks.row(p["id"])["done_at"]
+    c = hub.tasks.create({"title": "child", "body": "HOLD", "assignee": "w1", "parents": [p["id"]]})
+    assert hub.tasks.row(c["id"])["status"] == "ready"  # tạo sau khi cha đã lưu trữ
+    c2 = hub.tasks.create({"title": "child2", "body": "HOLD", "assignee": "w1"})
+    hub.store.conn.execute("INSERT INTO task_links(parent_id, child_id, created_at) VALUES (?,?,?)", (p["id"], c2["id"], _ago(0)))
+    hub.store.conn.execute("UPDATE tasks SET status='todo' WHERE id=?", (c2["id"],))
+    assert hub.dispatcher.stuck.gone_parents(hub.tasks.row(c2["id"])) == []
+    hub.dispatcher._promote()
+    assert hub.tasks.row(c2["id"])["status"] == "ready"
+    assert DEP_GONE not in [r for it in hub.dispatcher.stuck.stuck_list()["tasks"] for r in it["reasons"]]
+
+
+async def test_reopened_then_archived_parent_still_counts_as_gone(hub):
+    """Cha xong → mở lại (retry) → huỷ: kết quả cũ không còn hiệu lực (done_at bị xoá khi mở lại) → con vẫn `dep_gone`."""
+    p = hub.tasks.create({"title": "parent", "body": "x", "assignee": "w1"})
+    await settle(lambda: hub.tasks.row(p["id"])["status"] == "done")
+    hub.tasks.update(p["id"], {"body": "HOLD"})
+    hub.tasks.retry(p["id"])
+    assert hub.tasks.row(p["id"])["done_at"] is None
+    c = hub.tasks.create({"title": "child", "body": "x", "assignee": "w1", "parents": [p["id"]]})
+    await hub.tasks.archive(p["id"], reason="huỷ")
+    hub.dispatcher.tick()
+    assert hub.tasks.row(c["id"])["status"] == "blocked" and hub.tasks.row(c["id"])["block_reason"].startswith(DEP_GONE)
 
 
 async def test_child_of_deleted_parent_becomes_blocked(hub):
@@ -193,6 +237,8 @@ async def test_block_reason_with_command_opens_human_question_and_answer_unblock
     assert [o["label"] for o in q["options"]] == [DONE_LABEL]
     assert "```\ngit -C ~/repo add -A && git -C ~/repo commit -m brd\n```" in q["text"] and t["id"] in q["text"]
     assert hub.store.state_get(BLOCKQ_KEY)[t["id"]]
+    a = hub.store.conn.execute("SELECT actor, channel FROM audit_log WHERE kind='question.open' ORDER BY id DESC LIMIT 1").fetchone()
+    assert tuple(a) == ("hub:stuck", "hub")  # F5: hub soạn câu hỏi từ lý do chặn — không ghi như agent hỏi
     hub.questions.answer(q["id"], keys=["1"], by="user", channel="web")
     row = hub.tasks.row(t["id"])
     assert row["status"] in ("ready", "running", "done")  # gỡ blocked → chạy tiếp
@@ -223,7 +269,7 @@ async def test_stale_running_root_with_command_in_block_reason_gets_question(hub
     """Ca thật: task gốc `running` nhiều ngày, `block_reason` là lệnh người phải chạy — bộ dò đứng yên mở câu hỏi."""
     t = hub.tasks.create({"title": "gốc", "body": "x", "assignee": "w1"})
     await settle(lambda: hub.tasks.row(t["id"])["status"] == "done")
-    hub.tasks.update(t["id"], {"status": "running", "block_reason": "Chạy tay giúp: `launchctl kickstart -k gui/501/io.x`"})
+    hub.tasks.update(t["id"], {"status": "running", "block_reason": "Chạy tay giúp:\n$ launchctl kickstart -k gui/501/io.x"})
     _age(hub, t["id"], 72)
     hub.dispatcher.stuck.scan()
     q = hub.questions.pending_for_task(t["id"])
@@ -242,7 +288,7 @@ async def test_stale_running_root_command_answer_moves_task_on(hub, monkeypatch)
     pushed = _spy_manager(hub, monkeypatch)
     t = hub.tasks.create({"title": "gốc", "body": "x", "assignee": "w1"})
     await settle(lambda: hub.tasks.row(t["id"])["status"] == "done")
-    reason = "Chạy tay giúp: `launchctl kickstart -k gui/501/io.x`"
+    reason = "Chạy tay giúp:\n```bash\nlaunchctl kickstart -k gui/501/io.x\n```"
     hub.tasks.update(t["id"], {"status": "running", "block_reason": reason})
     _age(hub, t["id"], 72)
     hub.dispatcher.stuck.scan()
