@@ -49,6 +49,47 @@ if TYPE_CHECKING:
 
 VARIANTS_CURRENT = ("baseline", "after", "manual")
 
+# Eval hỏng 74 % (2026-12, docs/dev-notes/M4-B.md): mẫu kết thúc vì lý do MÔI TRƯỜNG không nói gì về chất lượng cấu hình —
+# không tính điểm 0 (trước đây kéo điểm ứng viên xuống → eval_failed/rollback giả), dừng lấy mẫu tiếp của lần gate (mẫu sau cũng
+# sẽ hỏng y hệt) và trả `deferred_no_eval` + cờ `inconclusive`. `failed`/`crashed`/`timed_out` thường vẫn là điểm 0 (có thể do ứng viên).
+INCONCLUSIVE_OUTCOMES = ("rate_limited", "not_started", "waiting_human", "cancelled", "interrupted")
+INCONCLUSIVE_FAIL_CODES = ("provider_unavailable",)
+
+
+def inconclusive_reason(outcome: str, res: dict[str, Any] | None = None) -> str | None:
+    """Lý do mẫu eval "không kết luận được" (môi trường), None = mẫu chấm điểm bình thường."""
+    if outcome in INCONCLUSIVE_OUTCOMES:
+        return outcome
+    if outcome in ("failed", "crashed") and res:
+        if res.get("fail_code") in INCONCLUSIVE_FAIL_CODES:
+            return str(res["fail_code"])
+        from ..runs import AUTH_PATTERNS
+
+        if AUTH_PATTERNS.search(str(res.get("error") or "")):
+            return "auth"
+    return None
+
+
+def _aborted(res: dict[str, dict[str, Any]]) -> str | None:
+    return next((s["aborted"] for s in res.values() if s.get("aborted")), None)
+
+
+def _no_completed_run(res: dict[str, dict[str, Any]], tasks: list[dict[str, Any]]) -> bool:
+    """Mọi mẫu CÓ RUN (bỏ task memory) đều không hoàn tất và không có điểm cache → kiểm hạ tầng, không chạy biến thể kia."""
+    slots = [res[t["id"]] for t in tasks if not is_memory_task(t) and t["id"] in res]
+    return bool(slots) and all((s.get("completed") or 0) == 0 and (s.get("cached") or 0) == 0 for s in slots)
+
+
+INCONCLUSIVE_VI = {"rate_limited": "chạm giới hạn lượt dùng Claude", "not_started": "run eval không khởi chạy được (ESTOP/ngân sách/agent tạm dừng)",
+                   "waiting_human": "run eval dừng chờ duyệt", "cancelled": "run eval bị huỷ", "interrupted": "run eval bị ngắt (daemon khởi động lại)",
+                   "auth": "claude mất đăng nhập", "provider_unavailable": "model local không phản hồi"}
+
+
+def _inconclusive_verdict(why: str, before: dict[str, Any], after: dict[str, Any], budget: "_Budget", flags: list[str] | None = None) -> "GateVerdict":
+    return GateVerdict("deferred_no_eval", {"per_task": EvalGate._per_task(before, after)},
+                       reason=f"inconclusive: {why} — {INCONCLUSIVE_VI.get(why, why)}; không tính là hồi quy, thử lại sau",
+                       cost_usd=round(budget.spent, 6), flags=[*(flags or []), "inconclusive"])
+
 
 def _uses_judge(spec: Any) -> bool:
     """Checker (kể cả lồng trong `all`) có chấm bằng LLM judge (`llm_judge` → lượt một-lần `eval_judge`)."""
@@ -196,7 +237,17 @@ class EvalGate:
                 except (HubError, OSError) as e:
                     return self._close(eval_id, GateVerdict("eval_failed", reason=f"không dựng được cấu hình ứng viên: {e}"[:300]), agent_id)
                 before = await self._eval_variant(eval_id, agent, tasks, base_home, base_cfg, "baseline", budget)
+                why = _aborted(before)
+                if why:  # môi trường hỏng: không chạy ứng viên (trước đây chạy đủ cả hai biến thể → gấp đôi số run lỗi)
+                    return self._close(eval_id, _inconclusive_verdict(why, before, {}, budget), agent_id)
+                if _no_completed_run(before, tasks):
+                    return self._close(eval_id, GateVerdict("deferred_no_eval", {"per_task": self._per_task(before, {})},
+                                                            reason="baseline_runs_failed: mọi run baseline lỗi — kiểm hạ tầng (không chạy ứng viên)",
+                                                            cost_usd=round(budget.spent, 6)), agent_id)
                 after = await self._eval_variant(eval_id, agent, tasks, cand_home, cand_cfg, "candidate", budget)
+                why = _aborted(after)
+                if why:
+                    return self._close(eval_id, _inconclusive_verdict(why, before, after, budget), agent_id)
                 v = self._compare(before, after, budget)
                 self._memory_scores(v, before, after)
                 if v.status == "eval_failed":
@@ -250,8 +301,14 @@ class EvalGate:
                 before_cfg = ov.base_config(agent)
                 rebuilt = all(ov.materialize_before(self.hub, before_home, before_cfg, e) for e in reversed(ents))
                 after = await self._eval_variant(eval_id, agent, tasks, after_home, after_cfg, "after", budget)
+                why = _aborted(after)
+                if why:  # không ghi eval_entry_log: lô sau chấm lại khi môi trường ổn (không bao giờ rollback vì lỗi môi trường)
+                    return self._close(eval_id, _inconclusive_verdict(why, {}, after, budget, ["unevaluated"]), agent_id)
                 if rebuilt:
                     before = await self._eval_variant(eval_id, agent, tasks, before_home, before_cfg, "before", budget)
+                    why = _aborted(before)
+                    if why:
+                        return self._close(eval_id, _inconclusive_verdict(why, before, after, budget, ["unevaluated"]), agent_id)
                 else:
                     before = self._cached_before(agent_id, tasks, ents[0].get("applied_at"))
                 if before:
@@ -354,11 +411,17 @@ class EvalGate:
                 home = ov.make_home(Path(agent["home_path"]), tmp / "current", hub=self.hub, agent_id=agent["id"])
                 res = await self._eval_variant(eval_id, agent, tasks, home, ov.base_config(agent), "manual", budget, n=n, use_cache=False)
                 m = _mean([t["mean"] for t in res.values() if t["mean"] is not None])
-                v = GateVerdict("passed", {"after": None if m is None else round(m, 4), "per_task": self._per_task({}, res)}, cost_usd=round(budget.spent, 6), reason="manual")
+                why = _aborted(res)
+                if why:
+                    v = _inconclusive_verdict(why, {}, res, budget)
+                    v.scores["after"] = None if m is None else round(m, 4)
+                else:
+                    v = GateVerdict("passed", {"after": None if m is None else round(m, 4), "per_task": self._per_task({}, res)}, cost_usd=round(budget.spent, 6), reason="manual")
                 self._memory_scores(v, {}, res)
                 self._close(eval_id, v, agent_id)
                 return {"eval_id": eval_id, "score": v.scores["after"], "per_task": v.scores["per_task"], "cost_usd": v.cost_usd,
-                        **({"memory": v.scores["memory"]} if v.scores.get("memory") else {})}
+                        **({"memory": v.scores["memory"]} if v.scores.get("memory") else {}),
+                        **({"inconclusive": v.reason} if why else {})}
             finally:
                 self._cleanup(tmp)
 
@@ -382,10 +445,13 @@ class EvalGate:
                 scores.append(float(r["score"]))
                 completed += 1 if r.get("outcome") == "completed" else 0
             out[t["id"]] = {"scores": scores, "cached": len(scores), "completed": completed, "fingerprint": fp}
+        abort: str | None = None
         for i in range(n):
             for t in tasks:
                 slot = out[t["id"]]
                 if len(slot["scores"]) > i:
+                    continue
+                if abort is not None:  # môi trường hỏng: mẫu sau cũng hỏng y hệt — không đốt thêm run (không thử lại mù)
                     continue
                 if budget.exhausted():
                     slot["budget_exhausted"] = True
@@ -396,10 +462,17 @@ class EvalGate:
                 g, outcome = await self._sample(eval_id, agent, t, home, cfg, variant, i, budget, fp, run_extra=run_extra, timeout_s=timeout_s)
                 if is_memory_task(t):
                     slot.setdefault("memory", []).append(g.detail)
+                why = (g.detail or {}).get("inconclusive")
+                if why:  # không tính điểm 0 cho mẫu hỏng vì môi trường
+                    slot["inconclusive"] = slot.get("inconclusive", 0) + 1
+                    abort = str(why)
+                    continue
                 slot["scores"].append(g.score)
                 slot["completed"] += 1 if outcome == "completed" else 0
         for slot in out.values():
             slot["mean"] = _mean(slot["scores"])
+            if abort is not None:
+                slot["aborted"] = abort
         return out
 
     async def _sample(self, eval_id: str, agent: dict[str, Any], t: dict[str, Any], home: Path, cfg: dict[str, Any], variant: str,
@@ -427,27 +500,39 @@ class EvalGate:
         run_id = None
         outcome = "failed"
         run_cost = 0.0
+        why: str | None = None
         try:
             run = self.hub.runs.submit(agent["id"], prompt, budget_usd=max(per_run, 0.01) if per_run else None, kind="eval", run_opts=opts,
                                        provider=extra.get("provider"), model=extra.get("model"))
             run_id = run["id"]
             timeout = float(timeout_s or c.get("run_timeout_s", 600))
+            gate_timeout = False
             try:
                 res = await self.hub.runs.wait(run_id, timeout)
             except asyncio.TimeoutError:
+                gate_timeout = True
                 await self.hub.runs.stop(run_id)
                 res = await self.hub.runs.wait(run_id, 30)
             outcome = res.get("status") or "failed"
+            if outcome == "waiting_human":
+                # run eval không bao giờ được treo chờ duyệt: bản sao home bị dọn ngay sau lần gate → duyệt muộn chỉ còn
+                # "không resume được" (7 run hub thật). Huỷ run (approval đang mở bị huỷ theo).
+                await self.hub.runs.stop(run_id)
+                res = self.hub.store.get_run(run_id) or res
+            elif gate_timeout and outcome == "cancelled":
+                outcome = "timed_out"  # hết run_timeout_s của gate: có thể do ứng viên (lặp vô hạn) → vẫn là điểm 0, không "inconclusive"
             run_cost = float(res.get("cost_usd") or 0.0)
             budget.spent += run_cost
             out = EvalOutput(text=res.get("summary") or "", structured=res.get("result_json"), outcome=outcome, run_id=run_id,
                              cwd=home / "workspaces" / run_id, prompt=prompt)
+            why = inconclusive_reason(outcome, res)
             if outcome != "completed":
-                g = Grade(0.0, False, {"kind": t["checker"]["kind"], "error": f"run eval {outcome}: {(res.get('error') or '')[:200]}"})
+                g = Grade(0.0, False, {"kind": t["checker"]["kind"], "error": f"run eval {outcome}: {(res.get('error') or '')[:200]}",
+                                       **({"inconclusive": why} if why else {})})
             else:
                 g = await self.grade(t["checker"], out, agent_id=agent["id"], budget=budget, eval_id=eval_id, golden_task_id=t["id"])
         except HubError as e:  # Blocked (ESTOP, ngân sách ngày, agent paused…)
-            g = Grade(0.0, False, {"error": f"không chạy được run eval: {e}"[:300]})
+            g = Grade(0.0, False, {"error": f"không chạy được run eval: {e}"[:300], "inconclusive": "not_started"})
             outcome = "not_started"
         self._record(eval_id, agent["id"], t, variant, i, fp, g, run_id, outcome, run_cost)
         return g, outcome

@@ -88,6 +88,37 @@ Agent `acc` (haiku, effort medium, `--tools ''`). 3 golden task: `from-run` + re
 **Chi phí tổng: $0.0102** (adhoc $0.0014, eval $0.0038, judge $0.0025, 1 review của A $0.0025); run đắt nhất $0.0025.
 Lỗi tìm ra khi chạy thật và đã sửa: chi phí run chưa vào `eval_results.cost_usd`; digest mất event cùng mili-giây (đổi mốc sang rowid); schedule YAML cơ số 60; payload `learning.eval_failed` của A để điểm trong `scores`.
 
+## Eval hỏng 74 % — 2026-12
+Hub thật (v0.2.51), 14 ngày tới 2026-12-14: **635** run `kind=eval` — completed 96, **failed 471**, rate_limited 64, cancelled 3,
+interrupted 1 (judge: 96/96 completed). Hai agent ops (`vb-giam-sat`, `vb-van-hanh`), 1 golden task mỗi agent.
+
+| Lớp lỗi | Số run | Gốc |
+|---|---|---|
+| Mất đăng nhập ("Failed to authenticate: OAuth session expired…") | 464 | 04–06/12: `AUTH_PATTERNS` không khớp → không `auth_block` (đã sửa ở D2, plan-reply-ux, v0.2.51). Gate vẫn chạy ứng viên dù mọi run baseline lỗi (232 baseline + 232 ứng viên) và pipeline thử lại proposal hoãn **mỗi giờ** (128 lần gate `baseline_runs_failed`, 22 proposal) |
+| Rate limit | 64 | mẫu `rate_limited` bị tính **điểm 0** → 4 eval_failed giả (ứng viên "tụt 100 %") |
+| Treo chờ duyệt → "không resume được sau khi duyệt" | 7 (+3 kết quả `waiting_human`) | run eval mở approval (48 cái, 47 do điều phối viên quyết — tốn lượt), giữ tới hết `approval.timeout_s`, gate dọn bản sao → duyệt muộn thì cwd đã mất. 1 `post_apply` eval_failed giả vì mẫu `waiting_human` = 0 → **tự rollback nhầm 1 entry** |
+| Hết giờ gate / ngắt | 3 / 1 | `run_timeout_s` của gate; daemon khởi động lại |
+
+Tổng: 8/19 `eval_failed` có mẫu môi trường (rate_limited/waiting_human/cancelled) — hồi quy giả.
+
+Sửa (`evals/gate.py`, `learning/pipeline.py`, `guard/service.py`, test `tests/test_eval_failures.py`):
+- `inconclusive_reason`: `rate_limited`, `not_started` (Blocked), `waiting_human`, `cancelled`, `interrupted`, lỗi đăng nhập
+  (`AUTH_PATTERNS`), `fail_code=provider_unavailable` → mẫu KHÔNG tính điểm, dừng lấy mẫu tiếp của biến thể, không chạy biến thể còn
+  lại → `deferred_no_eval` + cờ `inconclusive`, reason `inconclusive: <lớp> — …`. `post_apply` không rollback, không ghi `eval_entry_log`
+  (lô sau chấm lại). `failed` thường / `crashed` / hết `run_timeout_s` của gate (`timed_out`) vẫn là điểm 0 (có thể do ứng viên).
+- Mọi run baseline không hoàn tất (không cache) → không chạy ứng viên (`baseline_runs_failed`).
+- Run eval kết thúc ở `waiting_human` → gate huỷ run (approval huỷ theo).
+- Guard: run có `run_opts.eval_overlay` không bao giờ mở approval — thao tác cần duyệt bị từ chối ngay (`classifier=eval_no_approval`,
+  chặt hơn, cùng luật cho baseline và ứng viên). forbidden/ESTOP/gates.mode=off giữ nguyên thứ tự.
+- Pipeline: proposal hoãn vì môi trường (`inconclusive:`/`baseline_runs_failed`/`eval_error`) thử lại 1 → 2 → 4 … ≤ 24 h theo
+  `proposals.eval.env_misses` (không hoãn theo hạn mức — chủ repo không muốn; chỉ giãn nhịp thử lại sau khi eval đã hỏng).
+- `cfharness eval health [--agent A] [--days N]` / RPC chỉ đọc `eval.health`: tỉ lệ hỏng theo agent, loại lỗi (chỉ số đếm), kết quả gate.
+
+Việc của chủ hub: golden task của hai agent ops là việc vận hành THẬT trên repo ngoài bản sao (`~/Workspace/…`, launchctl, curl
+localhost) — không kín, nhiều thao tác cần duyệt (giờ bị từ chối ngay trong eval → điểm có thể thấp đều ở cả hai biến thể). Nên viết lại
+golden task kín (file seed + checker tất định). Entry `le_fbe8e9e280a2` bị tự rollback nhầm (eval `ev_573ca8397f`) — xem lại, áp dụng
+lại nếu cần.
+
 ## Test (không gọi claude)
 `tests/test_eval_golden.py`, `test_eval_gate.py`, `test_regress_monitor.py`, `test_curator_phase1.py` (có ca tích hợp ledger/knowledge thật của A),
 `test_digest.py`, `test_tui_learnings.py` (Pilot + daemon in-process + pipeline/ledger thật của A, `hub_steer`); helper

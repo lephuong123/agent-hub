@@ -56,6 +56,11 @@ NET_CONTINUE_MSG = (
 TRUST_NEVER_RULES = frozenset({"other_hub_write", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree",
                                "claude_credentials", "model_endpoint", "nested_claude_local_only"})  # forbidden mà trust full KHÔNG gỡ
 FORBIDDEN_MSG = "[cfharness] Blocked by hub safety policy: {reason}. Agents may not approve their own requests or change safety policy."
+EVAL_DENY_MSG = (
+    "[cfharness] This is an evaluation run on a scratch copy of your home: actions that need approval are not available here, "
+    "so this one is DENIED and nobody will be asked. Do not retry it or try to achieve it another way. "
+    "Continue without it and say in your final answer what you could not do and why."
+)
 RESTART_MSG = (
     "[cfharness] A human APPROVED this action (request {aid}), but a static safety rule blocks it in this process. "
     "The hub will restart this session with a one-time permission. End your turn now."
@@ -1346,6 +1351,13 @@ class GuardService:
             self._record(run, channel, tool_name, tool_input, v, "allow", classifier=auto["by"], extra={"auto_reason": auto["reason"]})
             return {"decision": "allow", "reason": f"[cfharness] allowed automatically ({auto['by']}): {auto['reason']}", "verdict": v.verdict,
                     "decided_by": auto["by"]}
+        if (run.get("run_opts") or {}).get("eval_overlay"):
+            # Eval hỏng 74 % (2026-12): run eval (kind=eval, bản sao home tạm) từng mở approval → điều phối viên tốn lượt quyết, run
+            # dừng chờ người tới hết run_timeout_s, bản sao bị dọn → duyệt muộn chỉ còn "không resume được". Run eval không bao giờ
+            # hỏi ai: từ chối ngay (chặt hơn — không cho qua gì thêm), cùng một luật cho baseline và ứng viên nên điểm vẫn so được.
+            self._record(run, channel, tool_name, tool_input, v, "deny", classifier="eval_no_approval",
+                         extra={"auto_reason": "run eval không hỏi duyệt"})
+            return {"decision": "deny", "reason": EVAL_DENY_MSG, "verdict": v.verdict, "decided_by": "eval_no_approval"}
         fp = action_fingerprint(tool_name, tool_input, ctx.cwd)
         ap = self.hub.approvals
         # LLM thứ hai (tắt mặc định): CHỈ hạ uncertain đủ điều kiện → safe/write; mọi kết quả khác → giữ chờ người như cũ
