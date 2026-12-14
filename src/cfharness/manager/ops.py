@@ -864,12 +864,13 @@ class ManagerOps:
             short = await asyncio.to_thread(self.svc.long_to_doc, cid, text, limit=self.svc.report_cfg("notify_max_chars", 800),
                                             label="Chi tiết", title_default="Tin của điều phối viên", data_label=self.run.get("data_label"),
                                             cwd=cwd) if cwd else None
-            if short:
-                try:  # trong lúc ghi tài liệu (await), hub có thể đã gửi thẻ kết quả của chính việc này → kiểm lại trước khi ghi tin
-                    reject_if_needed(text)
-                except HubError:
+            try:  # đã await (đọc DB/ghi tài liệu): hub có thể đã gửi thẻ kết quả của chính việc này → luôn kiểm lại trước khi ghi tin
+                reject_if_needed(text)
+            except HubError:
+                if short:
                     self.svc.drop_report(cwd, short[1])
-                    raise
+                raise
+            if short:
                 text, stored = short
         mid = self.svc._add_msg(cid, "notify", text, self.run["id"]) if cid else None
         # cất vào hội thoại nhịp (Sảnh chưa có cuộc nào của người) → kênh chat coi như chưa có hội thoại: gửi mọi chat như trước
