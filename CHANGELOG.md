@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- Ngắt mạch việc nền phủ cả lịch của điều phối viên (lỗi lặp → tự tạm dừng như lịch của agent); cổng eval hoãn thay vì chấm điểm 0 khi bộ chấm LLM đang bị ngắt mạch.
+
 ---
 
 ## v0.2.51 — 2026-12-13
