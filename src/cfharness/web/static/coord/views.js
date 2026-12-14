@@ -358,6 +358,7 @@ function Item({ it, p, run, last, cont }) {
           ? html`<${Icon} n="alert" c="sm" />Điều phối viên báo` : it.tick ? "Điều phối viên · kiểm tra định kỳ" : "Điều phối viên"}${it.task_id ? html`<${TaskPill} id=${it.task_id} k=${it.notify_kind} />` : null}</div>
         <div class=${"ti msg tx-msg mm-md" + (it.full ? " mm-long" : "")}><${Md} it=${it} />
           ${it.full ? html`<a class="mm-more" href=${it.full} data-xpanel data-ptitle="Tin của điều phối viên">Xem đầy đủ</a>` : null}
+          ${it.fail ? html`<${Lz} n="FailActs" it=${it} p=${p} />` : null}
           ${it.cut ? html`<p class="tx-cutnote"><${Icon} n="info" c="sm" /><span>${it.cut}${it.run_id ? html` <code>cfharness runs logs ${it.run_id}</code>` : null}</span></p>` : null}</div>
         ${(it.docs || []).map((d) => html`<${DocCard} key=${d.path} d=${d} agent=${fa} />`)}
         ${files.length && fa ? html`<div class="mm-files" aria-label="Tệp được nhắc tới">${files.map((f) => html`<${FileChip} key=${f.path} f=${f} agent=${fa} />`)}</div>` : null}

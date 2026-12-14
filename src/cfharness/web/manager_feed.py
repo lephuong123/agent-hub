@@ -180,6 +180,10 @@ def item_json(it: dict[str, Any], agent: str | None = None, conv: str | None = N
                       "cut": it.get("cut") or "", "agent": ag, "files": _files(text, ag)}
         if docs:
             out["docs"] = docs
+        if it.get("fail_class"):  # F1: tin lỗi tạm thời → nút trang Tài khoản (auth/rate_limit) + "Thử lại ngay" (câu hỏi còn chờ)
+            out["fail"] = it["fail_class"]
+            if it.get("retry"):
+                out["retry"] = True
         if len(text) > LONG_CHARS and isinstance(it.get("id"), int) and it["id"] > 0:  # thu gọn; toàn văn ở panel (manager.message_get)
             out["full"] = f"/manager/message/{it['id']}"
         if isinstance(it.get("direct"), dict):  # tin hub "giao trực tiếp" (present.direct_meta đã lọc) → island vẽ thẻ gọn
@@ -374,6 +378,7 @@ class Converter:
             ws = sc.ws if sc.conv == conv and sc.ws else (conv_ws or {}).get(conv) if conv else sc.ws
             it = P.mgr_message({"role": role, "text": str(p.get("text") or ""), "ts": ev.get("ts"), "run_id": run, "id": p.get("message_id"),
                                 "truncated": bool(p.get("truncated")),
+                                **({"fail_class": p.get("fail_class"), "retry": p.get("will_retry") is True} if p.get("fail_class") else {}),
                                 # lệnh trực tiếp @agent/@team: present.direct_meta lọc theo danh sách trắng
                                 **{k: p.get(k) for k in ("notify_kind", "agent_id", "team_id", "task_id") if p.get(k) is not None}}) or {}
             it |= {"_id": f"e{ev.get('seq')}", "agent": ev.get("agent_id")}

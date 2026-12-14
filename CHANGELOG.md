@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- **Mất đăng nhập Claude — bấm một nút thay vì đọc hướng dẫn:** tin Telegram/Slack có nút «Đăng nhập lại» (mở trang Tài khoản Claude, khi đã đặt `web.public_origin`) và «Đổi tài khoản» (khi có hơn một tài khoản); tin này luôn được gửi kể cả khi bạn đã tự chọn danh sách sự kiện (tắt bằng `notify.<kênh>.auth_alerts: false`). Trên web, tin lỗi của điều phối viên có nút «Thử lại ngay» và link trang Tài khoản Claude.
+
 ---
 
 ## v0.2.51 — 2026-12-13

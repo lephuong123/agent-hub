@@ -46,6 +46,15 @@ _NET_EXTRA = re.compile(r"can'?t reach|cannot reach|unable to connect|connection
 
 LABEL_VI = {"rate_limit": "hết hạn mức Claude", "auth": "phiên đăng nhập Claude hết hạn", "network": "không kết nối được Claude"}
 ACCOUNTS_HINT = "Cài đặt → Tài khoản AI"
+RETRY_NOW_VI = {
+    "submitted": "Đang trả lời lại câu hỏi.",
+    "waiting:auth": "Claude vẫn chưa đăng nhập lại — đăng nhập lại hoặc đổi tài khoản trước; câu hỏi vẫn được giữ.",
+    "waiting:rate_limit": "Hạn mức Claude chưa mở lại — câu hỏi vẫn được giữ và tự trả lời khi mở.",
+    "waiting:busy": "Điều phối viên đang trả lời một lượt khác — câu hỏi sẽ được trả lời lại ngay sau đó.",
+    "dropped:newer_message": "Bạn đã gửi tin mới hơn — câu hỏi cũ không trả lời lại nữa.",
+    "dropped:expired": "Câu hỏi đã chờ quá lâu — gửi lại nếu bạn vẫn cần.",
+    "dropped": "Không trả lời lại được — gửi lại câu hỏi.",
+}
 
 
 def classify(run: dict[str, Any], *, auth_block: dict[str, Any] | None = None) -> str | None:
@@ -88,6 +97,18 @@ def fail_text(cls: str, *, retry_at: datetime | None = None, will_retry: bool = 
         body = "Không kết nối được tới Claude (mạng hoặc dịch vụ đang lỗi)."
         body += (f" Tôi sẽ tự thử lại sau {mins} phút." if will_retry else " Thử gửi lại sau ít phút.")
     return f"{FAIL_PREFIX} {LABEL_VI.get(cls, cls)} — {body})"
+
+
+def fail_class_of(text: Any) -> str | None:
+    """Lớp lỗi của tin hub do `fail_text` viết (đầu tin `FAIL_PREFIX <nhãn> —`); tin khác → None. Chỉ dùng để vẽ nút trên web (link
+    trang Tài khoản / "Thử lại ngay" — RPC tự kiểm còn câu hỏi chờ hay không), không quyết quyền gì."""
+    from .chatview import FAIL_PREFIX
+
+    t = str(text or "")
+    if not t.startswith(FAIL_PREFIX):
+        return None
+    head = t[len(FAIL_PREFIX):].lstrip()
+    return next((c for c, lb in LABEL_VI.items() if head.startswith(lb + " —")), None)
 
 
 class TurnRetry:
@@ -288,6 +309,19 @@ class TurnRetry:
         self._audit(cid, e, why, ok=True, run_id=run["id"])
         log.info("chạy lại câu hỏi của hội thoại %s (lớp %s, do %s) → run %s", cid, cls, why, run["id"])
         return "submitted"
+
+    def retry_now(self, cid: str) -> dict[str, Any]:
+        """NGƯỜI bấm "Thử lại ngay" (RPC `manager.retry_now`, plan-reply-ux-followups F1): chạy lại câu hỏi đang chờ của hội thoại ngay,
+        cùng mọi kiểm tra của `fire` (trần 1 lần/tin, tin mới hơn, lượt đang chạy; còn mất đăng nhập / cổng hạn mức đóng → vẫn chờ, giữ
+        đánh dấu). → `{result, message}` (chữ hub tiếng Việt cho web)."""
+        self.mgr._conv_row(cid)  # hội thoại không có → NotFound
+        if self.get(cid) is None:
+            return {"result": "none", "message": "Không có câu hỏi nào đang chờ trả lời lại."}
+        h = self._handles.pop(str(cid), None)  # hẹn giờ cũ: `fire` tự hẹn lại khi còn phải chờ
+        if h:
+            h.cancel()
+        res = self.fire(cid, "manual")
+        return {"result": res, "message": RETRY_NOW_VI.get(res, RETRY_NOW_VI["dropped"] if res.startswith("dropped:") else res)}
 
     def _audit(self, cid: str, e: dict[str, Any], why: str, *, ok: bool, run_id: str | None = None, error: str | None = None) -> None:
         try:

@@ -95,6 +95,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "notify.test",
         # M7: chỉ định điều phối viên (cấp quyền manager), nhắn/tick manager (agent khác không được "ra lệnh" cho manager)
         "manager.set", "manager.chat", "manager.tick",
+        # "Thử lại ngay" câu hỏi chờ sau lượt hỏng (plan-reply-ux-followups F1) — chạy một run điều phối viên, như manager.chat
+        "manager.retry_now",
         # lệnh trực tiếp `@agent`/`@team` (manager/direct.py): gợi ý đích — đọc, nhưng nhất quán với manager.chat (chỉ người dùng ô chat)
         "manager.mentions",
         # dải "Việc của cuộc trò chuyện này" (plan-reply-ux C2): đọc việc theo hội thoại của NGƯỜI — cùng lớp với ô chat (web)

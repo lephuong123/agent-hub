@@ -52,7 +52,7 @@ METHOD_CAPS: Mapping[str, C] = {
     "tui.snapshot": C.READ, "flow.snapshot": C.READ, "update.check": C.READ, "update.status": C.READ, "web.notify": C.READ, "workspace.leases": C.READ,
     "workspace.locks": C.READ, "workstream.get": C.READ, "workstream.list": C.READ, "worktree.list": C.READ,
     # --- chat
-    "feedback.record": C.CHAT, "manager.chat": C.CHAT, "manager.conversation_read": C.CHAT, "manager.conversation_update": C.CHAT,
+    "feedback.record": C.CHAT, "manager.chat": C.CHAT, "manager.retry_now": C.CHAT, "manager.conversation_read": C.CHAT, "manager.conversation_update": C.CHAT,
     "run.steer": C.CHAT, "studio.chat_pair_me": C.CHAT, "studio.chat_unpair": C.CHAT,
     # --- answer_questions (+ người giao việc trả lời trước — permissions.question_block)
     "question.answer": C.ANSWER_QUESTIONS, "question.cancel": C.ANSWER_QUESTIONS, "question.escalate": C.ANSWER_QUESTIONS,

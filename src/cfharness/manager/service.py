@@ -40,6 +40,7 @@ from ..store import now_iso
 from .. import task_report
 from . import prompts
 from .permissions import ManagerPermissions, task_spec
+from .turn_errors import fail_class_of
 
 if TYPE_CHECKING:
     from ..daemon import Daemon
@@ -507,9 +508,16 @@ class ManagerService:
         has_notify = any(r["role"] == "notify" for r in rows)
         marks = self.direct.message_marks() if has_notify else {}
         nmarks = (self.hub.store.state_get(self.NOTIFY_KEY) or {}) if has_notify else {}
+        pend = self.retry.get(cid) or {}
         out = []
         for r in rows:
             row = {"id": r["id"], "role": r["role"], "text": r["text"], "run_id": r["run_id"], "ts": r["ts"]}
+            if r["role"] == "manager":  # F1: tin lỗi tạm thời (chữ hub `fail_text`) → web vẽ nút Tài khoản / Thử lại ngay
+                fc = fail_class_of(r["text"])
+                if fc:
+                    row["fail_class"] = fc
+                    if pend.get("run_id") and pend.get("run_id") == r["run_id"]:
+                        row["retry"] = True
             mk = (marks.get(str(r["id"])) or nmarks.get(str(r["id"]))) if r["role"] == "notify" else None
             if mk:  # lệnh trực tiếp @agent/@team (manager/direct.py) hoặc notify gắn task (mark_notify): notify_kind + đích, không cần cột mới
                 row.update({k: v for k, v in mk.items() if v is not None})

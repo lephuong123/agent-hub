@@ -18,6 +18,7 @@ luồng v2 `/sse/manager/v2` (`web/manager_feed.py`).
   KHÔNG gửi gì. Giới hạn = của daemon (`manager/service.py`), daemon kiểm lại.
 - `GET /manager/message/<id>[?panel=1]` (B2 plan-reply-ux): toàn văn MỘT tin của điều phối viên ("Xem đầy đủ" của tin dài đã thu gọn)
   qua RPC chỉ đọc `manager.message_get` (HUMAN_ONLY, luồng đọc); `panel=1` → chỉ thân cho panel trượt (static/files.js). Chữ qua `present.md()`.
+- `POST /manager/retry_now` (F1): "Thử lại ngay" câu hỏi chờ sau lượt hỏng vì hạn mức/đăng nhập/mạng — `manager.retry_now`, audit kênh `web`.
 - `POST /manager/stop` (P0-6): dừng lượt trả lời đang chạy (chỉ run của điều phối viên thuộc hội thoại điều phối) — `run.stop`, audit kênh `web`.
 - `GET /partials/manager[?compact=1]`: khung trạng thái điều phối viên (htmx làm mới — thẻ ở trang Hoạt động).
 - `GET /partials/manager/side`: vùng HỘI THOẠI ở thanh bên của mọi trang (trừ `/manager` — island tự vẽ): luồng đang mở + hội thoại web
@@ -707,6 +708,24 @@ async def manager_stop(request: Request) -> Response:
     return done("Đã dừng điều phối viên")
 
 
+async def manager_retry_now(request: Request) -> Response:
+    """F1: nút "Thử lại ngay" trên tin lỗi tạm thời của island. `post_guard` (CSRF + Origin + khoá phiên WT-1) → `manager.retry_now`
+    (HUMAN_ONLY, daemon tự audit kênh `web`) — chạy lại câu hỏi đang chờ của hội thoại; không có câu hỏi chờ → báo, không làm gì."""
+    _, form = await post_guard(request)
+    cid = str(form.get("c") or "").strip()
+    if not cid:
+        return JSONResponse({"ok": False, "error": "Thiếu hội thoại"}, status_code=400)
+    try:
+        r = await rpc(request, "manager.retry_now", {"conversation_id": cid}, audit=True) or {}
+    except RpcError as e:
+        return JSONResponse({"ok": False, "error": err_text(e)}, status_code=409)
+    except DaemonUnavailable as e:
+        return JSONResponse({"ok": False, "error": err_text(e)}, status_code=503)
+    res = str(r.get("result") or "")
+    return JSONResponse({"ok": res == "submitted", "result": res[:40], "message": str(r.get("message") or "")[:300]},
+                        headers={"Cache-Control": "no-store"})
+
+
 def mgr_set_confirm(f: Any) -> str:
     aid = str(f.get("agent_id") or "?")
     return (f"Chỉ định agent {aid} làm ĐIỀU PHỐI VIÊN?\n\nĐiều phối viên được TỰ tạo/sửa/xoá mềm agent và team, đổi tool/MCP/model, giao task, "
@@ -824,6 +843,7 @@ def routes() -> list[Any]:
         Route("/manager", manager_page),
         Route("/manager/send", manager_send, methods=["POST"]),
         Route("/manager/stop", manager_stop, methods=["POST"]),
+        Route("/manager/retry_now", manager_retry_now, methods=["POST"]),
         Route("/manager/read", manager_read, methods=["POST"]),
         Route("/manager/message/{mid:int}", manager_message),
         Route("/partials/manager", partial_status),

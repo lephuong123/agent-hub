@@ -267,3 +267,48 @@ async def test_pending_retry_expires_after_a_day(d):
     d.hub.store.state_set(STATE_KEY, {cid: {**e, "failed_ts": e["failed_ts"] - 2 * 86400}})
     assert d.hub.manager.retry.fire(cid, "auth.cleared") == "dropped:expired"
     assert cid not in (d.hub.store.state_get(STATE_KEY) or {})
+
+
+# ------------------------------------------------------------------ F1: "Thử lại ngay" (manager.retry_now) + cờ trên lịch sử
+async def test_history_marks_fail_class_and_pending_retry(d):
+    res = await _failed_turn(d, NET_ERR)
+    cid = res["conversation_id"]
+    mgr = [m for m in d.hub.manager.history(cid) if m["role"] == "manager"][-1]
+    assert mgr["fail_class"] == "network" and mgr["retry"] is True
+    d.hub.manager.retry.clear(cid, "test")
+    mgr = [m for m in d.hub.manager.history(cid) if m["role"] == "manager"][-1]
+    assert mgr["fail_class"] == "network" and "retry" not in mgr
+
+
+def test_fail_class_of_only_hub_fail_text():
+    from cfharness.manager.turn_errors import fail_class_of
+
+    assert fail_class_of(fail_text("auth", will_retry=True)) == "auth"
+    assert fail_class_of(fail_text("rate_limit")) == "rate_limit"
+    assert fail_class_of("(Điều phối viên không trả lời được: lỗi — x)") is None
+    assert fail_class_of("phiên đăng nhập Claude hết hạn — x") is None
+
+
+async def test_retry_now_runs_question_immediately_once(d):
+    d.hub.config.set("manager.turn_retry", {"enabled": True, "network_delay_s": 3600, "fallback_s": 900})
+    res = await _failed_turn(d, NET_ERR)
+    cid = res["conversation_id"]
+    r = await rpc(d, "manager.retry_now", {"conversation_id": cid})
+    assert r["result"] == "submitted" and r["message"]
+    runs = _manager_runs(d, cid)
+    assert len(runs) == 2 and runs[-1]["run_opts"][RETRY_OPT]
+    await wait_status(d, runs[-1]["id"], ("completed",))
+    r2 = await rpc(d, "manager.retry_now", {"conversation_id": cid})
+    assert r2["result"] == "none" and len(_manager_runs(d, cid)) == 2
+    au = d.hub.store.conn.execute("SELECT data FROM audit_log WHERE kind='manager.turn_retry'").fetchall()
+    assert au and '"manual"' in au[-1][0]
+    assert d.hub.store.conn.execute("SELECT COUNT(*) FROM audit_log WHERE kind='manager.retry_now'").fetchone()[0] == 2
+
+
+async def test_retry_now_still_waits_while_auth_blocked(d):
+    res = await _failed_turn(d, AUTH_ERR)
+    cid = res["conversation_id"]
+    d.hub.store.state_set("auth_block", {"message": "x", "run_id": res["run_id"], "at": "2026-12-12T00:00:00Z"})
+    r = await rpc(d, "manager.retry_now", {"conversation_id": cid})
+    assert r["result"] == "waiting:auth" and "đăng nhập" in r["message"]
+    assert len(_manager_runs(d, cid)) == 1 and cid in d.hub.store.state_get(STATE_KEY)  # vẫn giữ câu hỏi chờ

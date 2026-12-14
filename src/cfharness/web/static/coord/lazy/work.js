@@ -4,11 +4,13 @@
  * - "Đội đang làm gì" (panel phải — vốn vẽ ở khung hình sau) + "Vừa xong" (plan-reply-ux C5);
  * - danh sách "Việc của cuộc trò chuyện này" mở từ dải trên ô nhập (C2), nhóm Cần bạn → Đang chạy → Đang chờ → Xong (24 h) → Lỗi;
  * - thẻ việc sống dưới khối "Đã làm N việc" (Xem/Nhắn thêm/Dừng) + task con trong thẻ (C3), thu gọn mặc định.
+ * - nút trên tin lỗi tạm thời của hub (plan-reply-ux-followups F1): "Thử lại ngay" (POST /manager/retry_now) + link trang Tài khoản Claude.
  * Link task mở trang việc (trang /tasks chưa có chế độ panel); link run mở diễn biến trong panel trượt (`a[data-xpanel]`).
  * Chữ đều là dữ liệu: children của htm (textContent). Link chỉ từ `href` server dựng (/tasks/<id>, /runs/<id>) hoặc id đã qua regex server.
  */
 import { html, ui, Icon, Time, Hidden, Act, Look, Approval, Question, flow, tray, trayOpen, workOpen } from "../views.js";
 import { relText } from "../util.js";
+import { postForm } from "../api.js";
 import { groupWork, whenText } from "./group.js";
 
 function Ava({ id }) { return html`<span class="avatar sm" aria-hidden="true">${(id || "?").slice(0, 1)}</span>`; }
@@ -106,3 +108,18 @@ export function Subs({ w }) {
     ${p.total > s.length ? html`<p class="muted small">… và ${p.total - s.length} phần khác — <a href=${w.href}>mở việc</a></p>` : null}</details>`;
 }
 
+
+// ------------------------------------------------------------------ tin lỗi tạm thời (F1): "Thử lại ngay" + trang Tài khoản Claude
+// `it.retry` = câu hỏi còn chờ tự trả lời lại (server gắn); còn phải chờ (mất đăng nhập / hạn mức) → giữ nút + báo lý do ở ô lỗi.
+export function FailActs({ it, p }) {
+  const set = (o) => { p.items.value = p.items.value.map((x) => (x.id === it.id ? { ...x, ...o } : x)); };
+  async function go() {
+    set({ busy: true });
+    let j;
+    try { j = await postForm("/manager/retry_now", { c: p.conv.value || "" }); } catch (_) { j = { error: "Không gửi được — kiểm tra kết nối rồi thử lại." }; }
+    set({ busy: false, retry: !j.ok && /^(waiting|$)/.test(j.result || "") });
+    if (!j.ok) p.sendErr.value = j.error || j.message || "";
+  }
+  return html`<p class="mm-fail">${it.retry ? html`<button type="button" class="btn sm primary" disabled=${it.busy} onClick=${go}><${Icon} n="refresh" c="sm" /><span>Thử lại ngay</span></button>` : null}
+    ${it.fail !== "network" ? html`<a class="btn sm" href="/settings/accounts">Tài khoản Claude</a>` : null}</p>`;
+}

@@ -350,6 +350,7 @@ def test_human_only_covers_sensitive_surface():
               # web "Quyền đã cấp" / lịch / hội thoại điều phối viên (#3 #5 #7)
               "guard.grant.rm", "guard.trust.set", "guard.sandbox.allow_domain", "guard.sandbox.dev_host", "schedule.update",
               "manager.archive", "manager.unarchive", "manager.tick",
+              "manager.retry_now",  # "Thử lại ngay" câu hỏi chờ sau lượt hỏng (plan-reply-ux-followups F1) — chạy run điều phối viên
               "manager.mentions",  # gợi ý đích lệnh trực tiếp @agent/@team (manager/direct.py)
               "hub.export",  # xuất toàn bộ hub (hub_transfer.py)
               "hub.freeze", "hub.unfreeze", "hub.doctor"):  # chuyển nhà: đóng băng/gỡ (hub_freeze.py), doctor lộ đường dẫn/tên secret
@@ -526,6 +527,18 @@ async def test_agent_cannot_forge_audit_record(home):
         assert n == 0
         r = await asyncio.to_thread(RpcClient(home.socket).call, "audit.record", {"kind": "web.login", "actor": "user", "channel": "web"})
         assert r["id"]
+    finally:
+        await _stop(d, srv)
+
+
+async def test_agent_cannot_retry_now_manager_turn(home):
+    """F1: `manager.retry_now` chạy một run điều phối viên → chỉ người; agent/điều phối viên trong run bị từ chối (không ở MANAGER_ALLOWED)."""
+    assert "manager.retry_now" in auth.HUMAN_ONLY and "manager.retry_now" not in auth.MANAGER_ALLOWED
+    d, srv = await _start(home)
+    try:
+        agent = auth.Caller(via="socket", pid=1, token_ok=False, run_id="r_x", agent_id="a1", evidence=["env:CFHARNESS_RUN_ID"])
+        r = await d.call_as(agent, "manager.retry_now", {"conversation_id": "c_x"})
+        assert r.get("error", {}).get("code") == -32003, r
     finally:
         await _stop(d, srv)
 
