@@ -94,7 +94,7 @@ def test_needs_me_and_all():
 
 def test_from_selection_group_plus_items_and_rejects_unknown():
     out = NE.from_selection(["errors"], ["guard.blocked", "budget.warning"])
-    assert out == ["run.repeated_failure", "auth.blocked", "budget.warning", "budget.exceeded", "guard.blocked"]  # thứ tự chuẩn, không trùng
+    assert out == ["run.repeated_failure", "auth.blocked", "budget.warning", "budget.exceeded", "run.resume_deferred", "guard.blocked"]  # thứ tự chuẩn, không trùng
     with pytest.raises(ValueError):
         NE.from_selection(["khong_co"])
     with pytest.raises(ValueError):
@@ -163,7 +163,7 @@ async def test_preset_sets_both_channels_with_audit(env):
 async def test_custom_groups_and_items(env):
     r = await env.post("/do/notify_events", {"preset": "custom", "grp": "errors", "ev": ["approval.open", "guard.blocked"]})
     assert r.status_code == 303
-    want = ["approval.open", "run.repeated_failure", "auth.blocked", "budget.warning", "budget.exceeded", "guard.blocked"]
+    want = ["approval.open", "run.repeated_failure", "auth.blocked", "budget.warning", "budget.exceeded", "run.resume_deferred", "guard.blocked"]
     assert _ev(env, "slack") == want == _ev(env, "telegram")
     html = (await env.client.get("/settings/notifications")).text
     assert re.search(r'name="preset" value="custom" checked', html)
@@ -200,3 +200,53 @@ async def test_csrf_and_session_key_required(env):
     r = await env.client.post("/do/notify_events", data={"preset": "all", "csrf": env.csrf})  # thiếu khoá phiên (WT-1)
     assert r.status_code == 403
     assert _ev(env, "slack") == before
+
+
+def test_resume_deferred_fixed_text_and_follows_approval_open():
+    """followups F3: "Chờ ngân sách" sau duyệt tới Telegram/Slack — chữ cố định (chỉ tên agent + phạm vi từ danh sách trắng); cấu hình
+    tự đặt đã nhận `approval.open` cũng nhận (hệ quả của lần duyệt người vừa làm)."""
+    from cfharness.events import make_event
+    from cfharness.notify.slack import format_message
+
+    ev = make_event("run.resume_deferred", "dev", {"reason": "budget", "scope": "team", "owner": "<b>x</b>"}, run_id="r_1")
+    t = format_message(ev)
+    assert t and "chờ ngân sách" in t and "*dev*" in t and "(team)" in t and "<b>" not in t
+    assert "(" not in format_message(make_event("run.resume_deferred", "dev", {"scope": "lạ"}, run_id="r_1")).split("ngày")[1].split(".")[0]
+    assert "run.resume_deferred" in NE.EVENT_GROUPS["errors"]["events"]
+    for ch in NE.CHANNELS:
+        assert "run.resume_deferred" in DEFAULTS["notify"][ch]["events"]
+
+
+async def test_resume_deferred_reaches_custom_list_with_approval_open(hub_home):
+    from cfharness.events import make_event
+    from cfharness.hub import Hub
+    from cfharness.notify.base import QueuedNotifier
+
+    class N(QueuedNotifier):
+        channel = "telegram"
+        events: list = []
+
+        def cfg(self):
+            return {"events": self.events}
+
+        def target(self):
+            return {}
+
+        def render(self, ev):
+            return ev.type
+
+        def ensure_worker(self):
+            pass
+
+    h = Hub(hub_home)
+    try:
+        n = N(h)
+        ev = make_event("run.resume_deferred", "dev", {"reason": "budget"}, run_id="r_1")
+        n.events = ["guard.blocked"]
+        n(ev)
+        assert n.queue is None  # cấu hình không nhận duyệt → không gửi
+        n.events = ["approval.open"]
+        n(ev)
+        assert n.queue is not None and n.queue.qsize() == 1
+    finally:
+        h.store.close()

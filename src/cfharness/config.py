@@ -216,7 +216,7 @@ DEFAULTS: dict[str, Any] = {
             "manager_progress_edit_s": 3,  # P7: sửa tin tiến độ tối đa 1 lần / khoảng này (gộp event)
             "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "auth.blocked", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
-                       "budget.warning", "budget.exceeded",
+                       "budget.warning", "budget.exceeded", "run.resume_deferred",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
                        "provider.route_paused", "provider.route_resumed",  # PR7: rollback tự động tạm ngưng / người bật lại tuyến local
                        "filehub.changed", "filehub.deleted", "filehub.conflict", "filehub.secret_warning", "filehub.blocked", "filehub.lane.roots"],  # M4-B: digest + nhắc chọn golden task (Q-23)
@@ -238,7 +238,7 @@ DEFAULTS: dict[str, Any] = {
             "allow_groups": False,  # nhóm phải bật rõ ràng; mặc định chỉ chat riêng
             "events": ["approval.open", "approval.waiting_human", "approval.reminder", "approval.escalated", "guard.blocked", "run.repeated_failure", "auth.blocked", "learning.rolled_back", "admin.alert", "hub.admin_estop", "team.inbox_new",
                        "learning.digest", "golden.suggested", "golden.suggestion_opened", "regression.detected", "guard.tamper_detected", "auth.denied", "guard.env_tamper", "audit.tamper_detected", "audit.anchored", "audit.alert",
-                       "budget.warning", "budget.exceeded",
+                       "budget.warning", "budget.exceeded", "run.resume_deferred",
                        "provider.down", "provider.up", "provider.breaker",  # model local: chỉ đổi trạng thái (metadata)
                        "provider.route_paused", "provider.route_resumed",  # PR7: rollback tự động tạm ngưng / người bật lại tuyến local
                        # thư mục chung Không gian số (filehub/): run đổi/xoá tệp, bản xung đột, tệp có thể chứa bí mật, chiều đẩy lên bị chặn

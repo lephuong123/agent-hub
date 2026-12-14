@@ -74,7 +74,7 @@ STATUS_VI = {
     "queued": "⏳ đang chờ", "running": "▶️ đang chạy", "waiting_human": "⏸ chờ duyệt", "completed": "✅ xong", "failed": "❌ lỗi",
     "cancelled": "⏹ đã huỷ", "budget_exceeded": "💸 vượt ngân sách", "timed_out": "⌛ quá giờ", "crashed": "💥 tiến trình chết",
     "interrupted": "⏸ gián đoạn", "resumed": "↪ đã tiếp tục", "rate_limited": "🐢 giới hạn tốc độ", "blocked": "⛔ bị chặn",
-    "protocol_violation": "⚠️ vi phạm giao thức",
+    "protocol_violation": "⚠️ vi phạm giao thức", "budget_wait": "💰 chờ ngân sách",
 }
 ACCOUNT_STATUS_VI = {"ok": "✅ dùng được", "auth_error": "❌ lỗi đăng nhập", "rate_limited": "🐢 hết hạn mức", "expiring": "⚠️ token sắp hết hạn",
                      "unknown": "• chưa kiểm"}
@@ -434,7 +434,7 @@ class ChatBot:
     # ------------------------------------------------------------------ vòng đời
     def _on_event(self, ev: HubEvent) -> None:
         t = ev.type
-        if t.startswith("manager.") or (t in TERMINAL_RUN_EVENTS and ev.source == "hub"):
+        if t.startswith("manager.") or t == "run.resumed" or (t in TERMINAL_RUN_EVENTS and ev.source == "hub"):
             self.manager.on_event(ev)
         if t.startswith("question."):
             self.questions.on_event(ev)

@@ -134,6 +134,10 @@ def format_message(ev: HubEvent) -> str | None:
         if ev.type == "budget.warning":
             return f"💰 {scope}{owner} đã dùng ${used:.2f}/${lim:.2f} ngân sách hôm nay ({p.get('pct')}%)."
         return f"💸 {scope}{owner} đã hết ngân sách hôm nay (${used:.2f}/${lim:.2f}) — run mới bị chặn tới ngày mai; việc đang chờ duyệt vẫn giữ."
+    if ev.type == "run.resume_deferred":  # plan-reply-ux D7 / followups F3: chữ CỐ ĐỊNH, chỉ tên agent + phạm vi từ danh sách trắng
+        scope = {"hub": "toàn hub", "team": "team", "agent": "agent", "manager": "điều phối viên"}.get(str(p.get("scope")), "")
+        return (f"💰 Đã duyệt — lượt chạy tiếp của *{agent}* đang chờ ngân sách ngày{(' (' + scope + ')') if scope else ''}. "
+                "Hub tự chạy tiếp khi có ngân sách (sang ngày mới hoặc nâng trần ngân sách).")
     # plan-local-models PR3: model local đổi trạng thái — chữ CỐ ĐỊNH, không đưa lỗi/đường dẫn/URL từ payload ra kênh ngoài
     if ev.type == "provider.down":
         return "🔌 Model local (Ollama) không phản hồi — việc không riêng tư tạm chạy trên Claude cloud (nếu bật fallback); việc local_only chờ."

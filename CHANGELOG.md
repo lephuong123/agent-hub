@@ -10,6 +10,8 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- Trang Điều phối: thẻ việc và dải việc luôn cập nhật (nhiều thẻ, việc ở nhiều cuộc trò chuyện, hội thoại > 50 việc); bấm việc mở panel bên phải; "Chờ ngân sách" hiện cả ở trang Điều phối, `/luotchay` và tin Telegram/Slack; "đang gõ…" bật lại sau khi bạn duyệt giữa lượt.
+
 ---
 
 ## v0.2.51 — 2026-12-13

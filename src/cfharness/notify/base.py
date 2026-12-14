@@ -98,8 +98,9 @@ class QueuedNotifier:
         events = self.cfg().get("events") or []
         # approval.escalated = "người được hỏi lần đầu" → nhận ở mọi cấu hình đã nhận approval.open (danh sách cũ người tự đặt)
         # đề xuất golden có nút = bản một chạm của `golden.suggested` → nhận ở mọi cấu hình đã nhận golden.suggested
+        # run.resume_deferred = hệ quả của lần duyệt người vừa làm (chờ ngân sách) → nhận ở mọi cấu hình đã nhận approval.open
         # Lọc theo loại TRƯỚC (rẻ, loại ngay message.delta/progress) rồi mới hỏi DB `frozen` — plan-api-caching PR1
-        if ev.type not in events and not (ev.type == "approval.escalated" and "approval.open" in events) \
+        if ev.type not in events and not (ev.type in ("approval.escalated", "run.resume_deferred") and "approval.open" in events) \
                 and not (ev.type == "golden.suggestion_opened" and "golden.suggested" in events):
             return
         if frozen(self.hub):  # hub đã chuyển nhà sang máy khác (hub_freeze): máy này không gửi gì ra kênh ngoài
