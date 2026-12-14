@@ -54,6 +54,7 @@ PING = '{"t":"ping"}'  # nhịp giữ luồng (mỗi HEARTBEAT_S khi rảnh) —
 LOBBY = "_"  # khoá phạm vi của Sảnh (hội thoại không gắn luồng)
 MAX_WATCH = 64
 WORK_IDS_MAX = 2000  # id task/run đang hiện ở các hội thoại (khung `work`, C4)
+WORK_CONVS_MAX = 4  # một id hiện ở tối đa ngần này hội thoại (mới nhất giữ lại) — task giao ở hội thoại này, nhắc lại ở hội thoại kia
 WORK_ID_RE = __import__("re").compile(r"^[tr]_[A-Za-z0-9_\-]{1,64}$")
 WORK_STATE_RE = __import__("re").compile(r"^[a-z_]{1,32}$")
 
@@ -274,16 +275,17 @@ class Converter:
     def __init__(self, work: "OrderedDict[str, str] | None" = None) -> None:
         self.mgr: str | None = None
         # id task/run (thẻ việc, dải "Việc của cuộc trò chuyện này") → hội thoại đang hiện nó — `Feed.work_ids`, dùng chung qua epoch
-        self.work: OrderedDict[str, str] = work if work is not None else OrderedDict()
+        self.work: OrderedDict[str, tuple[str, ...]] = work if work is not None else OrderedDict()
 
     def note_work(self, ids: Any, conv: str | None) -> None:
-        """Ghi nhận id task/run đang hiện trong hội thoại `conv` → event trạng thái của chúng thành khung `work` (C4). Trần WORK_IDS_MAX."""
+        """Ghi nhận id task/run đang hiện trong hội thoại `conv` → event trạng thái của chúng thành khung `work` (C4). Một id có thể
+        hiện ở nhiều hội thoại (≤ WORK_CONVS_MAX, mới nhất giữ lại) → mỗi hội thoại một khung. Trần WORK_IDS_MAX id."""
         if not conv:
             return
         for x in ids or []:
             if isinstance(x, str) and WORK_ID_RE.match(x):
-                self.work.pop(x, None)
-                self.work[x] = conv
+                old = tuple(c for c in self.work.pop(x, ()) if c != conv)
+                self.work[x] = (*old[-(WORK_CONVS_MAX - 1):], conv)
         while len(self.work) > WORK_IDS_MAX:
             self.work.popitem(last=False)
 
@@ -299,6 +301,9 @@ class Converter:
             state = str(p.get("to") or "")
             label, tone = P.TASK_STATUS.get(state, (state or "—", "muted"))
             ended = ev.get("ts") if state in ("done", "archived") else None
+        elif t == "run.resume_deferred":  # đã duyệt hết, lượt chạy tiếp chờ ngân sách ngày (plan-reply-ux D7) — run vẫn waiting_human
+            wid, state, ended = ev.get("run_id"), "budget_wait", None
+            label, tone = P.run_status(state)
         elif t in ("run.queued", "run.started") or (t in TERMINAL_RUN_EVENTS and ev.get("source") == "hub"):
             wid = ev.get("run_id")
             state = t.removeprefix("run.") if t in ("run.queued", "run.started", "run.waiting_human") else str(p.get("outcome") or t.removeprefix("run."))
@@ -307,12 +312,15 @@ class Converter:
             ended = None if state in P.LIVE_RUN else ev.get("ts")
         else:
             return []
-        conv = self.work.get(wid) if isinstance(wid, str) else None
-        if not conv or not WORK_STATE_RE.match(state):
+        convs = self.work.get(wid, ()) if isinstance(wid, str) else ()
+        if not convs or not WORK_STATE_RE.match(state):
             return []
-        ws = (conv_ws or {}).get(conv)
-        return [({"t": "work", "conv": conv, "ws": ws, "id": wid, "state": state, "label": label, "tone": tone, "ended_at": ended},
-                 Scope(conv=conv, ws=ws))]
+        out = []
+        for conv in convs:
+            ws = (conv_ws or {}).get(conv)
+            out.append(({"t": "work", "conv": conv, "ws": ws, "id": wid, "state": state, "label": label, "tone": tone, "ended_at": ended},
+                        Scope(conv=conv, ws=ws)))
+        return out
 
     def convert(self, ev: dict[str, Any], ctx: Scope | None = None, conv_ws: dict[str, str] | None = None) -> list[tuple[dict[str, Any], Scope]]:
         return self.work_frame(ev, conv_ws) + self._convert(ev, ctx, conv_ws)
@@ -476,7 +484,7 @@ class Feed:
         self.ring_bytes = 0
         self.ring_max = ring_max
         self.idle_stop_s = idle_stop_s
-        self.work_ids: OrderedDict[str, str] = OrderedDict()  # id task/run → hội thoại (khung `work`, C4) — giữ qua đổi epoch
+        self.work_ids: OrderedDict[str, tuple[str, ...]] = OrderedDict()  # id task/run → các hội thoại (khung `work`, C4) — giữ qua đổi epoch
         self.conv = Converter(self.work_ids)
         self.epoch: str | None = None
         self.hub_seq: int | None = None

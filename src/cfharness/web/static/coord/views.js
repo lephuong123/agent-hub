@@ -840,8 +840,7 @@ async function load() {
   clearTimeout(T);
   if (document.hidden) return;  // main gọi lại khi tab hiện (visibilitychange → status)
   let f = null, ids;
-  const near = new Set();
-  for (const e of document.querySelectorAll(".wcard[data-w]")) if (e.offsetParent && !e.closest("[data-cv]")) near.add(e.dataset.w);
+  const near = LZ.value ? LZ.value.near() : new Set();  // thẻ trong khung nhìn (IntersectionObserver ở lazy/work.js)
   [ids, rot] = pickWork(want, near, got, rot, 12);
   const p = ui.store && ui.store.active.value, conv = p && p.conv.value, q = [];
   if (conv) q.push("conv=" + encodeURIComponent(conv));
@@ -895,7 +894,7 @@ const NK = { done: ["Xong", "ok"], need_human: ["Cần bạn", "ask"] };
 function TaskPill({ id, k }) {
   if (!want.has(id)) { want.add(id); flowSoon(50); }
   const w = ((flow.value || {}).work || {})[id], [l, t] = w ? [w.label, w.tone] : NK[k] || ["Việc", "muted"];
-  return html`<span class=${"pill " + t}>${l}</span><a class="mm-task" href=${"/tasks/" + encodeURIComponent(id)}>Mở việc</a>`;
+  return html`<span class=${"pill " + t}>${l}</span><a class="mm-task" href=${"/tasks/" + encodeURIComponent(id)} data-xpanel="" data-ptitle="Việc">Mở việc</a>`;
 }
 
 // ------------------------------------------------------------------ dải "Việc của cuộc trò chuyện này" (C2) — ghim trên ô nhập

@@ -1,0 +1,15 @@
+{% import "_macros.html" as m with context %}
+{#- Một công việc trong panel trượt bên phải (`/tasks/<id>?panel=1`, static/files.js) — mở từ thẻ việc / dải "Việc của cuộc trò chuyện này"
+    ở trang Điều phối. Ảnh chụp tại lúc mở; thao tác (chặn, chạy lại, bình luận) ở "Mở trang đầy đủ". Chữ agent autoescape, chỉ `|md`
+    (present.md đã cứng hoá). Lớp `fview-card` = dấu hiệu cho files.js. -#}
+<section class="card fview-card run-pcard">
+  <div class="fview-head"><h1>{{ t.title }}</h1>{{ m.task_pill(t.status) }}</div>
+  <div class="fview-meta">{% if t.assignee_agent_id %}<span>{{ t.assignee_agent_id }}</span>{% endif %}<span>{{ m.rel(t.created_at) }}</span>{% if t.cost_usd %}<span>{{ t.cost_usd|cost }}</span>{% endif %}{% if t.wait_reason %}<span>Đang chờ: {{ wait_reason(t.wait_reason) }}</span>{% endif %}</div>
+  <div class="fview-actions"><a class="btn sm" href="/tasks/{{ t.id }}">{{ m.icon('external') }}<span>Mở trang đầy đủ</span></a>
+    {% set last = (t.runs or [])|last %}{% if last %}<a class="btn ghost sm" href="/runs/{{ last.id }}">{{ m.icon('clock') }}<span>Lượt chạy gần nhất</span></a>{% endif %}</div>
+  {% if task_questions %}<p class="banner small">{{ m.icon('chat') }}<span>Có {{ task_questions|length }} câu hỏi đang chờ — trả lời ở khay “Cần bạn” trên ô nhập.</span></p>{% endif %}
+  {% if t.result_summary %}<h3>Kết quả</h3><div class="md result">{{ t.result_summary|md }}</div>{% endif %}
+  {% if t.body %}<h3>Mô tả</h3><div class="md">{{ t.body|md }}</div>{% endif %}
+  {% if t.subtasks %}<h3>Việc con</h3><ul>{% for s in t.subtasks %}<li><a href="/tasks/{{ s.id }}">{{ s.title }}</a> {{ m.task_pill(s.status) }} <span class="muted small">{{ s.assignee_agent_id }}</span></li>{% endfor %}</ul>{% endif %}
+  {% if t.runs %}<h3>Lượt chạy</h3><ul>{% for r in t.runs %}<li><a href="/runs/{{ r.id }}">Lượt {{ loop.index }}</a> {{ m.run_pill(r.status) }} <span class="muted small">{{ r.agent_id }} · {{ (r.started_at or r.queued_at)|ts }}</span></li>{% endfor %}</ul>{% endif %}
+</section>

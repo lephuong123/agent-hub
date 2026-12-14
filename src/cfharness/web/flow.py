@@ -28,6 +28,7 @@ from ..tui.model import parse_ts
 from . import present as P
 
 WORK_MAX = 12  # số thẻ việc tối đa mỗi lần hỏi
+MANY_CHUNK = 50  # = TaskService.GET_MANY_MAX: trần mỗi lời gọi `task.get_many` ở daemon — web chia lô (plan-reply-ux-followups F3)
 SUBS_MAX = 20  # task con hiện trong một thẻ (phần còn lại chỉ đếm trong `parts`)
 RECENT_WINDOW_S = 2 * 3600
 RECENT_MAX = 8
@@ -173,14 +174,19 @@ async def _snapshot(request: Request) -> dict[str, Any]:
 
 
 async def tasks_many(request: Request, ids: list[str]) -> dict[str, dict[str, Any]]:
-    """`task.get_many` (MỘT lô); daemon cũ → `task.get` từng id. Id không có → bỏ."""
+    """`task.get_many` (lô ≤ `MANY_CHUNK` id mỗi lời gọi — trần của daemon; nhiều lô chạy đồng thời); daemon cũ → `task.get` từng id.
+    Id không có → bỏ."""
     from .app import gather_ordered, rpc
 
     ids = list(dict.fromkeys(i for i in ids if i))
     if not ids:
         return {}
     try:
-        return await rpc(request, "task.get_many", {"ids": ids}) or {}
+        out: dict[str, dict[str, Any]] = {}
+        for part in await gather_ordered(*(rpc(request, "task.get_many", {"ids": ids[i:i + MANY_CHUNK]})
+                                           for i in range(0, len(ids), MANY_CHUNK))):
+            out.update(part or {})
+        return out
     except RpcError as e:
         if e.code != METHOD_NOT_FOUND:
             raise
@@ -214,6 +220,13 @@ async def flow_data(request: Request, work: list[str], conv: str | None = None) 
         except RpcError:
             return None
 
+    async def _waits() -> dict[str, str]:
+        # lý do run còn chờ (RAM): model local bận/down, `budget_wait` (đã duyệt, chờ ngân sách — plan-reply-ux D7) — như trang /runs
+        try:
+            return (await rpc(request, "provider.waits") or {}).get("queue_wait") or {}
+        except RpcError:
+            return {}
+
     async def _run(rid: str) -> tuple[str, dict[str, Any] | None]:
         try:
             return rid, await rpc(request, "run.get", {"id": rid}) or {}
@@ -222,10 +235,10 @@ async def flow_data(request: Request, work: list[str], conv: str | None = None) 
 
     tids = [w for w in work if w.startswith("t_")]
     rids = [w for w in work if w.startswith("r_")]
-    snap, qs, mid, tasks, cw, *runs = await gather_ordered(_snapshot(request), questions(request, "pending"), _mgr(), tasks_many(request, tids),
-                                                           _conv_work(request, conv), *(_run(r) for r in rids))
+    snap, qs, mid, waits, tasks, cw, *runs = await gather_ordered(_snapshot(request), questions(request, "pending"), _mgr(), _waits(),
+                                                                  tasks_many(request, tids), _conv_work(request, conv), *(_run(r) for r in rids))
     rows, aps = snap.get("agents") or [], snap.get("approvals") or []
-    idx = P.need_index(aps, qs)
+    idx = {**P.need_index(aps, qs), "wait_run": waits}
     run_rows = {k: v for k, v in runs if v is not None}
     # tiêu đề task của thẻ run (MỘT lô)
     extra = [r["task_id"] for r in run_rows.values() if r.get("task_id") and r["task_id"] not in tasks]
@@ -245,7 +258,9 @@ async def flow_data(request: Request, work: list[str], conv: str | None = None) 
             it["step"] = _step(it.get("run_id"), rows) if it.get("live") else ""
         out["conv_work"], out["conv_counts"] = items, cw.get("counts") or {}
     if conv:
-        _note_work(request, conv, [*work, *(it.get("id") for it in out.get("conv_work") or []),
+        # cả run ĐỨNG SAU thẻ/mục task (`run_id`): run đó chờ duyệt / chạy lại → khung `work` đổi thẻ ngay, không đợi poll
+        cards = [*got.values(), *(out.get("conv_work") or [])]
+        _note_work(request, conv, [*work, *(it.get("id") for it in out.get("conv_work") or []), *(w.get("run_id") for w in cards),
                                    *(sub.get("id") for w in got.values() for sub in w.get("subs") or [])])
     return out
 

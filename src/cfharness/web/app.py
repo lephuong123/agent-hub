@@ -1538,7 +1538,12 @@ async def _task_ctx(request: Request) -> dict[str, Any]:
 
 
 async def task_page(request: Request) -> Response:
-    return await render(request, "task.html", await _task_ctx(request))
+    ctx = await _task_ctx(request)
+    if request.query_params.get("panel") == "1":
+        # panel trượt bên phải của trang Điều phối (static/files.js, link việc của thẻ việc / dải việc — plan-reply-ux-followups F3):
+        # chỉ phần tóm tắt, không khung trang; thao tác ở trang đầy đủ.
+        return ws(request).templates.TemplateResponse(request, "_task_panel.html", ctx, headers={"Cache-Control": "no-store"})
+    return await render(request, "task.html", ctx)
 
 
 async def partial_task(request: Request) -> Response:
