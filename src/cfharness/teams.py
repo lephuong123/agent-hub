@@ -187,7 +187,7 @@ class TeamService:
             (home / "memory.md").write_text("# Team memory\n", encoding="utf-8")
         self._publish("team.created", tid, {"name": data.get("name") or tid})
         for m in data.get("members") or []:
-            self.member_set(tid, m["agent_id"], m.get("role", "worker"), m.get("max_in_progress", 1))
+            self.member_set(tid, m["agent_id"], m.get("role", "worker"), m.get("max_in_progress"))
         return self.show(tid)
 
     def update(self, team_id: str, changes: dict[str, Any], *, allow_lower: bool = False) -> dict[str, Any]:
@@ -229,7 +229,7 @@ class TeamService:
             lead = self.lead(team_id)
             if lead and lead != agent_id:
                 raise Conflict(f"team '{team_id}' đã có lead '{lead}' — mỗi team tối đa 1 lead")
-        mip = int(max_in_progress if max_in_progress is not None else (cur or {}).get("max_in_progress") or 1)
+        mip = int(max_in_progress if max_in_progress is not None else (cur or {}).get("max_in_progress") or self._default_mip())
         if mip < 1:
             raise HubError("max_in_progress phải ≥ 1")
         if cur:
@@ -241,6 +241,15 @@ class TeamService:
         self._publish("team.member", team_id, {"agent_id": agent_id, "role": role, "max_in_progress": mip, "op": "update" if cur else "add"})
         self.hub.dispatcher.kick()
         return self.show(team_id)
+
+    def _default_mip(self) -> int:
+        """`teams.default_max_in_progress` (mặc định 2 — B3 2026-12): thành viên mới không nêu số làm được 2 task cùng lúc; hai task cùng
+        khoá repo vẫn xếp hàng (dispatcher `_lock_block`)."""
+        try:
+            v = int(self.hub.config.get("teams.default_max_in_progress") or 1)
+        except (KeyError, TypeError, ValueError):
+            v = 1
+        return max(1, v)
 
     def member_rm(self, team_id: str, agent_id: str) -> dict[str, Any]:
         self.row(team_id)

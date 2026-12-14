@@ -8,6 +8,7 @@ Xoá = xoá mềm (FR-SG-06): chuyển home vào `HUB_HOME/trash/agents/`, giữ
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 from datetime import datetime, timezone
@@ -23,6 +24,8 @@ from .errors import Blocked, Conflict, HubError, NotFound
 from .events import HubEvent, make_event
 from .paths import HubPaths
 from .store import Store, now_iso, purge_after
+
+log = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 MODEL_ALIASES = ("opus", "sonnet", "haiku", "fable")
@@ -365,6 +368,15 @@ class AgentService:
         mem = home / "MEMORY.md"
         row["memory_chars"] = len(mem.read_text(encoding="utf-8")) if mem.exists() else 0
         row["cost_today_usd"] = round(self.store.cost_today(agent_id), 8)
+        try:
+            from .workspace import workspace_default_warning
+
+            warn = workspace_default_warning(self.store, row)
+        except Exception:  # best-effort: cảnh báo hiển thị không được làm hỏng agent.get
+            log.debug("tính cảnh báo workspace_default của %s lỗi", agent_id, exc_info=True)
+            warn = None
+        if warn:
+            row["workspace_warning"] = warn
         row["recent_runs"] = [
             {k: r[k] for k in ("id", "status", "outcome", "cost_usd", "queued_at", "agent_config_revision")}
             for r in self.store.list_runs(agent_id=agent_id, limit=5)

@@ -106,6 +106,9 @@ DEFAULTS: dict[str, Any] = {
         # run `waiting_human` giữ khoá repo tối đa ngần này giây (4 giờ) rồi nhả; resume sau đó xin lại khoá + kiểm file bị sửa
         # (`resume_conflicts`). null = giữ tới khi có người quyết (như cũ)
         "lock_waiting_ttl_s": 14400,
+        # khoá LƯỜI (guard lấy lúc ghi vào repo dưới workspace "đa repo" / extra_write_roots): run `waiting_human` quá ngần này giây nhả các
+        # khoá đó (duyệt xong mà cần ghi lại → xin lại, hoặc nhận thông báo "repo đang bận"). null/0 = như khoá thường (lock_waiting_ttl_s)
+        "lock_release_waiting_s": 900,
         # lớp tĩnh --disallowedTools cho mẫu luôn-phá-huỷ (CLI tự chặn nếu hook không chạy)
         "static_disallowed_tools": [
             "Bash(git push --force:*)",
@@ -413,6 +416,8 @@ DEFAULTS: dict[str, Any] = {
         "turn_retry": {"enabled": True, "network_delay_s": 60, "fallback_s": 900, "auth_probe_s": 300},
     },
     # M3 — team & điều phối (FR-TK-*, FR-RT-12/16, FR-OB-03)
+    # team: số task chạy cùng lúc mặc định của thành viên mới (khi không nêu max_in_progress). Hai task cùng khoá repo vẫn không chạy cùng lúc
+    "teams": {"default_max_in_progress": 2},
     "tasks": {
         "tick_s": 5,  # FR-TK-06: chu kỳ tick dispatcher (ngoài tick theo sự kiện)
         "lease_ttl_s": 120,  # không heartbeat quá TTL + tiến trình chết → crashed
@@ -1331,6 +1336,10 @@ def validate_setting(key: str, value: Any) -> None:
             validate_repo_lock(value)
         elif isinstance(value, dict) and "repo_lock" in value:
             validate_repo_lock(value["repo_lock"])
+    if key == "teams.default_max_in_progress" and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+        raise ValueError("teams.default_max_in_progress phải là số nguyên ≥ 1")
+    if key == "guard.lock_release_waiting_s" and value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+        raise ValueError("guard.lock_release_waiting_s phải là số giây ≥ 0 (null/0 = tắt)")
     if key == "guard.lease_exclusive_ttl_s" and (isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0):
         raise ValueError("guard.lease_exclusive_ttl_s phải là số giây > 0")
     if key in ("approval.timeout_s", "notify.reminder_interval_s", "guard.hook_timeout_s"):

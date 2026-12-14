@@ -521,6 +521,7 @@ def _agent_text(ag: dict[str, Any]) -> str:
         f"  plugins: {', '.join(ag.get('plugins') or []) or '-'}",
         f"  limits: {json.dumps(lim, ensure_ascii=False)}",
         f"  workspace: {ag.get('workspace_default') or '(scratch theo run)'}",
+        *([f"  cảnh báo: {ag['workspace_warning']}"] if ag.get("workspace_warning") else []),
         f"  home: {ag['home_path']}",
         f"  skills: {', '.join(ag.get('skills') or []) or '-'}  memory: {ag.get('memory_chars', 0)} ký tự",
         f"  chi phí hôm nay: {_fmt_usd(ag.get('cost_today_usd'))}",

@@ -122,6 +122,8 @@ GROUPS: tuple[tuple[str, str, tuple[Setting, ...]], ...] = (
         _s("tasks.require_completion_call", "Bắt agent gọi task_complete/task_block", "bool"),
         _s("tasks.max_subtasks", "Số task con tối đa", "int", "để trống = không giới hạn", nullable=True, min=1),
         _s("tasks.review_budget_usd", "Trần chi phí run review ($)", "float", "để trống = như run thường", nullable=True, min=0),
+        _s("teams.default_max_in_progress", "Số task cùng lúc mặc định của thành viên team mới", "int",
+           "vd 2; hai task cùng repo vẫn chạy lần lượt", min=1),
         _s("runtime.claude.chrome.default_mode", "Trình duyệt mặc định của agent", "choice", "chrome/auto = Chrome THẬT của bạn",
            choices=BROWSER_MODES),
         _s("runtime.claude.chrome.max_concurrent_runs", "Số run dùng Chrome cùng lúc", "int", "để trống = không giới hạn; vd 1 (Chrome thật dùng chung)",
