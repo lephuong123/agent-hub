@@ -288,11 +288,11 @@ def test_secret_write_only_two_steps(P):
     c, _a, _ = admin_setup(P)
     r = admin_post(P, c, "/admin/settings/secret", {"name": "smtp.password"}, "/admin/settings")
     assert r.status_code == 200 and 'type="password"' in r.text and P.svc.secret("smtp.password") is None
-    r = admin_post(P, c, "/admin/settings/secret", {"name": "smtp.password", "value": "abcd efgh ijkl mnop", "confirm": "1"}, "/admin/settings")
-    assert r.status_code == 303 and P.svc.secret("smtp.password") == "abcd efgh ijkl mnop"
+    r = admin_post(P, c, "/admin/settings/secret", {"name": "smtp.password", "value": "zz-secret-QX wvut srqp", "confirm": "1"}, "/admin/settings")
+    assert r.status_code == 303 and P.svc.secret("smtp.password") == "zz-secret-QX wvut srqp"
     page = c.get("/admin/settings").text
-    assert "abcd efgh" not in page and "Đã đặt" in page
-    assert "abcd" not in json.dumps(P.store.all("SELECT * FROM audit"))
+    assert "zz-secret-QX" not in page and "Đã đặt" in page
+    assert "zz-secret-QX" not in json.dumps(P.store.all("SELECT * FROM audit"))
     assert admin_post(P, c, "/admin/settings/secret", {"name": "portal.secret", "value": "x", "confirm": "1"}, "/admin/settings").status_code == 400
     r = admin_post(P, c, "/admin/settings/secret", {"name": "smtp.password", "remove": "1", "confirm": "1"}, "/admin/settings")
     assert r.status_code == 303 and P.svc.secret("smtp.password") is None
