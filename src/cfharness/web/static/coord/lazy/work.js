@@ -23,10 +23,13 @@ const vis = new WeakSet(), io = typeof IntersectionObserver == "function" ? new 
 }) : null;
 export function near() {
   const s = new Set();
-  for (const e of document.querySelectorAll(".wcard[data-w]")) if (io ? vis.has(e) : e.offsetParent) s.add(e.dataset.w);
+  prune();
+  for (const e of document.querySelectorAll(".wcard[data-w]")) if (io ? vis.has(e) : e.offsetParent && !e.closest("[data-cv]")) s.add(e.dataset.w);
   return s;
 }
-const seen = (el) => { if (el && io) io.observe(el); };
+// thẻ đã gỡ khỏi DOM → thôi theo dõi (trang sống lâu, không giữ tham chiếu thẻ cũ)
+const obs = new Set(), prune = () => { for (const o of obs) if (!o.isConnected) { io.unobserve(o); obs.delete(o); } };
+const seen = (el) => { if (!io) return; prune(); if (el) { obs.add(el); io.observe(el); } };
 
 function Ava({ id }) { return html`<span class="avatar sm" aria-hidden="true">${(id || "?").slice(0, 1)}</span>`; }
 
