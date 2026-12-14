@@ -110,6 +110,16 @@ def test_work_strip_logic_headless():
     assert "FAIL" not in r.stdout and "ALL OK" in r.stdout and r.stdout.count("\nok ") >= 15, r.stdout
 
 
+@pytest.mark.skipif(not NODE, reason="cần Node để dựng thẻ tài liệu của island")
+def test_doc_card_behaviour_headless():
+    """F4 plan-reply-ux-followups: thẻ tài liệu `DocCard` (views.js) dựng thành cây vnode — link Mở/Tải theo agent|run, mã hoá path,
+    số từ, nhãn .md, tên độc hại vẫn là chữ (không HTML)."""
+    r = subprocess.run([NODE, str(ROOT / "tests" / "coord_doccard_check.mjs"), str(ROOT)], capture_output=True, text=True,
+                       encoding="utf-8", timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "FAIL" not in r.stdout and "ALL OK" in r.stdout and r.stdout.count("\nok ") >= 12, r.stdout
+
+
 @pytest.mark.skipif(not NODE, reason="cần Node để chạy logic dòng thời gian của island")
 def test_timeline_scroll_stream_logic_headless():
     """GĐ2 phần 2: cuộn dính đáy, gom delta theo khung hình, bỏ trùng theo id, thẻ duyệt theo giờ, lọc URL, duyệt/trả lời lạc quan + hoàn tác."""

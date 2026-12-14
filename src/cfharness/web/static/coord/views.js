@@ -229,7 +229,7 @@ function FileChip({ f, agent }) {
 }
 
 // Thẻ tài liệu (B2 plan-reply-ux): dòng `[[file: …]]` của tin → "📄 tên · N từ — Mở (panel /files/view) · Tải .md"; server dựng `path` an toàn.
-function DocCard({ d, agent }) {
+export function DocCard({ d, agent }) {
   const q = (d.run ? "run=" + encodeURIComponent(d.run) : "agent=" + encodeURIComponent(agent)) + "&path=" + encodeURIComponent(d.path);
   return html`<div class="mm-doc" data-path=${d.path}><${Icon} n="log" /><b>${d.name}</b>${d.words ? html`<span class="muted small">${d.words.toLocaleString("vi")} từ</span>` : null}
     <a class="fchip-view btn sm" href=${"/files/view?" + q} target="_blank" rel="noopener">Mở</a><a class="btn ghost sm" href=${"/files/raw?" + q + "&dl=1"}><${Icon} n="download" c="sm" />Tải ${/\.md$/i.test(d.name) ? ".md" : "về"}</a></div>`;

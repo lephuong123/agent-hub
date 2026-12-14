@@ -371,6 +371,7 @@ DEFAULTS: dict[str, Any] = {
             "reply_max_chars": 3000,  # trả lời cuối lượt chat web/cli dài hơn → đoạn đầu + tài liệu (0 = tắt)
             "reply_max_chars_chat": 2500,  # như trên cho Telegram/Slack
             "dedup_window_s": 1800,  # hub đã gửi thẻ kết quả của task trong ngần này giây → chỉ nhận "Đính chính:" ngắn
+            "collapse_chars": 4000,  # web: trả lời/notify dài hơn → thu gọn + "Xem đầy đủ" (không áp cho tin chỉ là một khối mã; 0 = tắt)
         },
         "approval_wait_min": 2,  # approval chờ người lâu hơn N phút → sự kiện cho tick (điều phối viên xin phép người bằng nút)
         "crash_repeat": 2,  # run crashed/failed lặp ≥ N lần/giờ cùng agent → sự kiện

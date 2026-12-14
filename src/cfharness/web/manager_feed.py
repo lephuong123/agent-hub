@@ -108,8 +108,25 @@ def _files(text: str, agent: str | None) -> list[dict[str, str]]:
     return [{"path": p, "name": P.path_name(p)} for p in P.mentioned_paths(text)]
 
 
-# B2 plan-reply-ux: tài liệu `[[file: …]]` → thẻ tài liệu; tin dài không tệp → thu gọn + "Xem đầy đủ" (`/manager/message/<id>`)
+# B2 plan-reply-ux: tài liệu `[[file: …]]` → thẻ tài liệu; tin dài không tệp → thu gọn + "Xem đầy đủ" (`/manager/message/<id>`).
+# Ngưỡng = `manager.report.collapse_chars` (0 = không thu gọn); đây là mặc định khi daemon cũ/chưa đọc được cấu hình.
 LONG_CHARS = 4000
+_ONE_FENCE = re.compile(r"\A(`{3,}|~{3,})[^\n]*\n.*\n\1[ \t]*\Z", re.S)
+
+
+def collapsible(text: str, it: dict[str, Any], limit: int) -> bool:
+    """F4: thu gọn CHỈ tin người đọc (trả lời/notify — không nhịp định kỳ, không thẻ giao trực tiếp), dài hơn `limit`, và không phải
+    MỘT khối mã duy nhất (cắt giữa khối mã vô nghĩa; người cần cả khối để chép)."""
+    if limit <= 0 or len(text) <= limit or it.get("tick") or isinstance(it.get("direct"), dict):
+        return False
+    t = text.strip()
+    m = _ONE_FENCE.match(t)
+    return not (m and t.count(m.group(1)[:3]) == 2)
+
+
+def collapse_limit(v: Any) -> int:
+    """Giá trị `manager.report.collapse_chars` (RPC config.get) → số nguyên ≥ 0; lạ → mặc định."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else LONG_CHARS
 DOCS_MAX = 5  # = số dòng `[[file:]]` tối đa prompt cho phép (manager/prompts._DELIVERABLES_NOTE)
 CONV_ID_RE = re.compile(r"^mc_[0-9a-f]{4,32}$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,79}$")
@@ -164,9 +181,9 @@ def doc_cards(text: str, conv: str | None, run_id: str | None) -> tuple[str, lis
     return clean, docs
 
 
-def item_json(it: dict[str, Any], agent: str | None = None, conv: str | None = None) -> dict[str, Any] | None:
+def item_json(it: dict[str, Any], agent: str | None = None, conv: str | None = None, *, long_chars: int = LONG_CHARS) -> dict[str, Any] | None:
     """Mục của `manager._timeline` → JSON cho island. Chỉ `html` của mục `manager` là HTML (đã cứng hoá); còn lại là chữ thô.
-    `conv` = hội thoại của mục (dựng đường dẫn thẻ tài liệu — `doc_cards`)."""
+    `conv` = hội thoại của mục (dựng đường dẫn thẻ tài liệu — `doc_cards`); `long_chars` = ngưỡng thu gọn (`collapsible`)."""
     k = it.get("kind")
     base = {"kind": k, "ts": it.get("ts"), "run_id": it.get("run_id")}
     if k == "user":
@@ -180,7 +197,7 @@ def item_json(it: dict[str, Any], agent: str | None = None, conv: str | None = N
                       "cut": it.get("cut") or "", "agent": ag, "files": _files(text, ag)}
         if docs:
             out["docs"] = docs
-        if len(text) > LONG_CHARS and isinstance(it.get("id"), int) and it["id"] > 0:  # thu gọn; toàn văn ở panel (manager.message_get)
+        if isinstance(it.get("id"), int) and it["id"] > 0 and collapsible(text, it, long_chars):  # thu gọn; toàn văn ở panel (manager.message_get)
             out["full"] = f"/manager/message/{it['id']}"
         if isinstance(it.get("direct"), dict):  # tin hub "giao trực tiếp" (present.direct_meta đã lọc) → island vẽ thẻ gọn
             out["direct"] = it["direct"]
@@ -275,6 +292,7 @@ class Converter:
         self.mgr: str | None = None
         # id task/run (thẻ việc, dải "Việc của cuộc trò chuyện này") → hội thoại đang hiện nó — `Feed.work_ids`, dùng chung qua epoch
         self.work: OrderedDict[str, str] = work if work is not None else OrderedDict()
+        self.long_chars = LONG_CHARS  # ngưỡng thu gọn tin dài — snapshot_json cập nhật từ cấu hình mỗi lần dựng ảnh chụp
 
     def note_work(self, ids: Any, conv: str | None) -> None:
         """Ghi nhận id task/run đang hiện trong hội thoại `conv` → event trạng thái của chúng thành khung `work` (C4). Trần WORK_IDS_MAX."""
@@ -377,7 +395,8 @@ class Converter:
                                 # lệnh trực tiếp @agent/@team: present.direct_meta lọc theo danh sách trắng
                                 **{k: p.get(k) for k in ("notify_kind", "agent_id", "team_id", "task_id") if p.get(k) is not None}}) or {}
             it |= {"_id": f"e{ev.get('seq')}", "agent": ev.get("agent_id")}
-            return [({"t": "msg.done", "run": run, "conv": conv, "ws": ws, "item": item_json(it, conv=conv)}, Scope(conv=conv, ws=ws))]
+            return [({"t": "msg.done", "run": run, "conv": conv, "ws": ws, "item": item_json(it, conv=conv, long_chars=self.long_chars)},
+                     Scope(conv=conv, ws=ws))]
         if t == "manager.message":
             # tin NGƯỜI (gửi từ tab/thiết bị/kênh khác) → khung đang mở hội thoại thêm ngay; khung đã gửi thay tin lạc quan bằng bản đã lưu
             conv = p.get("conversation_id") or sc.conv
@@ -1091,7 +1110,10 @@ def snapshot_json(ctx: dict[str, Any], cursor: str | None, feed: Feed | None = N
     aid = m.get("agent_id")
     ws_id = ctx.get("ws_id")
     convs = ctx.get("ws_web_convs") if ws_id else (wsd.get("lobby") if wsd.get("enabled") else ctx.get("convs"))
-    items = [j for j in (item_json(it, aid, ctx.get("conv")) for it in ctx.get("items") or []) if j]
+    long_chars = collapse_limit(ctx.get("collapse_chars"))
+    if feed is not None:
+        feed.conv.long_chars = long_chars
+    items = [j for j in (item_json(it, aid, ctx.get("conv"), long_chars=long_chars) for it in ctx.get("items") or []) if j]
     pend_actions = [{"kind": "question", **question_json(q)} for q in ctx.get("conv_qs") or [] if q.get("status") in ("open", "with_manager", "pending")]
     pend_actions += [approval_json(a) for a in approvals or []]
     wsx = ctx.get("wsx")

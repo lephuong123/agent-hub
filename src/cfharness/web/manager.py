@@ -390,6 +390,14 @@ async def manager_page(request: Request) -> Response:
     return await coord_page(request)
 
 
+async def _collapse_chars(request: Request) -> Any:
+    """Ngưỡng thu gọn tin dài của island (`manager.report.collapse_chars`, F4). Lỗi/daemon cũ → None (manager_feed dùng mặc định)."""
+    try:
+        return await rpc(request, "config.get", {"key": "manager.report.collapse_chars"})
+    except RpcError:
+        return None
+
+
 async def page_ctx(request: Request) -> dict[str, Any]:
     """Dữ liệu trang Điều phối (`?c=&w=&new=&run=`) — dùng chung cho trang HTML và `GET /api/manager/snapshot` (manager_feed)."""
     q = request.query_params
@@ -397,11 +405,12 @@ async def page_ctx(request: Request) -> dict[str, Any]:
     # (hai cái sau chỉ dùng khi đã có điều phối viên; RpcError của chúng đã được nuốt bên trong như trước)
     # `manager.conversations` chỉ hỏi MỘT lần (limit 500, mọi kênh — trong `_workstreams`); hội thoại web lọc lại từ đó. Daemon cũ chưa có
     # `workstream.*` → mới hỏi riêng hội thoại web như trước.
-    st, status, wsd = await gather_ordered(mgr_state(request), rpc(request, "hub.status"), _workstreams(request))
+    st, status, wsd, collapse = await gather_ordered(mgr_state(request), rpc(request, "hub.status"), _workstreams(request),
+                                                     _collapse_chars(request))
     convs = _web_from(wsd) if wsd.get("enabled") else await _web_convs(request)
     ctx: dict[str, Any] = {"nav": "manager", "m": st, "convs": [], "conv": None, "items": [], "side_actions": [], "pending": None,
                            "agents": [], "templates": []}
-    ctx.update({"since": status.get("last_seq") or 0, "epoch": status.get("epoch") or ""})
+    ctx.update({"since": status.get("last_seq") or 0, "epoch": status.get("epoch") or "", "collapse_chars": collapse})
     if not st["available"] or not st["agent_id"]:
 
         async def _templates() -> list[dict[str, Any]]:
