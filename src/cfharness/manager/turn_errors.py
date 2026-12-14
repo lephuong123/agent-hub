@@ -318,7 +318,10 @@ class TurnRetry:
         """NGƯỜI bấm "Thử lại ngay" (RPC `manager.retry_now`, plan-reply-ux-followups F1): chạy lại câu hỏi đang chờ của hội thoại ngay,
         cùng mọi kiểm tra của `fire` (trần 1 lần/tin, tin mới hơn, lượt đang chạy; còn mất đăng nhập / cổng hạn mức đóng → vẫn chờ, giữ
         đánh dấu). → `{result, message}` (chữ hub tiếng Việt cho web)."""
-        self.mgr._conv_row(cid)  # hội thoại không có → NotFound
+        conv = self.mgr._conv_row(cid)  # hội thoại không có → NotFound
+        from ..studio.permissions import conv_block
+
+        conv_block(self.hub, conv, "thử lại", chat=True)  # Studio: như `manager.chat` — chỉ người tạo / quản trị chạy lại câu hỏi của hội thoại
         if self.get(cid) is None:
             return {"result": "none", "message": "Không có câu hỏi nào đang chờ trả lời lại."}
         h = self._handles.pop(str(cid), None)  # hẹn giờ cũ: `fire` tự hẹn lại khi còn phải chờ

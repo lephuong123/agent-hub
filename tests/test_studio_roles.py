@@ -298,6 +298,10 @@ async def test_manager_conversation_owner_and_actor(env):
         with pytest.raises(Exception) as ei:
             SP.conv_block(h, conv, "nhắn tiếp", chat=True)
         assert "người khác" in str(ei.value)
+        # "Thử lại ngay" (manager.retry_now) cùng cổng: member khác không chạy lại câu hỏi của hội thoại người khác
+        with pytest.raises(Exception) as ei:
+            h.manager.retry.retry_now(conv["id"])
+        assert "người khác" in str(ei.value)
         legacy = dict(conv, created_by=None)
         with pytest.raises(Exception):
             SP.conv_block(h, legacy, "nhắn tiếp", chat=True)
