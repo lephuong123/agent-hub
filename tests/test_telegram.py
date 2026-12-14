@@ -792,6 +792,52 @@ async def test_accounts_command_lists_and_switches_by_button(make, tg):
     await stop(d)
 
 
+# ============================================================================ mất đăng nhập Claude — nút Đăng nhập lại / Đổi tài khoản (F1)
+async def test_auth_blocked_relogin_url_and_switch_button(make, tg):
+    """F1/Q1: tin `auth.blocked` = chữ hub + nút URL «Đăng nhập lại» (`<public_origin>/settings/accounts`) + «Đổi tài khoản» (callback →
+    danh sách tài khoản của lệnh taikhoan, đổi vẫn qua nút «Dùng n»). Q3: hub tự đặt `events` KHÔNG có auth.blocked vẫn nhận."""
+    tok_a = "sk-ant-oat01-" + "A" * 40
+    d = await make(tg_cfg={"events": ["approval.open"]}, cfg={"web": {"public_origin": "https://an.example.com"}})
+    d.hub.accounts.add_token("Công việc", tok_a)
+    await until(lambda: tg.calls_of("getUpdates"))
+    d.hub.publish(make_event("auth.blocked", None, {"message": "Failed to authenticate /Users/an/.claude/.credentials.json", "run_id": "r_1"}))
+    msg = await until(lambda: next((m for m in tg.sent(BOSS) if "Mất đăng nhập Claude" in m["text"]), None))
+    assert ".credentials" not in msg["text"] and "r_1" not in msg["text"]
+    btns = FakeTelegram.buttons(msg)
+    assert btns[0] == {"text": "Đăng nhập lại", "url": "https://an.example.com/settings/accounts"}
+    assert btns[1]["text"] == "Đổi tài khoản" and btns[1]["callback_data"].startswith("v1.")
+    await press(tg, BOSS, btns[1]["callback_data"])
+    lst = await until(lambda: next((m for m in tg.sent(BOSS) if "Tài khoản Claude" in m["text"] and "Dùng" in str(m.get("reply_markup"))), None))
+    use = [b for b in FakeTelegram.buttons(lst) if b["text"].startswith("Dùng")]
+    assert use  # nút đổi thật = `acu` → account.use (HUMAN_ONLY, audit kênh chat) như lệnh taikhoan
+    # nonce «Đổi tài khoản» đã tiêu: bấm lại → bị từ chối, không gửi danh sách lần nữa
+    n = len(tg.sent(BOSS))
+    await press(tg, BOSS, btns[1]["callback_data"])
+    assert len(tg.sent(BOSS)) == n
+    await stop(d)
+
+
+async def test_auth_blocked_without_origin_keeps_cli_hint(make, tg):
+    """Không có public_origin + chỉ có đăng nhập của máy → không nút, chữ giữ `cfharness account login`."""
+    d = await make()
+    await until(lambda: tg.calls_of("getUpdates"))
+    d.hub.publish(make_event("auth.blocked", None, {"message": "x"}))
+    msg = await until(lambda: next((m for m in tg.sent(BOSS) if "Mất đăng nhập Claude" in m["text"]), None))
+    assert "cfharness account login" in msg["text"] and not FakeTelegram.buttons(msg)
+    await stop(d)
+
+
+async def test_auth_blocked_disabled_by_auth_alerts_false(make, tg):
+    d2 = await make(tg_cfg={"auth_alerts": False})
+    await until(lambda: tg.calls_of("getUpdates"))
+    before = sum("Mất đăng nhập" in m["text"] for m in tg.sent(BOSS))
+    d2.hub.publish(make_event("auth.blocked", None, {"message": "x"}))
+    d2.hub.publish(make_event("budget.exceeded", None, {"scope": "hub", "used": 2, "limit": 1}))  # tin khác vẫn đi → đã qua hàng đợi
+    await until(lambda: any("hết ngân sách" in m["text"] for m in tg.sent(BOSS)))
+    assert sum("Mất đăng nhập" in m["text"] for m in tg.sent(BOSS)) == before
+    await stop(d2)
+
+
 # ============================================================================ lô xoá hàng loạt đang giữ (filehub lane) — Cho xoá / Không xoá
 LANE_ROOT = "r0abc123def"
 

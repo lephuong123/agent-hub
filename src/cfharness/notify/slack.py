@@ -122,7 +122,7 @@ def format_message(ev: HubEvent) -> str | None:
         return f"❌ *{agent}* lỗi {p.get('count')} lần liên tiếp: {_clip(p.get('error'), 200)}"
     if ev.type == "auth.blocked":  # plan-reply-ux D2: chữ CỐ ĐỊNH — không đưa thông điệp lỗi/đường dẫn từ payload ra kênh ngoài
         return ("🔑 Mất đăng nhập Claude — run cloud và việc nền đã tạm dừng. Đăng nhập lại: web → Cài đặt → Tài khoản Claude, "
-                "hoặc `claude auth login` rồi `cfharness doctor`; đổi sang tài khoản khác cũng tự mở khoá (lệnh taikhoan).")
+                "hoặc `cfharness account login` trên máy chạy hub; đổi sang tài khoản khác cũng tự mở khoá (lệnh taikhoan).")
     # cost-guardrails: cảnh báo/vượt ngân sách ngày — phát một lần/ngày/scope (runs._budget_warn, cost_guard.flag_once)
     if ev.type in ("budget.warning", "budget.exceeded"):
         scope = {"hub": "toàn hub", "team": "team", "agent": "agent", "manager": "điều phối viên"}.get(str(p.get("scope")), str(p.get("scope")))

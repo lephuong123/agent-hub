@@ -146,10 +146,17 @@ def buttons_blocks(markup: dict[str, Any] | None) -> list[dict[str, Any]]:
     for r, row in enumerate(markup.get("inline_keyboard") or []):
         els = []
         for j, b in enumerate(row):
-            if not isinstance(b, dict) or not b.get("callback_data"):
+            if not isinstance(b, dict):
                 continue
-            el: dict[str, Any] = {"type": "button", "action_id": f"cfh_{r}_{j}", "value": str(b["callback_data"]),
-                                  "text": {"type": "plain_text", "text": str(b.get("text") or "?")[:LABEL_MAX], "emoji": True}}
+            label = {"type": "plain_text", "text": str(b.get("text") or "?")[:LABEL_MAX], "emoji": True}
+            url = b.get("url")
+            if isinstance(url, str) and url.startswith("https://") and not b.get("callback_data"):
+                # nút mở link (chỉ do hub dựng từ web.public_origin — tin mất đăng nhập); Slack vẫn gửi block_actions → bot bỏ qua (không value)
+                els.append({"type": "button", "action_id": f"cfh_url_{r}_{j}", "url": url[:3000], "text": label})
+                continue
+            if not b.get("callback_data"):
+                continue
+            el: dict[str, Any] = {"type": "button", "action_id": f"cfh_{r}_{j}", "value": str(b["callback_data"]), "text": label}
             st = _style(str(b.get("text") or ""))
             if st:
                 el["style"] = st

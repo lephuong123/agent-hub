@@ -27,6 +27,11 @@ def clip(s: Any, n: int = 300) -> str:
     return t if len(t) <= n else t[:n] + "…"
 
 
+# plan-reply-ux-followups F1 (Q3): mất đăng nhập Claude = cảnh báo vận hành như cảnh báo an ninh — luôn gửi kể cả khi người đã tự đặt
+# `notify.<kênh>.events` không có nó (danh sách cũ trước v0.2.51); tắt hẳn bằng `notify.<kênh>.auth_alerts: false` (khi đó không gửi
+# kể cả có trong events).
+ALWAYS_EVENTS = ("auth.blocked",)
+
 RETRY_AFTER_MAX_S = 300.0  # trần chờ theo Retry-After / retry_after khi gửi thông báo bị 429
 
 
@@ -95,11 +100,15 @@ class QueuedNotifier:
     def __call__(self, ev: HubEvent) -> None:
         from ..hub_freeze import frozen
 
-        events = self.cfg().get("events") or []
+        c = self.cfg()
+        events = c.get("events") or []
         # approval.escalated = "người được hỏi lần đầu" → nhận ở mọi cấu hình đã nhận approval.open (danh sách cũ người tự đặt)
         # đề xuất golden có nút = bản một chạm của `golden.suggested` → nhận ở mọi cấu hình đã nhận golden.suggested
         # Lọc theo loại TRƯỚC (rẻ, loại ngay message.delta/progress) rồi mới hỏi DB `frozen` — plan-api-caching PR1
-        if ev.type not in events and not (ev.type == "approval.escalated" and "approval.open" in events) \
+        if ev.type in ALWAYS_EVENTS:  # F1/Q3: không qua danh sách events — chỉ khoá riêng `auth_alerts` quyết
+            if c.get("auth_alerts", True) is False:
+                return
+        elif ev.type not in events and not (ev.type == "approval.escalated" and "approval.open" in events) \
                 and not (ev.type == "golden.suggestion_opened" and "golden.suggested" in events):
             return
         if frozen(self.hub):  # hub đã chuyển nhà sang máy khác (hub_freeze): máy này không gửi gì ra kênh ngoài
