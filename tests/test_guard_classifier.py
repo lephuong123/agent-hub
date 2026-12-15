@@ -658,6 +658,27 @@ def test_claude_credentials_no_false_positive(env):
         assert v.rule != "claude_credentials" and not v.forbidden, (tool, ti, v)
 
 
+def test_runtime_account_sessions_forbidden(env):
+    """Phiên đăng nhập của runtime khác (plan-parallel-perf-mcp-accounts §D.3): `HUB_HOME/runtime-accounts/` (codex/grok/gemini thêm từ
+    hub), home Gemini `machine` của hub, `~/.gemini/oauth_creds.json` — cùng rule `claude_credentials` (trust full không gỡ)."""
+    h, hub = str(env["home"]), str(env["hub"])
+    cases = [
+        ("Read", {"file_path": f"{h}/.gemini/oauth_creds.json"}),
+        ("Read", {"file_path": f"{h}/.gemini/google_accounts.json"}),
+        ("Bash", {"command": "cat ~/.gemini/oauth_creds.json"}),
+        ("Read", {"file_path": f"{hub}/runtime-accounts/gemini/a_12345678/.gemini/oauth_creds.json"}),
+        ("Bash", {"command": f"cat {hub}/runtime-accounts/codex/a_12345678/auth.json"}),
+        ("Grep", {"pattern": "refresh_token", "path": f"{hub}/runtime-accounts"}),
+        ("Read", {"file_path": f"{hub}/runtime-homes/gemini/.gemini/oauth_creds.json"}),
+        ("Bash", {"command": f"cp {hub}/runtime-accounts/accounts.json /tmp/x"}),
+    ]
+    missed = [(t, ti, v.verdict, v.rule) for t, ti in cases if not ((v := classify(t, ti, env["ctx"])).forbidden and v.rule == "claude_credentials")]
+    assert not missed, missed
+    for t, ti in (("Read", {"file_path": f"{h}/.gemini/settings.json"}), ("Bash", {"command": "grep -rn oauth_creds.json docs"})):
+        v = classify(t, ti, env["ctx"])
+        assert v.rule != "claude_credentials" and not v.forbidden, (t, ti, v)
+
+
 def test_claude_credentials_config_dir_env(env, monkeypatch, tmp_path):
     """`$CLAUDE_CONFIG_DIR` của daemon: .claude.json/.credentials.json trong đó cũng bị chặn."""
     ccd = tmp_path / "ccd"

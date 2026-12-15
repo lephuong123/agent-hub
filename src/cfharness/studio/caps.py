@@ -113,7 +113,8 @@ METHOD_CAPS: Mapping[str, C] = {
     "runtime_account.detect": C.MANAGE_AI_PROVIDER, "runtime_account.login_cancel": C.MANAGE_AI_PROVIDER,
     "runtime_account.login_start": C.MANAGE_AI_PROVIDER, "runtime_account.logout": C.MANAGE_AI_PROVIDER,
     "runtime_account.refresh": C.MANAGE_AI_PROVIDER, "runtime_account.rm": C.MANAGE_AI_PROVIDER,
-    "runtime_account.use": C.MANAGE_AI_PROVIDER,
+    "runtime_account.use": C.MANAGE_AI_PROVIDER, "runtime_account.login_code": C.MANAGE_AI_PROVIDER,
+    "runtime_account.add_key": C.MANAGE_AI_PROVIDER,
     # --- manage_integrations
     "filehub.lane_add": C.MANAGE_INTEGRATIONS, "filehub.lane_disable": C.MANAGE_INTEGRATIONS, "filehub.lane_orphan": C.MANAGE_INTEGRATIONS,
     "filehub.lane_setup": C.MANAGE_INTEGRATIONS, "filehub.lane_test": C.MANAGE_INTEGRATIONS, "filehub.remove": C.MANAGE_INTEGRATIONS,

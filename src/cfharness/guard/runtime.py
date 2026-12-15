@@ -256,6 +256,7 @@ HUB_WRITE_DENY_NAMES = (
     "audit-anchors.jsonl",  # L4: bản neo chuỗi băm audit (audit_chain.py) — agent không được sửa/xoá
     "audit-archive",  # L5: audit đã lưu trữ + MANIFEST (audit_archive.py)
     "claude-config",  # thư mục cấu hình Claude Code theo tài khoản (claude_files.py) — không đọc/ghi
+    "runtime-accounts", "runtime-homes",  # phiên đăng nhập codex/grok/gemini + home riêng của runtime (runtime/accounts.py, gemini.py)
 )
 AGENT_WRITE_DENY_NAMES = ("config.yaml", "SOUL.md", "MEMORY.md", "USER.md", "skills", ".archive", "runtime", "home", ".tier_overlay")
 

@@ -28,7 +28,7 @@ ALLOW_KEY = "1"
 # trường cấu hình agent người có thể cho phép qua nút (mọi thứ khác → người tự sửa bằng web/CLI)
 AGENT_FIELDS = ("name", "role", "description", "model", "effort", "fallback_model", "tool_policy", "limits", "workspace_default")
 TOOL_POLICY_FIELDS = ("permission_mode", "tools", "allowed_tools", "disallowed_tools", "browser", "web_allow_domains")
-# `runtime` trong yêu cầu (claude|codex|grok|ollama): chỉ người đặt, KHÔNG có trong quyền tự sửa của điều phối viên
+# `runtime` trong yêu cầu (claude|codex|grok|gemini|ollama): chỉ người đặt, KHÔNG có trong quyền tự sửa của điều phối viên
 # (permissions.AGENT_FIELDS) vì codex/grok không có hook guard hỏi người giữa chừng — nhưng xin phép bằng nút được: người bấm.
 OWNER_ONLY_FIELDS = ("runtime",)
 _DOMAIN_RE = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$|^localhost$", re.I)
@@ -135,6 +135,9 @@ def _runtime_change(hub: "Hub", row: dict[str, Any], changes: dict[str, Any]) ->
     cur = agent_ai(row, inherited=inherited)
     if rt != "ollama" and row.get("data_policy") == "local_only":
         raise HubError(f"agent '{row['id']}' có nhãn local_only (dữ liệu không rời máy) — không chuyển sang {AI_LABELS[rt]}")
+    if rt == "gemini" and not hub.config.get("runtime.gemini.enabled"):
+        raise HubError("Gemini chưa bật — người bật bằng `cfharness config set runtime.gemini.enabled true` rồi đăng nhập ở Cài đặt › "
+                       "Tài khoản AI.")
     if rt == "ollama" and not hub.config.get("runtime.ollama.enabled"):
         raise HubError("Ollama chưa bật. Mở Cài đặt › Tài khoản AI › Model local (Ollama) và chọn Bật model local.")
     if rt == agent_ai(row):

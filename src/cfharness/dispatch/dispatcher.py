@@ -316,7 +316,9 @@ class TaskDispatcher:
         if prov != "cloud":
             return None
         kind = (self.store.get_agent(agent_id) or {}).get("runtime") if agent_id else None
-        if kind in ("codex", "grok"):
+        from ..runtime.accounts import KINDS as ACCOUNT_KINDS
+
+        if kind in ACCOUNT_KINDS:  # codex / grok / gemini: cổng của tài khoản Đang dùng của runtime đó
             from ..runtime.accounts import run_account_key
 
             return self.gate_until(run_account_key(self.hub.paths.home, kind))
@@ -1029,9 +1031,13 @@ class TaskDispatcher:
     ) -> dict[str, Any] | None:
         """Claim nguyên tử rồi submit run. Trả run hoặc None (đã bị tick khác claim / submit bị chặn). `provider` = ép provider của
         session MỚI (PR4: đảo chiều sang local khi cloud bị khoá hạn mức)."""
-        if json_schema and (self.store.get_agent(agent_id) or {}).get("runtime") == "grok":
-            # Grok (ACP) không có output schema → run chắc chắn hỏng; chặn với lý do rõ thay vì đốt 2 lượt rồi circuit open
-            self.tasks.set_status(t["id"], "blocked", reason=f"agent '{agent_id}' chạy Grok không trả được kết quả theo schema ({kind}) — "
+        from ..runtime import NO_SCHEMA_RUNTIMES
+
+        rt = (self.store.get_agent(agent_id) or {}).get("runtime")
+        if json_schema and rt in NO_SCHEMA_RUNTIMES:
+            # Grok/Gemini (ACP) không có output schema → run chắc chắn hỏng; chặn với lý do rõ thay vì đốt 2 lượt rồi circuit open
+            label = "Grok" if rt == "grok" else "Gemini"
+            self.tasks.set_status(t["id"], "blocked", reason=f"agent '{agent_id}' chạy {label} không trả được kết quả theo schema ({kind}) — "
                                   "giao cho agent Claude hoặc ChatGPT (Codex)")
             return None
         now = now_iso()

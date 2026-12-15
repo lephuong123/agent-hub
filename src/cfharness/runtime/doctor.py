@@ -55,4 +55,17 @@ def runtime_checks(cfg: dict[str, Any]) -> list[tuple[str, bool, str, str]]:
             out.append(("grok trong PATH", False, f"đặt runtime.grok.binary = {exe}", "warning"))
         auth = Path(os.environ.get("GROK_AUTH_PATH") or (Path(os.environ.get("GROK_HOME") or (Path.home() / ".grok")) / "auth.json"))
         out.append(("đăng nhập grok", auth.exists(), str(auth) if auth.exists() else "chưa có auth.json — chạy `grok login`", "warning"))
+    # ---- gemini (tắt mặc định — chỉ kiểm khi người đã bật)
+    mcfg = rt.get("gemini") or {}
+    if mcfg.get("enabled"):
+        from .accounts import candidates
+        from .gemini import system_policy_files
+
+        mbin = str(mcfg.get("binary") or "gemini")
+        exe = shutil.which(mbin) or next(iter(candidates("gemini")), None)
+        out.append(("Gemini CLI", bool(exe), str(binary_version(exe) or "không đọc được `--version`") if exe
+                    else "không tìm thấy — `npm i -g @google/gemini-cli` rồi đặt runtime.gemini.binary", "warning"))
+        sysp = system_policy_files()
+        out.append(("chính sách hệ thống của Gemini", not sysp, "không có" if not sysp
+                    else f"{', '.join(sysp)} làm Gemini bỏ qua chính sách của hub — agent Gemini sẽ không chạy", "warning"))
     return out

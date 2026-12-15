@@ -117,7 +117,7 @@ async def test_add_account_requires_label_and_passes_via(env):
     assert called(env, "runtime_account.login_start")[-1] == {"kind": "codex", "method": "browser", "label": "Công ty"}
     await env.post("/do/rtacct_login", {"kind": "grok", "id": "machine", "via": "device", "next": "/settings/accounts"})
     assert called(env, "runtime_account.login_start")[-1] == {"kind": "grok", "method": "device", "id": "machine"}
-    r = await env.post("/do/rtacct_login", {"kind": "gemini", "id": "machine", "next": "/settings/accounts"}, follow_redirects=True)
+    r = await env.post("/do/rtacct_login", {"kind": "antigravity", "id": "machine", "next": "/settings/accounts"}, follow_redirects=True)
     assert len(called(env, "runtime_account.login_start")) == 2
 
 

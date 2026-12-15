@@ -826,6 +826,8 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
 def _mgr_create_params(f: Any) -> dict[str, Any]:
     """Form "tạo điều phối viên mới": chọn AI để tạo agent từ mẫu manager."""
     rt = str(f.get("runtime") or "default")
+    if rt == "gemini":
+        raise ValueError("điều phối viên chưa chạy được trên Gemini — chọn Claude, ChatGPT (Codex) hoặc Grok")
     aid = str(f.get("agent_id") or "").strip()
     if not aid:
         raise ValueError("cần mã agent")
