@@ -1,4 +1,4 @@
-"""Tài khoản runtime codex / grok — NHIỀU tài khoản mỗi runtime, giống "Tài khoản Claude" (Cài đặt → Tài khoản AI).
+"""Tài khoản runtime codex / grok / gemini — NHIỀU tài khoản mỗi runtime, giống "Tài khoản Claude" (Cài đặt → Tài khoản AI).
 
 Hub KHÔNG giữ token: mỗi tài khoản là một THƯ MỤC PHIÊN của chính CLI.
 - `machine` (luôn có) = đăng nhập sẵn của CLI trên máy: `~/.codex` / `~/.grok`.
@@ -12,10 +12,15 @@ kiểm lại chạy nền khi cũ hơn `STATUS_TTL_S` hoặc khi người bấm 
 - Codex: API chính thức của `codex app-server` — `account/read`, `account/rateLimits/read`, `account/login/start {chatgptDeviceCode |
   chatgpt}` + `account/login/completed`, `account/login/cancel`. Đăng xuất: `codex logout`.
 - Grok: `grok models` (không gọi model), `grok login --device-auth`, `grok logout`.
+- Gemini (Gemini CLI, tài khoản Google Business — plan-gemini-runtime): thư mục tài khoản = `GEMINI_CLI_HOME` (phiên ở
+  `<dir>/.gemini/oauth_creds.json`). Đăng nhập = `gemini` TƯƠNG TÁC trong PTY với `NO_BROWSER=true` → in link Google → người dán mã
+  (`runtime_account.login_code`) → chờ `oauth_creds.json` xuất hiện. Trạng thái đọc từ file (email ở `google_accounts.json`), KHÔNG
+  gọi model. Tài khoản khoá API (`runtime_account.add_key`): khoá ở secret `GEMINI_ACCT_<ID>` → `GEMINI_API_KEY` chỉ trong env
+  run. `project` (Google Cloud, cần cho Workspace/Code Assist Standard) → `GOOGLE_CLOUD_PROJECT`.
 
 RPC (daemon.py; HUMAN_ONLY; ghi bọc audit): `runtime_account.list {kind?}`, `.refresh {kind, id?}`, `.detect {kind}`,
 `.login_start {kind, method?: device|browser, id? | label?}` (label = thêm tài khoản mới), `.login_cancel {kind}`, `.logout {kind, id}`,
-`.use {kind, id}`, `.rm {kind, id}`.
+`.use {kind, id}`, `.rm {kind, id}`, `.login_code {kind, code}` (gemini: dán mã), `.add_key {kind, label, api_key, project?}` (gemini).
 """
 
 from __future__ import annotations
@@ -41,8 +46,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("cfharness.runtime.accounts")
 
-KINDS = ("codex", "grok")
-LABELS = {"codex": "ChatGPT (Codex)", "grok": "Grok"}
+KINDS = ("codex", "grok", "gemini")
+LABELS = {"codex": "ChatGPT (Codex)", "grok": "Grok", "gemini": "Gemini"}
+GEMINI_SECRET_PREFIX = "GEMINI_ACCT_"
+GEMINI_CRED_FILES = ("oauth_creds.json", "google_accounts.json", "gemini-credentials.json")
+_PROJECT_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")  # project ID Google Cloud (chuỗi, không phải số project)
 MACHINE = "machine"
 STATUS_TTL_S = 600.0  # bản cache cũ hơn → kiểm lại NGẦM lần mở trang kế tiếp (vẫn hiện bản cũ ngay)
 LOGIN_TTL_S = 900.0
@@ -79,6 +87,28 @@ def _read_store(hub_home: Path | str) -> dict[str, Any]:
         return d if isinstance(d, dict) else {}
     except (OSError, json.JSONDecodeError):
         return {}
+
+
+def account_entry(hub_home: Path | str, kind: str, acct_id: str) -> dict[str, Any] | None:
+    """Bản ghi tài khoản (nhãn, `auth`, `project`…) trong accounts.json; None = `machine` / không có."""
+    for a in (_read_store(hub_home).get(kind) or {}).get("accounts") or []:
+        if isinstance(a, dict) and a.get("id") == acct_id:
+            return a
+    return None
+
+
+def api_key_secret(acct_id: str) -> str:
+    """Tên secret giữ khoá API của tài khoản Gemini loại khoá (`GEMINI_ACCT_A_1B2C3D4E`)."""
+    return f"{GEMINI_SECRET_PREFIX}{acct_id.upper()}"
+
+
+def valid_project(project: Any) -> str | None:
+    p = str(project or "").strip()
+    if not p:
+        return None
+    if not _PROJECT_RE.match(p):
+        raise HubError("project Google Cloud phải là project ID (chữ thường, số, '-', 6–30 ký tự — không phải số project)", code=-32602)
+    return p
 
 
 def active_account(hub_home: Path | str, kind: str) -> str:
@@ -134,6 +164,8 @@ def account_env(hub_home: Path | str | None, kind: str, acct_id: str | None = No
     home.mkdir(parents=True, exist_ok=True)  # CODEX_HOME phải tồn tại trước
     if kind == "codex":
         return {"CODEX_HOME": str(home)}
+    if kind == "gemini":
+        return {"GEMINI_CLI_HOME": str(home)}
     env = {"GROK_AUTH_PATH": str(home / "auth.json")}
     if login:
         env["GROK_HOME"] = str(home)
@@ -152,6 +184,9 @@ def candidates(kind: str) -> list[str]:
     if kind == "codex":
         extra = [la / "Volta" / "bin" / "codex.cmd", ad / "npm" / "codex.cmd"] if IS_WINDOWS else \
                 [home / ".local" / "bin" / "codex", home / ".volta" / "bin" / "codex", Path("/opt/homebrew/bin/codex"), Path("/usr/local/bin/codex"), home / ".npm-global" / "bin" / "codex"]
+    elif kind == "gemini":
+        extra = [la / "Volta" / "bin" / "gemini.cmd", ad / "npm" / "gemini.cmd"] if IS_WINDOWS else \
+                [home / ".local" / "bin" / "gemini", home / ".volta" / "bin" / "gemini", Path("/opt/homebrew/bin/gemini"), Path("/usr/local/bin/gemini"), home / ".npm-global" / "bin" / "gemini"]
     else:
         extra = [home / ".grok" / "bin" / ("grok.exe" if IS_WINDOWS else "grok")]
     out += [str(p) for p in extra if p.exists()]
@@ -206,7 +241,9 @@ class RuntimeAccounts:
     def _accounts(self, kind: str) -> list[dict[str, Any]]:
         e = self._entry(kind)
         return [{"id": MACHINE, "label": "Đăng nhập của máy", "machine": True}] + [
-            {"id": a["id"], "label": a.get("label") or a["id"], "machine": False, "created_at": a.get("created_at")} for a in e["accounts"]]
+            {"id": a["id"], "label": a.get("label") or a["id"], "machine": False, "created_at": a.get("created_at"),
+             **({"auth": a["auth"]} if a.get("auth") else {}), **({"project": a["project"]} if a.get("project") else {})}
+            for a in e["accounts"]]
 
     def _find(self, kind: str, acct_id: str) -> dict[str, Any]:
         for a in self._accounts(kind):
@@ -233,7 +270,19 @@ class RuntimeAccounts:
                 "candidates": [{"path": c, "version": binary_version(c)} for c in candidates(k)]}
 
     def _env(self, kind: str, acct_id: str, *, login: bool = False) -> dict[str, str]:
-        return {**os.environ, "GROK_DISABLE_AUTOUPDATER": "1", **account_env(self.home, kind, acct_id, login=login)}
+        env = {**os.environ, "GROK_DISABLE_AUTOUPDATER": "1", **account_env(self.home, kind, acct_id, login=login)}
+        if kind == "gemini":
+            from .gemini import STRIP_ENV
+
+            for k in STRIP_ENV:
+                env.pop(k, None)
+            env.update(NO_BROWSER="true", GOOGLE_GENAI_USE_GCA="true")
+        return env
+
+    def _gemini_home(self, acct_id: str) -> Path:
+        """`GEMINI_CLI_HOME` của tài khoản: thư mục riêng; `machine` = home thật của người dùng (đăng nhập sẵn ở `~/.gemini`)."""
+        h = account_home(self.home, "gemini", acct_id)
+        return h if h is not None else Path.home()
 
     # ------------------------------------------------------------------ danh sách + kiểm ngầm
     def list(self, kind: Any = None) -> dict[str, Any]:
@@ -256,7 +305,8 @@ class RuntimeAccounts:
             ver = next((x.get("cli_version") for x in (self._cache.get(f"{k}:{a['id']}") or {} for a in self._accounts(k))
                         if x.get("cli_version")), None)
             out[k] = {"kind": k, "label": LABELS[k], "active": active, "accounts": accts, "binary": b, "version": ver, "configured": cfg.get("binary") or k, "model": cfg.get("model"),
-                      "effort": cfg.get("effort"), "login": self._login_view(k), "candidates": [] if b else candidates(k)}
+                      "effort": cfg.get("effort"), "login": self._login_view(k), "candidates": [] if b else candidates(k),
+                      "enabled": bool(cfg.get("enabled")) if k == "gemini" else True}
         return out
 
     def refresh(self, kind: Any, acct_id: Any = None) -> dict[str, Any]:
@@ -282,7 +332,8 @@ class RuntimeAccounts:
     async def _check(self, kind: str, acct_id: str) -> None:
         key = f"{kind}:{acct_id}"
         try:
-            st = await (self._codex_status(acct_id) if kind == "codex" else self._grok_status(acct_id))
+            st = await (self._codex_status(acct_id) if kind == "codex" else self._grok_status(acct_id) if kind == "grok"
+                        else self._gemini_status(acct_id))
             b = self.binary(kind)
             st["cli_version"] = await asyncio.to_thread(binary_version, b, 0) if b else None
             st["checked_at"] = time.time()
@@ -348,6 +399,41 @@ class RuntimeAccounts:
             st["error"] = (out.strip().splitlines() or [f"exit {code}"])[-1][:300]
         return st
 
+    async def _gemini_status(self, acct_id: str) -> dict[str, Any]:
+        """Đọc file phiên (không chạy CLI, không gọi model): có `oauth_creds.json` mang refresh token = đã đăng nhập; email = tài
+        khoản `active` trong `google_accounts.json`. KHÔNG BAO GIỜ trả token. Tài khoản khoá API: có secret = sẵn sàng."""
+        st: dict[str, Any] = {"logged_in": None, "email": None, "plan": None, "workspace": None, "models": [], "error": None}
+        ent = account_entry(self.home, "gemini", acct_id) or {}
+        st["workspace"] = ent.get("project") or None
+        if ent.get("auth") == "api_key":
+            sec = getattr(self.hub, "secrets", None)
+            st["logged_in"] = bool(sec is not None and sec.exists(api_key_secret(acct_id)))
+            st["plan"] = "API key"
+            if not st["logged_in"]:
+                st["error"] = "thiếu khoá API — nhập lại khoá"
+            return st
+        cfg = self._gemini_home(acct_id) / ".gemini"
+
+        def read() -> None:
+            try:
+                creds = json.loads((cfg / "oauth_creds.json").read_text(encoding="utf-8"))
+                st["logged_in"] = isinstance(creds, dict) and bool(creds.get("refresh_token") or creds.get("access_token"))
+            except FileNotFoundError:
+                st["logged_in"] = (cfg / "gemini-credentials.json").exists() or False
+            except (OSError, json.JSONDecodeError) as e:
+                st["logged_in"], st["error"] = False, f"không đọc được phiên: {type(e).__name__}"
+            try:
+                acc = json.loads((cfg / "google_accounts.json").read_text(encoding="utf-8"))
+                email = acc.get("active") if isinstance(acc, dict) else None
+                st["email"] = str(email)[:120] if isinstance(email, str) else None
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        await asyncio.to_thread(read)
+        if st["logged_in"] is False and not st["error"]:
+            st["error"] = "chưa đăng nhập Google"
+        return st
+
     # ------------------------------------------------------------------ chọn / xoá
     def use(self, kind: Any, acct_id: Any) -> dict[str, Any]:
         k = _kind(kind)
@@ -362,6 +448,10 @@ class RuntimeAccounts:
         a = self._find(k, str(acct_id or ""))
         if a["machine"]:
             raise HubError("không xoá được 'Đăng nhập của máy' — dùng Đăng xuất", code=-32602)
+        if k == "gemini" and a.get("auth") == "api_key":
+            sec = getattr(self.hub, "secrets", None)
+            if sec is not None:
+                sec.delete(api_key_secret(a["id"]))
         e = self._entry(k)
         e["accounts"] = [x for x in e["accounts"] if x.get("id") != a["id"]]
         if e["active"] == a["id"]:
@@ -381,13 +471,16 @@ class RuntimeAccounts:
             return None
         if lg["state"] == "pending" and time.monotonic() - lg["t0"] > LOGIN_TTL_S:
             asyncio.ensure_future(self.login_cancel(kind, why="hết hạn 15 phút"))
-        return {k: lg.get(k) for k in ("id", "state", "method", "url", "code", "error", "started_at", "account_id", "label", "new")}
+        view = {k: lg.get(k) for k in ("id", "state", "method", "url", "code", "error", "started_at", "account_id", "label", "new")}
+        view["needs_code"] = bool(lg.get("needs_code")) and lg["state"] == "pending"  # gemini: người dán mã trang Google hiện
+        return view
 
-    async def login_start(self, kind: Any, method: str = "device", acct_id: Any = None, label: Any = None) -> dict[str, Any]:
+    async def login_start(self, kind: Any, method: str = "device", acct_id: Any = None, label: Any = None,
+                          project: Any = None) -> dict[str, Any]:
         k = _kind(kind)
         method = "browser" if method == "browser" else "device"
-        if k == "grok" and method == "browser":
-            raise HubError("Grok chỉ hỗ trợ đăng nhập bằng mã thiết bị từ hub", code=-32602)
+        if k in ("grok", "gemini") and method == "browser":
+            raise HubError(f"{LABELS[k]} chỉ hỗ trợ đăng nhập bằng link + mã từ hub", code=-32602)
         b = self.binary(k)
         if not b:
             raise HubError(f"chưa tìm thấy CLI `{k}` — đặt đường dẫn trước", code=-32602)
@@ -400,13 +493,19 @@ class RuntimeAccounts:
         else:
             a = self._find(k, str(acct_id or MACHINE))
             aid, lab = a["id"], a["label"]
+            if a.get("auth") == "api_key":
+                raise HubError("tài khoản dùng khoá API — không đăng nhập Google; xoá rồi thêm lại nếu cần đổi", code=-32602)
+        proj = valid_project(project) if k == "gemini" else None
         await self.login_cancel(k, why="mở lượt mới")
         lg: dict[str, Any] = {"id": uuid.uuid4().hex[:12], "kind": k, "state": "pending", "method": method, "url": None, "code": None,
-                              "error": None, "t0": time.monotonic(), "started_at": time.time(), "account_id": aid, "label": lab, "new": new}
+                              "error": None, "t0": time.monotonic(), "started_at": time.time(), "account_id": aid, "label": lab, "new": new,
+                              "project": proj}
         self.logins[k] = lg
         try:
             if k == "codex":
                 await self._codex_login(lg, b)
+            elif k == "gemini":
+                await self._gemini_login(lg, b)
             else:
                 await self._grok_login(lg, b)
         except Exception as e:  # noqa: BLE001 — best-effort: lỗi hiện trên trang, không làm hỏng daemon
@@ -422,8 +521,11 @@ class RuntimeAccounts:
         k = lg["kind"]
         if ok and lg["new"]:
             e = self._entry(k)
-            e["accounts"].append({"id": lg["account_id"], "label": lg["label"], "created_at": time.time()})
+            e["accounts"].append({"id": lg["account_id"], "label": lg["label"], "created_at": time.time(),
+                                  **({"project": lg["project"]} if lg.get("project") else {})})
             self._save_entry(k, e)
+        elif ok and lg.get("project"):
+            self._set_project(k, lg["account_id"], lg["project"])
         elif not ok:
             self._drop_new(lg)
         self._kick(k, lg["account_id"], force=True)
@@ -499,7 +601,102 @@ class RuntimeAccounts:
 
         lg["waiter"] = asyncio.ensure_future(wait_exit())
 
+    async def _gemini_login(self, lg: dict[str, Any], b: str) -> None:
+        """`gemini` tương tác trong PTY (`NO_BROWSER=true`, kiểu đăng nhập oauth-personal trong settings của home tài khoản): CLI in
+        link Google (redirect codeassist.google.com, PKCE) rồi hỏi "Enter the authorization code". Người dán mã ở trang Cài đặt →
+        `login_code` gõ vào PTY; xong khi `oauth_creds.json` xuất hiện (không đọc nội dung)."""
+        from ..accounts.login import find_any_url, start_login
+
+        from .gemini import NO_MCP_SENTINEL, _write_private, system_settings
+
+        home = self._gemini_home(lg["account_id"])
+        cfg = home / ".gemini"
+        cfg.mkdir(parents=True, exist_ok=True)
+        creds = cfg / "oauth_creds.json"
+        # kiểu đăng nhập qua cài đặt HỆ THỐNG riêng của lượt (không ghi settings.json của người dùng/tài khoản); tắt hook/MCP/extension
+        login_settings = self.root / "gemini-login-settings.json"
+        self.root.mkdir(parents=True, exist_ok=True)
+        _write_private(login_settings, json.dumps(system_settings(auth_type="oauth-personal", mcp_allowed=[NO_MCP_SENTINEL])))
+        env = self._env("gemini", lg["account_id"])
+        env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = str(login_settings)
+        if lg.get("project"):
+            env["GOOGLE_CLOUD_PROJECT"] = lg["project"]
+        before = creds.stat().st_mtime if creds.exists() else None
+        handle = await start_login(b, env, timeout=60, args=(), url_finder=find_any_url, what="gemini (đăng nhập Google)",
+                                   cwd=str(home))
+        lg.update(handle=handle, url=handle.url, needs_code=True)
+
+        async def wait_creds() -> None:
+            try:
+                while lg["state"] == "pending":
+                    if creds.exists() and (before is None or creds.stat().st_mtime > before):
+                        self._finish(lg, True, None)
+                        break
+                    if handle._eof:
+                        self._finish(lg, False, "gemini đã thoát trước khi lưu đăng nhập — bấm đăng nhập lại để lấy link mới")
+                        break
+                    await asyncio.sleep(0.5)
+            finally:
+                await self._close_login(lg)
+
+        lg["waiter"] = asyncio.ensure_future(wait_creds())
+
+    async def login_code(self, kind: Any, code: Any) -> dict[str, Any]:
+        """Gemini: gõ mã người dán (từ trang Google sau khi đồng ý) vào `gemini` đang chờ. Mã KHÔNG vào audit (`code` bị gỡ)."""
+        k = _kind(kind)
+        lg = self.logins.get(k)
+        if lg is None or lg["state"] != "pending" or lg.get("handle") is None:
+            raise HubError("không có lượt đăng nhập đang chờ mã — bấm Đăng nhập để lấy link mới", code=-32602)
+        c = str(code or "").strip()
+        if not c or any(ch.isspace() for ch in c) or len(c) > 2048:
+            raise HubError("mã không hợp lệ — chép nguyên mã trang Google hiện", code=-32602)
+        if lg.get("code_sent"):
+            raise HubError("đã gửi mã cho lượt này — chờ kết quả hoặc bấm đăng nhập lại", code=-32602)
+        handle = lg["handle"]
+        handle._type_code(c)
+        await asyncio.sleep(0.3)
+        handle._type_code("\r")
+        lg["code_sent"] = True
+        lg["needs_code"] = False
+        return self._login_view(k) or {}
+
+    def add_key(self, kind: Any, label: Any, api_key: Any, project: Any = None) -> dict[str, Any]:
+        """Gemini: thêm tài khoản dùng khoá API (dự phòng khi không đăng nhập Google được). Khoá chỉ vào secret store."""
+        k = _kind(kind)
+        if k != "gemini":
+            raise HubError("chỉ Gemini có tài khoản khoá API", code=-32602)
+        lab = " ".join(str(label or "").split())[:LABEL_MAX]
+        if not lab:
+            raise HubError("cần tên tài khoản", code=-32602)
+        key = str(api_key or "").strip()
+        if not key or not re.fullmatch(r"[!-~]{20,256}", key):
+            raise HubError("khoá API không hợp lệ", code=-32602)
+        sec = getattr(self.hub, "secrets", None)
+        if sec is None:
+            raise HubError("hub chưa có kho secret", code=-32603)
+        proj = valid_project(project)
+        aid = f"a_{uuid.uuid4().hex[:8]}"
+        sec.set(api_key_secret(aid), key)
+        e = self._entry(k)
+        e["accounts"].append({"id": aid, "label": lab, "auth": "api_key", "created_at": time.time(), **({"project": proj} if proj else {})})
+        self._save_entry(k, e)
+        self._kick(k, aid, force=True)
+        return self.list(k)
+
+    def _set_project(self, kind: str, acct_id: str, project: str | None) -> None:
+        e = self._entry(kind)
+        for a in e["accounts"]:
+            if a.get("id") == acct_id:
+                if project:
+                    a["project"] = project
+                else:
+                    a.pop("project", None)
+        self._save_entry(kind, e)
+
     async def _close_login(self, lg: dict[str, Any]) -> None:
+        handle = lg.pop("handle", None)
+        if handle is not None:
+            await handle.close()
         sess = lg.pop("sess", None)
         if sess is not None:
             await sess.close()
@@ -527,6 +724,8 @@ class RuntimeAccounts:
     async def logout(self, kind: Any, acct_id: Any = None) -> dict[str, Any]:
         k = _kind(kind)
         a = self._find(k, str(acct_id or MACHINE))
+        if k == "gemini":
+            return await self._gemini_logout(a)
         b = self.binary(k)
         if not b:
             raise HubError(f"chưa tìm thấy CLI `{k}`", code=-32602)
@@ -535,6 +734,26 @@ class RuntimeAccounts:
             raise HubError(f"{k} logout lỗi: {out.strip()[-300:]}")
         self._kick(k, a["id"], force=True)
         return self.list(k)
+
+    async def _gemini_logout(self, a: dict[str, Any]) -> dict[str, Any]:
+        """Xoá file phiên trong thư mục của tài khoản (Gemini không có lệnh logout headless). `machine` = phiên trên máy của người
+        dùng (`~/.gemini`) — hub không xoá; tài khoản khoá API — xoá khoá."""
+        if a["machine"]:
+            raise HubError("phiên Gemini của máy (~/.gemini) do người dùng quản lý — đăng xuất bằng `/auth` trong `gemini` trên máy",
+                           code=-32602)
+        if a.get("auth") == "api_key":
+            sec = getattr(self.hub, "secrets", None)
+            if sec is not None:
+                sec.delete(api_key_secret(a["id"]))
+        else:
+            cfg = self._gemini_home(a["id"]) / ".gemini"
+            for name in GEMINI_CRED_FILES:
+                try:
+                    (cfg / name).unlink()
+                except FileNotFoundError:
+                    pass
+        self._kick("gemini", a["id"], force=True)
+        return self.list("gemini")
 
 
 def _rmtree(path: Path) -> None:
@@ -634,7 +853,12 @@ class _AppServer:
 
 
 MUTATING = ("runtime_account.login_start", "runtime_account.login_cancel", "runtime_account.logout", "runtime_account.use",
-            "runtime_account.rm")
+            "runtime_account.rm", "runtime_account.login_code", "runtime_account.add_key")
+
+
+def _pop(p: dict[str, Any], key: str) -> Any:
+    """Gỡ tham số bí mật khỏi params TRƯỚC khi `wrap_with_audit` ghi params (mã đăng nhập, khoá API không bao giờ vào audit)."""
+    return p.pop(key, None) if isinstance(p, dict) else None
 
 
 def register_rpc(daemon: Any) -> None:
@@ -648,7 +872,9 @@ def register_rpc(daemon: Any) -> None:
         "runtime_account.refresh": lambda p: s.refresh(p.get("kind"), p.get("id")),
         "runtime_account.detect": lambda p: s.detect(p.get("kind")),
         "runtime_account.login_start": lambda p: s.login_start(p.get("kind"), str(p.get("method") or "device"), p.get("id"),
-                                                               p.get("label")),
+                                                               p.get("label"), p.get("project")),
+        "runtime_account.login_code": lambda p: s.login_code(p.get("kind"), _pop(p, "code")),
+        "runtime_account.add_key": lambda p: s.add_key(p.get("kind"), p.get("label"), _pop(p, "api_key"), p.get("project")),
         "runtime_account.login_cancel": lambda p: s.login_cancel(p.get("kind")),
         "runtime_account.logout": lambda p: s.logout(p.get("kind"), p.get("id")),
         "runtime_account.use": lambda p: s.use(p.get("kind"), p.get("id")),

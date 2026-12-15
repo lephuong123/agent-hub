@@ -147,7 +147,7 @@ async def test_grid_one_card_per_kind_no_secret(env):
     assert r.status_code == 200
     s = r.text
     cards = re.findall(r'id="acct-card-([a-z]+)"', s)
-    assert cards == [k["kind"] for k in AP.kinds()] == ["claude", "codex", "grok", "ollama"]
+    assert cards == [k["kind"] for k in AP.kinds()] == ["claude", "codex", "grok", "gemini", "ollama"]
     claude = re.search(r'id="acct-card-claude".*?</section>', s, re.S).group(0)
     assert "Công ty" in claude and 'href="/settings/accounts/m/manage?kind=claude"' in claude and "data-modal" in claude
     codex = re.search(r'id="acct-card-codex".*?</section>', s, re.S).group(0)
@@ -160,8 +160,7 @@ async def test_grid_one_card_per_kind_no_secret(env):
 async def test_new_runtime_kind_adds_card(env, monkeypatch):
     from cfharness.runtime import accounts as rta
 
-    monkeypatch.setattr(rta, "KINDS", (*rta.KINDS, "gemini"))
-    monkeypatch.setattr(rta, "LABELS", {**rta.LABELS, "gemini": "Gemini"})
+    assert "gemini" in rta.KINDS  # PR-D2 thêm Gemini vào runtime.accounts.KINDS → thẻ thứ năm tự có
     env.rt.data["gemini"] = {"kind": "gemini", "label": "Gemini", "active": "machine", "binary": "/x/gemini", "login": None, "candidates": [],
                              "accounts": [{"id": "machine", "label": "Đăng nhập của máy", "machine": True, "active": True, "logged_in": True}]}
     s = (await get(env, "/settings/accounts")).text

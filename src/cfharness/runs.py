@@ -40,7 +40,7 @@ from .logs import run_logger, set_run_context
 from .trace import ENV_REQ_ID, REQ_CTX, current_req_id, new_req_id, set_ctx as set_trace_ctx, valid_req_id
 from .prompt import build_system_prompt, prompt_hash
 from .runtime import RUNTIME_KINDS, AgentRuntime, RunHandle, RunSpec, RuntimeError_, make_runtime
-from .runtime.accounts import claude_account_key
+from .runtime.accounts import KINDS as RUNTIME_ACCOUNT_KINDS, claude_account_key
 from .runtime.accounts import run_account_key as _run_account_key
 from .providers import run_provider
 from .store import now_iso
@@ -162,7 +162,7 @@ class RunManager:
         """`runtime` / `account_key` / `account_id` ghi lúc spawn (migration v44)."""
         if local_provider:
             return {"runtime": rt_kind, "account_key": None, "account_id": None}
-        if rt_kind in ("codex", "grok"):
+        if rt_kind in RUNTIME_ACCOUNT_KINDS:
             return {"runtime": rt_kind, "account_key": _run_account_key(self.hub.paths.home, rt_kind), "account_id": None}
         active = self.store.state_get("claude_account_active")
         return {"runtime": "claude", "account_key": claude_account_key(active), "account_id": active}
@@ -1233,7 +1233,10 @@ class RunManager:
         v = await asyncio.to_thread(runtime.version)
         if runtime.name == "claude" and v is None:
             raise RuntimeError_("không chạy được `claude --version` — kiểm `claude` có trong PATH (cfharness doctor)")
-        if runtime.name in ("codex", "grok"):
+        if runtime.name == "gemini" and not self.hub.config.get("runtime.gemini.enabled"):
+            raise RuntimeError_("runtime gemini chưa bật — người bật bằng `cfharness config set runtime.gemini.enabled true` rồi đăng "
+                                "nhập ở Cài đặt › Tài khoản AI")
+        if runtime.name in RUNTIME_ACCOUNT_KINDS:
             if v is None:
                 raise RuntimeError_(f"không chạy được `{runtime.name} --version` — cài CLI và đặt runtime.{runtime.name}.binary "
                                     "(cfharness doctor)")
@@ -1590,7 +1593,7 @@ class RunManager:
         elif res is not None and outcome != "completed":
             error = res.get("summary") or "; ".join(str(x) for x in res.get("errors") or []) or res.get("subtype")
         rt_name = ar.runtime.name if ar.runtime is not None else "claude"
-        if rt_name in ("codex", "grok"):
+        if rt_name in RUNTIME_ACCOUNT_KINDS:
             # đăng nhập ChatGPT/Grok là của RIÊNG runtime đó — không bao giờ dựng `auth_block` (chặn mọi run, kể cả Claude);
             # chỉ run này lỗi, kèm chỉ dẫn đăng nhập lại
             if outcome != "completed" and error and AUTH_PATTERNS.search(f"{error}\n{h.stderr_tail}"):

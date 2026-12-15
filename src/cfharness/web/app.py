@@ -58,7 +58,8 @@ HTMX = "htmx-2.0.4.min.js"
 HEARTBEAT_S = 15.0
 CHANNEL = "web"
 MODELS = ("sonnet", "opus", "haiku", "fable")
-RUNTIME_CHOICES = (("claude", "claude (mặc định)"), ("codex", "codex — gói ChatGPT"), ("grok", "grok — Grok Build"))
+RUNTIME_CHOICES = (("claude", "claude (mặc định)"), ("codex", "codex — gói ChatGPT"), ("grok", "grok — Grok Build"),
+                   ("gemini", "gemini — Gemini CLI (Google Business)"))
 # plan-local-models PR6: provider model của runtime claude + chính sách dữ liệu (agents.provider / agents.data_policy — chỉ người đặt)
 PROVIDER_CHOICES = (("cloud", "cloud — Claude"), ("ollama", "ollama — model local"))
 DATA_POLICY_CHOICES = (("local_only", "local_only — chỉ chạy trên máy"),)
@@ -1119,7 +1120,7 @@ def agent_changes(form: FormData, *, creating: bool, from_template: bool, curren
         switched = current is not None and ai != agent_ai(current)
         if "model" not in ch and (switched or (creating and ai == "ollama")):
             ch["model"] = "default"
-        if ai in ("claude", "codex", "grok") and ch.get("data_policy", (current or {}).get("data_policy")) == "local_only":
+        if ai in ("claude", "codex", "grok", "gemini") and ch.get("data_policy", (current or {}).get("data_policy")) == "local_only":
             raise ValueError("Agent có nhãn local_only chỉ dùng được Ollama.")
         if ai != "ollama" and str(ch.get("model") or "").startswith("ollama/"):
             raise ValueError("Hãy chọn Ollama (AI local) để dùng model Ollama.")

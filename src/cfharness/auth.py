@@ -64,6 +64,7 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         # tài khoản runtime codex/grok (runtime/accounts.py): đăng nhập/đăng xuất CLI của người dùng — chỉ người
         "runtime_account.list", "runtime_account.refresh", "runtime_account.detect", "runtime_account.login_start",
         "runtime_account.login_cancel", "runtime_account.logout", "runtime_account.use", "runtime_account.rm",
+        "runtime_account.login_code", "runtime_account.add_key",  # gemini: mã đăng nhập Google / khoá API (bí mật — gỡ trước audit)
         # vòng đời / cấu hình agent (tool_policy, permission_mode… là bề mặt nâng quyền)
         "agent.create", "agent.update", "agent.delete", "agent.restore", "agent.purge", "agent.clone", "agent.import",
         "agent.create_from_template", "mcp.agent_create",

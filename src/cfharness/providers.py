@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from .errors import Blocked, HubError
 
 PROVIDERS = ("cloud", "ollama")
-AI_LABELS = {"claude": "Claude", "codex": "ChatGPT (Codex)", "grok": "Grok", "ollama": "Ollama (AI local)"}
+AI_LABELS = {"claude": "Claude", "codex": "ChatGPT (Codex)", "grok": "Grok", "gemini": "Gemini", "ollama": "Ollama (AI local)"}
 
 
 def agent_ai(agent: dict[str, Any], *, inherited: str = "default") -> str:

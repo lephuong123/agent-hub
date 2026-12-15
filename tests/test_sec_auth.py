@@ -499,11 +499,14 @@ def test_claude_files_read_denied_every_hub(tmp_path, monkeypatch):
             assert f"{t}(/{rule_path(uh)}/.claude/backups/**)" in deny, (trust, sb, t)
             assert f"{t}(/{rule_path(ccd)}/.claude.json)" in deny and f"{t}(/{rule_path(ccd)}/.credentials.json)" in deny, (trust, sb, t)
             assert f"{t}(/{rule_path(home)}/claude-config/**)" in deny, (trust, sb, t)
+            # §D.3: phiên runtime codex/grok/gemini cùng nhóm (trust full không gỡ)
+            assert f"{t}(/{rule_path(home)}/runtime-accounts/**)" in deny, (trust, sb, t)
+            assert f"{t}(/{rule_path(uh)}/.gemini/oauth_creds.json)" in deny, (trust, sb, t)
         assert not any("/.claude/projects" in x or "/.claude/settings.json" in x for x in deny if x.startswith(("Read(", "Grep(", "Glob(")))
         if not trust and sb and s.get("sandbox", {}).get("enabled"):
             dr = s["sandbox"]["filesystem"]["denyRead"]
             for p in (f"{uh}/.claude.json", f"{uh}/.claude/.credentials.json", f"{uh}/.claude/backups", f"{ccd}/.claude.json",
-                      f"{ccd}/.credentials.json", f"{home}/claude-config"):
+                      f"{ccd}/.credentials.json", f"{home}/claude-config", f"{home}/runtime-accounts", f"{uh}/.gemini/oauth_creds.json"):
                 assert p.replace("\\", "/") in dr, p
             assert not any(x.rstrip("/").endswith(("/.claude", "/.claude/projects")) for x in dr)
 

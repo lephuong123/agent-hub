@@ -979,6 +979,17 @@ DEFAULTS: dict[str, Any] = {
             "extra_args": [],
             "approval_timeout_s": 1800,
         },
+        # Gemini CLI (`gemini --acp`, tài khoản Google Business / Code Assist — docs/dev-notes/plan-gemini-runtime.md). TẮT mặc định:
+        # chỉ người bật (nhánh `runtime` ∈ integrity.SECURITY_KEYS). Guard = ACP request_permission + admin policy mọi tool hỏi hub.
+        "gemini": {
+            "enabled": False,
+            "binary": "gemini",
+            "model": None,  # null = model mặc định của tài khoản
+            "project": None,  # project ID Google Cloud mặc định (Workspace / Code Assist Standard cần) — tài khoản đặt riêng thì thắng
+            "env": {},
+            "extra_args": [],
+            "approval_timeout_s": 1800,
+        },
         "fake": {
             "fixture": None,  # null = fixture mẫu đóng gói kèm package
             "line_delay_s": 0.0,
@@ -1244,6 +1255,7 @@ RUNTIME_CHOICES: dict[str, tuple[Any, ...]] = {
     "runtime.codex.windows_sandbox": ("mxc", "elevated"),  # KHÔNG "unelevated": treo + ghi được ra ngoài cwd (spike X-02)
     "runtime.codex.mcp_approval_mode": ("prompt", "writes"),
     "runtime.grok.isolate": (True, False),
+    "runtime.gemini.enabled": (True, False),
 }
 
 
@@ -1432,16 +1444,25 @@ def validate_setting(key: str, value: Any) -> None:
     elif key in RUNTIME_CHOICES:
         if value not in RUNTIME_CHOICES[key]:
             raise ValueError(f"{key} phải là {'|'.join(str(x) for x in RUNTIME_CHOICES[key])}")
-    elif key in ("runtime.codex.approval_timeout_s", "runtime.grok.approval_timeout_s"):
+    elif key in ("runtime.codex.approval_timeout_s", "runtime.grok.approval_timeout_s", "runtime.gemini.approval_timeout_s"):
         if isinstance(value, bool) or not isinstance(value, int) or value < 10:
             raise ValueError(f"{key} phải là số nguyên ≥ 10")
     elif key in ("runtime.codex.effort", "runtime.grok.effort"):
         if value not in (None, "low", "medium", "high", "xhigh", "max"):
             raise ValueError(f"{key} phải là low|medium|high|xhigh|max hoặc null")
-    elif key in ("runtime.codex.model", "runtime.grok.model"):
+    elif key in ("runtime.codex.model", "runtime.grok.model", "runtime.gemini.model"):
         if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > 80 or any(c.isspace() for c in value)):
             raise ValueError(f"{key} phải là id model (không khoảng trắng) hoặc null")
-    elif key in ("runtime.codex.binary", "runtime.grok.binary"):
+    elif key == "runtime.gemini.project":
+        if value is not None:
+            from .errors import HubError
+            from .runtime.accounts import valid_project
+
+            try:
+                valid_project(value)
+            except HubError as e:
+                raise ValueError(str(e)) from None
+    elif key in ("runtime.codex.binary", "runtime.grok.binary", "runtime.gemini.binary"):
         if not isinstance(value, str) or not value.strip() or "\n" in value:
             raise ValueError(f"{key} phải là tên lệnh hoặc đường dẫn")
     elif key == "runtime.claude.default_permission_mode":

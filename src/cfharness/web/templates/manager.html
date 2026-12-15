@@ -36,7 +36,7 @@
     <div class="row gap wrap-row">
       <label>Chạy bằng<select name="runtime">
         <option value="default">Theo mặc định hub</option>
-        {% for k, label in ai_choices.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+        {% for k, label in ai_choices.items() if k != 'gemini' %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
       <label>Mã agent<input name="agent_id" value="manager" required pattern="[a-z0-9][a-z0-9_-]{0,62}" spellcheck="false"></label>
       <label class="grow">Tên<input name="name" value="Điều phối viên" maxlength="60"></label>
       <button class="btn" type="submit">Tạo &amp; chỉ định…</button>

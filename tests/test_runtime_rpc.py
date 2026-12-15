@@ -311,8 +311,11 @@ def test_agent_config_runtime_validation():
                 {"tool_policy": {"connectors": ["Slack"]}}):
         with pytest.raises(Exception):
             AgentConfig(id="e", name="e", runtime="codex", **bad)
+    assert AgentConfig(id="f", name="f", runtime="gemini").model == "default"  # runtime gemini (tắt mặc định — gate ở AgentService)
     with pytest.raises(Exception):
-        AgentConfig(id="f", name="f", runtime="gemini")
+        AgentConfig(id="g", name="g", runtime="gemini", result_schema={"type": "object"})
+    with pytest.raises(Exception):
+        AgentConfig(id="h", name="h", runtime="antigravity")
 
 
 @pytest.mark.asyncio
