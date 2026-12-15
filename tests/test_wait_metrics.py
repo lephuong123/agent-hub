@@ -51,6 +51,7 @@ def _events(hub, typ):
 async def test_second_run_same_repo_waits_workspace_locked_and_lock_wait_s(hub_home, repo):
     rt = ScriptedRuntime(lambda spec: {"hold": True})
     h = Hub(hub_home, runtime=rt)
+    h.config.set("workspace.isolate_busy", False)  # test cơ chế khoá: tắt PR-B2 (repo bận → worktree riêng thay vì chờ)
     try:
         h.agents.create({"id": "c1", "name": "C1"})
         h.agents.create({"id": "c2", "name": "C2"})

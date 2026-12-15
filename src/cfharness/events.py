@@ -169,6 +169,10 @@ EVENT_LEVELS: dict[str, str] = {
     "task.isolated": "summary",
     "task.integrated": "summary",
     "task.integration_conflict": "summary",
+    # PR-B2 (busy_worktree.py): task đứng một mình đã chạy trên worktree riêng vì repo bận → nhánh sẵn sàng merge ({branch, base, path,
+    # ahead, merge_task_id}); run ad-hoc/lịch tách worktree vì repo bận ({ok, repo, branch, base, path, origin_cwd} | {ok:false, repo, error})
+    "task.branch_ready": "summary",
+    "run.isolated": "summary",
     "run.protocol_violation": "summary",
     "run.reverted": "summary",
     "workspace.checkpoint": "debug",

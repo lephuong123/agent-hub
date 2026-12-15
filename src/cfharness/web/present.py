@@ -62,10 +62,12 @@ RUN_STATUS: dict[str, tuple[str, str]] = {
     "external_busy": ("Chờ Ollama rảnh", "info"),
     # đo thời gian chờ 2026-12: run xếp hàng vì thư mục/repo đang bị session khác giữ (RunManager.queue_wait) — chỉ đè lên "queued"
     "workspace_locked": ("Chờ thư mục (run khác đang giữ)", "info"),
+    # PR-B2: repo đang bận → hub đang tạo worktree riêng cho run (trong thread) — chỉ đè lên "queued"
+    "isolating": ("Đang tách worktree riêng", "info"),
     # plan-reply-ux D7: đã quyết duyệt hết nhưng lượt chạy tiếp chờ ngân sách ngày (`runs.approval_budget_wait`) — đè lên "waiting_human"
     "budget_wait": ("Chờ ngân sách", "warn"),
 }
-QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy", "workspace_locked")
+QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy", "workspace_locked", "isolating")
 TASK_STATUS: dict[str, tuple[str, str]] = {
     "triage": ("Mới", "warn"),
     "todo": ("Cần làm", "info"),
@@ -88,6 +90,7 @@ WAIT_REASON = {
     "no_lead": "team chưa có trưởng nhóm",
     "provider_busy": "model local đang bận (đủ slot Ollama)", "external_busy": "Ollama đang chạy model khác",
     "provider_down": "model local (Ollama) không hoạt động",
+    "isolating": "repo đang bận — đang tách worktree riêng",
 }
 
 

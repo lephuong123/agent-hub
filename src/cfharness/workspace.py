@@ -575,7 +575,7 @@ def trusted_worktree_meta(src: Any, meta: dict[str, Any] | None) -> dict[str, An
 
 
 def ensure_worktree_meta(hub: Any, repo: str, branch: str, base: str | None = None, path: str | None = None, *,
-                         deps_mode: str | None = None) -> dict[str, Any]:
+                         deps_mode: str | None = None, validate: bool = True) -> dict[str, Any]:
     """Git worktree riêng cho một task (để nhiều task cùng repo chạy SONG SONG: khoá repo tính theo gốc của worktree, không theo
     repo chính). Trả metadata lưu trong `workspace.worktree` của task:
     `{repo, branch, base, path, owned, created_at, branch_created, deps}` — `owned` = hub vừa tạo thư mục này (dọn được qua
@@ -584,14 +584,17 @@ def ensure_worktree_meta(hub: Any, repo: str, branch: str, base: str | None = No
     Mặc định `<thư mục cha của repo>/_wt/<worktree_slug(repo, nhánh)>`.
     Đã có thư mục: phải là worktree của CÙNG repo và đang ở `branch` thì dùng lại (`owned=false`, không đụng node_modules); khác → lỗi.
     Nhánh đã có → checkout nó (git từ chối nếu nhánh đang mở ở worktree khác); chưa có → tạo từ `base` (mặc định HEAD của repo).
-    Tạo mới → `link_deps` theo `workspace.deps` (hoặc `deps_mode`)."""
+    Tạo mới → `link_deps` theo `workspace.deps` (hoặc `deps_mode`).
+    Gọi trong THREAD (busy_worktree.py): `validate=False` (bên gọi đã kiểm trên event loop) và `hub` không có `store` → không ghi sổ
+    worktree (bên gọi `register_worktree` trên loop sau khi xong)."""
     from .store import now_iso
 
     rp = Path(str(repo)).expanduser()
     root = git_root(rp)
     if root is None:
         raise HubError(f"worktree: '{repo}' không phải repo git")
-    validate_workspace(hub, {"kind": "dir", "path": root}, "repo của worktree")
+    if validate:
+        validate_workspace(hub, {"kind": "dir", "path": root}, "repo của worktree")
     branch = str(branch or "").strip()
     if not branch or _git(root, "check-ref-format", "--branch", branch).returncode != 0:
         raise HubError(f"worktree: tên nhánh không hợp lệ: {branch!r}")
@@ -602,7 +605,8 @@ def ensure_worktree_meta(hub: Any, repo: str, branch: str, base: str | None = No
     else:
         wp = Path(root).parent / "_wt" / worktree_slug(Path(root).name, branch)
     wp = wp.resolve()
-    validate_workspace(hub, {"kind": "dir", "path": str(wp)}, "thư mục worktree")
+    if validate:
+        validate_workspace(hub, {"kind": "dir", "path": str(wp)}, "thư mục worktree")
     mode = deps_mode if deps_mode in DEPS_MODES else _deps_mode(hub)
     base_name = str(base).strip() if base else None
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()

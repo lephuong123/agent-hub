@@ -19,6 +19,10 @@ quyết định dựa trên trạng thái khoá THẬT ngay trước khi run ch�
 - Task gốc xong → để nguyên nhánh tích hợp (không push; fast-forward base ở checkout chính chỉ khi
   `workspace.integrate.fast_forward` + checkout chính sạch + đang ở base), báo trong kết quả, gỡ worktree con (`remove_worktree`).
 
+- PR-B2 (§G, busy_worktree.py): task ĐỨNG MỘT MÌNH trên repo đang bị khoá → worktree `cfh/<task>` (lý do `busy`, `isolation.standalone`),
+  xong → task `Merge: …` trên checkout chính (`_standalone_done`). Git của mọi lần tách chạy trong THREAD (`_plan` loop → `_build_isolation`
+  thread → `_apply_isolation` loop); task chờ `isolating`.
+
 Trạng thái ở `tasks.workspace.integration` của task gốc: `{repo, branch, prefix, base, base_commit, path, worktree, children,
 merged, conflicts, pending, needs_lockfile_refresh, finalized}`. Task con cô lập: `workspace.isolation = {root, reason,
 origin_path, at}`; task merge: `workspace.merge_for = <task con>`. Event `task.isolated`, `task.integrated`,
@@ -27,11 +31,15 @@ origin_path, at}`; task merge: `workspace.merge_for = <task con>`. Event `task.i
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import logging
 import os
 import subprocess
+import time
 from typing import TYPE_CHECKING, Any, Callable
 
+from ..aiotasks import spawn
 from ..errors import HubError
 from ..store import now_iso
 
@@ -57,6 +65,8 @@ class IntegrationError(HubError):
 GIT_FAILURES = (HubError, OSError, subprocess.TimeoutExpired)
 # cô lập thất bại với các lý do này → CHẶN task (không lặng lẽ chạy trên checkout chính, nơi việc của nó không vào nhánh tích hợp)
 ISOLATE_STRICT = ("requested", "integration", "always")
+ISOLATING = "isolating"  # wait reason: đang tạo worktree trong thread (PR-B2)
+BUSY_JOBS_PER_REPO = 4  # số lần tách worktree song song trên một repo (nhánh khác nhau; git khoá ref/thư mục worktree riêng từng cái)
 
 
 def _err_text(e: BaseException) -> str:
@@ -74,6 +84,9 @@ def is_lockfile(rel: str) -> bool:
 class Integrator:
     def __init__(self, hub: "Hub") -> None:
         self.hub = hub
+        self._jobs: dict[str, float] = {}  # task id → lúc bắt đầu tách worktree (đang chạy trong thread)
+        self._job_repos: dict[str, str] = {}  # task id → repo đang tách
+        self._job_roots: dict[str, str | None] = {}  # task id → task gốc (None = task đứng riêng)
 
     @property
     def tasks(self):
@@ -150,8 +163,9 @@ class Integrator:
         return None
 
     def isolation_reason(self, t: dict[str, Any], agent_id: str, *, lock_blocked: Callable[[], bool]) -> str | None:
+        from ..busy_worktree import enabled as busy_enabled
         from ..runs import _agent_read_only
-        from ..workspace import git_root
+        from ..workspace import lock_git_root
 
         ws = self._ws(t)
         if t.get("kind") != "task" or ws.get("kind") != "dir" or not ws.get("path"):
@@ -159,8 +173,8 @@ class Integrator:
         if ws.get("worktree") is not None or ws.get("merge_for") or ws.get("isolation"):
             return None
         root = self._root_of(t)
-        if root is None:
-            return None  # task đứng riêng: không có chỗ ghép lại → giữ hành vi cũ (chờ khoá / người tạo task kèm `worktree`)
+        if root is None and not busy_enabled(self.hub):
+            return None  # task đứng riêng + `workspace.isolate_busy` tắt → hành vi cũ (chờ khoá / người tạo task kèm `worktree`)
         if int(t.get("attempts") or 0) > 0 or self.tasks.last_work_run(t["id"]) is not None:
             return None  # đã chạy ở chỗ cũ: thay đổi dở nằm đó, resume phải chạy cùng chỗ
         ag = self.store.get_agent(agent_id)
@@ -169,20 +183,27 @@ class Integrator:
         mode, want = self.mode(t), ws.get("isolate")
         if mode == "never" or want is False:
             return None
-        repo = git_root(str(ws["path"]))
+        repo = lock_git_root(str(ws["path"]))  # cache ngắn (cùng hàm tính khoá) — không thêm tiến trình git trên event loop mỗi tick
         if repo is None:
             return None
+        if root is None:
+            # PR-B2: task đứng một mình — CHỈ khi repo đang bận (khoá do session khác giữ / run ghi cùng repo đang xếp hàng): worktree
+            # `cfh/<task>` thay vì chờ; xong → task Merge (không có nhánh tích hợp để ghép tự động)
+            return "busy" if lock_blocked() else None
         for a in self._ancestors(t["id"]):  # tổ tiên đã ghi thẳng checkout chính của repo này → phải chạy cùng chỗ để thấy việc đó
             aws = self._ws(a)
-            if aws.get("kind") == "dir" and aws.get("path") and not aws.get("worktree") and (git_root(str(aws["path"])) or "") == repo \
+            if aws.get("kind") == "dir" and aws.get("path") and not aws.get("worktree") and (lock_git_root(str(aws["path"])) or "") == repo \
                     and self.tasks.last_work_run(a["id"]) is not None:
                 return None
+        integ = self.state(root)
+        other_repo = bool(integ) and not _same(str(integ.get("repo") or ""), repo)
         if mode == "always":
             return "always"
         if want is True:
             return "requested"
-        integ = self.state(root)
-        if integ and _same(str(integ.get("repo") or ""), repo):
+        if other_repo:
+            return None  # một nhánh tích hợp / task gốc (nhiều repo: hoãn — docs/dev-notes/workspace-parallel.md §G) → chờ khoá như cũ
+        if integ:
             return "integration"
         if lock_blocked():
             return "conflict"
@@ -191,26 +212,80 @@ class Integrator:
             return "conflict"
         return None
 
-    def maybe_isolate(self, t: dict[str, Any], agent_id: str, *, lock_blocked: Callable[[], bool]) -> dict[str, Any] | None:
-        """Cô lập `t` nếu cần (trả task đã cập nhật) — None = chạy như cũ. Lỗi git: lý do `conflict` → log + chạy như cũ (chờ khoá);
-        lý do `requested|integration|always` → task bị CHẶN kèm lý do (trả task `blocked`) — chạy trên checkout chính thì việc của nó
-        không vào nhánh tích hợp."""
+    def maybe_isolate(self, t: dict[str, Any], agent_id: str, *, lock_blocked: Callable[[], bool]) -> dict[str, Any] | str | None:
+        """Cô lập `t` nếu cần. Trả None = chạy như cũ; `ISOLATING` = đang tạo worktree trong thread (task chờ lý do `isolating`, tick
+        sau chạy trên worktree); task `blocked` = cô lập bắt buộc thất bại; task đã cập nhật = đã cô lập xong (không có event loop —
+        đường đồng bộ cho script/test). Git (`worktree add`, `link_deps`) LUÔN chạy ngoài event loop khi có loop (PR-B2).
+        Lỗi git: lý do `conflict|busy` → ghi chú + task không tự cô lập nữa (`workspace.isolate=false`) + chạy như cũ (chờ khoá);
+        lý do `requested|integration|always` → task bị CHẶN kèm lý do — chạy trên checkout chính thì việc của nó không vào nhánh tích hợp."""
+        if t["id"] in self._jobs:
+            return ISOLATING
         reason = self.isolation_reason(t, agent_id, lock_blocked=lock_blocked)
         if reason is None:
             return None
         try:
-            return self.isolate(t, reason)
+            plan = self._plan(t, reason)
         except GIT_FAILURES as e:
-            msg = _err_text(e)[:300]
-            log.warning("cô lập task %s thất bại (%s, lý do cô lập %s)", t["id"], msg, reason, exc_info=True)
-            if reason in ISOLATE_STRICT:
-                return self.tasks.set_status(
-                    t["id"], "blocked",
-                    reason=f"hub không tạo được worktree riêng cho task này ({msg}) — task cần chạy cô lập (lý do: {reason}) nên KHÔNG chạy "
-                           f"trên checkout chính; sửa lỗi git (vd `git worktree prune`) rồi `cfharness task unblock {t['id']}`")
-            self.tasks.comment(t["id"], f"hub không tạo được worktree riêng cho task này ({msg}) — chạy trên workspace cũ",
-                               author="hub", kind="system")
-            return None
+            return self._isolation_failed(t, reason, e)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is None:  # không có event loop (script/test đồng bộ): làm luôn
+            try:
+                built = self._build_isolation(plan)
+            except GIT_FAILURES as e:
+                return self._isolation_failed(t, reason, e)
+            return self._apply_isolation(plan, built)
+        same = [k for k, r in self._job_repos.items() if r == plan["repo"]]
+        if same and (plan["root_id"] is not None or any(self._job_roots.get(k) for k in same) or len(same) >= BUSY_JOBS_PER_REPO):
+            return ISOLATING  # task con: một lần tách mỗi repo (nhánh tích hợp dùng chung); task đứng riêng: ≤ BUSY_JOBS_PER_REPO song song
+        self._jobs[t["id"]] = time.monotonic()
+        self._job_repos[t["id"]] = plan["repo"]
+        self._job_roots[t["id"]] = plan["root_id"]
+        spawn(self._isolate_job(plan), name=f"isolate:{t['id']}")
+        return ISOLATING
+
+    async def _isolate_job(self, plan: dict[str, Any]) -> None:
+        tid = plan["task_id"]
+        try:
+            try:
+                built = await asyncio.to_thread(self._build_isolation, plan)
+                err: BaseException | None = None
+            except GIT_FAILURES as e:
+                built, err = None, e
+            row = self.tasks.maybe(tid)
+            if err is not None:
+                blocked = self._isolation_failed(row, plan["reason"], err) if row is not None else None
+                disp = getattr(self.hub, "dispatcher", None)
+                if blocked is not None and disp is not None:  # như đường đồng bộ trong `_dispatch_ready`: task gốc thấy task con bị chặn
+                    disp._refresh_root(blocked)
+            else:
+                assert built is not None
+                self._apply_isolation(plan, built)
+        except Exception:  # pragma: no cover - lỗi bất ngờ: task không kẹt `isolating` (tick sau thử lại / chạy như cũ)
+            log.exception("tách worktree cho task %s lỗi", tid)
+        finally:
+            self._jobs.pop(tid, None)
+            self._job_repos.pop(tid, None)
+            self._job_roots.pop(tid, None)
+            disp = getattr(self.hub, "dispatcher", None)
+            if disp is not None:
+                disp.kick()
+
+    def _isolation_failed(self, t: dict[str, Any], reason: str, e: BaseException) -> dict[str, Any] | None:
+        msg = _err_text(e)[:300]
+        log.warning("cô lập task %s thất bại (%s, lý do cô lập %s)", t["id"], msg, reason, exc_info=e)
+        if reason in ISOLATE_STRICT:
+            return self.tasks.set_status(
+                t["id"], "blocked",
+                reason=f"hub không tạo được worktree riêng cho task này ({msg}) — task cần chạy cô lập (lý do: {reason}) nên KHÔNG chạy "
+                       f"trên checkout chính; sửa lỗi git (vd `git worktree prune`) rồi `cfharness task unblock {t['id']}`")
+        cur = self.tasks.maybe(t["id"]) or t
+        self.tasks.update(t["id"], {"workspace": {**self._ws(cur), "isolate": False}})  # không thử lại mỗi tick
+        self.tasks.comment(t["id"], f"hub không tạo được worktree riêng cho task này ({msg}) — chạy trên workspace cũ (chờ khoá)",
+                           author="hub", kind="system")
+        return None
 
     def _prefix(self, repo: str, root_id: str) -> str:
         from ..workspace import ref_collision
@@ -220,75 +295,307 @@ class Integrator:
                 return p
         raise HubError(f"không chọn được tiền tố nhánh cho task gốc {root_id}: mọi tên `cfh/{root_id}…` đều vướng ref có sẵn")
 
-    def ensure_integration(self, root: dict[str, Any], repo: str, child_ws: dict[str, Any]) -> dict[str, Any]:
-        """Worktree + nhánh tích hợp của task gốc (tạo lười). Base = nhánh hiện tại của repo lúc tạo."""
+    # ------------------------------------------------------------------ tách worktree: kế hoạch (loop) → git (thread) → ghi (loop)
+    def _plan(self, t: dict[str, Any], reason: str) -> dict[str, Any]:
+        """Phần trên event loop trước khi chạy git: đọc trạng thái + kiểm workspace hợp lệ (cùng kiểm của `ensure_worktree_meta`)."""
+        from ..workspace import _deps_mode, lock_git_root, validate_workspace
+
+        ws = self._ws(t)
+        path = str(ws["path"])
+        repo = lock_git_root(path)
+        if repo is None:
+            raise HubError(f"không cô lập được: {path} không phải repo git")
+        root = self._root_of(t)
+        integ = self.state(root) if root is not None else None
+        if integ and not _same(str(integ.get("repo") or ""), repo):
+            raise HubError(f"task gốc {root['id']} đã có nhánh tích hợp trên repo khác ({integ.get('repo')}) — chỉ ghép một repo mỗi task gốc")
+        validate_workspace(self.hub, {"kind": "dir", "path": repo}, "repo của worktree")
+        validate_workspace(self.hub, {"kind": "dir", "path": os.path.join(os.path.dirname(repo), "_wt")}, "thư mục worktree")
+        return {"task_id": t["id"], "reason": reason, "path": path, "repo": repo, "ws": dict(ws), "root_id": root["id"] if root else None,
+                "integ": copy.deepcopy(integ) if integ else None, "deps_mode": _deps_mode(self.hub)}
+
+    def _integration_git(self, th: Any, repo: str, root_id: str, integ: dict[str, Any] | None, deps_mode: str | None = None) -> dict[str, Any]:
+        """GIT của nhánh tích hợp (thread-safe: không đụng DB). Trả `{"new": integ mới}` (chưa có), `{"repair": meta}` (thư mục bị xoá
+        tay → dọn bản ghi worktree cũ của git rồi dựng lại) hoặc {} (dùng như cũ)."""
         from ..workspace import _git, _head_name, ensure_worktree_meta
 
-        integ = self.state(root)
         if integ:
-            if not _same(str(integ.get("repo") or ""), repo):
-                raise HubError(f"task gốc {root['id']} đã có nhánh tích hợp trên repo khác ({integ.get('repo')}) — chỉ ghép một repo mỗi task gốc")
-            if not os.path.isdir(str(integ.get("path") or "")):  # thư mục bị xoá tay → dọn bản ghi worktree cũ của git rồi dựng lại
-                _git(repo, "worktree", "prune")
-                meta = ensure_worktree_meta(self.hub, repo, integ["branch"], integ.get("base"))
-                integ.update(path=meta["path"], worktree=meta)
-                self._save(root["id"], integ)
-            return integ
+            if os.path.isdir(str(integ.get("path") or "")):
+                return {}
+            _git(repo, "worktree", "prune")
+            return {"repair": ensure_worktree_meta(th, repo, integ["branch"], integ.get("base"), deps_mode=deps_mode, validate=False)}
         base = _head_name(repo)
         head = _git(repo, "rev-parse", "--verify", "-q", "HEAD").stdout.strip()
         if not base or not head:
             raise HubError(f"repo {repo} chưa có commit nào — không tách nhánh tích hợp được")
-        prefix = self._prefix(repo, root["id"])
+        prefix = self._prefix(repo, root_id)
         branch = f"{prefix}/integration"
-        meta = ensure_worktree_meta(self.hub, repo, branch, base)
-        integ = {"repo": repo, "branch": branch, "prefix": prefix, "base": meta.get("base") or base, "base_commit": head,
-                 "path": meta["path"], "worktree": meta, "created_at": now_iso(), "children": {}, "merged": [], "conflicts": [],
-                 "pending": [], "needs_lockfile_refresh": []}
-        base_ws = self._ws(root) if self._ws(root).get("kind") else {k: v for k, v in child_ws.items() if k not in ("isolate", *INTERNAL_WS_KEYS)}
-        self._save(root["id"], integ, base_ws)
-        self.tasks.comment(root["id"], f"hub mở nhánh tích hợp `{branch}` (worktree {meta['path']}, tách từ `{integ['base']}`) để các phần "
-                                       "việc chạy song song trên worktree riêng rồi ghép lại", author="hub", kind="system")
+        meta = ensure_worktree_meta(th, repo, branch, base, deps_mode=deps_mode, validate=False)
+        return {"new": {"repo": repo, "branch": branch, "prefix": prefix, "base": meta.get("base") or base, "base_commit": head,
+                        "path": meta["path"], "worktree": meta, "created_at": now_iso(), "children": {}, "merged": [], "conflicts": [],
+                        "pending": [], "needs_lockfile_refresh": []}}
+
+    def _save_integration(self, root: dict[str, Any], git_res: dict[str, Any], child_ws: dict[str, Any]) -> dict[str, Any] | None:
+        """Ghi kết quả `_integration_git` (trên loop): đăng ký sổ worktree + lưu trạng thái trên task gốc. Trả integ hiện hành."""
+        from ..workspace import register_worktree
+
+        if git_res.get("new"):
+            integ = git_res["new"]
+            register_worktree(self.store, integ["worktree"])
+            cur = self.state(self.tasks.row(root["id"]))
+            if cur:  # (không xảy ra: một lần tách mỗi repo) — giữ bản đã có
+                return cur
+            base_ws = self._ws(root) if self._ws(root).get("kind") else {k: v for k, v in child_ws.items() if k not in ("isolate", *INTERNAL_WS_KEYS)}
+            self._save(root["id"], integ, base_ws)
+            self.tasks.comment(root["id"], f"hub mở nhánh tích hợp `{integ['branch']}` (worktree {integ['path']}, tách từ `{integ['base']}`) "
+                                           "để các phần việc chạy song song trên worktree riêng rồi ghép lại", author="hub", kind="system")
+            return integ
+        integ = self.state(self.tasks.row(root["id"]))
+        if git_res.get("repair") and integ:
+            meta = git_res["repair"]
+            register_worktree(self.store, meta)
+            integ.update(path=meta["path"], worktree=meta)
+            self._save(root["id"], integ)
         return integ
 
-    def isolate(self, t: dict[str, Any], reason: str) -> dict[str, Any]:
-        from ..workspace import ensure_worktree_meta, git_root, ref_collision
+    def ensure_integration(self, root: dict[str, Any], repo: str, child_ws: dict[str, Any]) -> dict[str, Any]:
+        """Worktree + nhánh tích hợp của task gốc (tạo lười), ĐỒNG BỘ (script/test). Base = nhánh hiện tại của repo lúc tạo."""
+        from ..workspace import _deps_mode
 
-        ws = self._ws(t)
-        path = str(ws["path"])
-        repo = git_root(path)
-        root = self._root_of(t)
-        if repo is None or root is None:
-            raise HubError("không cô lập được: không phải repo git / không có task gốc")
-        integ = self.ensure_integration(root, repo, ws)
-        branch = f"{integ['prefix']}/{t['id']}"
+        integ = self.state(root)
+        if integ and not _same(str(integ.get("repo") or ""), repo):
+            raise HubError(f"task gốc {root['id']} đã có nhánh tích hợp trên repo khác ({integ.get('repo')}) — chỉ ghép một repo mỗi task gốc")
+        res = self._integration_git(self.hub, repo, root["id"], integ, _deps_mode(self.hub))
+        out = self._save_integration(root, res, child_ws)
+        assert out is not None
+        return out
+
+    def _build_isolation(self, plan: dict[str, Any]) -> dict[str, Any]:
+        """GIT của một lần tách (chạy trong THREAD khi có event loop): nhánh tích hợp (task con) + worktree của task. Không đụng DB."""
+        from ..busy_worktree import create, mapped_path, thread_hub
+        from ..workspace import ensure_worktree_meta, ref_collision
+
+        th = thread_hub(self.hub)
+        repo, tid = plan["repo"], plan["task_id"]
+        if plan["root_id"] is None:
+            out = create(th, repo, tid, plan["path"], plan["deps_mode"])
+            return {**out, "integration": {}}
+        ig = self._integration_git(th, repo, plan["root_id"], plan["integ"], plan["deps_mode"])
+        integ = ig.get("new") or plan["integ"]
+        assert integ is not None
+        branch = f"{integ['prefix']}/{tid}"
         clash = ref_collision(repo, branch)
         if clash is not None:
             raise HubError(f"nhánh {branch} vướng ref {clash}")
-        meta = ensure_worktree_meta(self.hub, repo, branch, integ["branch"])
-        rel = os.path.relpath(os.path.realpath(path), repo)
-        new_path = meta["path"] if rel in (".", "") or rel.startswith("..") else os.path.join(meta["path"], rel)
-        if not os.path.isdir(new_path):
-            new_path = meta["path"]
-        new_ws = {**ws, "kind": "dir", "path": new_path, "worktree": meta,
-                  "isolation": {"root": root["id"], "reason": reason, "origin_path": path, "at": now_iso()}}
-        self.tasks.update(t["id"], {"workspace": new_ws})
-        integ = self.state(self.tasks.row(root["id"])) or integ
-        integ.setdefault("children", {})[t["id"]] = {"branch": branch, "path": meta["path"]}
-        self._save(root["id"], integ)
-        t2 = self.tasks.row(t["id"])
-        self.tasks.publish("task.isolated", t2, {"root_id": root["id"], "branch": branch, "path": meta["path"], "base": integ["branch"],
-                                                 "reason": reason})
+        meta = ensure_worktree_meta(th, repo, branch, integ["branch"], deps_mode=plan["deps_mode"], validate=False)
+        return {"meta": meta, "branch": branch, "base": integ["branch"], "path": mapped_path(plan["path"], repo, meta["path"]),
+                "integration": ig}
+
+    def _apply_isolation(self, plan: dict[str, Any], built: dict[str, Any]) -> dict[str, Any] | None:
+        """Ghi kết quả tách (trên loop): sổ worktree, trạng thái nhánh tích hợp, workspace của task, event `task.isolated`. Task đã đổi
+        trong lúc chờ git (bị claim/huỷ/sửa workspace) → không gắn (worktree vẫn trong sổ — `cfharness worktree clean` dọn được)."""
+        from ..workspace import register_worktree
+
+        meta = built["meta"]
+        register_worktree(self.store, meta)
+        tid = plan["task_id"]
+        t = self.tasks.maybe(tid)
+        root = self.tasks.maybe(plan["root_id"]) if plan["root_id"] else None
+        integ = self._save_integration(root, built["integration"], plan["ws"]) if root is not None else None
+        ws = self._ws(t)
+        if t is None or t.get("status") != "ready" or t.get("current_run_id") or ws.get("worktree") is not None \
+                or str(ws.get("path") or "") != plan["path"] or (plan["root_id"] and root is None):
+            log.info("task %s đổi trong lúc tách worktree — không gắn worktree %s", tid, meta.get("path"))
+            return None
+        iso: dict[str, Any] = {"root": plan["root_id"], "reason": plan["reason"], "origin_path": plan["path"], "at": now_iso()}
+        if root is None:
+            iso.update(standalone=True, repo=plan["repo"], branch=built["branch"], base=built["base"])
+        new_ws = {**ws, "kind": "dir", "path": built["path"], "worktree": meta, "isolation": iso}
+        self.tasks.update(tid, {"workspace": new_ws})
+        if root is not None and integ is not None:
+            integ = self.state(self.tasks.row(root["id"])) or integ
+            integ.setdefault("children", {})[tid] = {"branch": built["branch"], "path": meta["path"]}
+            self._save(root["id"], integ)
+        t2 = self.tasks.row(tid)
+        self.tasks.publish("task.isolated", t2, {"root_id": plan["root_id"], "branch": built["branch"], "path": meta["path"],
+                                                 "base": built["base"], "reason": plan["reason"], "standalone": root is None})
+        if root is None:
+            self.tasks.comment(tid, f"repo {plan['repo']} đang bận (session khác đang ghi) — hub cho task này chạy trên worktree riêng "
+                                    f"{meta['path']} (nhánh `{built['branch']}`, tách từ `{built['base']}`) thay vì chờ; xong việc hub giao "
+                                    "task Merge để ghép nhánh về", author="hub", kind="system")
         return t2
+
+    def isolate(self, t: dict[str, Any], reason: str) -> dict[str, Any]:
+        """Tách ĐỒNG BỘ (script/test): kế hoạch → git → ghi."""
+        plan = self._plan(t, reason)
+        out = self._apply_isolation(plan, self._build_isolation(plan))
+        if out is None:
+            raise HubError(f"task {t['id']} đổi trong lúc tách worktree")
+        return out
 
     # ------------------------------------------------------------------ ghép
     def on_done(self, t: dict[str, Any]) -> None:
         """Task vừa `done` (gọi từ `TaskDispatcher._after_done`, TRƯỚC khi xét task gốc/thăng task con)."""
         t = self.tasks.maybe(t["id"]) or t
         ws = self._ws(t)
+        iso = ws.get("isolation")
         if ws.get("merge_for"):
             self._on_merge_task_done(t)
-        elif isinstance(ws.get("isolation"), dict):
+        elif isinstance(iso, dict) and iso.get("standalone"):
+            self._standalone_done(t)
+        elif isinstance(iso, dict):
             self.integrate_child(t)
+
+    # ------------------------------------------------------------------ PR-B2: task đứng một mình đã chạy trên worktree riêng
+    def _standalone_done(self, t: dict[str, Any]) -> None:
+        """Task đứng một mình (cô lập vì repo bận) vừa `done`: auto-commit trong worktree + đếm commit (THREAD) → có việc thì giao task
+        Merge (workspace = checkout chính, cùng assignee) + event `task.branch_ready`; không có gì → gỡ worktree. Không bao giờ
+        commit/merge trên checkout chính — việc đó là của task Merge (agent) hoặc người."""
+        iso = self._ws(t).get("isolation") or {}
+        if iso.get("merge") or t["id"] in self._jobs:
+            return
+        meta = self._ws(t).get("worktree") or {}
+        wt, base = str(meta.get("path") or ""), iso.get("base")
+        msg = f"cfh: task {t['id']} — {str(t.get('title') or '')[:150]}"
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is None:
+            from ..busy_worktree import finish
+
+            self._standalone_finished(t["id"], finish(wt, base, msg))
+            return
+        self._jobs[t["id"]] = time.monotonic()
+
+        async def job() -> None:
+            from ..busy_worktree import finish
+
+            try:
+                res = await asyncio.to_thread(finish, wt, base, msg)
+                self._standalone_finished(t["id"], res)
+            except Exception:  # pragma: no cover - không làm hỏng dispatcher; task vẫn done, nhánh còn đó
+                log.exception("hoàn tất worktree của task %s lỗi", t["id"])
+            finally:
+                self._jobs.pop(t["id"], None)
+
+        spawn(job(), name=f"isolate-done:{t['id']}")
+
+    def _standalone_finished(self, tid: str, res: dict[str, Any]) -> None:
+        from ..busy_worktree import merge_task_body
+
+        t = self.tasks.maybe(tid)
+        if t is None:
+            return
+        ws = self._ws(t)
+        iso = dict(ws.get("isolation") or {})
+        meta = ws.get("worktree") or {}
+        branch, base, repo = str(iso.get("branch") or meta.get("branch") or ""), iso.get("base"), str(iso.get("repo") or meta.get("repo") or "")
+        rec: dict[str, Any] = {"branch": branch, "base": base, "commit": res.get("commit"), "ahead": res.get("ahead"),
+                               "committed": res.get("committed"), "at": now_iso()}
+        if res.get("error"):
+            rec["error"] = res["error"]
+        mt = None
+        if res.get("ahead") == 0 and not res.get("error"):
+            rec["merge_task"] = None
+            rec["note"] = "không có thay đổi"
+            self._remove_standalone_worktree(t)
+        else:
+            try:
+                mt = self.tasks.create({"team": t.get("team_id"), "assignee": t.get("assignee_agent_id"), "title": f"Merge: {t.get('title')}"[:200],
+                                        "body": merge_task_body(t, branch, base, repo, res.get("ahead")),
+                                        "workspace": {"kind": "dir", "path": str(iso.get("origin_path") or repo), "isolate": False},
+                                        "origin_task_id": t.get("origin_task_id"), "overrides": t.get("overrides"), "priority": t.get("priority"),
+                                        "decompose": False}, created_by="hub")
+                self.tasks.update(mt["id"], {"workspace": {**self._ws(self.tasks.row(mt["id"])), "merge_for": tid}})
+                rec["merge_task"] = mt["id"]
+            except HubError as e:
+                rec["merge_task"] = None
+                rec["error"] = f"không giao được task Merge: {e.message}"[:300]
+        iso["merge"] = rec
+        self.tasks.update(tid, {"workspace": {**ws, "isolation": iso}})
+        self.tasks.publish("task.branch_ready", self.tasks.row(tid), {"branch": branch, "base": base, "path": meta.get("path"),
+                                                                       "ahead": res.get("ahead"), "merge_task_id": rec.get("merge_task")})
+        if mt is not None:
+            self.tasks.comment(tid, f"việc của task nằm trên nhánh `{branch}` ({res.get('ahead')} commit so với `{base}`, worktree "
+                                    f"{meta.get('path')}) — đã giao task {mt['id']} để ghép vào checkout chính; hub KHÔNG tự merge/push",
+                               author="hub", kind="system")
+        elif rec.get("error"):
+            self.tasks.comment(tid, f"việc của task nằm trên nhánh `{branch}` (worktree {meta.get('path')}) — {rec['error']}; ghép tay khi "
+                                    "thấy ổn", author="hub", kind="system")
+        disp = getattr(self.hub, "dispatcher", None)
+        if disp is not None:
+            disp.kick()
+
+    def _remove_standalone_worktree(self, t: dict[str, Any]) -> None:
+        """Gỡ worktree của task đứng một mình (hub tạo, không còn ai giữ khoá) — git trong THREAD khi có loop."""
+        from ..workspace import forget_worktree, remove_worktree, trusted_worktree_meta, worktree_lock_holders
+
+        meta = trusted_worktree_meta(self.store, self._ws(t).get("worktree"))
+        if not meta.get("owned") or worktree_lock_holders(self.hub.runs.locks, meta.get("path") or ""):
+            return
+
+        def rm() -> None:
+            remove_worktree(meta, locks=None)  # đã kiểm người giữ khoá trên loop ngay trên
+
+        def done(ok: bool) -> None:
+            if ok:
+                forget_worktree(self.store, meta.get("path"))
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is None:
+            try:
+                rm()
+                done(True)
+            except HubError as e:
+                log.info("không gỡ được worktree %s: %s", meta.get("path"), e.message)
+            return
+
+        async def job() -> None:
+            try:
+                await asyncio.to_thread(rm)
+                done(True)
+            except HubError as e:
+                log.info("không gỡ được worktree %s: %s", meta.get("path"), e.message)
+            except Exception:  # pragma: no cover
+                log.exception("gỡ worktree %s lỗi", meta.get("path"))
+
+        spawn(job(), name=f"isolate-rm:{t['id']}")
+
+    def _standalone_merge_done(self, mt: dict[str, Any], child: dict[str, Any]) -> None:
+        """Task Merge của task đứng một mình xong: nhánh đã nằm trong base → gỡ worktree (nhánh hub tạo + đã merge thì xoá luôn); chưa
+        → ghi chú (không chặn gì: task gốc của nó đã done — người ghép tay)."""
+        from ..busy_worktree import merged_into
+
+        iso = self._ws(child).get("isolation") or {}
+        repo, branch, base = str(iso.get("repo") or ""), str(iso.get("branch") or ""), iso.get("base")
+
+        def finish(ok: bool) -> None:
+            if ok:
+                self.tasks.comment(child["id"], f"nhánh `{branch}` đã được ghép vào `{base}` (task {mt['id']})", author="hub", kind="system")
+                self._remove_standalone_worktree(self.tasks.maybe(child["id"]) or child)
+            else:
+                self.tasks.comment(child["id"], f"task {mt['id']} đã xong nhưng nhánh `{branch}` chưa nằm trong `{base}` — ghép tay trong "
+                                                f"{repo} khi thấy ổn", author="hub", kind="system")
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is None:
+            finish(merged_into(repo, branch, base))
+            return
+
+        async def job() -> None:
+            try:
+                finish(await asyncio.to_thread(merged_into, repo, branch, base))
+            except Exception:  # pragma: no cover
+                log.exception("kiểm task Merge %s lỗi", mt["id"])
+
+        spawn(job(), name=f"isolate-merged:{mt['id']}")
 
     def _open_conflicts(self, integ: dict[str, Any]) -> list[dict[str, Any]]:
         return [c for c in integ.get("conflicts") or [] if c.get("status") in ("open", "failed")]
@@ -396,11 +703,15 @@ class Integrator:
         return "conflict"
 
     def _on_merge_task_done(self, mt: dict[str, Any]) -> None:
+        child_id = self._ws(mt).get("merge_for")
+        child = self.tasks.maybe(child_id) if child_id else None
+        if child is not None and (self._ws(child).get("isolation") or {}).get("standalone"):
+            self._standalone_merge_done(mt, child)
+            return
         root = self.tasks.maybe(mt.get("origin_task_id")) if mt.get("origin_task_id") else None
         integ = self.state(root)
         if root is None or integ is None:
             return
-        child_id = self._ws(mt).get("merge_for")
         entry = next((c for c in integ.get("conflicts") or [] if c.get("task") == child_id and c.get("status") in ("open", "failed")), None)
         if entry is None:
             return

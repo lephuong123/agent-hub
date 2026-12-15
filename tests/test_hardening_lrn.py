@@ -265,6 +265,7 @@ async def test_h21_lock_race_second_task_never_spawned(hub_home, repo):
     rt = ScriptedRuntime(lambda spec: {"hold": True})
     h = Hub(hub_home, runtime=rt)
     h.config.set("tasks.tick_s", 0.05)
+    h.config.set("workspace.isolate_busy", False)  # test cơ chế khoá: tắt PR-B2 (repo bận → worktree riêng thay vì chờ)
     h.start()
     try:
         h.agents.create({"id": "c1", "name": "C1"})

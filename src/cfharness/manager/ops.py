@@ -32,6 +32,7 @@ WAIT_TEXT = {
     "rate_limit_reset": "waiting for the Claude usage limit to reset (a run hit the limit); retries at {not_before}",
     "backoff": "waiting to retry at {not_before} after an unsuccessful attempt",
     "workspace_locked": "queued: its workspace (folder/repo) is held by another run — starts when that run ends",
+    "isolating": "the repository is busy with another session — the hub is creating a separate git worktree for it; starts right after",
     "agent_busy": "queued: the assigned agent is at its concurrent-run limit — starts when it frees up",
     "agent_paused": "the assigned agent is paused by the owner",
     "member_limit": "queued: the assignee already has its maximum tasks in progress in this team",

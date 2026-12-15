@@ -867,6 +867,10 @@ DEFAULTS: dict[str, Any] = {
         # chờ khoá); auto = khi lead yêu cầu (`isolate`) hoặc repo đang có task mở khác cùng khoá; always = mọi task con ghi trên repo git.
         # Team ghi đè bằng `policies.isolate`, task bằng `workspace.isolate` (false = không cô lập task đó).
         "isolate": "auto",
+        # PR-B2 (docs/dev-notes/workspace-parallel.md §G): task ĐỨNG MỘT MÌNH và run ad-hoc/lịch ghi vào repo git đang bị session khác
+        # khoá → hub tách worktree `cfh/<task|run>` (git trong thread) thay vì chờ; xong → nhánh để merge (task: hub giao task Merge;
+        # run: nhánh ghi trong kết quả + event). false = như cũ (chờ khoá). `isolate: never` (hub/team) cũng tắt.
+        "isolate_busy": True,
         # fast_forward: task gốc xong → fast-forward nhánh base ở checkout chính tới nhánh tích hợp, CHỈ khi checkout chính sạch và
         # đang ở base. Mặc định false: hub để nguyên nhánh tích hợp (không push, không đụng nhánh của người) và báo trong kết quả.
         "integrate": {"fast_forward": False},
@@ -1360,6 +1364,8 @@ def validate_setting(key: str, value: Any) -> None:
         _validate_confine(key, value)
     if key == "workspace.deps" and value not in ("link", "install", "none"):
         raise ValueError("workspace.deps chỉ nhận 'link', 'install' hoặc 'none'")
+    if key == "workspace.isolate_busy" and not isinstance(value, bool):
+        raise ValueError("workspace.isolate_busy phải là true/false")
     if key == "workspace.isolate" and value not in ("never", "auto", "always"):
         raise ValueError("workspace.isolate chỉ nhận 'never', 'auto' hoặc 'always'")
     if key == "workspace.integrate.fast_forward" and not isinstance(value, bool):

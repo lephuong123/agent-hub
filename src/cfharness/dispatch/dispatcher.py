@@ -984,10 +984,12 @@ class TaskDispatcher:
                 if reason is None:
                     cur = t
                     iso = self.integrator.maybe_isolate(t, agent_id, lock_blocked=lambda: self._lock_block(cur, agent_id, None, False) is not None)
-                    if iso is not None and iso.get("status") == "blocked":  # cô lập bắt buộc mà thất bại → task bị chặn, không chạy
+                    if iso == "isolating":  # PR-B2: worktree đang được tạo trong thread → tick sau (kick khi xong) chạy trên worktree
+                        reason = "isolating"
+                    elif isinstance(iso, dict) and iso.get("status") == "blocked":  # cô lập bắt buộc mà thất bại → task bị chặn, không chạy
                         self._refresh_root(iso)
                         continue
-                    if iso is not None:
+                    elif isinstance(iso, dict):
                         t = iso
             if reason is None:
                 reason = self._lock_block(t, agent_id, retry["session_id"] if resume else None, read_only=False)

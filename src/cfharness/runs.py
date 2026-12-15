@@ -128,6 +128,9 @@ class RunManager:
         from .workspace import WorkspaceLocks
 
         self.locks = WorkspaceLocks(hub.store, hub)  # M3: khoá theo gốc repo (FR-RT-12), thay bản tối thiểu M1-B
+        from .busy_worktree import RunIsolator
+
+        self.isolator = RunIsolator(self)  # PR-B2: run ad-hoc/lịch trên repo đang bận → worktree riêng thay vì chờ khoá
 
     # ------------------------------------------------------------------ state
     @property
@@ -436,6 +439,12 @@ class RunManager:
                 if fb_run and isinstance(e.data, dict):
                     e.data.setdefault("wait_reason", "budget")
                 raise
+        if parent_run_id and not (run_opts or {}).get("isolation"):  # PR-B2: run nối tiếp chạy cùng worktree tách → mang theo nhánh
+            from .busy_worktree import RunIsolator
+
+            _iso = RunIsolator.inherit(self.store.get_run(parent_run_id), str(Path(cwd).expanduser().resolve()) if cwd else None)
+            if _iso is not None:
+                run_opts = {**(run_opts or {}), "isolation": _iso}
         run_id = "r_" + uuid.uuid4().hex[:12]
         session_id = resume_session_id or str(uuid.uuid4())
         if resume_session_id and (run_opts or {}).get("fork"):  # M4-A: fork → session MỚI, session gốc không đổi
@@ -647,10 +656,19 @@ class RunManager:
                     self.queue_wait.pop(rid, None)  # không còn chờ vì khoá — đừng hiển thị lý do cũ
                 skipped.append(rid)
                 continue
+            if self.isolator.pending(rid):  # PR-B2: worktree riêng đang được tạo (thread) — không chạy trên checkout chính giữa chừng
+                self.queue_wait[rid] = "isolating"
+                skipped.append(rid)
+                continue
             lock_key, lock_keys = self.lock_keys(run, agent)
             # H-21: GIỮ khoá repo ĐỒNG BỘ ngay trong tick, trước create_task — task/run khác trong cùng tick (dispatcher)
             # thấy khoá ngay, không spawn rồi chết `workspace_locked` (run waiting_human vẫn giữ khoá theo session)
             if not self.locks.try_acquire_many(lock_keys, run["session_id"], rid):
+                if self.isolator.maybe_start(run, lock_key):  # PR-B2: repo bận → tách worktree (git trong thread), tick lại khi xong
+                    self.queue_wait[rid] = "isolating"
+                    self.queue_wait_holder.pop(rid, None)
+                    skipped.append(rid)
+                    continue
                 self.queue_wait[rid] = "workspace_locked"  # đo thời gian chờ 2026-12: web/TUI thấy vì sao run còn xếp hàng
                 holder = next((h.get("run_id") for h in (self.locks.last_blockers or {}).values() if h.get("run_id")), None)
                 if holder:
@@ -1622,6 +1640,13 @@ class RunManager:
                 data["schema_valid"] = 1 if raw.get("structured_output") is not None else 0
             if res.get("subagent_stats"):
                 data["subagent_stats"] = res["subagent_stats"]
+        wt_iso = await self.isolator.finalize(ar.run_id, outcome)  # PR-B2: run trên worktree tách → auto-commit (thread) + nhánh vào kết quả
+        if wt_iso is not None:
+            from .busy_worktree import note as _wt_note
+
+            data["summary"] = f"{data.get('summary') or ''}\n\n{_wt_note(wt_iso)}".strip()
+            if res is not None:
+                res["summary"] = data["summary"]
         self.store.update_run(ar.run_id, data)
         payload = {
             **(res or {}),
@@ -1630,6 +1655,8 @@ class RunManager:
             "isolation_violations": ar.violations,
             "exit_code": h.exit_code,
         }
+        if wt_iso is not None:
+            payload["isolation"] = wt_iso
         if est_cost is not None:
             payload.update({"cost_usd": est_cost, "cost_basis": data.get("cost_basis")})
         etype = {"completed": "run.completed", "blocked": "run.completed", "cancelled": "run.cancelled"}.get(outcome, "run.failed")
