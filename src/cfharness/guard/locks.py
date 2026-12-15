@@ -18,6 +18,9 @@ Xung đột (B5): hai khoá xung đột khi trùng nhau, hoặc khi một khoá 
 kia. So trên đường dẫn đã chuẩn hoá (`normcase` — không phân biệt hoa thường trên Windows). Khoá gốc repo git KHÔNG khoá
 worktree/repo lồng bên trong nó (worktree có khoá riêng).
 Event (`on_event(type, payload)`): `workspace.lock_acquired|lock_released|lock_blocked`, payload {key, session_id, run_id, reason}.
+`lock_acquired` có thêm `wait_s` (đo thời gian chờ — 2026-12): số giây từ lần ĐẦU session bị chặn bởi khoá (lần `try_acquire*` thất bại
+đầu tiên) tới lúc lấy được; 0.0 = lấy được ngay lần đầu (không tranh chấp). Chỉ đo phần chờ VÌ KHOÁ (không gộp chờ slot/provider trước đó).
+`last_blockers` = người giữ đã chặn lần `try_acquire*` thất bại gần nhất (RunManager hiển thị "chờ thư mục, run X đang giữ").
 
 Chế độ khoá (luồng E, `guard.repo_lock` ∈ `repo|files|off` — đọc qua `repo_lock_mode`): `repo` (mặc định) = khoá ĐỘC QUYỀN như trên
 (map `repo_locks`). `files` = run giữ khoá repo kiểu CHIA SẺ (map `repo_locks_shared`: {khoá: {session: người giữ}}) — nhiều session
@@ -95,6 +98,18 @@ class RepoLocks:
         self.is_active = is_active
         self.on_event = on_event
         self._blocked_seen: set[tuple[str, str, str]] = set()  # (session, khoá, session giữ) đã báo lock_blocked — không spam mỗi tick
+        self._blocked_since: dict[str, float] = {}  # session → time.time() lần đầu bị chặn (RAM) — `wait_s` của lock_acquired
+        self.last_blockers: dict[str, dict[str, Any]] = {}
+
+    def _note_blocked(self, session_id: str) -> None:
+        if len(self._blocked_since) > 2000:  # session bị huỷ khi còn chờ không bao giờ lấy khoá — giữ bộ nhớ có trần
+            cut = time.time() - 86400
+            self._blocked_since = {k: v for k, v in self._blocked_since.items() if v >= cut}
+        self._blocked_since.setdefault(session_id, time.time())
+
+    def _wait_s(self, session_id: str, now: float) -> float:
+        since = self._blocked_since.pop(session_id, None)
+        return round(max(0.0, now - since), 3) if since is not None else 0.0
 
     def _all(self) -> dict[str, dict[str, Any]]:
         d = self.store.state_get(STATE_KEY, {}) or {}
@@ -280,7 +295,10 @@ class RepoLocks:
             return True
         mode = mode or self.default_mode()
         b = self.blockers(want, session_id, mode=mode)
+        self.last_blockers = b
         if b:
+            if session_id:
+                self._note_blocked(session_id)
             for hk, h in b.items():
                 wanted = h.get("wanted") or hk
                 sig = (session_id, wanted, str(h.get("session_id")))
@@ -295,6 +313,7 @@ class RepoLocks:
         idx = {norm_key(k): k for k in d}
         fresh: list[str] = []
         now = time.time()
+        wait_s = self._wait_s(session_id, now)
         for k in want:
             cur = idx.get(norm_key(k), k)
             h = d.pop(cur, None)
@@ -305,7 +324,7 @@ class RepoLocks:
         if self._blocked_seen:
             self._blocked_seen = {s for s in self._blocked_seen if s[0] != session_id}
         for k in fresh:
-            self._emit("lock_acquired", k, session_id, run_id, "acquire")
+            self._emit("lock_acquired", k, session_id, run_id, "acquire", wait_s=wait_s)
         return True
 
     def _acquire_shared(self, want: list[str], session_id: str, run_id: str) -> bool:
@@ -313,6 +332,7 @@ class RepoLocks:
         idx = {norm_key(k): k for k in sh}
         fresh: list[str] = []
         now = time.time()
+        wait_s = self._wait_s(session_id, now)
         for k in want:
             cur = idx.get(norm_key(k), k)
             holders = sh.setdefault(cur, {})
@@ -324,7 +344,7 @@ class RepoLocks:
         if self._blocked_seen:
             self._blocked_seen = {s for s in self._blocked_seen if s[0] != session_id}
         for k in fresh:
-            self._emit("lock_acquired", k, session_id, run_id, "acquire", mode="shared")
+            self._emit("lock_acquired", k, session_id, run_id, "acquire", mode="shared", wait_s=wait_s)
         return True
 
     def release(self, key: str | None, session_id: str | None, reason: str = "run_ended") -> None:
@@ -353,6 +373,8 @@ class RepoLocks:
         self._on_session_released(session_id, keys, reason)
 
     def release_session(self, session_id: str | None, reason: str = "session_ended") -> None:
+        if session_id:
+            self._blocked_since.pop(session_id, None)
         d = self._all()
         gone = [(k, v) for k, v in d.items() if v.get("session_id") == session_id]
         if gone:

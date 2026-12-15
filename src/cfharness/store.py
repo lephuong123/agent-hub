@@ -1054,7 +1054,44 @@ MIGRATIONS: list[str] = [
     """
     CREATE INDEX IF NOT EXISTS signals_run ON signals(run_id, kind);
     """,
+    # v43 — đo thời gian chờ (docs/dev-notes/workspace-parallel.md "Đo thời gian chờ — 2026-12"): `tasks.wait_since` = lúc `wait_reason`
+    # hiện tại bắt đầu + bảng `task_waits` (một hàng = một quãng chờ: task, lý do, bắt đầu, kết thúc) cho báo cáo "thời gian task không
+    # chạy theo lý do". Duy trì bằng TRIGGER (mọi writer của `wait_reason`: TaskService, dispatcher, hub_transfer SQL thô). Python để chạy
+    # lại an toàn (cột đã có → bỏ qua).
+    "store.migrate_v43_task_waits",
 ]
+
+
+_WAIT_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"  # cùng định dạng `events.iso()` (ms, Z)
+TASK_WAIT_TRIGGERS = (
+    f"""CREATE TRIGGER IF NOT EXISTS task_wait_upd AFTER UPDATE OF wait_reason ON tasks WHEN NEW.wait_reason IS NOT OLD.wait_reason
+        BEGIN
+          UPDATE task_waits SET ended_at={_WAIT_NOW} WHERE task_id=NEW.id AND ended_at IS NULL;
+          INSERT INTO task_waits(task_id, reason, started_at) SELECT NEW.id, NEW.wait_reason, {_WAIT_NOW} WHERE NEW.wait_reason IS NOT NULL;
+          UPDATE tasks SET wait_since=CASE WHEN NEW.wait_reason IS NULL THEN NULL ELSE {_WAIT_NOW} END WHERE id=NEW.id;
+        END""",
+    f"""CREATE TRIGGER IF NOT EXISTS task_wait_ins AFTER INSERT ON tasks WHEN NEW.wait_reason IS NOT NULL
+        BEGIN
+          INSERT INTO task_waits(task_id, reason, started_at) VALUES (NEW.id, NEW.wait_reason, {_WAIT_NOW});
+          UPDATE tasks SET wait_since={_WAIT_NOW} WHERE id=NEW.id;
+        END""",
+)
+
+
+def migrate_v43_task_waits(conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    if "wait_since" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN wait_since TEXT")
+    conn.execute("CREATE TABLE IF NOT EXISTS task_waits (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, reason TEXT NOT NULL, "
+                 "started_at TEXT NOT NULL, ended_at TEXT)")
+    conn.execute("CREATE INDEX IF NOT EXISTS task_waits_started ON task_waits(started_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS task_waits_open ON task_waits(task_id) WHERE ended_at IS NULL")
+    for sql in TASK_WAIT_TRIGGERS:
+        conn.execute(sql)
+    # task đang chờ lúc nâng cấp: mốc bắt đầu = updated_at (lần ghi cuối — xấp xỉ tốt nhất có được)
+    conn.execute("UPDATE tasks SET wait_since=COALESCE(updated_at, " + _WAIT_NOW + ") WHERE wait_reason IS NOT NULL AND wait_since IS NULL")
+    conn.execute("INSERT INTO task_waits(task_id, reason, started_at) SELECT id, wait_reason, wait_since FROM tasks "
+                 "WHERE wait_reason IS NOT NULL AND id NOT IN (SELECT task_id FROM task_waits WHERE ended_at IS NULL)")
 
 
 def migrate_v41_conv_creator(conn: sqlite3.Connection) -> None:

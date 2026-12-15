@@ -27,7 +27,7 @@ STATUSES = ("triage", "todo", "ready", "running", "review", "done", "blocked", "
 OPEN = ("triage", "todo", "ready", "running", "review")
 LIST_KEYS = (
     "id", "team_id", "assignee_agent_id", "role", "kind", "title", "status", "priority", "created_by", "origin_task_id", "decomposed",
-    "current_run_id", "consecutive_failures", "attempts", "block_reason", "wait_reason", "not_before", "result_summary",
+    "current_run_id", "consecutive_failures", "attempts", "block_reason", "wait_reason", "wait_since", "not_before", "result_summary",
     "created_at", "updated_at", "started_at", "done_at", "workstream_id",
 )
 WORKSPACE_KINDS = ("dir", "scratch", "worktree", "filehub")
@@ -150,7 +150,7 @@ class TaskService:
 
     GET_MANY_MAX = 50
     MANY_KEYS = ("id", "title", "status", "assignee_agent_id", "team_id", "kind", "origin_task_id", "decomposed", "current_run_id",
-                 "block_reason", "wait_reason", "created_at", "updated_at", "started_at", "done_at", "manager_conversation_id")
+                 "block_reason", "wait_reason", "wait_since", "created_at", "updated_at", "started_at", "done_at", "manager_conversation_id")
 
     def get_many(self, ids: Any) -> dict[str, dict[str, Any]]:
         """`task.get_many {ids}` (plan-reply-ux C7) → `{id: task}` — bản GỌN của `task.get` cho thẻ việc của web (trạng thái, run, task con),

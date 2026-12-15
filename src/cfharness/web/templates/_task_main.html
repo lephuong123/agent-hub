@@ -18,7 +18,7 @@
     <div><dt>Tạo bởi</dt><dd>{{ 'Bạn' if t.created_by in ('human', 'user', 'web', 'cli') else t.created_by }} · {{ t.created_at|ts }}</dd></div>
     <div><dt>Chi phí</dt><dd>{{ t.cost_usd|cost }}</dd></div>
     <div><dt>Số lần thử</dt><dd>{{ t.attempts or 0 }}</dd></div>
-    {% if t.wait_reason %}<div><dt>Đang chờ</dt><dd>{{ wait_reason(t.wait_reason) }}</dd></div>{% endif %}
+    {% if t.wait_reason %}<div><dt>Đang chờ</dt><dd>{{ wait_reason(t.wait_reason) }}{% if t.wait_since|waited %} — đã chờ {{ t.wait_since|waited }}{% endif %}</dd></div>{% endif %}
   </dl>
   {% if t.body %}<h3>Mô tả</h3><div class="md">{{ t.body|md }}</div>{% endif %}
   {% if t.result_summary %}<h3>Kết quả</h3><div class="md result">{{ t.result_summary|md }}</div>{% endif %}

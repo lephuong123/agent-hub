@@ -4,7 +4,7 @@ RPC (MỌI method ∈ `auth.HUMAN_ONLY`, KHÔNG ∈ `MANAGER_ALLOWED` — điề
 - `provider.status` (đọc): cấu hình tóm tắt + sức khoẻ (`hub.providers`, kết quả probe gần nhất) + vấn đề chặn run + cầu dao
   (`hub.fallback.breaker`) + run đang chờ không fallback được (`providers.fallback_pending`) + hàng đợi theo lý do (`RunManager.queue_wait`)
   + "N run riêng tư đang chờ" + số fallback hôm nay theo `fail_code` + số agent dùng Ollama. Chỉ metadata (không prompt/kết quả).
-- `provider.waits` (đọc, rẻ — RAM + một khoá `hub_state`): `{queue_wait: {run_id: lý do}}` cho trạng thái hiển thị của danh sách run (web); gồm cả `budget_wait` (run chờ ngân sách sau duyệt — plan-reply-ux D7).
+- `provider.waits` (đọc, rẻ — RAM + một khoá `hub_state`): `{queue_wait: {run_id: lý do}}` cho trạng thái hiển thị của danh sách run (web); gồm cả `budget_wait` (run chờ ngân sách sau duyệt — plan-reply-ux D7) và `workspace_locked` (run xếp hàng vì khoá thư mục — đo thời gian chờ 2026-12).
 - `provider.test {model?}`: probe CHỈ ĐỌC ngay (`/api/version|tags|show|ps` — không bao giờ gọi model) → `{ok, problem, health}`. Chạy cả khi
   provider chưa bật (để người kiểm trước khi bật). Bọc audit (cập nhật `hub_state providers.health`, có thể phát `provider.down|up`).
 - `provider.enable` / `provider.disable` / `provider.set {key, value, confirm_lan?}`: ghi `runtime.ollama.*` / `runtime.default_provider` qua
@@ -133,7 +133,7 @@ def register_rpc(daemon: "Daemon") -> None:
         return status(hub)
 
     async def _waits(p: dict[str, Any]) -> dict[str, Any]:
-        out = {rid: why for rid, why in dict(hub.runs.queue_wait).items() if why in WAIT_KEYS}
+        out = {rid: why for rid, why in dict(hub.runs.queue_wait).items() if why in WAIT_KEYS or why == "workspace_locked"}
         out.update({rid: "budget_wait" for rid in hub.runs.budget_waits()})  # plan-reply-ux D7: run waiting_human chờ ngân sách
         return {"queue_wait": out}
 

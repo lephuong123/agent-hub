@@ -200,6 +200,31 @@ thuộc vùng luồng D. `commits_made` của diff phản ánh mọi commit trê
 - Test: `tests/test_workspace_parallel_worktree.py` (metadata giả, -D, nhánh legacy, khoá chia sẻ), `…_integrate.py` (khoá độc quyền,
   fast-forward bị khoá, git treo, ghép tay dở, cô lập thất bại, prune), `…_leases.py` (nhập hub, ngưỡng băm).
 
+## Đo thời gian chờ — 2026-12
+Mục tiêu: đo được task/run chờ khoá bao lâu và tách "guard chậm" / "chờ duyệt" / "tool chậm" (Edit p90 61 s, Write p90 24 s trên hub thật
+không phân biệt được). Migration **v43** (`store.migrate_v43_task_waits`). Test: `tests/test_wait_metrics.py`.
+- **`workspace.lock_acquired.wait_s`** (`guard/locks.py`): giây từ lần ĐẦU session bị khoá chặn (`try_acquire*` thất bại đầu tiên, nhớ trong RAM
+  theo session) tới lúc lấy được; `0.0` = lấy ngay. Chọn mốc này (không phải `queued_at`) để chỉ đo phần chờ VÌ KHOÁ — chờ slot/provider/
+  agent bận trước đó không bị gộp vào. Chỉ đo khoá do `RunManager.tick` xin; task chờ khoá TRƯỚC khi có run (dispatcher kiểm `blockers`)
+  được đo qua `task_waits` bên dưới. Mốc bị bỏ khi `release_session`; bộ nhớ có trần (2.000 session, cắt mốc > 24 h).
+- **`queue_wait = workspace_locked`** (`RunManager.tick`): run xếp hàng vì khoá → web (`/runs`, trang run: "Chờ thư mục (run khác đang giữ)",
+  `present.QUEUE_WAIT_STATES`), `run.get.queue_wait` + `queue_wait_holder` (run đang giữ, lấy từ `RepoLocks.last_blockers` — không truy vấn
+  thêm), `provider.waits`. Không vào `provider_rpc.WAIT_KEYS` (tóm tắt hàng đợi model local giữ nguyên).
+- **`tasks.wait_since` + bảng `task_waits`** (một hàng = một quãng chờ: task, lý do, bắt đầu, kết thúc): duy trì bằng TRIGGER
+  (`TASK_WAIT_TRIGGERS`) vì `wait_reason` có nhiều writer (TaskService, dispatcher, `hub_transfer` SQL thô) — một chỗ, không sót. Chọn bảng
+  riêng thay vì trường JSON: báo cáo cần LỊCH SỬ quãng chờ, không chỉ lý do hiện tại. `wait_since` có trong `task.list|get|get_many`; web
+  hiện "đã chờ 12m03" cạnh lý do (bảng task + trang task), CLI `task show` in "(từ …)". Nâng cấp: task đang chờ lấy `updated_at` làm mốc.
+- **`tool.complete.guard_ms` / `approval_wait_ms` / `guard_checks`**: `GuardService.check` đo toàn bộ lời gọi (gồm cả lúc GIỮ chờ duyệt) và
+  lưu theo `(run_id, tool_use_id)` trong RAM (hook gửi `tool_use_id` của Claude Code); `RunManager._on_event` lấy ra một lần và gắn vào
+  `tool.complete` cùng `tool_id`. `duration_s` của `tool.complete` vẫn tính từ `tool_use` tới `tool_result` (GỒM guard) — thời gian tool thật
+  ≈ `duration_s − guard_ms/1000`. `approval_wait_ms` chỉ là phần giữ TRONG lời gọi này (≤ `approval.timeout_s`); hết giờ → run dừng
+  `waiting_human`, phần chờ người sau đó nằm ở approval (`created_at`→`resolved_at`), không ở tool. Hook + permission-prompt-tool cùng
+  hỏi một tool → cộng dồn (`guard_checks` = 2). Không có `tool_use_id` (kênh `sandbox_network`) → không đo. Chỉ số/metadata, không input.
+  Chưa đưa vào OTel/`trace_view` (cần thêm allowlist — việc sau nếu cần).
+- **Báo cáo** (`reports.report` → `waits`, `cfharness report`): thời gian task không chạy theo lý do (quãng cắt theo cửa sổ, quãng mở tính
+  tới bây giờ, `blocked:<chữ>` gom về `blocked`), thống kê chờ khoá (số lần, p50/p90/max), guard theo tool (p50/p90 ms, số lần + tổng chờ
+  duyệt, p90 tổng thời gian tool). Hàm rời: `task_wait_breakdown`, `lock_wait_stats`.
+
 ## Kiểm thử
 `uv run pytest -q` (không gọi claude thật). Mỗi luồng thêm test riêng (`tests/test_workspace_parallel_*.py`). Thêm dòng vào
 "Chưa phát hành" trong `CHANGELOG.md` khi có thay đổi người dùng thấy.

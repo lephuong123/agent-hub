@@ -121,7 +121,9 @@ class RunManager:
         # chạy khi xuất xong). Chỉ trong RAM — không bao giờ vào hub.db (gói xuất không mang trạng thái này)
         self.quiesced: str | None = None
         # run còn trong hàng đợi vì sao (RAM): provider_busy (đủ trần Ollama) | external_busy (Ollama đang nạp model khác) | rate_limit
+        # + workspace_locked (đo thời gian chờ 2026-12: khoá thư mục/repo do session khác giữ — `queue_wait_holder` = run đang giữ)
         self.queue_wait: dict[str, str] = {}
+        self.queue_wait_holder: dict[str, str] = {}
         from .workspace import WorkspaceLocks
 
         self.locks = WorkspaceLocks(hub.store, hub)  # M3: khoá theo gốc repo (FR-RT-12), thay bản tối thiểu M1-B
@@ -623,12 +625,18 @@ class RunManager:
             agent_limit = (agent.get("limits") or {}).get("max_concurrent_runs")  # null = không giới hạn
             is_review = run.get("kind") == "review"  # M4-A: review fork không chiếm slot của agent (run mới không bị chặn)
             if agent["status"] == "paused" or (not is_review and agent_limit and self.running_count(agent["id"], exclude_kind="review") >= int(agent_limit)):
+                if self.queue_wait.get(rid) == "workspace_locked":
+                    self.queue_wait.pop(rid, None)  # không còn chờ vì khoá — đừng hiển thị lý do cũ
                 skipped.append(rid)
                 continue
             lock_key, lock_keys = self.lock_keys(run, agent)
             # H-21: GIỮ khoá repo ĐỒNG BỘ ngay trong tick, trước create_task — task/run khác trong cùng tick (dispatcher)
             # thấy khoá ngay, không spawn rồi chết `workspace_locked` (run waiting_human vẫn giữ khoá theo session)
             if not self.locks.try_acquire_many(lock_keys, run["session_id"], rid):
+                self.queue_wait[rid] = "workspace_locked"  # đo thời gian chờ 2026-12: web/TUI thấy vì sao run còn xếp hàng
+                holder = next((h.get("run_id") for h in (self.locks.last_blockers or {}).values() if h.get("run_id")), None)
+                if holder:
+                    self.queue_wait_holder[rid] = str(holder)
                 skipped.append(rid)
                 continue
             ar = ActiveRun(rid, agent["id"], task_id=run.get("task_id"), team_id=run.get("team_id"), kind=run.get("kind") or "adhoc",
@@ -645,6 +653,9 @@ class RunManager:
         # giữ thứ tự FIFO cho run bị bỏ qua
         for rid in reversed(skipped):
             self.queue.appendleft(rid)
+        if self.queue_wait_holder:
+            for k in [k for k in self.queue_wait_holder if self.queue_wait.get(k) != "workspace_locked"]:
+                self.queue_wait_holder.pop(k, None)
         return started
 
     def _external_busy(self, run: dict[str, Any]) -> bool:
@@ -1473,6 +1484,12 @@ class RunManager:
                 )
         if ev.type == "isolation.violation":
             ar.violations.append(ev.payload)
+        if ev.type == "tool.complete":
+            # đo thời gian chờ 2026-12: tách "guard/chờ duyệt" khỏi thời gian tool (duration_s tính từ tool_use → tool_result, GỒM guard)
+            guard = getattr(self.hub, "guard", None)
+            timing = guard.pop_timing(ar.run_id, ev.payload.get("tool_id")) if guard is not None else None
+            if timing:
+                ev.payload = {**ev.payload, **timing}
         self.hub.publish(ev)
 
     async def _finalize(self, ar: ActiveRun) -> None:

@@ -120,7 +120,7 @@ def _task_text(t: dict[str, Any]) -> str:
     if t.get("block_reason"):
         lines.append(f"blocked: {t['block_reason']}")
     if t.get("wait_reason"):
-        lines.append(f"đang chờ: {t['wait_reason']}")
+        lines.append(f"đang chờ: {t['wait_reason']}" + (f" (từ {t['wait_since']})" if t.get("wait_since") else ""))
     if t.get("workspace"):
         lines.append(f"workspace: {json.dumps(t['workspace'], ensure_ascii=False)}")
     if t.get("body"):
