@@ -328,10 +328,22 @@ Không migration (trạng thái ở `tasks.workspace.isolation` / `runs.run_opts
 - **Khoá lười** (B1): run trên worktree có cwd = repo (worktree) → không có gốc lười từ cwd; khoá lúc vào hàng và khoá lười đều tính theo gốc
   WORKTREE (`git rev-parse --show-toplevel`), `extra_write_roots` trong repo đã đổi sang worktree → không bao giờ lấy khoá repo chính
   (`tests/test_auto_worktree.py::test_isolated_run_does_not_take_main_repo_lock`).
-- **Hoãn**: task gốc nhiều repo (mỗi repo một nhánh tích hợp) — trạng thái `integration` là MỘT dict và gate/finalize/reconcile/fast-forward
-  đều giả định một repo; đổi sang `integrations{repo: …}` cần sửa cả 4 đường + migration dữ liệu task cũ → PR riêng. Hiện tại: task con
-  trên repo thứ hai (tự cô lập vì xung đột) chờ khoá như cũ thay vì lỗi; yêu cầu cô lập tường minh (`isolate: true`/`always`) trên repo thứ hai
-  vẫn bị chặn kèm lý do. Thư mục cha "đa repo": repo con bận chỉ được báo qua khoá lười (agent làm việc khác), chưa tách worktree giữa run.
+- **Task gốc nhiều repo** (2026-12, nhánh `feat/multi-repo-integration`): mỗi repo một nhánh tích hợp `cfh/<gốc>/integration` (trong repo
+  đó, worktree riêng `_wt/<repo>-cfh-<gốc>-integration-…`). Không migration — đọc cả hai hình dạng: `workspace.integration` = repo ĐẦU TIÊN
+  (hình dạng cũ, task gốc cũ đọc nguyên), repo thứ hai trở đi ở `workspace.integrations = {<gốc repo chuẩn hoá>: <cùng hình dạng>}`
+  (`Integrator.states|state_for`, `_save` tự chọn chỗ theo `repo`). Task con ghi `isolation.repo`; task cũ không có → tra
+  `integration.children`, rồi `worktree.repo`, rồi nhánh duy nhất (`_integ_for_child`). Bốn đường theo TỪNG repo: tách (`isolation_reason`
+  không còn "repo khác → chờ khoá"; `requested|always|integration|conflict` áp như repo đầu), ghép + hàng đợi `pending` + task Merge
+  (xung đột ở repo A chỉ xếp hàng việc ghép của A — `gate` không dừng ở xung đột đầu), `reconcile` sau khởi động lại (mọi nhánh, chặn một lần),
+  `finalize`/fast-forward (khoá độc quyền checkout chính của từng repo; kết quả `result_json.integration` = repo đầu, thêm
+  `result_json.integrations[]` khi > 1 repo, mỗi phần tử có `repo`). `wait_reason`: tổ tiên ghép vào repo KHÁC không bắt chờ. Lead chọn repo
+  cho subtask bằng `repo` (PLAN_SCHEMA + hub-self `task_create`): đường dẫn tương đối với workspace `dir` của task gốc (thư mục cha chứa nhiều
+  repo) hoặc trong `extra_write_roots` của nó, phải thuộc repo git, qua `validate_workspace`; ngoài phạm vi → kế hoạch `protocol_violation`
+  (kiểm MỌI subtask trước khi tạo task nào). `cfharness worktree list` thấy worktree tích hợp của mọi repo. Test:
+  `tests/test_multi_repo_integration.py` (2 repo song song, xung đột một repo, fast-forward theo repo, `repo` ngoài phạm vi, trạng thái cũ +
+  khởi động lại).
+- **Còn hoãn**: thư mục cha "đa repo" mà task KHÔNG chọn `repo`: repo con bận chỉ được báo qua khoá lười (agent làm việc khác), chưa tách
+  worktree giữa run.
 
 Bench (`python -m cfharness.dispatch.bench_parallel`, FakeRuntime, máy đang bận, 4 agent, `max_in_progress` 2):
 

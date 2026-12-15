@@ -26,6 +26,8 @@ PLAN_SCHEMA: dict[str, Any] = {
                     "parents": {"type": "array", "items": {"type": "string"}},
                     # §C workspace-parallel: lead xin worktree riêng cho subtask (anh em cùng ghi một repo) — luồng D tạo worktree
                     "isolate": {"type": "boolean"},
+                    # §G đa repo: repo git (tương đối với workspace task gốc) mà subtask làm việc — mỗi repo một nhánh tích hợp
+                    "repo": {"type": "string"},
                 },
                 "required": ["key", "title", "body"],
             },
@@ -49,7 +51,8 @@ class PlanError(ValueError):
 
 
 def validate_plan(plan: Any, members: list[dict[str, Any]], *, lead: str | None, max_subtasks: int | None = None) -> list[dict[str, Any]]:
-    """Trả danh sách subtask đã chuẩn hoá theo thứ tự topo: {key, title, body, assignee|None, role|None, parents:[key], isolate:bool}."""
+    """Trả danh sách subtask đã chuẩn hoá theo thứ tự topo: {key, title, body, assignee|None, role|None, parents:[key], isolate:bool,
+    repo:str|None}."""
     if not isinstance(plan, dict):
         raise PlanError("output của lead không phải object JSON (thiếu structured_output)")
     subs = plan.get("subtasks")
@@ -82,8 +85,11 @@ def validate_plan(plan: Any, members: list[dict[str, Any]], *, lead: str | None,
         isolate = s.get("isolate", False)
         if not isinstance(isolate, bool):
             raise PlanError(f"subtask '{key}': isolate phải là true/false")
+        repo = s.get("repo")
+        if repo is not None and not isinstance(repo, str):
+            raise PlanError(f"subtask '{key}': repo phải là chuỗi đường dẫn")
         out.append({"key": key, "title": title, "body": body, "assignee": assignee, "role": role, "parents": list(dict.fromkeys(parents)),
-                    "isolate": isolate})
+                    "isolate": isolate, "repo": (repo or "").strip() or None})
     for s in out:
         for p in s["parents"]:
             if p not in keys:
