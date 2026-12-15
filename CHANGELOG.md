@@ -10,6 +10,11 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+- Điều phối viên tự trả lời lại sau lỗi tạm thời giờ thấy cả ảnh/tệp bạn gửi THÊM trong lúc nó đang làm (trước đây chỉ giữ đính kèm của tin đầu).
+- "Cần bạn chạy lệnh" không còn mở nhầm khi lý do chặn chỉ trích log hay thông báo lỗi (`ERROR …`, `Permission denied`, `build failed`, dòng có giờ).
+- `cfharness eval run` báo ngay "chưa chấm được lúc này" khi bộ chấm eval đang ngắt mạch hoặc Claude chưa đăng nhập, thay vì chạy rồi ra điểm 0.
+- Kiểm tra dịch vụ chuyển đổi Office báo đúng "không được phép" thay vì lỗi Broken pipe khi dịch vụ từ chối user.
+
 ---
 
 ## v0.2.53 — 2026-12-15

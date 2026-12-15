@@ -4,6 +4,7 @@
  * - "Đội đang làm gì" (panel phải — vốn vẽ ở khung hình sau) + "Vừa xong" (plan-reply-ux C5);
  * - danh sách "Việc của cuộc trò chuyện này" mở từ dải trên ô nhập (C2), nhóm Cần bạn → Đang chạy → Đang chờ → Xong (24 h) → Lỗi;
  * - thẻ việc sống dưới khối "Đã làm N việc" (Xem/Nhắn thêm/Dừng) + task con trong thẻ (C3), thu gọn mặc định.
+ * - quản lý luồng việc ("⚙ Luồng này": thông tin, đổi tên, đóng/mở lại, xoá — `WsManage`, `WsForms`; ít dùng nên nạp lười).
  * - nút trên tin lỗi tạm thời của hub (plan-reply-ux-followups F1): "Thử lại ngay" (POST /manager/retry_now) + link trang Tài khoản Claude.
  * Link task/run mở trong panel trượt bên phải (`a[data-xpanel]` → `/tasks/<id>?panel=1` / `/runs/<id>?panel=1`); giữ phím → tab mới.
  * `near()`: id thẻ việc đang nằm trong khung nhìn (IntersectionObserver) — views.js ưu tiên làm mới các thẻ này (pickWork).
@@ -142,4 +143,41 @@ export function FailActs({ it, p }) {
   }
   return html`<p class="mm-fail">${it.retry ? html`<button type="button" class="btn sm primary" disabled=${it.busy} onClick=${go}><${Icon} n="refresh" c="sm" /><span>Thử lại ngay</span></button>` : null}
     ${it.fail !== "network" ? html`<a class="btn sm" href="/settings/accounts">Tài khoản Claude</a>` : null}</p>`;
+}
+
+// ------------------------------------------------------------------ quản lý luồng việc (nạp lười từ views.js `Lz`)
+function wsWho(by) { return !by || by === "user" ? "bạn" : String(by).startsWith("manager") ? "điều phối viên" : by; }
+
+export function WsForms({ ws }) {
+  const back = "/manager?w=" + encodeURIComponent(ws.id);
+  return html`
+    <form method="post" action="/do/ws_edit" class="ws-inline"><${Hidden} name="csrf" value=${ui.csrf} /><${Hidden} name="id" value=${ws.id} /><${Hidden} name="next" value=${back} />
+      <input name="title" maxlength="120" value=${ws.label} required aria-label="Tên luồng" title="Bắt đầu bằng mã Jira (LH-1 Tên) để đổi cả mã" />
+      <button class="btn sm" type="submit">Đổi tên</button></form>
+    <div class="btn-row">${ws.status === "active"
+      ? html`<${Act} name="ws_close" label="Đóng luồng" fields=${{ id: ws.id, label: ws.label }} cls="btn sm ghost" confirm=${"Đóng luồng " + ws.label + "? Mở lại được bất cứ lúc nào."} next="/manager" />`
+      : html`<${Act} name="ws_reopen" label="Mở lại luồng" fields=${{ id: ws.id }} cls="btn sm" next=${back} />`}
+      <${Act} name="ws_delete" label="Xoá luồng…" fields=${{ id: ws.id, label: ws.label }} cls="btn sm danger"
+        confirm=${"XOÁ HẲN luồng " + ws.label + "? Hội thoại về Sảnh, task bỏ gắn luồng (không bị xoá). Không hoàn tác được."} next="/manager" /></div>`;
+}
+
+export function WsManage({ ws }) {
+  const tk = ws.tasks || {};
+  return html`<details class="ws-pop-wrap" id="ws-manage"><summary class="ws-tab more" title=${"Thông tin, đổi tên, đóng, xoá luồng " + ws.label}>⚙ Luồng này</summary>
+    <div class="ws-pop ws-info">
+      <div class="ws-side-head"><h3>${ws.title}</h3>${ws.key ? html`<span class="pill muted">${ws.key}</span>` : null}</div>
+      <dl class="ws-meta">
+        <dt>Trạng thái</dt><dd>${ws.status === "active" ? "Đang mở" : "Đã đóng"}${ws.closed_at ? html` · <${Time} ts=${ws.closed_at} />` : null}</dd>
+        <dt>Mã</dt><dd>${ws.key || "—"}</dd>
+        ${ws.sprint ? html`<dt>Sprint</dt><dd>${ws.sprint}</dd>` : null}
+        <dt>Task</dt><dd>${tk.done || 0}/${tk.total || 0} xong${tk.running ? " · " + tk.running + " đang chạy" : ""}${tk.blocked ? html` · <span class="danger-t">${tk.blocked} bị chặn</span>` : null}</dd>
+        <dt>Cần bạn</dt><dd>${ws.needs_human || 0}</dd>
+        <dt>Hội thoại</dt><dd>${ws.conversations || 0}</dd>
+        <dt>Tạo</dt><dd><${Time} ts=${ws.created_at} /> · ${wsWho(ws.created_by)}</dd>
+        <dt>Hoạt động cuối</dt><dd>${ws.last_activity ? html`<${Time} ts=${ws.last_activity} />` : "—"}</dd>
+        <dt>Ghi chú luồng</dt><dd>${ws.state_updated_at ? html`sửa <${Time} ts=${ws.state_updated_at} />` : "chưa có"}</dd>
+        <dt>ID</dt><dd><code>${ws.id}</code></dd>
+      </dl>
+      <${WsForms} ws=${ws} />
+    </div></details>`;
 }

@@ -410,3 +410,45 @@ async def test_retry_now_early_press_waits_for_real_rate_limit_reset(d):
     d.hub.store.state_set(STATE_KEY, {cid: {**d.hub.store.state_get(STATE_KEY)[cid], "reset_ts": time.time() - 1}})
     r = await rpc(d, "manager.retry_now", {"conversation_id": cid})
     assert r["result"] == "submitted" and len(_manager_runs(d, cid)) == 2
+
+
+async def test_retry_keeps_attachment_note_of_steered_message(d):
+    """Tin có ảnh steer vào run đang chạy (không phải tin đầu của run) → run hỏng → lượt chạy lại vẫn thấy ảnh của tin đó."""
+    import base64
+
+    from cfharness.manager.turn_errors import STEER_ATTACH_KEY
+
+    png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                        "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+    d.script.hold_manager = True
+    res = await rpc(d, "manager.chat", {"channel": "web", "text": "bắt đầu"})
+    await wait_status(d, res["run_id"], ("running",))
+    cid = res["conversation_id"]
+    r2 = await rpc(d, "manager.chat", {"channel": "web", "text": "xem thêm ảnh", "conversation_id": cid,
+                                       "images": [{"name": "b.png", "data_b64": base64.b64encode(png).decode()}]})
+    assert r2["steered"]
+    mid = d.hub.store.conn.execute("SELECT MAX(id) FROM manager_messages WHERE conversation_id=? AND role='user'", (cid,)).fetchone()[0]
+    note = d.hub.store.state_get(STEER_ATTACH_KEY)[str(mid)]
+    assert "image(s)" in note and "attachments/" in note
+    # run hỏng (mô phỏng): giữ câu hỏi = tin steer (tin người cuối của run) kèm ghi chú của nó
+    run = d.hub.store.get_run(res["run_id"])
+    conv = d.hub.manager._conv_row(cid)
+    entry = d.hub.manager.retry.hold(run, conv, "rate_limit", None)
+    assert entry["message_id"] == mid and entry["attach_note"] == note
+    await rpc(d, "run.stop", {"id": res["run_id"]})
+    await wait_status(d, res["run_id"], ("cancelled", "completed", "failed"))
+    d.script.hold_manager = False
+    assert d.hub.manager.retry.fire(cid, "account.switched") == "submitted"
+    retry = _manager_runs(d, cid)[-1]
+    assert note in retry["prompt"] and "xem thêm ảnh" in retry["prompt"]
+
+
+def test_steer_attach_notes_are_bounded(hub_home):
+    from cfharness.hub import Hub
+    from cfharness.manager.turn_errors import STEER_ATTACH_KEY, STEER_ATTACH_MAX
+
+    h = Hub(hub_home)
+    for i in range(STEER_ATTACH_MAX + 7):
+        h.manager.retry.note_steer_attach(i, f"n{i}")
+    d = h.store.state_get(STEER_ATTACH_KEY)
+    assert len(d) == STEER_ATTACH_MAX and "0" not in d and d[str(STEER_ATTACH_MAX + 6)] == f"n{STEER_ATTACH_MAX + 6}"
