@@ -726,3 +726,28 @@ async def test_account_usage_human_only(home):
         assert r["account_key"] == "claude:machine" and len(r["daily"]) == 7
     finally:
         await _stop(d, srv)
+
+
+async def test_mcp_oauth_login_human_only(home):
+    """Đăng nhập OAuth MCP tầng hub theo tài khoản (mcp_client/hub_login.py, §C.2): link authorize + URL chuyển hướng (code dùng một lần) →
+    chỉ người, kể cả agent đọc trộm token người; không ∈ MANAGER_ALLOWED; start/code/cancel ∈ mutating (audit), status thì không."""
+    from cfharness.mcp_client.hub_rpc import HUMAN_ONLY_LOGIN, MUTATING_LOGIN
+
+    for m in HUMAN_ONLY_LOGIN:
+        assert m in auth.HUMAN_ONLY and m not in auth.MANAGER_ALLOWED, m
+    assert set(MUTATING_LOGIN) <= auth.all_mutating() and "mcp.login_status" not in auth.all_mutating()
+    d, srv = await _start(home)
+    try:
+        for m, prm in (("mcp.login_start", {"name": "notion", "account": "default"}), ("mcp.login_status", {"login_id": "ml_000000000000"}),
+                       ("mcp.login_code", {"login_id": "ml_000000000000", "code": "http://localhost:1/callback?code=X&state=Y"})):
+            run_n, proc_n, go_n = await _start_run(d)
+            rr = await _in_run(go_n, _client_py(home, m, prm, steal_token=True))
+            resp = json.loads(rr["out"].strip().splitlines()[-1])
+            assert resp.get("error", {}).get("code") == -32003, (m, resp)
+            proc_n.wait(5)
+        assert d.hub.hub_mcp_logins.list_open() == []
+        with pytest.raises(RpcError) as ei:  # người gọi được (server chưa có → lỗi nghiệp vụ, không phải -32003)
+            await asyncio.to_thread(RpcClient(home.socket).call, "mcp.login_start", {"name": "notion", "account": "default"})
+        assert ei.value.code != -32003
+    finally:
+        await _stop(d, srv)

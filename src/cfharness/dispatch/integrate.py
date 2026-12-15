@@ -25,8 +25,14 @@ quyết định dựa trên trạng thái khoá THẬT ngay trước khi run ch�
 
 Trạng thái ở `tasks.workspace.integration` của task gốc: `{repo, branch, prefix, base, base_commit, path, worktree, children,
 merged, conflicts, pending, needs_lockfile_refresh, finalized}`. Task con cô lập: `workspace.isolation = {root, reason,
-origin_path, at}`; task merge: `workspace.merge_for = <task con>`. Event `task.isolated`, `task.integrated`,
+origin_path, repo, at}`; task merge: `workspace.merge_for = <task con>`. Event `task.isolated`, `task.integrated`,
 `task.integration_conflict`.
+
+Task gốc NHIỀU REPO (§G "đa repo", 2026-12): mỗi repo một nhánh tích hợp `cfh/<gốc>/integration` (trong repo đó) + worktree riêng.
+`workspace.integration` giữ trạng thái của repo ĐẦU TIÊN (hình dạng cũ — task gốc cũ đọc được nguyên, không migration);
+repo thứ hai trở đi ở `workspace.integrations = {<gốc repo đã chuẩn hoá>: <cùng hình dạng>}`. Mọi đường (tách, ghép, xung đột →
+task Merge, gate, finalize/fast-forward, reconcile) chạy THEO TỪNG REPO: xung đột ở repo A chỉ xếp hàng việc ghép của repo A.
+Task con biết repo của mình qua `isolation.repo` (task cũ không có → tra `integration.children` / `worktree.repo`).
 """
 
 from __future__ import annotations
@@ -52,7 +58,7 @@ ISOLATE_MODES = ("never", "auto", "always")
 # lockfile: xung đột chỉ ở các file này → lấy bản của nhánh tích hợp, cờ needs_lockfile_refresh (sinh lại lockfile ngoài phạm vi)
 MERGE_LOCKFILES = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json", "bun.lockb", "Cargo.lock", "poetry.lock",
                    "uv.lock", "Pipfile.lock", "Gemfile.lock", "composer.lock", "go.sum")
-INTERNAL_WS_KEYS = ("integration", "isolation", "merge_for")  # chỉ hub ghi — tasks.create bỏ khi nhận từ ngoài
+INTERNAL_WS_KEYS = ("integration", "integrations", "isolation", "merge_for")  # chỉ hub ghi — tasks.create bỏ khi nhận từ ngoài
 _GIT_ID = ("-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false")
 _DEFAULT_ID = ("-c", "user.name=cfharness", "-c", "user.email=cfharness@localhost")
 
@@ -73,8 +79,9 @@ def _err_text(e: BaseException) -> str:
     return e.message if isinstance(e, HubError) else f"{type(e).__name__}: {e}"
 
 
-def _same(a: str, b: str) -> bool:
-    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+def _rkey(repo: str) -> str:
+    """Khoá của một repo trong `workspace.integrations` (gốc repo đã chuẩn hoá)."""
+    return os.path.normcase(os.path.realpath(repo))
 
 
 def is_lockfile(rel: str) -> bool:
@@ -118,13 +125,59 @@ class Integrator:
         return ws if isinstance(ws, dict) else {}
 
     def state(self, root: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Nhánh tích hợp của repo ĐẦU TIÊN (hình dạng cũ). Nhiều repo → `states` / `state_for`."""
         integ = self._ws(root).get("integration")
         return integ if isinstance(integ, dict) else None
 
+    def states(self, root: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """Mọi nhánh tích hợp của task gốc (repo đầu tiên trước). Đọc cả hình dạng cũ (chỉ `integration`)."""
+        ws = self._ws(root)
+        out: list[dict[str, Any]] = []
+        first = ws.get("integration")
+        if isinstance(first, dict):
+            out.append(first)
+        extra = ws.get("integrations")
+        if isinstance(extra, dict):
+            seen = {_rkey(str(x.get("repo") or "")) for x in out if x.get("repo")}
+            for v in extra.values():
+                if isinstance(v, dict) and v.get("repo") and _rkey(str(v["repo"])) not in seen:
+                    seen.add(_rkey(str(v["repo"])))
+                    out.append(v)
+        return out
+
+    def state_for(self, root: dict[str, Any] | None, repo: str | None) -> dict[str, Any] | None:
+        """Nhánh tích hợp của task gốc trên `repo` (None = chưa có)."""
+        if not repo:
+            return None
+        k = _rkey(repo)
+        return next((x for x in self.states(root) if x.get("repo") and _rkey(str(x["repo"])) == k), None)
+
+    def _integ_for_child(self, root: dict[str, Any] | None, t: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Nhánh tích hợp mà task con cô lập `t` ghép vào: theo `children` (mọi phiên bản), rồi `isolation.repo` / `worktree.repo`."""
+        sts = self.states(root)
+        if not sts or t is None:
+            return None
+        hit = next((x for x in sts if t["id"] in (x.get("children") or {})), None)
+        if hit is not None:
+            return hit
+        ws = self._ws(t)
+        repo = (ws.get("isolation") or {}).get("repo") if isinstance(ws.get("isolation"), dict) else None
+        repo = repo or ((ws.get("worktree") or {}).get("repo") if isinstance(ws.get("worktree"), dict) else None)
+        hit = self.state_for(root, str(repo)) if repo else None
+        return hit if hit is not None else (sts[0] if len(sts) == 1 else None)
+
     def _save(self, root_id: str, integ: dict[str, Any], base_ws: dict[str, Any] | None = None) -> None:
+        """Ghi trạng thái MỘT nhánh tích hợp: repo của `integration` (hoặc chưa có) → `integration`; repo khác → `integrations[repo]`."""
         root = self.tasks.row(root_id)
         ws = dict(self._ws(root) or base_ws or {})
-        ws["integration"] = integ
+        first = ws.get("integration")
+        repo = str(integ.get("repo") or "")
+        if not isinstance(first, dict) or not repo or not first.get("repo") or _rkey(str(first["repo"])) == _rkey(repo):
+            ws["integration"] = integ
+        else:
+            extra = dict(ws["integrations"]) if isinstance(ws.get("integrations"), dict) else {}
+            extra[_rkey(repo)] = integ
+            ws["integrations"] = extra
         self.tasks.update(root_id, {"workspace": ws})
 
     def _root_of(self, t: dict[str, Any]) -> dict[str, Any] | None:
@@ -151,14 +204,21 @@ class Integrator:
     def wait_reason(self, t: dict[str, Any]) -> str | None:
         """Task con mà một tổ tiên (cô lập) chưa được ghép xong vào nhánh tích hợp → chờ (`integration_pending`): nhánh của nó tách
         từ nhánh tích hợp nên phải có việc của cha trước."""
+        from ..workspace import lock_git_root
+
         root = self._root_of(t)
-        integ = self.state(root)
-        if not integ:
+        sts = self.states(root)
+        if not sts:
             return None
-        merged = {m.get("task") for m in integ.get("merged") or []}
+        merged = {m.get("task") for x in sts for m in x.get("merged") or []}
+        tp = self._ws(t).get("path")
+        mine = lock_git_root(str(tp)) if tp and not str(tp).startswith("filehub:") else None
         for a in self._ancestors(t["id"]):
             iso = self._ws(a).get("isolation")
             if isinstance(iso, dict) and iso.get("root") == (root or {}).get("id") and a["id"] not in merged:
+                ai = self._integ_for_child(root, a)
+                if mine and ai is not None and _rkey(str(ai.get("repo") or "")) != _rkey(mine):
+                    continue  # tổ tiên ghép vào nhánh tích hợp của repo KHÁC → nhánh của task này không cần việc đó
                 return "integration_pending"
         return None
 
@@ -195,14 +255,11 @@ class Integrator:
             if aws.get("kind") == "dir" and aws.get("path") and not aws.get("worktree") and (lock_git_root(str(aws["path"])) or "") == repo \
                     and self.tasks.last_work_run(a["id"]) is not None:
                 return None
-        integ = self.state(root)
-        other_repo = bool(integ) and not _same(str(integ.get("repo") or ""), repo)
+        integ = self.state_for(root, repo)  # task gốc nhiều repo: mỗi repo một nhánh tích hợp (§G)
         if mode == "always":
             return "always"
         if want is True:
             return "requested"
-        if other_repo:
-            return None  # một nhánh tích hợp / task gốc (nhiều repo: hoãn — docs/dev-notes/workspace-parallel.md §G) → chờ khoá như cũ
         if integ:
             return "integration"
         if lock_blocked():
@@ -306,9 +363,7 @@ class Integrator:
         if repo is None:
             raise HubError(f"không cô lập được: {path} không phải repo git")
         root = self._root_of(t)
-        integ = self.state(root) if root is not None else None
-        if integ and not _same(str(integ.get("repo") or ""), repo):
-            raise HubError(f"task gốc {root['id']} đã có nhánh tích hợp trên repo khác ({integ.get('repo')}) — chỉ ghép một repo mỗi task gốc")
+        integ = self.state_for(root, repo) if root is not None else None
         validate_workspace(self.hub, {"kind": "dir", "path": repo}, "repo của worktree")
         validate_workspace(self.hub, {"kind": "dir", "path": os.path.join(os.path.dirname(repo), "_wt")}, "thư mục worktree")
         return {"task_id": t["id"], "reason": reason, "path": path, "repo": repo, "ws": dict(ws), "root_id": root["id"] if root else None,
@@ -335,22 +390,25 @@ class Integrator:
                         "path": meta["path"], "worktree": meta, "created_at": now_iso(), "children": {}, "merged": [], "conflicts": [],
                         "pending": [], "needs_lockfile_refresh": []}}
 
-    def _save_integration(self, root: dict[str, Any], git_res: dict[str, Any], child_ws: dict[str, Any]) -> dict[str, Any] | None:
-        """Ghi kết quả `_integration_git` (trên loop): đăng ký sổ worktree + lưu trạng thái trên task gốc. Trả integ hiện hành."""
+    def _save_integration(self, root: dict[str, Any], git_res: dict[str, Any], child_ws: dict[str, Any], repo: str) -> dict[str, Any] | None:
+        """Ghi kết quả `_integration_git` (trên loop): đăng ký sổ worktree + lưu trạng thái trên task gốc. Trả integ hiện hành của `repo`."""
         from ..workspace import register_worktree
 
         if git_res.get("new"):
             integ = git_res["new"]
             register_worktree(self.store, integ["worktree"])
-            cur = self.state(self.tasks.row(root["id"]))
+            row = self.tasks.row(root["id"])
+            cur = self.state_for(row, integ["repo"])
             if cur:  # (không xảy ra: một lần tách mỗi repo) — giữ bản đã có
                 return cur
+            others = self.states(row)
             base_ws = self._ws(root) if self._ws(root).get("kind") else {k: v for k, v in child_ws.items() if k not in ("isolate", *INTERNAL_WS_KEYS)}
             self._save(root["id"], integ, base_ws)
-            self.tasks.comment(root["id"], f"hub mở nhánh tích hợp `{integ['branch']}` (worktree {integ['path']}, tách từ `{integ['base']}`) "
+            where = f" trên repo {integ['repo']}" if others else ""
+            self.tasks.comment(root["id"], f"hub mở nhánh tích hợp `{integ['branch']}`{where} (worktree {integ['path']}, tách từ `{integ['base']}`) "
                                            "để các phần việc chạy song song trên worktree riêng rồi ghép lại", author="hub", kind="system")
             return integ
-        integ = self.state(self.tasks.row(root["id"]))
+        integ = self.state_for(self.tasks.row(root["id"]), repo)
         if git_res.get("repair") and integ:
             meta = git_res["repair"]
             register_worktree(self.store, meta)
@@ -362,11 +420,9 @@ class Integrator:
         """Worktree + nhánh tích hợp của task gốc (tạo lười), ĐỒNG BỘ (script/test). Base = nhánh hiện tại của repo lúc tạo."""
         from ..workspace import _deps_mode
 
-        integ = self.state(root)
-        if integ and not _same(str(integ.get("repo") or ""), repo):
-            raise HubError(f"task gốc {root['id']} đã có nhánh tích hợp trên repo khác ({integ.get('repo')}) — chỉ ghép một repo mỗi task gốc")
+        integ = self.state_for(root, repo)
         res = self._integration_git(self.hub, repo, root["id"], integ, _deps_mode(self.hub))
-        out = self._save_integration(root, res, child_ws)
+        out = self._save_integration(root, res, child_ws, repo)
         assert out is not None
         return out
 
@@ -401,19 +457,19 @@ class Integrator:
         tid = plan["task_id"]
         t = self.tasks.maybe(tid)
         root = self.tasks.maybe(plan["root_id"]) if plan["root_id"] else None
-        integ = self._save_integration(root, built["integration"], plan["ws"]) if root is not None else None
+        integ = self._save_integration(root, built["integration"], plan["ws"], plan["repo"]) if root is not None else None
         ws = self._ws(t)
         if t is None or t.get("status") != "ready" or t.get("current_run_id") or ws.get("worktree") is not None \
                 or str(ws.get("path") or "") != plan["path"] or (plan["root_id"] and root is None):
             log.info("task %s đổi trong lúc tách worktree — không gắn worktree %s", tid, meta.get("path"))
             return None
-        iso: dict[str, Any] = {"root": plan["root_id"], "reason": plan["reason"], "origin_path": plan["path"], "at": now_iso()}
+        iso: dict[str, Any] = {"root": plan["root_id"], "reason": plan["reason"], "origin_path": plan["path"], "repo": plan["repo"], "at": now_iso()}
         if root is None:
-            iso.update(standalone=True, repo=plan["repo"], branch=built["branch"], base=built["base"])
+            iso.update(standalone=True, branch=built["branch"], base=built["base"])
         new_ws = {**ws, "kind": "dir", "path": built["path"], "worktree": meta, "isolation": iso}
         self.tasks.update(tid, {"workspace": new_ws})
         if root is not None and integ is not None:
-            integ = self.state(self.tasks.row(root["id"])) or integ
+            integ = self.state_for(self.tasks.row(root["id"]), plan["repo"]) or integ
             integ.setdefault("children", {})[tid] = {"branch": built["branch"], "path": meta["path"]}
             self._save(root["id"], integ)
         t2 = self.tasks.row(tid)
@@ -604,7 +660,7 @@ class Integrator:
         """Ghép nhánh của task con vào nhánh tích hợp. Trả `merged|pending|conflict|blocked|skip`."""
         iso = self._ws(t).get("isolation") or {}
         root = self.tasks.maybe(iso.get("root")) if iso.get("root") else None
-        integ = self.state(root)
+        integ = self._integ_for_child(root, t)  # nhiều repo: nhánh tích hợp của repo task con này (§G)
         if root is None or integ is None or t.get("status") != "done":
             return "skip"
         if t["id"] in {m.get("task") for m in integ.get("merged") or []}:
@@ -635,7 +691,7 @@ class Integrator:
             self._abort_if_merging(str(integ["path"]))
         finally:
             locks.release_many(keys, sess, reason="integrated")
-        integ = self.state(self.tasks.row(root["id"])) or integ
+        integ = self.state_for(self.tasks.row(root["id"]), str(integ.get("repo") or "")) or integ
         integ["pending"] = [x for x in integ.get("pending") or [] if x != t["id"]]
         branch = (meta.get("branch") or (integ.get("children") or {}).get(t["id"], {}).get("branch"))
         if res["result"] == "merged":
@@ -709,11 +765,15 @@ class Integrator:
             self._standalone_merge_done(mt, child)
             return
         root = self.tasks.maybe(mt.get("origin_task_id")) if mt.get("origin_task_id") else None
-        integ = self.state(root)
-        if root is None or integ is None:
+        if root is None:
             return
-        entry = next((c for c in integ.get("conflicts") or [] if c.get("task") == child_id and c.get("status") in ("open", "failed")), None)
-        if entry is None:
+        integ, entry = None, None
+        for x in self.states(root):  # nhiều repo: xung đột nằm ở nhánh tích hợp của repo task con
+            entry = next((c for c in x.get("conflicts") or [] if c.get("task") == child_id and c.get("status") in ("open", "failed")), None)
+            if entry is not None:
+                integ = x
+                break
+        if integ is None or entry is None:
             return
         ok, why = self._verify_merged(integ, entry["branch"], commit=True)
         if not ok:
@@ -765,15 +825,16 @@ class Integrator:
 
     def process_pending(self, root_id: str) -> None:
         root = self.tasks.maybe(root_id)
-        integ = self.state(root)
-        if integ is None:
+        sts = self.states(root)
+        if not sts:
             return
-        for cid in list(integ.get("pending") or []):
-            child = self.tasks.maybe(cid)
-            if child is None or child.get("status") != "done":
-                continue
-            if self.integrate_child(child) in ("conflict", "blocked", "pending"):
-                break
+        for integ in sts:  # mỗi repo một hàng đợi: xung đột ở repo này không giữ việc ghép của repo khác
+            for cid in list(integ.get("pending") or []):
+                child = self.tasks.maybe(cid)
+                if child is None or child.get("status") != "done":
+                    continue
+                if self.integrate_child(child) in ("conflict", "blocked", "pending"):
+                    break
         disp = getattr(self.hub, "dispatcher", None)
         if disp is not None:
             disp.kick()
@@ -787,22 +848,26 @@ class Integrator:
         disp = getattr(self.hub, "dispatcher", None)
         for (rid,) in rows:
             root = self.tasks.maybe(rid)
-            integ = self.state(root)
-            if root is None or integ is None or integ.get("finalized"):
+            if root is None:
                 continue
-            changed = False
-            for c in list(integ.get("conflicts") or []):
-                if c.get("status") != "failed" or root.get("status") != "running":
+            changed = blocked = pend = False
+            for integ in self.states(root):  # nhiều repo: kiểm từng nhánh tích hợp (task gốc cũ = một phần tử)
+                if integ.get("finalized"):
                     continue
-                ok, why = self._verify_merged(integ, c["branch"], commit=False) if c.get("branch") else (False, "không rõ nhánh")
-                if ok:
-                    self._resolved(root, integ, c, how="manual", commit=self._head_commit(str(integ["path"])))
-                    changed = True
-                else:
-                    self._block_root(rid, f"đã gỡ chặn nhưng nhánh {c.get('branch')} chưa được ghép vào {integ['branch']} ({why}) — ghép tay "
-                                          f"trong {integ['path']}, commit, rồi `cfharness task unblock {rid}`")
-                    break
-            if integ.get("pending") and not self._open_conflicts(integ):
+                for c in list(integ.get("conflicts") or []):
+                    if blocked or c.get("status") != "failed" or root.get("status") != "running":
+                        continue
+                    ok, why = self._verify_merged(integ, c["branch"], commit=False) if c.get("branch") else (False, "không rõ nhánh")
+                    if ok:
+                        self._resolved(root, integ, c, how="manual", commit=self._head_commit(str(integ["path"])))
+                        changed = True
+                    else:
+                        self._block_root(rid, f"đã gỡ chặn nhưng nhánh {c.get('branch')} chưa được ghép vào {integ['branch']} ({why}) — ghép "
+                                              f"tay trong {integ['path']}, commit, rồi `cfharness task unblock {rid}`")
+                        blocked = True
+                if integ.get("pending") and not self._open_conflicts(integ):
+                    pend = True
+            if pend:
                 self.process_pending(rid)
                 changed = True
             if changed and disp is not None:
@@ -940,25 +1005,25 @@ class Integrator:
     def gate(self, root: dict[str, Any], subs: list[dict[str, Any]]) -> tuple[str, str] | None:
         """Mọi task con đã `done`: task gốc chỉ xong khi mọi task con cô lập đã được ghép. Trả None (xong được), ("wait", lý do) hoặc
         ("blocked", lý do)."""
-        integ = self.state(root)
-        if integ is None:
+        sts = self.states(root)
+        if not sts:
             return None
-        failed = [c for c in integ.get("conflicts") or [] if c.get("status") == "failed"]
+        failed = [c for x in sts for c in x.get("conflicts") or [] if c.get("status") == "failed"]
         if failed:
             return "blocked", str(failed[0].get("reason") or f"ghép nhánh {failed[0].get('branch')} thất bại")
-        merged = {m.get("task") for m in integ.get("merged") or []}
+        merged = {m.get("task") for x in sts for m in x.get("merged") or []}
         todo = [s for s in subs if (self._ws(s).get("isolation") or {}).get("root") == root["id"] and s["id"] not in merged]
-        for s in todo:  # ghép chưa chạy (vd daemon dừng giữa chừng) → thử ngay
-            if self.integrate_child(s) in ("conflict", "blocked"):
-                break
-        integ = self.state(self.tasks.row(root["id"])) or integ
-        failed = [c for c in integ.get("conflicts") or [] if c.get("status") == "failed"]
+        for s in todo:  # ghép chưa chạy (vd daemon dừng giữa chừng) → thử ngay; repo có xung đột tự xếp hàng (`pending`), repo khác vẫn ghép
+            self.integrate_child(s)
+        sts = self.states(self.tasks.row(root["id"])) or sts
+        failed = [c for x in sts for c in x.get("conflicts") or [] if c.get("status") == "failed"]
         if failed:
             return "blocked", str(failed[0].get("reason"))
-        merged = {m.get("task") for m in integ.get("merged") or []}
+        merged = {m.get("task") for x in sts for m in x.get("merged") or []}
         left = [s["id"] for s in todo if s["id"] not in merged]
         if left:
-            return "wait", f"chờ ghép {', '.join(left[:5])} vào {integ['branch']}"
+            into = sorted({str(x.get("branch")) for x in sts})
+            return "wait", f"chờ ghép {', '.join(left[:5])} vào {', '.join(into)}"
         return None
 
     def _fast_forward(self, root_id: str, repo: str, ib: str, base: str | None) -> dict[str, Any]:
@@ -987,7 +1052,29 @@ class Integrator:
             locks.release_many([key], sess, reason="integrated")
 
     def finalize(self, root: dict[str, Any]) -> dict[str, Any] | None:
-        """Task gốc sắp `done`: fast-forward (nếu được phép), gỡ worktree con đã ghép, trả `{result, open_extra, need_extra}`."""
+        """Task gốc sắp `done`: với TỪNG nhánh tích hợp (mỗi repo một nhánh) — fast-forward (nếu được phép), gỡ worktree con đã ghép.
+        Trả `{result (repo đầu tiên — hình dạng cũ), results (mọi repo), open_extra, need_extra}`."""
+        root = self.tasks.row(root["id"])
+        sts = self.states(root)
+        if not sts:
+            return None
+        multi = len(sts) > 1
+        try:
+            want_ff = bool(self.hub.config.get("workspace.integrate.fast_forward"))
+        except KeyError:
+            want_ff = False
+        results: list[dict[str, Any]] = []
+        need: list[str] = []
+        open_extra: list[str] = []
+        for integ in sts:
+            res, n_need, n_open = self._finalize_one(root, integ, want_ff, multi)
+            results.append(res)
+            need += n_need
+            open_extra += n_open
+        return {"result": results[0], "results": results, "open_extra": open_extra, "need_extra": need}
+
+    def _finalize_one(self, root: dict[str, Any], integ: dict[str, Any], want_ff: bool,
+                      multi: bool) -> tuple[dict[str, Any], list[str], list[str]]:
         from ..workspace import (
             forget_worktree,
             git_root,
@@ -995,10 +1082,6 @@ class Integrator:
             trusted_worktree_meta,
         )
 
-        root = self.tasks.row(root["id"])
-        integ = self.state(root)
-        if integ is None:
-            return None
         ib, ip, base = integ["branch"], integ["path"], integ.get("base")
         cleaned, kept = [], []
         for m in integ.get("merged") or []:
@@ -1017,32 +1100,29 @@ class Integrator:
                 log.warning("không gỡ được worktree %s của task %s: %s", meta.get("path"), m.get("task"), e.message)
                 kept.append({"path": meta.get("path"), "reason": e.message[:300]})
         ff: dict[str, Any] = {"done": False}
-        try:
-            want_ff = bool(self.hub.config.get("workspace.integrate.fast_forward"))
-        except KeyError:
-            want_ff = False
         repo = git_root(str(integ["repo"])) if integ.get("repo") else None
         if want_ff and repo:
             ff = self._fast_forward(root["id"], repo, ib, base)
         integ.update(finalized=now_iso(), cleaned=cleaned, cleanup_kept=kept, fast_forward=ff)
         self._save(root["id"], integ)
         n = len(integ.get("merged") or [])
+        where = f" của repo {integ.get('repo')}" if multi else ""
         if ff.get("done"):
-            need = [f"Đã fast-forward `{base}` ở checkout chính tới nhánh tích hợp `{ib}` ({n} phần việc làm song song) — chưa push."]
+            need = [f"Đã fast-forward `{base}` ở checkout chính{where} tới nhánh tích hợp `{ib}` ({n} phần việc làm song song) — chưa push."]
         else:
-            need = [f"Xem nhánh tích hợp `{ib}` (worktree {ip}, tách từ `{base}`): hub đã ghép {n} phần việc làm song song vào đó, "
+            need = [f"Xem nhánh tích hợp `{ib}`{where} (worktree {ip}, tách từ `{base}`): hub đã ghép {n} phần việc làm song song vào đó, "
                     f"KHÔNG push và KHÔNG đụng `{base}` — tự merge/push khi thấy ổn."]
             if want_ff and ff.get("reason"):
-                need.append(f"Không fast-forward `{base}`: {ff['reason']}.")
+                need.append(f"Không fast-forward `{base}`{where}: {ff['reason']}.")
         open_extra = []
         if integ.get("needs_lockfile_refresh"):
-            open_extra.append(f"Lockfile {', '.join(integ['needs_lockfile_refresh'][:5])} lấy bản của nhánh tích hợp khi ghép — chạy lại trình "
-                              "quản lý gói (vd `npm install`) để cập nhật trước khi merge.")
+            open_extra.append(f"Lockfile {', '.join(integ['needs_lockfile_refresh'][:5])}{where} lấy bản của nhánh tích hợp khi ghép — chạy lại "
+                              "trình quản lý gói (vd `npm install`) để cập nhật trước khi merge.")
         if kept:
-            open_extra.append(f"{len(kept)} worktree con chưa gỡ được — `cfharness worktree list`.")
-        result = {"branch": ib, "path": ip, "base": base, "merged": [m.get("task") for m in integ.get("merged") or []],
+            open_extra.append(f"{len(kept)} worktree con{where} chưa gỡ được — `cfharness worktree list`.")
+        result = {"repo": integ.get("repo"), "branch": ib, "path": ip, "base": base, "merged": [m.get("task") for m in integ.get("merged") or []],
                   "needs_lockfile_refresh": integ.get("needs_lockfile_refresh") or [], "fast_forward": ff, "cleaned": cleaned}
-        return {"result": result, "open_extra": open_extra, "need_extra": need}
+        return result, need, open_extra
 
 
 def strip_internal(ws: Any) -> Any:
