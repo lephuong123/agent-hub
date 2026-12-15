@@ -23,11 +23,11 @@
   <p><b>1.</b> Mở trang đăng nhập (tab mới), đăng nhập và đồng ý cấp quyền.</p>
   {% if host %}<p><a class="btn primary" href="{{ lg.url }}" target="_blank" rel="noopener noreferrer">{{ m.icon('external') }}<span>Mở trang đăng nhập · {{ host }}</span></a></p>
   {% else %}<p class="banner warn small">Link đăng nhập không hợp lệ — huỷ rồi thử lại.</p>{% endif %}
-  <p><b>2.</b> Trình duyệt chuyển tới một địa chỉ <code>http://localhost:…/callback?code=…</code> (có thể báo không mở được trang — bình thường).
+  <p><b>2.</b> Trình duyệt chuyển tới một địa chỉ <code>localhost:…/callback?code=…</code> (có thể báo không mở được trang — bình thường).
     Chép NGUYÊN địa chỉ trên thanh trình duyệt rồi dán vào đây.</p>
   <form method="post" action="/do/hub_mcp_login_code" class="form" autocomplete="off">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="login_id" value="{{ lid }}"><input type="hidden" name="next" value="/mcp#mcp-hub">
-    <label>URL chuyển hướng (hoặc code) <input name="code" type="password" required autocomplete="off" spellcheck="false" placeholder="http://localhost:…/callback?code=…"></label>
+    <label>URL chuyển hướng (hoặc code) <input name="code" type="password" required autocomplete="off" spellcheck="false" placeholder="localhost:…/callback?code=…"></label>
     <div class="row end gap"><button class="btn primary" type="submit">Hoàn tất</button></div>
   </form>
   {% include "_mcp_login_poll.html" %}

@@ -21,7 +21,7 @@ The owner can run these `cfharness` commands in a terminal. You cannot run them 
   asks for one. Use ONLY commands listed below; never guess a command or flag. Subcommand flags are
   not listed: for any flag you are not sure of, point to `cfharness <command> <subcommand> --help` instead of guessing.
 - Format: `cfharness <group>: sub1 <arg> | sub2 | …` means `cfharness <group> sub1 <arg>`, `cfharness <group> sub2`, …
-  `name {a|b}` means the subcommand has its own subcommands a and b. Placeholders in <angle brackets> are positional
+  `name {a|b}` means the subcommand has its own subcommands a and b. <Angle brackets> are positional
   arguments; X is a flag value; … means more flags exist. Shared flags on every command: --json, --home HOME.
 """
 

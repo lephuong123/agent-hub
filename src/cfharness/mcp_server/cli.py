@@ -497,7 +497,7 @@ def cmd_feedback(ctx: Any) -> int:
 def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     from ..browser import CHROME_SERVER as CHROME
 
-    m = sub.add_parser("mcp", help="MCP: server của hub (serve/snippet/token), MCP tầng hub (add/rm/enable/disable/hub-list/sync-accounts/login) "
+    m = sub.add_parser("mcp", help="MCP: server của hub (serve/snippet/token), MCP tầng hub (add/rm/enable/disable/hub-list/sync-accounts) "
                        "+ liệt kê MCP của tài khoản Claude (list)", parents=[common])
     ms = m.add_subparsers(dest="mcp_action", required=True)
 
@@ -540,7 +540,7 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
         sp = ms.add_parser(verb, help=hlp, parents=[common])
         sp.add_argument("name")
     ms.add_parser("hub-list", help="liệt kê MCP tầng hub (+ ma trận phát tán server × tài khoản)", parents=[common])
-    lg = ms.add_parser("login", help="đăng nhập OAuth một server mode=accounts trên MỘT tài khoản Claude (claude mcp login qua hub)", parents=[common])
+    lg = ms.add_parser("login", help="đăng nhập OAuth server mode=accounts trên một tài khoản", parents=[common])
     lg.add_argument("name")
     lg.add_argument("--account", default="default", help="id tài khoản Claude trong ma trận (mặc định: default = cấu hình claude mặc định)")
     an = ms.add_parser("annotate", help=f"ghi đè annotations tool Claude in Chrome (người đặt), vd: mcp annotate {CHROME} 'read_*' --read-only",
