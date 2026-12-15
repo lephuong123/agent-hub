@@ -86,6 +86,24 @@ def test_human_commands_negative_cases():
     assert human_commands("Giá $ 30 mỗi tháng") == []  # `$` giữa dòng không phải dấu nhắc lệnh
 
 
+def test_human_commands_ignore_log_lines_even_with_cue():
+    """Lý do chặn có từ gợi ý ("chạy", "run", "sandbox") + khối log/thông báo lỗi không khai ngôn ngữ → không phải lệnh cho người."""
+    for log_block in ("ERROR upstream timeout after 30s", "Permission denied (publickey).", "npm ERR! code E404",
+                      "warning unused variable x in a.py", "fatal error: no such file", "Connection refused by host db:5432",
+                      "2026-12-13 10:00:01 worker started pid=12", "[10:00] job queued", "build failed with exit code 1",
+                      "Killed process 4242 (python)", "INFO server listening on :8080"):
+        assert human_commands(f"Chạy thất bại, log:\n```\n{log_block}\n```") == [], log_block
+        assert human_commands(f"run failed in sandbox:\n```\n{log_block}\n```") == [], log_block
+    # khối shell khai rõ nhưng là output lỗi
+    assert human_commands("Lệnh chạy ra:\n```console\nERROR Failed to bind :8080\n```") == []
+    # dòng `$ ` mà là log (dấu nhắc in lại trong output) — vẫn nhận lệnh thật
+    assert human_commands("Chạy tay giúp:\n$ git push origin main") == ["git push origin main"]
+    assert human_commands("output:\n$ ERROR denied") == []
+    # lệnh thật trong khối không ngôn ngữ, kể cả có dòng output phía sau không mang dấu log
+    assert human_commands("Bạn chạy tay giúp:\n```\n./scripts/deploy.sh --prod\n```") == ["./scripts/deploy.sh --prod"]
+    assert human_commands("Sandbox chặn, chạy giúp:\n```\nsudo launchctl kickstart -k system/io.app\n```") == ["sudo launchctl kickstart -k system/io.app"]
+
+
 # ------------------------------------------------------------------ phụ thuộc đã mất
 async def test_child_of_archived_parent_becomes_blocked_dep_gone(hub):
     p = hub.tasks.create({"title": "parent", "body": "HOLD", "assignee": "w1"})

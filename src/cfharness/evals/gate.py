@@ -34,7 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..errors import HubError
+from ..errors import Blocked, HubError
 from ..events import make_event
 from ..store import now_iso
 from . import overlay as ov
@@ -398,11 +398,16 @@ class EvalGate:
             conn.execute("UPDATE regression_watch SET unevaluated=1 WHERE entry_id=?", (eid,))
 
     async def run_manual(self, agent_id: str, *, n: int | None = None, task_ids: list[str] | None = None) -> dict[str, Any]:
-        """`cfharness eval run <agent>`: chấm trạng thái hiện tại (không so sánh, không áp dụng gì)."""
+        """`cfharness eval run <agent>`: chấm trạng thái hiện tại (không so sánh, không áp dụng gì). Loại `eval`/`eval_judge` đang ngắt mạch
+        hoặc `claude` chưa đăng nhập (`_paused`) → `Blocked` ngay, không mở lượt eval chấm 0 giả."""
         agent = self.hub.agents.get_row(agent_id)
         tasks = [t for t in self.golden.active_for(agent_id) if not task_ids or t["id"] in task_ids]
         if not tasks:
             raise HubError(f"agent '{agent_id}' chưa có golden task — `cfharness golden add {agent_id} …`")
+        why = self._paused(agent, tasks)  # cùng điều kiện với gate: chạy lúc này chỉ ra điểm 0 giả (run eval/judge bị chặn)
+        if why:
+            code, _, text = why.partition(": ")
+            raise Blocked(f"chưa chấm được lúc này — {text}", data={"eval_paused": code})
         async with self._lock(agent_id):
             eval_id = self._open("manual", agent_id, proposal_id=None, entries=None, detail={"tasks": [t["id"] for t in tasks]})
             tmp = self._tmp(eval_id)

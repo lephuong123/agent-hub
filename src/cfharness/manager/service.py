@@ -594,11 +594,12 @@ class ManagerService:
             log.exception("không chỉ mục được tin điều phối viên")
         return int(cur.lastrowid or 0)
 
-    def _user_msg(self, conv: dict[str, Any], text: str, run_id: str, aid: str) -> None:
-        """Tin người: lưu + `manager.message` (web: tab/khung khác đang mở hội thoại thấy tin ngay, không phải tải lại ảnh chụp)."""
+    def _user_msg(self, conv: dict[str, Any], text: str, run_id: str, aid: str) -> int:
+        """Tin người: lưu + `manager.message` (web: tab/khung khác đang mở hội thoại thấy tin ngay, không phải tải lại ảnh chụp). Trả id tin."""
         mid = self._add_msg(conv["id"], "user", text, run_id)
         self.hub.publish(make_event("manager.message", aid, {"conversation_id": conv["id"], "run_id": run_id, "message_id": mid, "role": "user",
                                                              "text": text[:MSG_MAX], "channel": conv.get("channel")}, run_id=run_id))
+        return mid
 
     def _save_images(self, agent_id: str, cid: str, imgs: list[tuple[str, bytes]]) -> list[str]:
         """Ảnh người gửi → `<cwd hội thoại>/attachments/` (0600, tên do hub đặt). Trả đường dẫn tương đối theo cwd."""
@@ -911,7 +912,9 @@ class ManagerService:
                 res = await steer(self.hub, r["id"], self.render_prompt(r["id"], prompts.chat_prompt(channel, conv["id"], prompt_text, result_only=ro, workstream=wsl)), by="user", channel=channel)
             except Conflict:
                 raise Conflict(f"điều phối viên đang kết thúc lượt trả lời trước (run {r['id']}) — gửi lại sau giây lát") from None
-            self._user_msg(conv, text, r["id"], aid)
+            mid = self._user_msg(conv, text, r["id"], aid)
+            if attach:
+                self.retry.note_steer_attach(mid, attach)  # run hỏng sau đó → lượt chạy lại vẫn thấy ảnh/tệp của tin này
             self.mark_read(conv["id"])
             return {"conversation_id": conv["id"], "run_id": r["id"], "steered": True, "seq": (res or {}).get("seq"),
                     "workstream_id": conv.get("workstream_id")}

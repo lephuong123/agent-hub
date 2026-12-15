@@ -31,22 +31,27 @@ def _reply(s: socket.socket, limit: int) -> tuple[dict[str, Any], bytes]:
         raise OfficeError("timeout", "dịch vụ chuyển đổi không trả lời kịp") from None
 
 
+def _exchange(s: socket.socket, header: dict[str, Any], data: bytes, limit: int) -> tuple[dict[str, Any], bytes]:
+    """Gửi yêu cầu rồi đọc trả lời. Server có thể từ chối NGAY khi kết nối (uid không được phép) hoặc sau header (định dạng) rồi đóng
+    trước khi client gửi xong → BrokenPipe/ConnectionReset lúc gửi: vẫn đọc khung lỗi server đã gửi để báo đúng lý do."""
+    try:
+        send_frame(s, header, data)
+    except (BrokenPipeError, ConnectionResetError):  # best-effort: lý do từ chối nằm trong khung trả lời đọc bên dưới
+        pass
+    try:
+        return _reply(s, limit)
+    except OSError as e:
+        raise OfficeError("failed", f"dịch vụ chuyển đổi đóng kết nối ({type(e).__name__})") from None
+
+
 def ping(path: Path, timeout: float = 5.0) -> dict[str, Any]:
     s = _connect(path, timeout)
     with s:
-        send_frame(s, {"v": 1, "op": "ping"})
-        return _reply(s, 0)[0]
+        return _exchange(s, {"v": 1, "op": "ping"}, b"", 0)[0]
 
 
 def convert(path: Path, data: bytes, name: str, to: str, timeout: float = 180.0) -> tuple[bytes, str]:
     s = _connect(path, timeout)
     with s:
-        try:
-            send_frame(s, {"v": 1, "op": "convert", "name": name, "to": to}, data)
-        except (BrokenPipeError, ConnectionResetError):  # server từ chối ngay sau header (định dạng/quyền) rồi đóng — đọc lý do bên dưới
-            pass
-        try:
-            h, out = _reply(s, MAX_OUT_BYTES)
-        except OSError as e:
-            raise OfficeError("failed", f"dịch vụ chuyển đổi đóng kết nối ({type(e).__name__})") from None
+        h, out = _exchange(s, {"v": 1, "op": "convert", "name": name, "to": to}, data, MAX_OUT_BYTES)
         return out, str(h.get("name") or "")

@@ -93,7 +93,7 @@ function TabBar() {
       ${closedCur ? html`<a class="ws-tab on closed" href=${"/manager?w=" + encodeURIComponent(closedCur.ws)}
           onClick=${(e) => onNav(e, "/manager?w=" + encodeURIComponent(closedCur.ws))}><${Dot} cls=${closedCur.dot} label=${closedCur.dot_label} />${closedCur.title} · đã đóng</a>` : null}
     </div>
-    ${ws ? html`<${WsManage} ws=${ws} />` : null}
+    ${ws ? html`<${Lz} n="WsManage" ws=${ws} />` : null}
     <details class="ws-pop-wrap" id="ws-new"><summary class="ws-tab add" title="Mở luồng mới (mỗi epic một luồng)">＋ Luồng</summary>
       <form method="post" action="/do/ws_create" class="ws-pop ws-inline"><${Hidden} name="csrf" value=${ui.csrf} /><${Hidden} name="next" value="/manager" />
         <input name="title" maxlength="120" placeholder="Tên luồng (bỏ trống = tự đặt)" aria-label="Tên luồng" autocomplete="off" />
@@ -105,42 +105,6 @@ function TabBar() {
         return html`<li key=${t.ws}><a href=${url} onClick=${(e) => onNav(e, url)}><span class="ct">${t.label}</span></a></li>`;
       })}</ul></div></details>` : null}
   </nav>`;
-}
-
-function wsWho(by) { return !by || by === "user" ? "bạn" : String(by).startsWith("manager") ? "điều phối viên" : by; }
-
-function WsForms({ ws }) {
-  const back = "/manager?w=" + encodeURIComponent(ws.id);
-  return html`
-    <form method="post" action="/do/ws_edit" class="ws-inline"><${Hidden} name="csrf" value=${ui.csrf} /><${Hidden} name="id" value=${ws.id} /><${Hidden} name="next" value=${back} />
-      <input name="title" maxlength="120" value=${ws.label} required aria-label="Tên luồng" title="Bắt đầu bằng mã Jira (LH-1 Tên) để đổi cả mã" />
-      <button class="btn sm" type="submit">Đổi tên</button></form>
-    <div class="btn-row">${ws.status === "active"
-      ? html`<${Act} name="ws_close" label="Đóng luồng" fields=${{ id: ws.id, label: ws.label }} cls="btn sm ghost" confirm=${"Đóng luồng " + ws.label + "? Mở lại được bất cứ lúc nào."} next="/manager" />`
-      : html`<${Act} name="ws_reopen" label="Mở lại luồng" fields=${{ id: ws.id }} cls="btn sm" next=${back} />`}
-      <${Act} name="ws_delete" label="Xoá luồng…" fields=${{ id: ws.id, label: ws.label }} cls="btn sm danger"
-        confirm=${"XOÁ HẲN luồng " + ws.label + "? Hội thoại về Sảnh, task bỏ gắn luồng (không bị xoá). Không hoàn tác được."} next="/manager" /></div>`;
-}
-
-function WsManage({ ws }) {
-  const tk = ws.tasks || {};
-  return html`<details class="ws-pop-wrap" id="ws-manage"><summary class="ws-tab more" title=${"Thông tin, đổi tên, đóng, xoá luồng " + ws.label}>⚙ Luồng này</summary>
-    <div class="ws-pop ws-info">
-      <div class="ws-side-head"><h3>${ws.title}</h3>${ws.key ? html`<span class="pill muted">${ws.key}</span>` : null}</div>
-      <dl class="ws-meta">
-        <dt>Trạng thái</dt><dd>${ws.status === "active" ? "Đang mở" : "Đã đóng"}${ws.closed_at ? html` · <${Time} ts=${ws.closed_at} />` : null}</dd>
-        <dt>Mã</dt><dd>${ws.key || "—"}</dd>
-        ${ws.sprint ? html`<dt>Sprint</dt><dd>${ws.sprint}</dd>` : null}
-        <dt>Task</dt><dd>${tk.done || 0}/${tk.total || 0} xong${tk.running ? " · " + tk.running + " đang chạy" : ""}${tk.blocked ? html` · <span class="danger-t">${tk.blocked} bị chặn</span>` : null}</dd>
-        <dt>Cần bạn</dt><dd>${ws.needs_human || 0}</dd>
-        <dt>Hội thoại</dt><dd>${ws.conversations || 0}</dd>
-        <dt>Tạo</dt><dd><${Time} ts=${ws.created_at} /> · ${wsWho(ws.created_by)}</dd>
-        <dt>Hoạt động cuối</dt><dd>${ws.last_activity ? html`<${Time} ts=${ws.last_activity} />` : "—"}</dd>
-        <dt>Ghi chú luồng</dt><dd>${ws.state_updated_at ? html`sửa <${Time} ts=${ws.state_updated_at} />` : "chưa có"}</dd>
-        <dt>ID</dt><dd><code>${ws.id}</code></dd>
-      </dl>
-      <${WsForms} ws=${ws} />
-    </div></details>`;
 }
 
 // ------------------------------------------------------------------ đầu khung chat
@@ -753,7 +717,7 @@ function WsSide({ ws }) {
           <button class="btn sm primary" type="submit">Lưu</button></form></details>
       ${ws.state ? html`<pre class="ws-state-pre">${ws.state}</pre>` : html`<p class="muted small">Chưa có. Điều phối viên tự ghi quyết định, PR, việc tiếp theo vào đây và đọc lại mỗi khi bắt đầu session mới.</p>`}
     </section>
-    <section class="mgr-side-sec ws-side"><${WsForms} ws=${ws} /></section>`;
+    <section class="mgr-side-sec ws-side"><${Lz} n="WsForms" ws=${ws} /></section>`;
 }
 
 /** Panel phải = "Đội đang làm gì" (TeamSide): việc cần bạn, agent đang làm (Xem → diễn biến trong panel trượt), ghi chú/task của luồng;

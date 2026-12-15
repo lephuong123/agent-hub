@@ -40,9 +40,36 @@ DONE_LABEL = "Đã chạy xong"
 
 _FENCE = re.compile(r"```([^\n`]*)\n?(.*?)```", re.S)
 _DOLLAR = re.compile(r"^[ \t]*\$[ \t]+(\S.*)$", re.M)
-_CMD_START = re.compile(r"^(?:sudo\s+)?[A-Za-z][\w.+-]*(?:\s+\S+)+$")  # lệnh + ít nhất một đối số
+_CMD_START = re.compile(r"^(?:sudo\s+)?(?:[a-z][\w.+-]*|\.{0,2}/\S+|~/\S+)(?:\s+\S+)+$")  # lệnh (chữ thường / đường dẫn) + ít nhất một đối số
 _CMD_WORD = re.compile(r"^(?:sudo\s+)?[A-Za-z][\w.+/-]*(?:\s+.*)?$")  # khối shell khai rõ: cho cả lệnh một từ (`make`)
 SHELL_LANGS = frozenset({"bash", "sh", "shell", "zsh", "fish", "console", "terminal", "powershell", "pwsh", "ps1", "cmd", "bat"})
+# Dòng log/thông báo lỗi trông giống "lệnh + đối số" (`ERROR upstream timeout`, `Permission denied (publickey)`, `npm ERR! code E404`):
+# từ đầu là mức log / từ của câu báo lỗi, hoặc dòng có dấu mức log, mốc thời gian, `Traceback`, khung stack `  at …`.
+_LOG_FIRST = frozenset({"error", "errors", "err", "warning", "warn", "info", "debug", "trace", "fatal", "critical", "panic", "failed",
+                        "failure", "fail", "exception", "traceback", "permission", "denied", "cannot", "can't", "could", "couldn't",
+                        "unable", "no", "not", "note", "hint", "caused", "killed", "aborted", "segmentation", "timeout", "timed",
+                        "connection", "refused", "unknown", "invalid", "missing", "the", "a", "an", "this", "it"})
+_LOG_SECOND = frozenset({"failed", "error", "errors", "denied", "refused", "timeout", "timed", "killed", "aborted", "crashed",
+                         "exited", "not", "is", "was", "has"})
+_LOG_LINE = re.compile(r"\b(?:ERROR|WARN(?:ING)?|INFO|DEBUG|FATAL|CRITICAL|TRACE)\b|\bERR!|^\s*Traceback\b|^\s+at\s+\S+[.(]"
+                       r"|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}|^\s*\[\d{1,2}:\d{2}|^\s*\d{2}:\d{2}:\d{2}\b", re.M)
+
+
+def _looks_like_log(first: str, body: str = "") -> bool:
+    """Dòng đầu (hoặc cả khối) là log / thông báo lỗi chứ không phải lệnh cho người chạy."""
+    words = first.lstrip("$ ").split()
+    if words and words[0] == "sudo":
+        words = words[1:]
+    if not words:
+        return True
+    w0 = words[0].lower().rstrip(":!,.")
+    if w0 in _LOG_FIRST or (words[0].isupper() and len(words[0]) > 1):
+        return True
+    if len(words) > 1 and words[1].lower().rstrip(":!,.") in _LOG_SECOND:  # "build failed …", "access denied …"
+        return True
+    return bool(_LOG_LINE.search(body or first))
+
+
 _CUE = re.compile(r"chạy|chay|thực thi|thuc thi|gõ|lệnh|lenh|thủ công|bằng tay|terminal|\brun\b|execute|manually|command|sandbox", re.I)
 
 
@@ -69,7 +96,8 @@ def human_commands(reason: Any) -> list[str]:
 
     Chặt (F5 — tránh mở câu hỏi "chạy lệnh" nhầm): chỉ nhận dòng `$ …`, khối mã khai ngôn ngữ shell (```bash …) có dòng đầu giống
     lệnh, hoặc khối mã KHÔNG khai ngôn ngữ có dòng đầu giống lệnh (lệnh + đối số, không kết thúc bằng `:`) VÀ lý do có từ gợi ý chạy
-    lệnh. Không nhận `lệnh` trong backtick một dòng (tên tệp/khoá/lệnh trích dẫn), khối mã ngôn ngữ khác (python, json, log…)."""
+    lệnh. Không nhận `lệnh` trong backtick một dòng (tên tệp/khoá/lệnh trích dẫn), khối mã ngôn ngữ khác (python, json, log…), và
+    khối/dòng trông như log hay thông báo lỗi (`_looks_like_log`: mức log, mốc thời gian, Traceback, từ đầu kiểu "Permission denied")."""
     text = str(reason or "")
     if not text.strip():
         return []
@@ -80,11 +108,12 @@ def human_commands(reason: Any) -> list[str]:
         first = _first_line(body)
         if first.endswith(":"):
             continue
-        if lang in SHELL_LANGS and _CMD_WORD.match(first.lstrip("$ ").strip()):
+        cmd = first.lstrip("$ ").strip()
+        if lang in SHELL_LANGS and _CMD_WORD.match(cmd) and not _looks_like_log(first):
             out.append(body)
-        elif not lang and cue and _CMD_START.match(first.lstrip("$ ").strip()):
+        elif not lang and cue and _CMD_START.match(cmd) and not _looks_like_log(first, body):
             out.append(body)
-    out += [m.group(1).strip() for m in _DOLLAR.finditer(_FENCE.sub(" ", text))]
+    out += [m.group(1).strip() for m in _DOLLAR.finditer(_FENCE.sub(" ", text)) if not _looks_like_log(m.group(1).strip())]
     seen: list[str] = []
     for c in out:
         c = c.replace("```", "'''")[:CMD_MAX].strip()

@@ -295,3 +295,32 @@ def test_install_agent_plist_runs_in_gui_session():
 
 
 _ = asyncio  # pytest-asyncio auto mode
+
+
+def test_client_reads_denial_even_when_server_closed_before_request():
+    """Server từ chối ngay khi kết nối rồi đóng TRƯỚC khi client gửi xong → gửi lỗi BrokenPipe; client vẫn phải báo `denied`
+    (trước đây `ping` ném BrokenPipeError — test_peer_uid_gate chập chờn trên CI)."""
+    import socket as _s
+    import threading
+
+    path = Path(tempfile.gettempdir()) / f"cfhd-{os.getpid()}-{time.time_ns() % 10**8}.sock"  # AF_UNIX: đường dẫn ngắn
+    lst = _s.socket(_s.AF_UNIX, _s.SOCK_STREAM)
+    lst.bind(str(path))
+    lst.listen(1)
+    closed = threading.Event()
+
+    def serve():
+        c, _ = lst.accept()
+        protocol.send_frame(c, {"ok": False, "code": "denied", "message": "không được phép"})
+        c.close()
+        closed.set()
+
+    threading.Thread(target=serve, daemon=True).start()
+    s = client._connect(path, 5.0)
+    with s:
+        assert closed.wait(5)
+        with pytest.raises(protocol.OfficeError) as e:
+            client._exchange(s, {"v": 1, "op": "convert", "name": "a.docx", "to": "pdf"}, b"x" * (4 << 20), 0)
+    assert e.value.code == "denied"
+    lst.close()
+    path.unlink(missing_ok=True)

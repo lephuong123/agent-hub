@@ -386,3 +386,17 @@ async def test_nav_badge_auth_block_from_estop_get(monkeypatch):
     assert b["auth_block"] is True and b["estop"] is False
 
 
+
+
+async def test_manual_eval_run_blocked_when_eval_kinds_paused(make_hub):
+    """`cfharness eval run` cùng điều kiện với gate: eval/eval_judge đang ngắt → Blocked ngay, không mở lượt eval chấm 0 giả."""
+    h = make_hub()
+    gate = h.evals.gate
+    h.evals.golden.add({"agent_id": "a", "prompt": "p", "checker": {"kind": "llm_judge", "rubric": "answer must be correct"}}, created_by="user:cli")
+    for _ in range(5):
+        h.kind_breaker.record("eval_judge", "failed", "API Error: 500")
+    before = h.store.conn.execute("SELECT COUNT(*) FROM eval_runs").fetchone()[0]
+    with pytest.raises(Blocked) as ei:
+        await gate.run_manual("a")
+    assert ei.value.data["eval_paused"] == "kind_paused" and "eval_judge" in str(ei.value)
+    assert h.store.conn.execute("SELECT COUNT(*) FROM eval_runs").fetchone()[0] == before

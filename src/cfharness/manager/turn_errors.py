@@ -37,6 +37,8 @@ log = logging.getLogger("cfharness.manager.retry")
 
 STATE_KEY = "manager.pending_retry"
 CLASSES = ("rate_limit", "auth", "network")
+STEER_ATTACH_KEY = "manager.steer_attach"  # {message_id: ghi chú đính kèm} của tin steer vào run đang chạy (tin không phải tin đầu của run)
+STEER_ATTACH_MAX = 50
 ATTACH_OPT = "manager_attach_note"  # run_opts của lượt chat có ảnh/tệp: ghi chú đính kèm (đường dẫn trong cwd hội thoại) cho lượt chạy lại
 RETRY_OPT = "manager_retry_of"  # run_opts của lượt chạy lại: id tin người được chạy lại (không tạo lịch hẹn lần hai)
 BUSY_DELAY_S = 30.0  # hội thoại đang có lượt chạy lúc tới hạn → xét lại sau
@@ -182,13 +184,26 @@ class TurnRetry:
             due = None
         entry = {"message_id": int(r[0]), "run_id": run["id"], "class": cls, "channel": conv["channel"], "at": now_iso(),
                  "failed_ts": time.time(), "due": due, **({"reset_ts": retry_at.timestamp()} if retry_at and cls == "rate_limit" else {})}
-        note = (run.get("run_opts") or {}).get(ATTACH_OPT)
-        if note and r[0] == r[1]:  # ghi chú thuộc tin ĐẦU của run (tin steer thêm vào run không mang theo ghi chú của nó)
+        if r[0] == r[1]:  # tin ĐẦU của run: ghi chú nằm trong run_opts
+            note = (run.get("run_opts") or {}).get(ATTACH_OPT)
+        else:  # tin steer thêm vào run: ghi chú lưu theo id tin (`note_steer_attach`)
+            note = (self.hub.store.state_get(STEER_ATTACH_KEY) or {}).get(str(r[0]))
+        if note:
             entry["attach_note"] = str(note)
         self._save(conv["id"], entry)
         if due is not None:
             self._arm(conv["id"], due - time.time())
         return entry
+
+    def note_steer_attach(self, message_id: int, note: str) -> None:
+        """Tin steer có ảnh/tệp: giữ ghi chú đính kèm theo id tin để lượt chạy lại (nếu run hỏng) vẫn thấy ảnh/tệp. Giữ STEER_ATTACH_MAX mục mới nhất."""
+        if not note:
+            return
+        d = dict(self.hub.store.state_get(STEER_ATTACH_KEY) or {})
+        d[str(int(message_id))] = str(note)
+        if len(d) > STEER_ATTACH_MAX:
+            d = dict(sorted(d.items(), key=lambda kv: int(kv[0]))[-STEER_ATTACH_MAX:])
+        self.hub.store.state_set(STEER_ATTACH_KEY, d)
 
     def clear(self, cid: str, reason: str = "") -> None:
         if self.get(cid) is None:

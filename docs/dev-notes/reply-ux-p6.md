@@ -15,8 +15,9 @@ Plan gốc: `plan-reply-ux.md` (nhánh kế hoạch), phần D1, D3, D5. Không 
   Lúc chạy: bỏ nếu có tin người mới hơn, hội thoại lưu trữ/đổi điều phối viên; đăng nhập còn bị chặn → chờ; cổng hạn mức còn đóng →
   hẹn lại tới lúc mở; hội thoại đang bận → thử lại sau 30 s. Đánh dấu bị xoá TRƯỚC khi submit (tối đa 1 lần/tin); run chạy lại mang
   `run_opts.manager_retry_of`. Audit `manager.turn_retry`. Cấu hình `manager.turn_retry.{enabled, network_delay_s, fallback_s}`.
-- Lệch plan: chưa có NÚT "Đổi tài khoản"/"Đăng nhập lại" trên web (island Điều phối đang được P4/P5 sửa nhiều, ngân sách JS sát trần) —
-  tin chỉ ghi đường dẫn "Cài đặt → Tài khoản AI"; payload `fail_class` đã có sẵn để vẽ nút sau.
+- (Đã xong ở F1, plan-reply-ux-followups) Web: tin lỗi tạm thời có nút «Thử lại ngay» (`POST /manager/retry_now`, chỉ chủ hội thoại —
+  `conv_block`) + link trang Tài khoản Claude (`lazy/work.js`, đọc `fail_class`); Telegram/Slack: nút URL «Đăng nhập lại» (khi có
+  `web.public_origin`) + «Đổi tài khoản» (khi > 1 tài khoản).
 
 ## D3 — task treo (`dispatch/stuck.py`, `hub.dispatcher.stuck`)
 - `_promote`: cha archived / `deleted_at` / không còn → task con `blocked`, `block_reason` bắt đầu bằng `dep_gone:` (event `task.status`
@@ -36,7 +37,8 @@ Plan gốc: `plan-reply-ux.md` (nhánh kế hoạch), phần D1, D3, D5. Không 
   `task_blocked` ngay (trước đó bị nén). Trả lời/huỷ xoá mục `tasks.stale_reported` của task.
 - RPC đọc `task.stuck{hours?, limit?}` (HUMAN_ONLY, OFFLOAD_READS) + CLI `cfharness task stuck [--hours] [--json]` (∈ HUB_HUMAN_ONLY_CLI):
   lý do `dep_gone|blocked|stale|needs_command|waiting_on_stuck`, lệnh cần chạy, câu hỏi đang chờ, lệnh gợi ý — không đổi gì.
-- Lệch plan: nhóm "Đứng yên" trên dải việc web (C2) thuộc P5.
+- Lệch plan (còn mở): dải việc web (C2) chưa có nhóm "Đứng yên" — task treo hiện qua câu hỏi "Cần bạn" (lệnh), tin `task_stale` cho
+  điều phối viên và `cfharness task stuck`.
 
 ## D5 — chat Telegram chết (`notify/telegram.py`, `chat/base.py`)
 - `permanent_chat_error`: 400 "chat not found" → `chat_not_found`; 403 bot bị chặn/đá/người dùng xoá tài khoản → `blocked`.
@@ -48,14 +50,15 @@ Plan gốc: `plan-reply-ux.md` (nhánh kế hoạch), phần D1, D3, D5. Không 
 - Hiển thị: `telegram.status.unreachable_chats` (id + mã lý do + giờ) → nhãn cạnh người được phép ở Cài đặt → Telegram; `hub doctor`
   mục `telegram_unreachable` (warning; error khi không chat nào trong tập nhận cảnh báo an ninh — cùng luật `security_chats()`: nhóm
   trong allowlist khi `allow_groups`, chưa có nhóm → chat riêng — còn tới được, hoặc không còn chat nào).
-- Lệch plan: chưa có banner web cho cảnh báo an ninh không có chat nhận (doctor đã báo error).
+- (Đã xong ở F5) Banner web "Cảnh báo an ninh không gửi được" (`badge.alerts_lost`) khi mọi chat nhận cảnh báo an ninh đều chết.
 
 Test: `tests/test_manager_retry.py`, `tests/test_task_stuck.py`, `tests/test_telegram_unreachable.py`.
 
 ## F5 (plan-reply-ux-followups) — hết ca biên
 - Chạy lại lượt chat: `ATTACH_OPT` (`run_opts.manager_attach_note`) = ghi chú ảnh/tệp của tin gốc (`images_note` + `files_note`, chỉ
   đường dẫn trong cwd hội thoại) → `attach_note` của mục chờ (chỉ khi tin được giữ là tin ĐẦU của run; tin steer không mang ghi chú) →
-  nối vào prompt lượt chạy lại.
+  nối vào prompt lượt chạy lại. Tin STEER có ảnh/tệp (không phải tin đầu của run): ghi chú lưu theo id tin ở
+  `hub_state manager.steer_attach` (50 mục mới nhất, `TurnRetry.note_steer_attach`) → `hold` lấy theo id tin được giữ.
 - Lớp `auth`: hẹn dò `claude auth status` mỗi `manager.turn_retry.auth_probe_s` (300 s; 0 = chỉ chờ event). Tới hạn → `_probe_auth`
   (async, ngoài luồng gọi; `fire` trả `waiting:auth_probe`); đăng nhập được → gỡ `auth_block` nếu còn (`auto_recheck`) + `fire(cid,
   "auth_probe")`; không → hẹn lại. Chữ ký `fire(cid, why)` không đổi.
@@ -63,6 +66,8 @@ Test: `tests/test_manager_retry.py`, `tests/test_task_stuck.py`, `tests/test_tel
   `unblock`, `create`, `link`. Mở lại task đã xong/lưu trữ (retry) xoá `done_at`.
 - `human_commands`: chỉ dòng `$ …`, khối mã shell (```bash/sh/zsh/console/powershell…) có dòng đầu giống lệnh, hoặc khối không khai
   ngôn ngữ có dòng đầu "lệnh + đối số" (không kết thúc `:`) KÈM từ gợi ý. Bỏ `lệnh` trong backtick một dòng.
+  Sau đó (leftovers): khối không ngôn ngữ cần từ đầu chữ thường/đường dẫn; bỏ khối/dòng trông như log (`_looks_like_log`: mức log,
+  mốc thời gian, Traceback, khung stack, từ đầu/từ thứ hai kiểu "Permission denied", "build failed") — cả khối shell khai rõ và dòng `$ …`.
 - `questions.open(actor=)`: câu hỏi từ lý do chặn ghi audit actor `hub:stuck`, kênh `hub`.
 - Banner "Cảnh báo an ninh không gửi được": `ChatBot.security_undeliverable()` (kênh bật + mọi `security_chats` ∈ `unreachable`) →
   `estop.get.alerts_undeliverable` (chỉ tên kênh) → `badge.alerts_lost` → `base.html` (mọi trang trừ Cài đặt).
