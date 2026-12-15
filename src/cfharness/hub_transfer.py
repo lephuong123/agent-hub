@@ -113,6 +113,7 @@ MACHINE_STATE = ("repo_locks", "repo_locks_shared", "browser_locks", "rate_limit
                  "accounts.claudeai",  # phiên claude.ai theo tài khoản — thư mục claude-config/ không bao giờ đi theo gói (gắn với máy)
                  # bản ≤ v0.2.32: server MCP lạ đã gặp ở run bỏ strict / trạng thái `claude mcp list` theo tài khoản — của máy cũ
                  "mcp.claude_seen", "mcp.claude_status",
+                 "hub_mcp.logins",  # dấu "đã đăng nhập OAuth" MCP tầng hub theo tài khoản — token nằm ở Keychain/claude-config của máy cũ
                  # `mcp.migrations`: hàng chờ xoá token OAuth hub sau khi chuyển (bản ≤ v0.2.30) — của máy cũ;
                  # danh sách MCP nguồn claude cần thêm/đăng nhập lại của lần nhập trước (MCP_CLAUDE_STATE)
                  "mcp.migrations", "import_mcp_claude",

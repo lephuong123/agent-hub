@@ -36,6 +36,9 @@ def attach(hub: "Hub") -> None:
     from .hub_layer import attach as _attach_hub_mcp  # MCP tầng hub (`hub.hub_mcp`, plan-parallel-perf-mcp-accounts §C)
 
     _attach_hub_mcp(hub)
+    from .hub_login import attach as _attach_hub_mcp_logins  # đăng nhập OAuth MCP tầng hub theo tài khoản (`hub.hub_mcp_logins`, §C.2)
+
+    _attach_hub_mcp_logins(hub)
     # H-12: bộ che theo GIÁ TRỊ — nạp mọi secret đã lưu
     try:
         secrets.preload()

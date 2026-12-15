@@ -4,7 +4,8 @@
 `mcp serve` (tiến trình MCP mỏng), `mcp snippet`/`mcp token` (chỉ in cấu hình/đọc file token cục bộ).
 KHÔNG sửa cấu hình Claude Code của người dùng — `mcp snippet` chỉ IN lệnh/JSON để người tự thêm.
 MCP bên thứ ba do claude quản lý (plan-mcp-claude-native PR7): `mcp list` chỉ liệt kê; thêm/gỡ/đăng nhập bằng `claude mcp …`.
-MCP tầng hub (§C, mcp_client/hub_layer.py): `mcp add|rm|enable|disable|hub-list|sync-accounts` (ghi = chỉ người).
+MCP tầng hub (§C, mcp_client/hub_layer.py): `mcp add|rm|enable|disable|hub-list|sync-accounts|login` (ghi = chỉ người). `mcp login <tên>
+--account <id|default>` = popup đăng nhập OAuth của web trên terminal: in link, đọc URL chuyển hướng bằng getpass (không hiện, không vào argv).
 """
 
 from __future__ import annotations
@@ -238,6 +239,8 @@ def cmd_mcp(ctx: Any) -> int:
         return _annotate_chrome(ctx)
     if act in ("add", "rm", "enable", "disable", "hub-list", "sync-accounts"):
         return _hub_mcp_cmd(ctx, act)
+    if act == "login":
+        return _hub_mcp_login(ctx)
     return EXIT_USER
 
 
@@ -274,7 +277,8 @@ def _hub_list_text(res: dict[str, Any]) -> str:
         lines.append("")
         lines.append("Phát tán sang tài khoản (server × tài khoản):")
         for sv in mx["servers"]:
-            cells = ", ".join(f"{a}={'có' if st == 'present' else 'THIẾU'}" for a, st in (sv.get("accounts") or {}).items())
+            lbl = {"present": "có", "logged_in": "đã đăng nhập"}
+            cells = ", ".join(f"{a}={lbl.get(st, 'THIẾU')}" for a, st in (sv.get("accounts") or {}).items())
             lines.append(f"  {sv.get('server')}: {cells or '-'}")
     return "\n".join(lines)
 
@@ -297,7 +301,7 @@ def _hub_mcp_cmd(ctx: Any, act: str) -> int:
         res = ctx.call("mcp.sync_accounts", {"name": a.name})
         st = {"present": "đã có", "added": "đã thêm", "error": "LỖI"}
         ctx.out(res, "\n".join(f"{r['account']:<14} {st.get(r['status'], r['status'])}" + (f" — {r['error']}" if r.get("error") else "")
-                                for r in res.get("results") or []) + "\nĐăng nhập OAuth mỗi tài khoản: claude mcp login " + a.name)
+                                for r in res.get("results") or []) + f"\nĐăng nhập OAuth mỗi tài khoản: cfharness mcp login {a.name} --account <id|default>")
         return EXIT_OK
     # add
     cmd = [x for x in (a.cmd or []) if x != "--"]
@@ -318,6 +322,45 @@ def _hub_mcp_cmd(ctx: Any, act: str) -> int:
     ctx.out(res, f"đã thêm MCP tầng hub {res.get('name')}" + "".join(f"\n  ! {w}" for w in res.get("warnings") or [])
             + ("\n  phát tán sang tài khoản: cfharness mcp sync-accounts " + str(res.get("name")) if a.mode == "accounts" else ""))
     return EXIT_OK
+
+
+def _hub_mcp_login(ctx: Any) -> int:
+    """Đăng nhập OAuth MCP tầng hub trên một tài khoản (RPC `mcp.login_*`): in link, đọc URL chuyển hướng (getpass), chờ kết quả."""
+    import time
+
+    from ..termsafe import one_line
+
+    a = ctx.args
+    res = ctx.call("mcp.login_start", {"name": a.name, "account": a.account})
+    lid = str(res.get("login_id") or "")
+    url = str(res.get("url") or "")
+    if not url.startswith("https://"):
+        ctx.call("mcp.login_cancel", {"login_id": lid})
+        _eprint("claude không đưa link https hợp lệ — thử lại")
+        return EXIT_USER
+    print(f"Mở link sau, đăng nhập và đồng ý cấp quyền (tài khoản {one_line(str(res.get('account')))}):\n\n  {one_line(url)}\n")
+    try:
+        code = getpass.getpass("Dán NGUYÊN URL chuyển hướng (http://localhost:…/callback?code=…; Enter trống = huỷ): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        code = ""
+    if not code:
+        ctx.call("mcp.login_cancel", {"login_id": lid})
+        print("đã huỷ lượt đăng nhập")
+        return EXIT_USER
+    ctx.call("mcp.login_code", {"login_id": lid, "code": code})
+    code = ""
+    deadline = time.monotonic() + 120
+    st: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        st = ctx.call("mcp.login_status", {"login_id": lid}) or {}
+        if st.get("state") not in ("pending", "verifying"):
+            break
+        time.sleep(1)
+    if st.get("state") == "done":
+        ctx.out(st, f"đã đăng nhập MCP {a.name} trên tài khoản {st.get('account')}")
+        return EXIT_OK
+    _eprint(f"chưa đăng nhập được ({st.get('state') or 'không rõ'}){': ' + one_line(str(st['error'])) if st.get('error') else ''}")
+    return EXIT_USER
 
 
 # ============================================================================ secret / audit / feedback
@@ -497,6 +540,9 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
         sp = ms.add_parser(verb, help=hlp, parents=[common])
         sp.add_argument("name")
     ms.add_parser("hub-list", help="liệt kê MCP tầng hub (+ ma trận phát tán server × tài khoản)", parents=[common])
+    lg = ms.add_parser("login", help="đăng nhập OAuth server mode=accounts trên một tài khoản", parents=[common])
+    lg.add_argument("name")
+    lg.add_argument("--account", default="default", help="id tài khoản Claude trong ma trận (mặc định: default = cấu hình claude mặc định)")
     an = ms.add_parser("annotate", help=f"ghi đè annotations tool Claude in Chrome (người đặt), vd: mcp annotate {CHROME} 'read_*' --read-only",
                        parents=[common])
     an.add_argument("name", choices=[CHROME], help="chỉ Claude in Chrome (MCP bên thứ ba không còn phân loại/hỏi duyệt)")

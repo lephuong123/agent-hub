@@ -101,6 +101,8 @@ METHOD_CAPS: Mapping[str, C] = {
     # MCP tầng hub (mcp_client/hub_layer.py): server nạp vào mọi run — chính sách của hub
     "mcp.hub_add": C.MANAGE_POLICY, "mcp.hub_update": C.MANAGE_POLICY, "mcp.hub_rm": C.MANAGE_POLICY, "mcp.hub_enable": C.MANAGE_POLICY,
     "mcp.sync_accounts": C.MANAGE_POLICY,
+    "mcp.login_start": C.MANAGE_POLICY, "mcp.login_code": C.MANAGE_POLICY, "mcp.login_status": C.MANAGE_POLICY,
+    "mcp.login_cancel": C.MANAGE_POLICY,
     # --- manage_secrets
     "secret.rm": C.MANAGE_SECRETS, "secret.set": C.MANAGE_SECRETS,
     # --- manage_ai_provider

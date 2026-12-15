@@ -3,6 +3,12 @@
 - "MCP của cfharness" (tầng hub, mcp_client/hub_layer.py, plan-parallel-perf-mcp-accounts §C): thêm/sửa/bật/tắt/xoá/phát tán qua
   `ACTIONS` (`hub_mcp_*` → RPC `mcp.hub_*`, HUMAN_ONLY, audit `web`, hộp xác nhận). Giá trị bí mật chỉ là `${TÊN}` chọn từ secret store
   (tên, không bao giờ giá trị); form chỉ có `?edit=<tên>` (không JS bắt buộc). Ma trận phát tán server × tài khoản (`mode=accounts`).
+- Đăng nhập OAuth theo ô ma trận (§C.2, mcp_client/hub_login.py): nút «Đăng nhập» → popup (`<dialog id="modal-dlg">` + partial htmx
+  `GET /mcp/login?name=&account=`, như popup Tài khoản AI) → form POST `/do/hub_mcp_login_start` (CSRF + khoá phiên) → `/mcp?login=<id>`
+  mở sẵn popup `GET /mcp/login/<id>`: link authorize (CHỈ chữ "Mở trang đăng nhập · <host>", `rel=noopener noreferrer`, chỉ https) + ô dán
+  URL chuyển hướng (`type=password`, `secret_fields` — không bao giờ vào trang xác nhận/HTML/audit) → `/do/hub_mcp_login_code`; trong popup
+  một ô nhỏ poll `GET /mcp/login/<id>?poll=1` mỗi 3 s (không đè ô đang dán) — trạng thái đổi → trả cả popup (`HX-Retarget: #modal-body`);
+  xong → `data-modal-done` (app.js đóng popup + tải lại `/mcp` để ô ma trận cập nhật).
 - "MCP theo tài khoản": danh sách THÔ, CHỈ ĐỌC các MCP server do `claude` quản lý theo từng tài khoản (như trước).
 
 MCP bên thứ ba do chính `claude` giữ (`claude mcp add/login`, connector claude.ai); hub không còn lớp chính sách nào (gán theo agent,
@@ -15,13 +21,21 @@ tin cậy, include/exclude/duyệt tool, annotations): mọi agent dùng mọi s
 
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import urlencode, urlsplit
 
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from ..rpc import DaemonUnavailable, RpcError
-from .app import err_text, render, rpc
+from .app import err_text, render, rpc, session_of, ws
+
+LOGIN_ID_RE = re.compile(r"^ml_[0-9a-f]{12}$")
+ACCOUNT_RE = re.compile(r"^(default|[A-Za-z0-9_\-]{1,40})$")
+SERVER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+OPEN_STATES = ("pending", "verifying")
 
 
 def accounts_view(res: Any) -> list[dict[str, Any]]:
@@ -54,12 +68,91 @@ async def mcp_page(request: Request) -> Response:
         secret_names = sorted(str(x.get("name")) for x in sl or [] if isinstance(x, dict) and x.get("name"))
     except (RpcError, DaemonUnavailable, OSError) as e:
         hub_error = err_text(e)
+    lid = str(request.query_params.get("login") or "")
+    autoopen = f"/mcp/login/{lid}" if LOGIN_ID_RE.match(lid) else None
     edit_name = str(request.query_params.get("edit") or "")
     edit = next((x for x in hub.get("servers") or [] if isinstance(x, dict) and x.get("name") == edit_name), None)
     total = sum(len(a["servers"]) for a in accounts)
     return await render(request, "mcp.html", {"nav": "mcp", "accounts": accounts, "total": total, "error": error, "hub": hub,
                                               "hub_error": hub_error, "secret_names": secret_names, "edit": edit,
-                                              "edit_form": form_values(edit), "runtimes": RUNTIMES})
+                                              "edit_form": form_values(edit), "runtimes": RUNTIMES, "login_autoopen": autoopen,
+                                              "open_logins": open_logins(hub), "login_url": login_url})
+
+
+# ------------------------------------------------------------------ đăng nhập OAuth theo tài khoản (popup)
+def login_url(name: str, account: str) -> str:
+    return "/mcp/login?" + urlencode({"name": name, "account": account})
+
+
+def open_logins(hub: Any) -> dict[str, str]:
+    """`mcp.hub_list.logins` → {"<server>|<tài khoản>": login_id} cho ô ma trận đang có lượt mở."""
+    out: dict[str, str] = {}
+    for x in (hub or {}).get("logins") or []:
+        if isinstance(x, dict) and LOGIN_ID_RE.match(str(x.get("login_id") or "")) and x.get("state") in OPEN_STATES:
+            out[f"{x.get('name')}|{x.get('account')}"] = str(x["login_id"])
+    return out
+
+
+def link_host(url: Any) -> str | None:
+    """Host của link authorize — chỉ https (không đưa `javascript:`/link lạ vào href)."""
+    u = str(url or "")
+    if not u.startswith("https://"):
+        return None
+    try:
+        return urlsplit(u).hostname or None
+    except ValueError:
+        return None
+
+
+async def _login_modal(request: Request, ctx: dict[str, Any]) -> Response:
+    sess = session_of(request)
+    ctx["csrf"] = sess.csrf if sess else ""
+    if request.headers.get("hx-request"):
+        return ws(request).templates.TemplateResponse(request, "_mcp_login_modal.html", ctx)
+    return await render(request, "mcp_login.html", {"nav": "mcp", **ctx})
+
+
+async def login_new(request: Request) -> Response:
+    """Popup bước 1: xác nhận mở lượt đăng nhập cho (server, tài khoản). Chỉ GET + vẽ form (ghi = POST /do/hub_mcp_login_start)."""
+    name = str(request.query_params.get("name") or "")
+    account = str(request.query_params.get("account") or "")
+    if not SERVER_RE.match(name) or not ACCOUNT_RE.match(account):
+        raise HTTPException(400, "Server hoặc tài khoản không hợp lệ")
+    label = account
+    try:
+        hub = await rpc(request, "mcp.hub_list", {}) or {}
+        label = next((str(a.get("label") or account) for a in (hub.get("matrix") or {}).get("accounts") or []
+                      if isinstance(a, dict) and a.get("id") == account), account)
+        busy = open_logins(hub).get(f"{name}|{account}")
+    except (RpcError, DaemonUnavailable, OSError):
+        busy = None
+    return await _login_modal(request, {"view": "start", "name": name, "account": account, "account_label": label, "busy": busy})
+
+
+async def login_view(request: Request) -> Response:
+    """Popup bước 2: trạng thái lượt (link + ô dán / đang kiểm / xong / lỗi). `?poll=1`: chỉ ô trạng thái nhỏ — đổi trạng thái thì trả
+    cả popup (HX-Retarget) để ô người đang dán không bị đè khi chưa có gì mới."""
+    lid = request.path_params["login_id"]
+    if not LOGIN_ID_RE.match(lid):
+        raise HTTPException(404, "Không có lượt đăng nhập này")
+    try:
+        st = await rpc(request, "mcp.login_status", {"login_id": lid}) or {}
+        error = None
+    except (RpcError, DaemonUnavailable, OSError) as e:
+        st, error = {"login_id": lid, "state": "gone"}, err_text(e)
+    state = str(st.get("state") or "gone")
+    poll = request.query_params.get("poll") == "1" and request.headers.get("hx-request")
+    since = str(request.query_params.get("s") or "")
+    ctx = {"view": "status", "lg": st, "state": state, "lid": lid, "host": link_host(st.get("url")), "error": error,
+           "done_to": "/mcp#mcp-hub"}
+    if poll and state == since and state in OPEN_STATES:
+        return ws(request).templates.TemplateResponse(request, "_mcp_login_poll.html", ctx)
+    resp = await _login_modal(request, ctx)
+    if poll:
+        resp.headers["HX-Retarget"] = "#modal-body"
+        resp.headers["HX-Reswap"] = "innerHTML"
+    return resp
+
 
 
 # ------------------------------------------------------------------ MCP tầng hub: form ↔ params
@@ -144,6 +237,37 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
                                                        "(claude mcp add --scope user)? Sau đó đăng nhập OAuth một lần trên mỗi tài khoản.")
 
 
+    # đăng nhập OAuth theo tài khoản (popup ma trận): start/code/cancel ∈ HUMAN_ONLY + MUTATING; `code` (URL chuyển hướng) chỉ ở POST cuối
+    actions["hub_mcp_login_start"] = Action("mcp.login_start", lambda f: {"name": _req(f, "name", "tên"), "account": _req(f, "account", "tài khoản")},
+                                            "Đã mở lượt đăng nhập — mở trang đăng nhập rồi dán URL chuyển hướng vào popup",
+                                            goto=_login_goto)
+    actions["hub_mcp_login_code"] = Action("mcp.login_code", lambda f: {"login_id": _login_id(f), "code": _code(f)},
+                                           "Đã gửi URL chuyển hướng cho claude — đang kiểm", goto=_login_goto, secret_fields=("code",))
+    actions["hub_mcp_login_cancel"] = Action("mcp.login_cancel", lambda f: {"login_id": _login_id(f)}, "Đã huỷ lượt đăng nhập MCP",
+                                             goto=lambda r, f: "/mcp#mcp-hub")
+
+
+def _login_id(f: Any) -> str:
+    v = str(f.get("login_id") or "")
+    if not LOGIN_ID_RE.match(v):
+        raise ValueError("lượt đăng nhập không hợp lệ")
+    return v
+
+
+def _code(f: Any) -> str:
+    v = str(f.get("code") or "").strip()
+    if not v:
+        raise ValueError("chưa dán URL chuyển hướng")
+    if any(c.isspace() for c in v) or len(v) > 8192:  # thông điệp lỗi KHÔNG chứa giá trị đã dán
+        raise ValueError("URL chuyển hướng không hợp lệ — chép NGUYÊN địa chỉ trên thanh trình duyệt")
+    return v
+
+
+def _login_goto(r: Any, f: Any) -> str:
+    lid = str((r or {}).get("login_id") or "") if isinstance(r, dict) else ""
+    return f"/mcp?login={lid}#mcp-hub" if LOGIN_ID_RE.match(lid) else "/mcp#mcp-hub"
+
+
 def _sync_ok(r: Any, f: Any) -> str:
     res = (r or {}).get("results") or []
     added = sum(1 for x in res if x.get("status") == "added")
@@ -161,5 +285,7 @@ def routes() -> list[Any]:
 
     return [
         Route("/mcp", mcp_page),
+        Route("/mcp/login", login_new),  # TRƯỚC /mcp/{rest:path}
+        Route("/mcp/login/{login_id}", login_view),
         Route("/mcp/{rest:path}", legacy_redirect, methods=["GET", "HEAD", "POST"]),
     ]

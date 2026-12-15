@@ -306,8 +306,22 @@ Chủ repo chốt Q2 (plan-parallel-perf-mcp-accounts §C, 2026-12-14): giữ t�
   có tầng 1). Không dựa vào thứ tự ưu tiên `--mcp-config` / user-scope của claude (chưa kiểm thật).
 - Server OAuth: `mode=accounts` — không nạp vào run; `mcp.sync_accounts` chạy `claude mcp add --scope user` với CLAUDE_CONFIG_DIR từng
   tài khoản (runner thay được; test dùng runner giả). Từ chối `${SECRET}` ở chế độ này (secret sẽ nằm dạng rõ trong `.claude.json`).
-  Ma trận server × tài khoản chỉ biết "đã thêm / chưa có" (đọc `.claude.json`), không biết đã đăng nhập OAuth chưa.
-- **Chưa làm:** popup đăng nhập OAuth qua PTY (`claude mcp login --no-browser`, dùng lại `accounts/login.py`) — người đăng nhập bằng
-  `claude mcp login <tên>` / `/mcp` trên từng tài khoản. Runtime gemini đã có trong `runtimes` nhưng chưa có runtime để nạp.
+  Ma trận server × tài khoản biết "đã thêm / chưa có" (đọc `.claude.json`) và "đã đăng nhập" khi đăng nhập qua popup của hub (dấu
+  `hub_state hub_mcp.logins`, ∈ `hub_transfer.MACHINE_STATE`; đăng nhập ngoài hub vẫn hiện "đã thêm" — hub không chạy `claude mcp list`).
+- **Đã làm (2026-12-15, nhánh `feat/mcp-oauth-login-popup`) — popup đăng nhập OAuth:** `mcp_client/hub_login.py` (`hub.hub_mcp_logins`)
+  chạy `claude mcp login <tên> --no-browser` (lệnh đã kiểm ở PR3 với 2.1.329, MỘT chỗ: `accounts/login.mcp_login_args`) trong PTY của
+  `accounts/login.py` với CLAUDE_CONFIG_DIR của ĐÚNG ô ma trận (mặc định → không đặt), env bỏ token/biến phiên Claude Code, cwd trung lập.
+  RPC `mcp.login_start{name, account}` → link · `mcp.login_code{login_id, code}` (URL chuyển hướng; gõ vào CLI ở NỀN, RPC trả ngay) ·
+  `mcp.login_status` · `mcp.login_cancel` — cả bốn HUMAN_ONLY, không MANAGER_ALLOWED, `studio/caps` = manage_policy; start/code/cancel
+  ∈ MUTATING (handler gỡ `code` trước audit; kết quả audit không có link), status là đọc (poll). Mỗi (server, tài khoản) một lượt
+  (thứ hai → Conflict), tổng ≤ 4, hết hạn 10 phút → giết cả nhóm tiến trình; claude tự xong qua callback localhost (đăng nhập trên trình
+  duyệt của chính máy hub) → `done`. Log chỉ ghi host. Web: nút «Đăng nhập» ở ô `present` → popup `#modal-dlg` (`/mcp/login?…` → POST
+  `/do/hub_mcp_login_start` → `/mcp?login=<id>` mở sẵn `/mcp/login/<id>`): link chữ cố định + host (`rel=noopener noreferrer`, chỉ https),
+  ô password dán URL (`secret_fields`), ô nhỏ poll 3 s (đổi trạng thái → `HX-Retarget: #modal-body`), xong → `data-modal-done` (app.js
+  đóng + tải lại trang). CLI `cfharness mcp login <tên> --account <id|default>` (getpass). Test `tests/test_mcp_oauth_login.py`
+  (`tests/fake_claude_mcp_login.py`, PTY thật), `tests/test_sec_auth.py::test_mcp_oauth_login_human_only`.
+  Cần kiểm với claude thật: chữ "thành công" của `claude mcp login` (regex `_MCP_OK_RE` — chưa quan sát được ở PR3) — CLI thoát mà
+  không khớp regex → lượt `failed` kèm gợi ý `claude mcp list`, không ghi dấu "đã đăng nhập".
+- Runtime gemini đã có trong `runtimes` nhưng chưa có runtime để nạp.
 - Chuyển hub: bảng đi theo hub.db trong gói (pathmap viết lại đường dẫn lệnh như mọi bảng thường); secret theo luật `transfer_secrets`;
   `hub doctor` báo server đang bật thiếu secret / thiếu lệnh trên máy mới.

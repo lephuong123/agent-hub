@@ -335,7 +335,19 @@
     var x = e.target.closest && e.target.closest("[data-modal-close]");
     if (x && mdlg && mdlg.open) mdlg.close();
   });
+  // popup báo xong (`[data-modal-done="<đường dẫn nội bộ>"]`, vd đăng nhập MCP theo tài khoản): đóng rồi tải lại trang đích để bảng cập nhật
+  function modalDone() {
+    var d = mbody && mbody.querySelector("[data-modal-done]");
+    var to = d && d.getAttribute("data-modal-done");
+    if (!to || !/^\/[A-Za-z0-9]/.test(to)) return;
+    setTimeout(function () {
+      if (mdlg.open) mdlg.close();
+      if (to.split("#")[0] === window.location.pathname + window.location.search) window.location.reload();  // chỉ khác #: href không tải lại
+      else window.location.href = to;
+    }, 1200);
+  }
   if (mdlg && mbody) {
+    mbody.addEventListener("htmx:afterSettle", modalDone);
     mdlg.addEventListener("close", function () { mbody.innerHTML = ""; });  // dừng poll trong popup (vd chờ đăng nhập)
     var auto = document.querySelector("[data-modal-autoopen]");
     if (auto) openModal(auto.getAttribute("data-modal-autoopen"));
