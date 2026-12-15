@@ -1178,6 +1178,15 @@ class RunManager:
 
             k = lock_key(str(lane["server"]), str(lane["root"]))
             return k, [k]
+        cwd, kind, extra = self._lock_workspace(run, agent)
+        lazy = self.locks.lazy_enabled(agent)
+        primary = self.locks.keys_for(cwd, kind, worktree=opts.get("worktree"), lazy=lazy) if cwd else []
+        keys = self.locks.keys_for(cwd, kind, worktree=opts.get("worktree"), extra_write_roots=extra, lazy=lazy)
+        return (primary[0] if primary else None), keys
+
+    def _lock_workspace(self, run: dict[str, Any], agent: dict[str, Any] | None) -> tuple[str | None, str, list[str]]:
+        """(cwd, kind, extra_write_roots) mà khoá tính trên — dùng chung cho `lock_keys` và `lazy_roots`."""
+        opts = run.get("run_opts") or {}
         extra = [str(x) for x in (opts.get("extra_write_roots") or []) if x]
         cwd, kind = run.get("cwd"), ("worktree" if opts.get("workspace_kind") == "worktree" else "dir")
         if cwd:
@@ -1185,9 +1194,22 @@ class RunManager:
                 cwd = None  # M7: scratch cố định của agent (hội thoại manager) — không phải repo người
         elif agent is not None and agent.get("workspace_default"):
             cwd, kind = agent["workspace_default"], "dir"
-        primary = self.locks.keys_for(cwd, kind, worktree=opts.get("worktree")) if cwd else []
-        keys = self.locks.keys_for(cwd, kind, worktree=opts.get("worktree"), extra_write_roots=extra)
-        return (primary[0] if primary else None), keys
+        return cwd, kind, extra
+
+    def lazy_roots(self, run: dict[str, Any], agent: dict[str, Any] | None) -> list[str]:
+        """Gốc khoá LƯỜI của run (B1 2026-12): workspace "đa repo" (thư mục không phải git chứa repo) + extra_write_roots — guard
+        (`GuardService.lazy_lock_check`) khoá repo/thư mục con lúc run GHI lần đầu vào đó. Rỗng = mọi khoá đã lấy lúc vào hàng."""
+        from .guard.locks import repo_lock_mode
+
+        if repo_lock_mode(self.hub.config) == "off":
+            return []
+        opts = run.get("run_opts") or {}
+        if opts.get("read_only") or (agent is not None and _agent_read_only(agent)) or opts.get("filehub_lane"):
+            return []
+        if not self.locks.lazy_enabled(agent):
+            return []
+        cwd, kind, extra = self._lock_workspace(run, agent)
+        return self.locks.lazy_roots(cwd, kind, extra)
 
     async def _check_cli_version(self, runtime: AgentRuntime, agent_id: str, run_id: str) -> str | None:
         v = await asyncio.to_thread(runtime.version)
@@ -1380,7 +1402,8 @@ class RunManager:
                     pass
             final = self.store.get_run(run_id) or {}
             if final.get("status") != "waiting_human":
-                self.locks.release_many(ar.lock_keys or [ar.lock_key], run.get("session_id"))
+                # + khoá LƯỜI guard lấy lúc ghi (B1 2026-12) — cùng vòng đời với khoá của run
+                self.locks.release_many([*(ar.lock_keys or [ar.lock_key]), *self.locks.lazy_held(run.get("session_id"))], run.get("session_id"))
             ar.done.set()
             w = self.waiters.pop(run_id, None)
             if w:

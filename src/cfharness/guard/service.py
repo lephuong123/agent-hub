@@ -978,6 +978,56 @@ class GuardService:
         return {"reason": f"Chrome đang được run khác dùng: {who} (runtime.claude.chrome.max_concurrent_runs)",
                 "message": f"[cfharness] Claude in Chrome is busy: another cfharness run is using the owner's Chrome ({who}).{fallback}"}
 
+    # ------------------------------------------------------------------ khoá LƯỜI theo repo (B1 2026-12, workspace-parallel)
+    async def lazy_lock_check(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext) -> dict[str, Any] | None:
+        """Run có workspace "đa repo" / extra_write_roots (`RunManager.lazy_roots`): lượt GHI đầu tiên vào một repo (hoặc thư mục con không
+        chứa repo) lấy khoá của nó cho SESSION (`WorkspaceLocks.lazy_key` + `try_acquire_lazy`). Session khác đang giữ → deny NGAY kèm lời
+        khuyên (không treo run, không mở approval — điều phối, không phải quyền; trust full cũng chịu). Tính đích + khoá (git, quét thư mục)
+        trong thread; lấy khoá đồng bộ trên loop. None = đi tiếp luồng guard. Lỗi → ném ra (fail-closed)."""
+        from .lazy_locks import write_targets
+        from .leases import FILE_WRITE_TOOLS
+
+        if tool_name not in FILE_WRITE_TOOLS and tool_name != "Bash":
+            return None
+        sid, rid = run.get("session_id"), run.get("id")
+        if not sid or not rid:
+            return None
+        runs = self.hub.runs
+        agent = self.hub.store.get_agent(run["agent_id"]) if run.get("agent_id") else None
+        locks = runs.locks
+        if not locks.lazy_enabled(agent):  # rẻ, trên loop: guard tắt / runtime khác → không có khoá lười
+            return None
+
+        def keys() -> list[tuple[str, bool]]:  # thread: `git rev-parse` + quét thư mục (cache 30 s) không chạy trên event loop
+            roots = runs.lazy_roots(run, agent)
+            if not roots:
+                return []
+            out: list[tuple[str, bool]] = []
+            for t in write_targets(tool_name, tool_input, str(ctx.cwd)):
+                k = locks.lazy_key(t, roots)
+                if k is not None and k not in out:
+                    out.append(k)
+            return out
+
+        want = [(k, tree) for k, tree in await asyncio.to_thread(keys) if not locks.covers(sid, k)]
+        if not want:
+            return None
+        if locks.try_acquire_many([k for k, _t in want], sid, rid, exact=[k for k, tree in want if not tree], lazy=True):
+            return None
+        bl = dict(locks.last_blockers or {})
+        hk, h = next(iter(bl.items())) if bl else (want[0][0], {})
+        wanted = str(h.get("wanted") or want[0][0])
+        holder_run = self.hub.store.get_run(h["run_id"]) if h.get("run_id") else None
+        who = f"agent {(holder_run or {}).get('agent_id') or '?'} (run {h.get('run_id') or '?'})"
+        from ..termsafe import one_line
+
+        shown = one_line(wanted, 200)
+        v = Verdict("uncertain", "repo_lock_busy", "file", f"{wanted} đang bị session khác ghi ({who}; khoá {hk})"[:500], [wanted[:300]])
+        self._record(run, channel, tool_name, tool_input, v, "deny", extra={"lazy_lock": {"key": wanted, "holder_key": hk}})
+        return {"decision": "deny", "lock_denied": "repo_lock_busy", "key": wanted,
+                "reason": (f"[cfharness] Repository {shown} is being modified by another session ({who}). Do not write there now and do not "
+                           "work around this with Bash: work on something else (another repository or another part of the task) or retry later.")}
+
     # ------------------------------------------------------------------ lease theo file (workspace-parallel E, guard.repo_lock: files)
     async def lease_check_async(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext) -> dict[str, Any] | None:
         """Như `lease_check` nhưng I/O (băm file, `git diff --cached`) chạy trong thread trước (`leases.io_needed` → `run_io`); phần đọc/ghi
@@ -1296,6 +1346,9 @@ class GuardService:
         # mẫu chặn theo repo chạy `git` (rev-parse + remote -v mỗi repo đã đặt) — tính trong thread, không chặn event loop ở mỗi lượt gọi tool
         rd = await asyncio.to_thread(self.repo_deny_patterns, hook_cwd or run.get("cwd") or os.getcwd())
         ctx = self.context_for(run, hook_cwd, repo_deny=rd)
+        lazy = await self.lazy_lock_check(run, channel, tool_name, tool_input, ctx)  # khoá lười theo repo (B1 2026-12) — trước lease (files: lấy khoá chia sẻ)
+        if lazy is not None:
+            return lazy
         lease = await self.lease_check_async(run, channel, tool_name, tool_input, ctx)  # điều phối file chung — TRƯỚC lối tắt trust (như khoá Chrome)
         if lease is not None:
             return lease

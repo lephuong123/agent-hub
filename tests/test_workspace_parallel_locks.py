@@ -418,6 +418,9 @@ async def test_b4_run_holds_cwd_and_extra_write_roots(make_hub, repo, tmp_path):
     other.mkdir()
     git(other, "init", "-q", "-b", "main")
     hub, rt = make_hub(lambda spec: {"hold": True})
+    # guard tắt (không có hook để khoá lười): extra_write_roots khoá lúc vào hàng, tất cả-hoặc-không như cũ. Có guard → khoá lười theo
+    # từng gốc lúc ghi (tests/test_parallel_locks.py::test_extra_write_roots_lazy_per_root)
+    hub.config.set("guard.enabled", False)
     for a in ("c1", "c2"):
         hub.agents.create({"id": a, "name": a})
     t1 = hub.tasks.create({"assignee": "c1", "title": "a", "body": "a", "workspace": {"kind": "dir", "path": str(repo), "extra_write_roots": [str(other)]}})

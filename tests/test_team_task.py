@@ -457,6 +457,7 @@ async def test_claim_is_atomic_across_connections(make_hub, hub_home):
 async def test_global_limit_and_member_limit(make_hub):
     hub, rt = make_hub(lambda spec: {"hold": True})
     hub.config.set("hub.max_concurrent_runs", 2)
+    hub.config.set("teams.default_max_in_progress", 1)  # mặc định 2 từ B3 2026-12 — test giữ kịch bản member_limit=1
     mk_team(hub, lead=False)
     hub.agents.update("writer", {"limits": {"max_concurrent_runs": 5}})
     ts = [hub.tasks.create({"team": "docs", "assignee": "writer", "title": f"t{i}", "body": "x", "priority": i}) for i in range(3)]
