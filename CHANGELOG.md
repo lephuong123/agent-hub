@@ -8,21 +8,62 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.54 — 2026-12-15
 
-- Điều phối viên tự trả lời lại sau lỗi tạm thời giờ thấy cả ảnh/tệp bạn gửi THÊM trong lúc nó đang làm (trước đây chỉ giữ đính kèm của tin đầu).
+Bản này chạy song song tốt hơn trên repo thật, nhẹ hơn khi hub chạy lâu, và thêm MCP do cfharness quản lý.
+
+### Chạy song song trên repo
+- **Thư mục cha nhiều repo không còn khoá cả cây (#301):** workspace là thư mục chứa nhiều repo (vd `~/Workspace`) giờ chỉ khoá đúng repo mà run ghi vào, lúc ghi lần đầu. Nếu repo đó đang có phiên khác ghi, tool bị từ chối với `repo_lock_busy` và run không bị treo. `extra_write_roots` cũng được khoá như vậy. Run chờ duyệt quá `guard.lock_release_waiting_s` (mặc định 15 phút) thì nhả khoá. Mỗi thành viên team mặc định làm 2 task cùng lúc (`teams.default_max_in_progress`).
+- **Repo đang bận không còn bắt việc phải chờ (#305):** task đứng một mình và run ad-hoc/lịch ghi vào một repo git mà session khác đang giữ khoá giờ được hub tự tách sang worktree riêng (nhánh `cfh/<task|run>`) và chạy ngay thay vì xếp hàng "Chờ thư mục". Task xong thì hub giao task "Merge: …" (cùng agent) để ghép nhánh về checkout chính. Run ad-hoc xong thì tóm tắt run ghi rõ nhánh để bạn tự merge. Hub không bao giờ commit/stash/merge trên checkout chính. Tắt: `cfharness config set workspace.isolate_busy false` (hoặc Cài đặt → Run & ngân sách).
+- **Task gốc nhiều repo (#309):** task tách việc mà các phần việc ghi vào nhiều repo git khác nhau giờ được hub mở MỘT nhánh tích hợp `cfh/<task gốc>/integration` cho MỖI repo. Phần việc của từng repo chạy song song trên worktree riêng và ghép vào nhánh của repo đó. Xung đột ở một repo chỉ sinh task "Merge: …" cho repo đó; repo kia vẫn ghép tiếp. Xong thì kết quả task gốc báo nhánh (và fast-forward nếu bật) theo từng repo. Lead chọn repo cho phần việc bằng trường `repo` (đường dẫn tương đối trong workspace của task gốc).
+- **Đo được mọi kiểu chờ (#294):** run xếp hàng vì thư mục/repo đang bị run khác giữ giờ hiện "Chờ thư mục (run khác đang giữ)" trên web thay vì chỉ "Xếp hàng". Task đang chờ hiện đã chờ bao lâu ("đã chờ 12m03"). `cfharness report` có thêm thời gian task không chạy theo lý do, thời gian chờ khoá thư mục, và thời gian guard/chờ duyệt theo từng tool (tách khỏi thời gian tool chạy thật).
+
+### MCP của cfharness (tầng hub)
+- **Thêm MCP một lần cho cả hub (#308):** dùng `cfharness mcp add <tên> --url <URL>`, `cfharness mcp add <tên> -- <lệnh> …`, hoặc trang MCP trên web. cfharness tự nạp server vào mọi run của agent Claude, Codex và Grok, và server không mất khi đổi tài khoản Claude.
+  - Giá trị bí mật chỉ là `${TÊN}` lấy từ secret store. Thiếu secret thì run bỏ server đó và báo `mcp.hub_unavailable`.
+  - Trùng tên với server của tài khoản thì server của cfharness thắng.
+  - Có thể giới hạn cho vài agent / runtime, bắt duyệt từng lần gọi, và dùng cho run local_only (stdio).
+  - Server OAuth (Notion, Atlassian…) dùng chế độ "phát tán sang tài khoản" (`cfharness mcp sync-accounts <tên>`) + ma trận server × tài khoản. Hub không giữ token OAuth.
+- **Đăng nhập OAuth MCP ngay trên web, từng tài khoản Claude (#310):** ở ma trận server × tài khoản (trang MCP), bấm «Đăng nhập» trên ô của server OAuth. Popup mở link đăng nhập, bạn dán lại URL chuyển hướng, popup tự cập nhật và ô chuyển sang «đã đăng nhập». Không còn phải chạy `claude mcp login` với `CLAUDE_CONFIG_DIR` của từng tài khoản trong terminal. Terminal: `cfharness mcp login <tên> --account <id|default>`. Token vẫn do claude giữ; URL chuyển hướng không bao giờ vào nhật ký kiểm toán.
+
+### Tài khoản AI và runtime
+- **Trang Tài khoản AI dạng thẻ + popup (#306):** Cài đặt → Tài khoản AI giờ là lưới thẻ đồng nhất (Claude · ChatGPT/Codex · Grok · Model local).
+  - Mỗi thẻ hiện trạng thái, tài khoản đang dùng, thanh hạn mức 5 giờ / 7 ngày, số run và chi phí hôm nay.
+  - Thêm tài khoản (chọn loại → đăng nhập/dán key → kiểm tra), đăng nhập bằng link + mã, đổi tên, xoá và "Dùng tài khoản này" đều làm trong popup.
+  - Popup "Chi tiết sử dụng" của từng tài khoản có: run, token vào-ra, chi phí (hoặc "gói thuê bao") hôm nay · 7 · 30 ngày; biểu đồ theo ngày; số lần chạm hạn mức và thời gian bị chặn; agent dùng nhiều nhất.
+  - Khi tài khoản đang dùng bị chặn hạn mức hơn 1 giờ, trang gợi ý tài khoản còn hạn mức. Bạn vẫn tự bấm đổi.
+  - Bảng đầy đủ cũ vẫn ở mục "Quản lý chi tiết & cấu hình".
+- **Chi phí và hạn mức tách đúng theo tài khoản của từng runtime (#295):** mỗi lượt chạy giờ ghi runtime (claude/codex/grok) và khoá tài khoản `<runtime>:<id>` (vd `claude:a_1234abcd`, `codex:machine`).
+  - "Chi phí hôm nay" ở thẻ tài khoản Claude không còn cộng nhầm lượt Codex/Grok.
+  - Hạn mức của Codex không còn đóng/mở cổng của tài khoản Claude: cổng của một tài khoản chỉ chặn việc của agent chạy trên đúng runtime đó.
+  - Xem theo tài khoản / runtime: `cfharness cost --by account` / `--by runtime`; trang Chi phí trên web có thêm bảng "Theo tài khoản AI".
+- **Runtime Gemini (thử nghiệm, tắt mặc định) (#307):** agent có thể chạy bằng Gemini CLI (`runtime: gemini`, tài khoản Google Business / Code Assist).
+  - Cách bật: `cfharness config set runtime.gemini.enabled true`, cài `npm i -g @google/gemini-cli`, rồi thêm tài khoản ở Cài đặt › Tài khoản AI › Gemini (link Google + dán mã; hoặc khoá API dự phòng lưu trong kho secret; project Google Cloud tuỳ chọn).
+  - Mọi tool của Gemini đều hỏi guard của hub (từ chối/lỗi/hết giờ = không chạy), và hạn mức gắn đúng tài khoản `gemini:<id>`.
+  - Chưa có: kết quả theo schema (Gemini không làm lead/reviewer/verifier), connector claude.ai, subagent, plugin. Điều phối viên vẫn chạy Claude/Codex/Grok.
+  - Hành vi mới mới được kiểm trên mã nguồn Gemini CLI 0.73.0. Cần chạy thử với tài khoản thật trước khi dùng rộng.
+
+### Hub nhẹ và ổn định hơn
+- **Event loop của daemon không còn đứng hình vì việc nền (#296):** phần đọc nặng của curation, graph quality, hồi quy, nhịp điều phối viên và I/O git/băm file của guard được chuyển ra khỏi event loop. Mỗi RPC qua socket không còn nạp mọi run 24 giờ, và câu quét cả bảng `runs` được thay bằng truy vấn có index. Kết quả giữ nguyên, chỉ đổi chỗ chạy.
+- **Hub nhẹ hơn khi chạy lâu (#304):**
+  - `cfharness audit verify` mặc định chỉ kiểm phần mới từ lần kiểm trước (`--full` = cả bảng). Hub tự kiểm cả bảng mỗi ngày ở nền.
+  - Event chi tiết/gỡ lỗi (hook, guard, trạng thái…) chỉ giữ 3 ngày (`retention.events_debug_days`); event quan trọng vẫn giữ 30 ngày.
+  - hub.db tự thu lại chỗ trống khi rảnh (ngoài giờ sao lưu).
+  - Chat Telegram/Slack không nhận được thông báo thì hiện ngay trên thẻ kênh. Slack ngừng gửi vào kênh không còn hoặc đã gỡ bot.
+- **Eval hỏng vì môi trường không còn chấm 0 (#302):** mẫu eval hỏng vì hết đăng nhập, rate limit, kẹt chờ duyệt hay quá giờ được tính là "không kết luận" thay vì điểm 0. Nhờ vậy hết các vụ rollback vì hồi quy giả. Run eval không bao giờ hỏi duyệt, proposal bị hoãn được thử lại giãn dần từ 1 giờ lên 24 giờ, và có thêm `cfharness eval health`.
+
+### Điều phối viên và sửa lỗi (#303)
+- Điều phối viên tự trả lời lại sau lỗi tạm thời giờ thấy cả ảnh/tệp bạn gửi THÊM trong lúc nó đang làm. Trước đây nó chỉ giữ đính kèm của tin đầu.
 - "Cần bạn chạy lệnh" không còn mở nhầm khi lý do chặn chỉ trích log hay thông báo lỗi (`ERROR …`, `Permission denied`, `build failed`, dòng có giờ).
 - `cfharness eval run` báo ngay "chưa chấm được lúc này" khi bộ chấm eval đang ngắt mạch hoặc Claude chưa đăng nhập, thay vì chạy rồi ra điểm 0.
 - Kiểm tra dịch vụ chuyển đổi Office báo đúng "không được phép" thay vì lỗi Broken pipe khi dịch vụ từ chối user.
-- **Task gốc nhiều repo:** task tách việc mà các phần việc ghi vào nhiều repo git khác nhau giờ được hub mở MỘT nhánh tích hợp `cfh/<task gốc>/integration` cho MỖI repo — phần việc của từng repo chạy song song trên worktree riêng, ghép vào nhánh của repo đó; xung đột ở một repo chỉ sinh task "Merge: …" cho repo đó (repo kia vẫn ghép tiếp); xong thì kết quả task gốc báo nhánh (và fast-forward nếu bật) theo từng repo. Lead chọn repo cho phần việc bằng trường `repo` (đường dẫn tương đối trong workspace của task gốc). Task gốc cũ đọc được nguyên, không migration.
-- **Đăng nhập OAuth MCP ngay trên web, từng tài khoản Claude:** ở ma trận server × tài khoản (trang MCP), bấm «Đăng nhập» trên ô của server OAuth (Notion, Atlassian…) → popup mở link đăng nhập, bạn dán lại URL chuyển hướng, popup tự cập nhật và ô chuyển sang «đã đăng nhập» — không còn phải chạy `claude mcp login` với `CLAUDE_CONFIG_DIR` từng tài khoản trong terminal. Terminal: `cfharness mcp login <tên> --account <id|default>`. Token vẫn do claude giữ; URL chuyển hướng không bao giờ vào nhật ký kiểm toán.
-- **Repo đang bận không còn bắt việc phải chờ:** task đứng một mình và run ad-hoc/lịch ghi vào một repo git mà session khác đang giữ khoá giờ được hub tự tách sang worktree riêng (nhánh `cfh/<task|run>`) và chạy ngay thay vì xếp hàng "Chờ thư mục"; task xong thì hub giao task "Merge: …" (cùng agent) để ghép nhánh về checkout chính, run ad-hoc xong thì tóm tắt run ghi rõ nhánh để bạn tự merge — hub không bao giờ commit/stash/merge trên checkout chính. Tắt: `cfharness config set workspace.isolate_busy false` (hoặc Cài đặt → Run & ngân sách).
-- **MCP của cfharness (tầng hub):** thêm MCP server một lần cho cả hub (`cfharness mcp add <tên> --url <URL>` / `cfharness mcp add <tên> -- <lệnh> …`, hoặc trang MCP trên web) — cfharness tự nạp vào mọi run của agent Claude, Codex và Grok, không mất khi đổi tài khoản Claude; giá trị bí mật chỉ là `${TÊN}` lấy từ secret store (thiếu secret thì run bỏ server đó và báo `mcp.hub_unavailable`), trùng tên server của tài khoản thì server của cfharness thắng, tuỳ chọn chỉ cho vài agent / runtime, bắt duyệt từng lần gọi, dùng cho run local_only (stdio). Server OAuth (Notion, Atlassian…) dùng chế độ "phát tán sang tài khoản" (`cfharness mcp sync-accounts <tên>`) + ma trận server × tài khoản; hub không giữ token OAuth. Lưu ý khi cập nhật: migration v46 (bảng `hub_mcp`) chạy tự động.
-- **Đo được mọi kiểu chờ:** run xếp hàng vì thư mục/repo đang bị run khác giữ giờ hiện "Chờ thư mục (run khác đang giữ)" trên web thay vì chỉ "Xếp hàng"; task đang chờ hiện đã chờ bao lâu ("đã chờ 12m03"); `cfharness report` có thêm thời gian task không chạy theo lý do, thời gian chờ khoá thư mục và thời gian guard/chờ duyệt theo từng tool (tách khỏi thời gian tool chạy thật). Lưu ý khi cập nhật: migration v43 (bảng `task_waits`, cột `tasks.wait_since`) chạy tự động.
-- **Chi phí và hạn mức tách đúng theo tài khoản của từng runtime:** mỗi lượt chạy giờ ghi runtime (claude/codex/grok) và khoá tài khoản `<runtime>:<id>` (vd `claude:a_1234abcd`, `codex:machine`); run Codex/Grok không còn mang id tài khoản Claude, nên "chi phí hôm nay" ở thẻ tài khoản Claude không còn cộng nhầm lượt Codex/Grok, và hạn mức của Codex không đóng/mở cổng của tài khoản Claude (cổng của một tài khoản chỉ chặn việc của agent chạy trên đúng runtime đó). Xem chi phí theo tài khoản / runtime: `cfharness cost --by account` / `--by runtime`; trang Chi phí trên web có thêm bảng "Theo tài khoản AI". Migration v44 tự điền cho lượt chạy cũ (lượt Codex/Grok trước đây không rõ tài khoản → để trống).
-- **Hub nhẹ hơn khi chạy lâu:** `cfharness audit verify` mặc định chỉ kiểm phần mới từ lần kiểm trước (`--full` = cả bảng; hub tự kiểm cả bảng mỗi ngày ở nền); event chi tiết/gỡ lỗi (hook, guard, trạng thái…) chỉ giữ 3 ngày (`retention.events_debug_days`), event quan trọng vẫn 30 ngày; hub.db tự thu lại chỗ trống khi rảnh (ngoài giờ sao lưu); chat Telegram/Slack không nhận được thông báo hiện ngay trên thẻ kênh, Slack ngừng gửi vào kênh không còn/bot đã bị gỡ. Lưu ý khi cập nhật: migration v45 chạy tự động; lần dọn đầu tiên trên hub cũ là một lượt VACUUM (01:00–06:00, khi không có run) có thể làm hub khựng vài chục giây.
-- **Trang Tài khoản AI dạng thẻ + popup:** Cài đặt → Tài khoản AI giờ là lưới thẻ đồng nhất (Claude · ChatGPT/Codex · Grok · Model local) — mỗi thẻ hiện trạng thái, tài khoản đang dùng, thanh hạn mức 5 giờ / 7 ngày, số run và chi phí hôm nay; thêm tài khoản (chọn loại → đăng nhập/dán key → kiểm tra), đăng nhập bằng link + mã, đổi tên, xoá, "Dùng tài khoản này" đều làm trong popup. Popup "Chi tiết sử dụng" từng tài khoản: run / token vào-ra / chi phí (hoặc "gói thuê bao") hôm nay · 7 · 30 ngày, biểu đồ theo ngày, số lần chạm hạn mức + thời gian bị chặn, agent dùng nhiều nhất. Khi tài khoản đang dùng bị chặn hạn mức hơn 1 giờ, trang gợi ý tài khoản còn hạn mức (bạn vẫn tự bấm đổi). Bảng đầy đủ cũ vẫn ở mục "Quản lý chi tiết & cấu hình".
-- **Runtime Gemini (thử nghiệm, tắt mặc định):** agent có thể chạy bằng Gemini CLI (`runtime: gemini`, tài khoản Google Business / Code Assist). Người bật bằng `cfharness config set runtime.gemini.enabled true`, cài `npm i -g @google/gemini-cli`, rồi thêm tài khoản ở Cài đặt › Tài khoản AI › Gemini (link Google + dán mã; hoặc khoá API dự phòng lưu trong kho secret; project Google Cloud tuỳ chọn). Mọi tool của Gemini đều hỏi guard của hub (từ chối/lỗi/hết giờ = không chạy), hạn mức gắn đúng tài khoản `gemini:<id>`. Chưa có: kết quả theo schema (Gemini không làm lead/reviewer/verifier), connector claude.ai, subagent, plugin; điều phối viên vẫn chạy Claude/Codex/Grok. Hành vi mới được kiểm trên mã nguồn Gemini CLI 0.73.0 — cần chạy thử với tài khoản thật trước khi dùng rộng (`docs/dev-notes/plan-gemini-runtime.md`).
+
+### Lưu ý khi cập nhật
+- Bốn migration chạy tự động lúc daemon khởi động: v43 (bảng `task_waits`, cột `tasks.wait_since`), v44 (runtime + khoá tài khoản cho lượt chạy; lượt Codex/Grok cũ không rõ tài khoản để trống), v45 (bảo trì DB), v46 (bảng `hub_mcp`).
+- Lần dọn đầu tiên trên hub cũ là một lượt VACUUM (01:00–06:00, khi không có run). Lượt này có thể làm hub khựng vài chục giây.
+- Workspace là thư mục cha nhiều repo không còn checkpoint, diff hay revert. Khoá lười chỉ áp khi guard bật và runtime là claude.
+- `workspace.isolate_busy` bật sẵn. Muốn giữ kiểu xếp hàng chờ thư mục như cũ thì tắt nó.
+- Runtime Gemini tắt mặc định. Phải tự bật và cài Gemini CLI.
 
 ---
 
