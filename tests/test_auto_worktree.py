@@ -144,6 +144,7 @@ async def test_knob_off_keeps_waiting_for_lock(make_hub, repo):
     h.config.set("workspace.isolate_busy", False)
     t1 = _task(h, "dev1", "First", repo)
     await settle(lambda: h.tasks.row(t1["id"])["status"] == "running")
+    await settle(lambda: len(rt.specs) == 1)  # "running" được đặt lúc claim, trước khi spawn
     t2 = _task(h, "dev2", "Second", repo)
     await settle(lambda: h.tasks.row(t2["id"])["wait_reason"] == "workspace_locked")
     assert "worktree" not in h.tasks.row(t2["id"])["workspace"] and len(rt.specs) == 1
