@@ -33,7 +33,8 @@
     } catch (_) {}
     try { fetch(ENDPOINT, { method: "POST", body: body, keepalive: true, credentials: "same-origin", headers: { "Content-Type": "text/plain" } }); } catch (_) {}
   }
-  setInterval(flush, FLUSH_MS);
+  // tab ẩn: không gửi theo nhịp (mỗi lô = một request → web đẩy perf.report lên daemon); lô còn lại gửi một lần lúc ẩn/đóng trang
+  setInterval(function () { if (document.visibilityState !== "hidden") flush(); }, FLUSH_MS);
   document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") flush(); });
   window.addEventListener("pagehide", flush);
 

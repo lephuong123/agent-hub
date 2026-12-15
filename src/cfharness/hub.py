@@ -116,6 +116,10 @@ class Hub:
         from .backup import attach as _attach_backup
 
         _attach_backup(self)
+        # Dọn chỗ trống hub.db khi rảnh (`hub.db_maintenance`: incremental_vacuum / VACUUM một lần, ngoài cửa sổ sao lưu) — db_maintenance.py
+        from .db_maintenance import attach as _attach_db_maintenance
+
+        _attach_db_maintenance(self)
         # Thư mục dùng chung với "Không gian số" (`hub.filehub`: giám sát binary sync, trạng thái, presence, steer, báo sau run) — filehub/
         from .filehub import attach as _attach_filehub
 

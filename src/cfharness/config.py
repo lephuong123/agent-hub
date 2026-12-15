@@ -54,6 +54,11 @@ DEFAULTS: dict[str, Any] = {
         # hardening H-09 (NFR-28, Q-10): event/transcript và stdout thô giữ 30 ngày (0/null = vĩnh viễn); cost tổng hợp,
         # ledger, snapshot, audit, guard_decisions giữ vĩnh viễn. Job retention chạy tối đa 1 lần / interval_s.
         "events_days": 30,
+        # §A.3 (plan-parallel-perf-mcp-accounts): event debug/detail (hook.event, guard.decision, status.update…) + loại ồn dưới đây chỉ
+        # giữ chừng này ngày (0/null = theo events_days); trừ events_keep_types (báo cáo/transcript còn đọc lại lâu hơn)
+        "events_debug_days": 3,
+        "events_short_types": ["usage.tick", "notify.failed"],
+        "events_keep_types": ["workspace.lock_acquired", "workspace.checkpoint", "audit.anchored", "reasoning.complete"],
         "raw_days": 30,
         "checkpoints_days": 30,  # checkpoints/<run>/ — cửa sổ `run revert` (giữ run chưa kết thúc hẳn)
         "interval_s": 3600,
@@ -673,6 +678,10 @@ DEFAULTS: dict[str, Any] = {
         "anchor_interval_s": 3600,  # neo (last_id, row_hash) vào HUB_HOME/audit-anchors.jsonl (+ metadata admin) mỗi chừng này giây + khi dừng
         "anchor_notify": False,  # Q4: gửi bản neo vào Telegram/Slack (event audit.anchored) — tắt mặc định
         "verify_on_start_rows": 1000,  # daemon khởi động kiểm chừng này dòng audit cuối + bản neo (0 = không kiểm)
+        # §A.2 (plan-parallel-perf-mcp-accounts): `audit verify` mặc định tăng dần; kiểm CẢ bảng ở nền mỗi chừng này giây (0 = tắt)
+        "full_verify_interval_s": 86400,
+        "full_verify_check_s": 600,  # nhịp xét "đến hạn chưa" của vòng kiểm cả bảng
+        "verify_cache_s": 60,  # kết quả kiểm tăng dần được nhớ chừng này giây khi audit_log không có dòng mới (0 = không nhớ)
         # L5 (A9, Q3): 0 = giữ audit vĩnh viễn trong DB (mặc định). N > 0 = dồn dòng của các THÁNG đã trọn trước (bây giờ − N ngày) ra
         # HUB_HOME/audit-archive/<yyyy-mm>.jsonl.gz (0600, giữ chuỗi băm, có MANIFEST.json) rồi mới xoá khỏi DB (audit_archive.py)
         "archive_after_days": 0,
@@ -697,6 +706,21 @@ DEFAULTS: dict[str, Any] = {
         "before_update": True,  # update.start tạo bản pre-update trước khi cài (để tự quay về DB khi migration đã tăng)
         "compresslevel": 5,
         "tick_s": 60,
+    },
+    # §A.3 (plan-parallel-perf-mcp-accounts, db_maintenance.py): thu lại chỗ trống của hub.db khi RẢNH — incremental_vacuum theo lô;
+    # DB cũ (auto_vacuum=NONE) → một lần VACUUM đầy đủ (chuyển sang INCREMENTAL) trong quiet_hours, tối đa mỗi full_interval_days.
+    # Không chạy khi có run, đang sao lưu/xuất gói, hay trong backup_margin_min phút trước lượt sao lưu theo lịch.
+    "db_maintenance": {
+        "enabled": True,
+        "check_s": 900,
+        "idle_s": 1800,  # không có hoạt động run trong chừng này giây
+        "min_free_mb": 64,
+        "min_free_ratio": 0.1,  # chỉ cho VACUUM đầy đủ
+        "full_interval_days": 7,
+        "quiet_hours": "01:00-06:00",  # giờ máy, chỉ cho VACUUM đầy đủ; "" = mọi lúc
+        "backup_margin_min": 30,
+        "incremental_pages": 2048,
+        "incremental_max_s": 30,
     },
     # Xuất/nhập hub (hub_transfer_web.py, web /hub-transfer): trần cỡ gói tải lên qua web (MB) — kiểm Content-Length trước khi nhận
     "transfer": {
