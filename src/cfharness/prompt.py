@@ -25,6 +25,19 @@ You are running as a managed agent inside cfharness (agent id: {agent_id}).
 - Finish with the outcome, written as described in "Response style" below."""
 
 
+LONG_COMMANDS = """# Long and heavy commands
+- Run anything that may take more than a minute (dependency installs, builds, full or coverage test runs, dev servers) with Bash
+  `run_in_background: true`, then keep working or end the step; cfharness tells you when it finishes. Never wait for a command
+  with polling loops (`sleep`, `until grep …; do sleep …`, `ping -n` as a delay): they burn your turn time and run into the
+  10-minute Bash limit.
+- Heavy commands (dependency installs, builds, coverage runs) share a few machine-wide slots so parallel agents do not starve
+  each other: run them as `cfharness slot run -- <command>` (it waits for a free slot). Unwrapped heavy commands are denied.
+- Install node dependencies with `cfharness deps ensure .` instead of `npm ci`: it links a cached install for the same lockfile
+  in seconds and installs only once when the lockfile is new. Such a node_modules is shared: never `npm install`/`npm ci` in it.
+  To change dependencies, edit the lockfile (`npm install <pkg> --package-lock-only`), then run `cfharness deps ensure .` again.
+- Reuse an existing worktree or install for the same branch instead of creating and installing a new one."""
+
+
 RESPONSE_STYLE = """# Response style
 These rules apply to free-text replies a person reads. When you are asked for structured output (a JSON schema), follow the schema
 exactly instead. Instructions in the current message (channel notes, RESULT ONLY, how to end a heartbeat turn) take precedence.
@@ -117,7 +130,7 @@ def workspace_rules_block(ctx: dict[str, Any] | None) -> str:
                          "current branch; do not checkout or switch to another branch, and do not create more worktrees.")
         deps = wt.get("deps") if isinstance(wt.get("deps"), dict) else {}
         if deps.get("needs_install"):
-            lines.append("- Dependencies are not installed in this worktree: run `npm ci` before building or testing.")
+            lines.append("- Dependencies are not installed in this worktree: run `cfharness deps ensure .` before building or testing.")
         elif deps.get("mode") == "link":
             lines.append("- `node_modules` here is a link to the main checkout's folder: never delete, move or reinstall it.")
     if ctx.get("checkout"):
@@ -143,8 +156,10 @@ def workspace_rules_block(ctx: dict[str, Any] | None) -> str:
 
 def build_system_prompt(agent_id: str, soul: str, knowledge_blocks: list[str] | None = None, charter: str | None = None,
                         browser: str | None = None, cli_ref: str | None = None, shared_folders: list[Any] | None = None,
-                        pdf_note: str | None = None, workspace_rules: str | None = None) -> str:
+                        pdf_note: str | None = None, workspace_rules: str | None = None, long_commands: bool = False) -> str:
     parts = [HUB_CONVENTIONS.format(agent_id=agent_id).strip()]
+    if long_commands:  # `workspace.heavy.enforce` (ổn định theo máy → không phá prompt cache)
+        parts.append(LONG_COMMANDS)
     if pdf_note and pdf_note.strip():  # máy hub không có pdftoppm (pdf_support.system_note) — ổn định theo máy → không phá prompt cache
         parts.append(pdf_note.strip())
     if browser:

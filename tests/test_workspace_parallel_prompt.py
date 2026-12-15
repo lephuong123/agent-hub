@@ -32,12 +32,12 @@ def test_block_worktree_context():
     assert b.startswith("# Workspace rules")
     assert "take precedence over any conflicting instruction in your Persona (SOUL)" in b
     assert "`cfh/root1234/sub5678`" in b and "based on `main`" in b and "isolated" in b
-    assert "npm ci" in b and "node_modules" not in b
+    assert "deps ensure" in b and "node_modules" not in b
     assert "git add -A" not in b  # không phải checkout dùng chung
     linked = workspace_rules_block({"worktree": {**META, "deps": {"mode": "link", "needs_install": False}}})
-    assert "npm ci" not in linked and "never delete" in linked and "node_modules" in linked
+    assert "deps ensure" not in linked and "never delete" in linked and "node_modules" in linked
     legacy = workspace_rules_block({"worktree": {}})  # kind `worktree` cũ (claude --worktree), không metadata
-    assert "current branch" in legacy and "npm ci" not in legacy
+    assert "current branch" in legacy and "deps ensure" not in legacy
 
 
 def test_block_main_checkout_context():
@@ -122,7 +122,7 @@ def test_context_reads_hub_worktree_metadata_from_task(hub, tmp_path):
     ctx2 = workspace_context(hub, {"id": "r2", "cwd": str(other), "task_id": t["id"]}, agent)
     assert "worktree" not in ctx2 and ctx2["checkout"] == "cwd"
     text, _ = system_prompt_for(hub, {"id": "r3", "cwd": wt, "task_id": t["id"]}, agent)
-    assert META["branch"] in text and "npm ci" in text
+    assert META["branch"] in text and "deps ensure" in text
 
 
 def test_system_prompt_for_and_config_off(hub, tmp_path):

@@ -851,6 +851,12 @@ DEFAULTS: dict[str, Any] = {
         # Luồng B (docs/dev-notes/workspace-parallel.md): phụ thuộc node của worktree hub tạo — link (package.json + lockfile giống hệt repo
         # chính → liên kết node_modules của repo chính), install (agent tự `npm ci`), none (không làm gì)
         "deps": "link",
+        # node_modules dùng chung theo lockfile (deps_cache.py, `cfharness deps ensure`): null = ~/.cache/cfharness-deps.
+        # PHẢI cùng ổ đĩa với worktree (chuyển node_modules vào cache bằng rename); khác ổ → cài tại chỗ.
+        "deps_cache": {"dir": None},
+        # lệnh nặng (cài phụ thuộc, build, test có coverage — slots.py, guard/heavy.py): tối đa `slots` lệnh chạy cùng lúc trên máy;
+        # enforce = guard từ chối lệnh nặng không đi qua `cfharness slot run --` và npm đổi node_modules dùng chung của cache.
+        "heavy": {"slots": 2, "enforce": True},
         # Luồng D (docs/dev-notes/workspace-parallel.md §D): tự cô lập task con của task gốc tách việc vào worktree riêng (nhánh
         # `cfh/<gốc>/<task>` tách từ nhánh tích hợp `cfh/<gốc>/integration`) rồi ghép lại khi xong. never = như cũ (task cùng repo
         # chờ khoá); auto = khi lead yêu cầu (`isolate`) hoặc repo đang có task mở khác cùng khoá; always = mọi task con ghi trên repo git.

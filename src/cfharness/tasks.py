@@ -247,7 +247,7 @@ class TaskService:
             warnings.append(lp)
         deps = meta.get("deps") or {}
         if deps.get("needs_install"):
-            warnings.append(f"worktree chưa có node_modules ({deps.get('reason')}): agent cần chạy `npm ci` trong worktree trước khi build/test")
+            warnings.append(f"worktree chưa có node_modules ({deps.get('reason')}): agent chạy `cfharness deps ensure .` trong worktree trước khi build/test")
         return out
 
     def _check_worktree_meta(self, meta: Any, path: str) -> dict[str, Any]:
