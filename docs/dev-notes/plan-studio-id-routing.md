@@ -1,0 +1,296 @@
+# Kế hoạch refactor: Studio theo StudioId (không tên miền riêng)
+
+## Tóm tắt quyết định
+
+**Chọn phương án 3: "Opaque-wildcard".** Mỗi Studio vẫn có origin riêng, nhưng origin được **sinh ra từ StudioId**: `https://st-<10 base32>.<studio_suffix>`. Cả realm chỉ có **một** bản ghi DNS wildcard và **một** luật ingress wildcard, đặt **một lần** lúc cài realm. Cả hai trỏ vào một router nhỏ. Router tra `Host → studio_id → web_port` trong DB.
+
+Lý do chọn phương án này:
+1. **Đúng yêu cầu chủ repo.** Studio chỉ còn là một dòng DB có khoá `studio_id`. Tạo, ngủ, đánh thức hay xoá Studio đều không gọi Cloudflare API, không sửa ingress, không kickstart tunnel. Slug bị bỏ hoàn toàn.
+2. **Không còn đường nào chạm vào domain khác.** `cname_upsert` (admind/cloudflare.py:68-78) và `DnsDelete` (admind/domain_steps.py:125-132) rời hẳn vòng đời Studio. Bản ghi tường minh (tools., viecnhom., bbvilla., vb., anh., lamlinh., tat., hub.) luôn thắng wildcard. Apex cchchn.com không bao giờ bị định tuyến tới hub.
+3. **Giữ ranh giới cách ly duy nhất mà trình duyệt thật sự bảo đảm: origin.** Hai phương án dùng chung origin (path prefix, hoặc chọn Studio theo phiên) đều làm mất ranh giới này. Khi đó chỉ cần một XSS, hoặc một web server Studio bị chiếm (server này chạy cùng uid với agent của Studio), là kẻ tấn công chiếm được **mọi** Studio mà người dùng là thành viên.
+4. **Ít sửa code nhất (~8 ngày).** UI web của hub giữ nguyên ~560 đường dẫn tuyệt đối, cookie, `ahub_k`, CSP. Không cần viết lại cơ chế cách ly trình duyệt.
+5. **UX tốt nhất.** Mở nhiều Studio ở nhiều tab cùng lúc được. Bookmark và link sâu hoạt động. Mobile không có trường hợp đặc biệt.
+
+## Bảng so sánh
+
+Điểm 1–10, 10 là tốt nhất. Cột "Công sức" càng cao càng ít việc.
+
+| Tiêu chí | 1. Path prefix `/s/<id>/` trên `hub.<zone>` | 2. Gateway chọn Studio theo phiên (`app.<zone>`) | **3. Wildcard origin theo StudioId** |
+|---|---|---|---|
+| Đơn giản (ưu tiên số 1) | 3 | 4 | **8** |
+| Cách ly giữa các Studio không tin nhau | 3 | 3 | **8** |
+| Không rủi ro cho domain/app khác | 10 | 9 | **9** |
+| Gánh nặng vận hành | 6 | 6 | **8** |
+| Công sức triển khai | 3 (~16 ngày) | 4 (~14 ngày) | **7 (~8 ngày)** |
+| UX (nhiều tab, bookmark, mobile) | 7 | 3 | **9** |
+| **Tổng** | 32 | 29 | **49** |
+
+Nhận xét từng phương án:
+- **Phương án 1:** không đụng DNS, nhưng gộp mọi Studio và cả portal vào một origin. Phải viết lại ~560 URL. Chỉ một lỗi DOM-XSS là lộ mọi Studio cùng tài khoản portal. **Loại.**
+- **Phương án 2:** không phải viết lại URL, nhưng không mở được hai Studio ở hai tab. Tab cũ có thể ghi nhầm vào Studio khác (confused deputy). Cách ly giữa các Studio phải tự làm lại bằng gateway. **Loại.**
+- **Phương án 3:** chỉ thêm đúng một thành phần (router) và một lần cấu hình DNS/ingress cho mỗi realm. Phần còn lại là xoá code. **Chọn.**
+
+Phương án 3 chỉ được 9 điểm ở tiêu chí "không rủi ro cho domain khác" vì wildcard bắt mọi tên chưa có bản ghi trong zone. Nếu tên đó gõ sai, router trả 404 thay vì NXDOMAIN. Bản ghi tường minh hiện có không bị ảnh hưởng.
+
+## Kiến trúc mới
+
+### URL
+
+| Thành phần | URL |
+|---|---|
+| Portal (giữ nguyên host) | `https://hub.<zone>/` |
+| Thẻ Studio / cổng vào | `https://hub.<zone>/s/<studio_id>` (ví dụ `/s/st_k7m2q9x4ab`) |
+| Quản lý Studio trên portal | `https://hub.<zone>/studios/<studio_id>/members\|invite\|role\|remove\|leave\|transfer\|progress` |
+| Origin của Studio | `https://st-<10 base32>.<studio_suffix>` (ví dụ `https://st-k7m2q9x4ab.trungtamdhs.com`) |
+| Handoff | `POST https://st-<id>.<suffix>/login/portal` (token nằm trong body, giữ như hiện nay) |
+| Bên trong Studio | không đổi: `/manager`, `/sse/...`, `/do/...`, `/static/...` ở gốc origin, không prefix |
+| Hết phiên hoặc Studio đang ngủ | 303 về `https://hub.<zone>/s/<studio_id>?next=<safe path>` |
+
+Quy tắc nhãn host:
+- `host_label(id) = "st-" + id[3:]`, vì `_` không hợp lệ trong hostname và chứng chỉ TLS.
+- Regex khớp chính xác `^st-[a-z2-7]{10}$`, chỉ chữ thường.
+- Ánh xạ hai chiều, không có trạng thái.
+
+`studio_suffix` là cấu hình của realm. Mặc định bằng `zone`, dùng wildcard cấp 1 `*.<zone>` vì Universal SSL của Cloudflare phủ sẵn. Biến thể cứng hơn là một domain đăng ký riêng (xem Câu hỏi 1). Không dùng `*.s.<zone>`, vì wildcard cấp 2 cần mua Advanced Certificate.
+
+### Thành phần
+
+1. **DNS (một lần mỗi realm):** một CNAME proxied `*.<studio_suffix>` → `<tunnel_id>.cfargotunnel.com`. Ngoài bản ghi này không còn ghi DNS nào.
+2. **Ingress tunnel của realm (file tĩnh, một lần):** ba luật theo thứ tự.
+   - `portal_host → 127.0.0.1:<portal_port>`
+   - `*.<studio_suffix> → 127.0.0.1:<router_port>`
+   - `http_status:404`
+
+   Hiện nay template chỉ có luật portal (realm/install.py:55-59).
+3. **Router `cfharness realm router`** (mới, `src/cfharness/realm/router.py`, khoảng 300 dòng):
+   - Chạy bằng LaunchDaemon `com.cfharness.router.<realm>` dưới user dịch vụ của realm, không bao giờ dưới user của Studio.
+   - Listen loopback trên `router_port`, lấy trong `port_range` của realm.
+   - Là tiến trình tách khỏi portal, để response của Studio (có thể độc hại) không bao giờ được xử lý trong tiến trình giữ khoá ký Ed25519.
+   - Không giữ secret nào. Đọc `portal.db` với `mode=ro`. Chỉ ghi `router.db` (bảng `router_hints`).
+4. **Portal:** sở hữu danh tính Studio, trạng thái, thành viên, đánh thức/hàng đợi và handoff.
+5. **admind (root):** chỉ còn việc OS user, cổng và launchd, với khoá là `studio_id`. Không còn bước domain nào.
+6. **Hub web của Studio:** giữ nguyên bố cục URL. `web.public_origin` được tính từ `studio_id`. Thêm khoá `web.portal.studio_id`.
+
+### Luồng request
+
+1. Người dùng đăng nhập portal (`__Host-cfh_<realm>`) rồi bấm vào một Studio, tới `/s/<studio_id>`.
+2. `PortalService.enter(acct, studio_id)` kiểm membership/role, rồi kiểm trạng thái:
+   - `sleeping`: chạy `_wake` và hiện trang chờ đánh thức. Logic giữ như portal/service.py:681-701, chỉ đổi khoá sang id.
+   - `ready`: `mint_handoff` với `aud=hub_id` và claim mới `sid=studio_id`, rồi auto-POST tới `https://st-<id>.<suffix>/login/portal`. CSP `form-action` mở đúng cho origin đó.
+3. Cloudflare khớp wildcard và đưa request qua tunnel tới router. Router lần lượt:
+   - Parse Host. Sai định dạng thì trả 404.
+   - Chạy `SELECT state, web_port FROM studios WHERE id=?`. Cache 2 s, chỉ áp cho Studio `ready`.
+   - `ready`: proxy stream tới `127.0.0.1:<web_port>`, giữ nguyên Host.
+   - `sleeping` hoặc `provisioning`: 303 về portal `/s/<id>?next=`. Router không tự đánh thức Studio, nên request ẩn danh không thể kích hoạt việc đánh thức.
+   - `deleted`, `locked`, `failed` hoặc không tồn tại: trả cùng một trang 404.
+   - Upstream từ chối kết nối: trả 502 kèm link về portal, và ghi `router_hints.stale_at` để tick của portal làm mới Studio đó.
+4. Hub kiểm tra handoff: Host đúng `public_origin`, Origin là portal, chữ ký, `iss`, `aud=hub_id`, **`sid == web.portal.studio_id`**, `exp`, `jti`, roster/role. Sau đó set cookie `__Host-ahub_web_<hash>` và trả 303 tới `/manager#k=…`.
+5. Từ đó mọi request đi theo đường trình duyệt → Cloudflare → tunnel → router → hub. SSE được stream không buffer.
+6. Khi hết phiên, hub trả 303 về `https://hub.<zone>/s/<studio_id>?next=…`. `slug_of` được thay bằng giá trị cấu hình.
+
+### Data model
+
+Khoá duy nhất là `studio_id` (`st_` + 10 ký tự base32, realm/ids.py:13,23).
+- **portal.db** là nguồn sự thật cho danh tính, tên, trạng thái và thành viên.
+- **sac.db** là nguồn sự thật cho tài nguyên máy, cùng khoá `studio_id`.
+
+**portal.db** (migration mới; không giữ tương thích ngược):
+
+| Bảng / cột | Trạng thái |
+|---|---|
+| `studios.id` PK, `name` (chỉ để hiển thị, không unique), `owner_account_id`, `state`, `roster_seq`, `job_id`, `last_active_at`, `created_at`/`updated_at`/`deleted_at` | giữ |
+| `studios.hub_id` (aud của handoff) | giữ |
+| `studios.web_port` | **thêm**, chép một lần từ kết quả `realm.studio_create`, sau đó không đổi |
+| `studios.slug` + UNIQUE (store.py:68) | **xoá** |
+| `studios.hub_ref` + index `studios_hub` (store.py:75) | **xoá** |
+| `memberships`, `invites`, add-ons, `sessions`, `accounts` | giữ (đã khoá theo studio_id) |
+| `router.db: router_hints(studio_id PK, stale_at)` | **thêm**, file riêng; chỉ router ghi, portal đọc |
+
+**sac.db** (admind/db.py):
+
+| Bảng / cột | Trạng thái |
+|---|---|
+| `hub_users.studio_id` | thành **UNIQUE NOT NULL** với hub của realm, là khoá tra cứu của mọi op `realm.*` (thay cho `hub_ref` ở ops_realm.py:41-46) |
+| `hub_users.id` | chỉ còn là PK nội bộ, không trả ra ngoài |
+| `hubs.web_port`, `hubs.mcp_port` | giữ (cấp phát bởi `_free_ports`, ops_realm.py:69-78) |
+| `hubs.hub_id` | bắt đầu ghi giá trị thật |
+| `domains`, `zones` | không bao giờ ghi hay đọc cho Studio realm; chỉ còn cho hub standalone cũ |
+
+**Cấu hình realm** (realm/config.py):
+- Thêm `studio_suffix` (mặc định bằng `zone`).
+- Thêm `router_port` (nằm trong `port_range`, không trùng `portal_port`; kiểm tra như :233-259).
+- `reserved_labels()` không còn dùng cho Studio.
+
+**Cấu hình hub của từng Studio:**
+- `web.public_origin = https://st-<id>.<suffix>` (giá trị tính ra).
+- `web.portal.studio_id` (mới).
+- `web.portal.realm|origin|pubkey` giữ nguyên.
+- `web.client_ip_header` giữ nguyên.
+
+**Bỏ hẳn:** slug (SLUG_RE ở ids.py:16,43-45; security.py:180-195), `fqdn`, `slug_check`, `confirm_slug`, `dns_record_id` và ingress theo từng Studio.
+
+## Đăng nhập & phân quyền (portal → Studio)
+
+- **Giữ handoff Ed25519.** Đây là cách duy nhất đưa phiên sang một origin khác. Token gồm `iss=realm id`, `aud=hub_id`, **`sid=studio_id` (mới, bắt buộc)**, `sub`, `role`, `exp ≤ 60 s`, `jti`, với cache chống replay trong `hub_state studio.portal_jti`.
+- **Ba lớp ràng buộc token vào đúng một Studio:** `aud=hub_id`, `sid`, và Host check (`is_public` + `bad_host`, studio/service.py:143-150). Studio A không thể dùng token của mình để vào B.
+- **Origin của `/login/portal`** chỉ được là portal hoặc chính Studio đó (web/portal.py:184-186), giữ nguyên.
+- **Cookie phiên hub** đổi tên thành `__Host-ahub_web_<hash>` (web/security.py:52-56, web/app.py:608, 890). Trình duyệt từ chối mọi cookie `__Host-` có thuộc tính Domain, nên chặn được cookie tossing từ Studio bên cạnh.
+- **Cấu hình mặc định `*.<zone>`:** portal và Studio cùng site, nên cookie SameSite=Strict vẫn được gửi trên lượt 303 sau handoff, như hiện nay (chú thích ở web/portal.py:200-202).
+- **Biến thể domain riêng:** lượt 303 là cross-site, nên cookie Strict sẽ không được gửi. `/login/portal` khi đó trả trang 200 kèm `static/handoff.js` để gọi `location.replace('/manager#k=…')`. Bật bằng cờ cấu hình.
+- **Phân quyền giữ nguyên ba lớp:**
+  1. Portal kiểm membership trước khi mint token.
+  2. Hub lấy role từ token.
+  3. Daemon tính `min(role phiên, role roster)` (studio/permissions.web_identity).
+
+  Roster và entitlements vẫn được đẩy qua admind `realm.members_push|entitlements_push`, nay khoá theo `studio_id`. `realm.sessions_revoke` giữ nguyên đường CLI hiện có.
+- **Router không kiểm quyền**, chỉ định tuyến. Quyết định quyền chỉ nằm ở portal và hub, để không có nơi thứ hai có thể lệch.
+
+## An ninh
+
+**Mô hình đe doạ:** coi web server của Studio A là thù địch. Nó do user của Studio cài (admind/lifecycle.py:104-121) và chạy cùng uid với agent, mà agent có thể được bật `trust_full` hoặc `gates.mode=off`.
+
+| Mối đe doạ | Biện pháp |
+|---|---|
+| A đọc `ahub_k` hoặc localStorage của B, đăng ký service worker trên B, chạy script "self" trong B | Origin tách riêng, đã chặn sẵn. COOP/CORP same-origin (web/app.py:123-133) |
+| A gửi request cùng site sang B (cookie SameSite vẫn đi kèm) | CSRF token + `k` (không đọc được cross-origin) + `origin_guard` chỉ cho `Sec-Fetch-Site ∈ {same-origin, none}` (app.py:395-405, 619-624). Giữ nguyên độ chặt. **Thêm test: không handler GET nào thay đổi trạng thái** |
+| Cookie tossing / cookie bombing `Domain=<suffix>` | Cookie hub đổi sang `__Host-`. Router chỉ chuyển tiếp cookie tên `__Host-ahub_web_*`, giới hạn header Cookie 8 KB, và bỏ mọi `Set-Cookie` có `Domain=` trong response của Studio |
+| Cookie admin portal `cfh_<realm>_admin` (Path=/admin, không `__Host-`, portal/app.py:~1137) bị che | Đổi sang `__Host-` trên host portal, kiểm path phía server |
+| Studio bị chiếm cài service worker bền trên chính origin của nó | Router bỏ header `Service-Worker-Allowed` và từ chối request có `Service-Worker: script` |
+| Studio bị chiếm bỏ header bảo mật | Router luôn ép HSTS, `X-Frame-Options: DENY`, COOP, `nosniff` |
+| PDF inline không có sandbox (web/file_pages.py:148-149) | Thêm `RAW_CSP` sandbox cho PDF |
+| Dò ID / trang giả trên host `st-` bên cạnh | ID có 50 bit ngẫu nhiên. 404 đồng nhất cho mọi ID không hợp lệ. Portal là lối vào duy nhất được quảng bá |
+| Header giả mạo IP | Router bỏ `X-Forwarded-*`/`Forwarded` do client gửi, tự đặt `X-Forwarded-Proto` và chuyển `CF-Connecting-IP` |
+| Agent gọi thẳng router hoặc Studio khác | Sandbox đã chặn TCP localhost. Thêm `router_port`, `router.db`, log router vào denyRead/denyWrite và `sensitive_regions`. `cfharness realm router` thành forbidden với agent |
+
+**Mất đi so với subdomain theo slug:**
+- URL không còn dễ đọc (`st-k7m2…` thay cho `ten-dep`).
+- Router thành thành phần tin cậy mới, nằm trên đường đi của mọi Studio.
+
+**Được thêm:**
+- Studio không còn khả năng chiếm hay xoá CNAME của app khác.
+- Mỗi lần tạo hoặc xoá Studio không còn khởi động lại tunnel.
+- Cookie phiên thành `__Host-`.
+- Token gắn với `sid`.
+- Đóng lỗ PDF inline.
+
+**Rủi ro vẫn còn với `*.<zone>`:** Studio vẫn cùng site với các app không liên quan trên cùng zone. Một Studio bị chiếm có thể đặt cookie `Domain=<zone>` lên các app này. Tình trạng này đã tồn tại với `<slug>.<zone>`; refactor không làm nặng thêm. Chỉ domain riêng mới đóng hẳn được (Câu hỏi 1).
+
+## Vận hành
+
+**Cài đặt một lần cho mỗi realm**, do người làm, admind không bao giờ làm việc này:
+1. Chạy `cfharness realm dns-wildcard --check <realm>`. Lệnh chỉ đọc: báo zone đã có bản ghi `*` chưa, liệt kê các bản ghi tường minh hiện có, và xác nhận không có bản ghi `st-*`.
+   - Nếu zone đã có `*`: **dừng**, chuyển sang phương án domain riêng.
+2. Thêm CNAME proxied `*.<studio_suffix>` → `<tunnel_id>.cfargotunnel.com` bằng tay trên dashboard, hoặc bằng `cloudflared tunnel route dns <tunnel> '*.<suffix>'` **không có `--overwrite-dns`**. Gỡ gợi ý `--overwrite-dns` ở ops_realm_admin.py:225.
+3. Thay file ingress của realm bằng ba luật (portal, wildcard → router, 404). Chạy `cloudflared ingress validate`, rồi kickstart tunnel **một lần**.
+4. Cài LaunchDaemon của router.
+
+**Bảo đảm cho domain không liên quan:**
+- Không đường code nào của Studio còn import `admind/cloudflare.py` hay `domain_steps.py`. Một test quét mã nguồn sẽ chặn việc này.
+- Bản ghi tường minh luôn thắng wildcard trong DNS, nên `tools.`, `viecnhom.`, `bbvilla.`, `vb.`, `anh.`, `lamlinh.`, `tat.`, `hub.` không đổi.
+- Nhánh apex/landing bị xoá khỏi `HostRouter` của portal (portal/app.py:134-157, 190). Ingress không có luật apex. Vì vậy apex cchchn.com không bao giờ tới hub, kể cả khi cấu hình sai.
+- Tunnel của các app khác không bị đụng tới.
+
+**Thay đổi hành vi trên toàn zone:** tên không tồn tại trong zone sẽ resolve tới router và nhận 404, thay vì NXDOMAIN. Cần kiểm `_dmarc`, SPF và MX là bản ghi tường minh. App mới vẫn cần bản ghi tường minh như trước.
+
+**Dọn Studio cũ (một lần):** lệnh `cfharness realm decommission-hostnames --realm <id>`.
+- Mặc định chạy thử (dry-run). Chỉ ghi khi có `--write`.
+- Chỉ xoá CNAME theo `dns_record_id` đã lưu, và chỉ khi target đúng `<tunnel_id>.cfargotunnel.com` của realm. **Không bao giờ khớp theo tên.**
+- Gỡ host khỏi ingress trong một lần sửa, kèm một lần kickstart.
+- Ghi lại `public_origin`/`studio_id` của từng hub.
+
+**Giám sát:**
+- Bỏ `hub_without_domain`, `orphan_ingress`, `check_domains` cho Studio realm (admind/health.py:49-126).
+- Thêm các kiểm tra: router sống; wildcard resolve đúng; probe `st-<id đã biết>` trả 200 và id ngẫu nhiên trả 404; cổng của từng Studio `ready` có trả lời trên loopback.
+- Log của router chỉ ghi metadata: `studio_id`, status, bytes, thời gian.
+- Theo dõi số kết nối SSE đồng thời và nâng `NumberOfFiles` của LaunchDaemon router.
+
+**Rollback:**
+- Router lỗi: sửa ingress về luật portal và kickstart tunnel. Studio tạm không vào được, portal vẫn chạy.
+- Rollback code: hub Studio chỉ đọc khoá cấu hình, nên có thể quay về bản trước nếu cần.
+- Không có tương thích ngược với slug, đúng như chủ repo yêu cầu.
+- Không có bước nào cần khôi phục DNS của app khác, vì không bước nào chạm tới chúng.
+
+## Thay đổi code theo module
+
+**Xoá**
+- `admind/studio_jobs.py:109-111,156-159`: bỏ `DomainStep`, `HttpsCheck` khỏi `studio.create` và `RevokeDomains` khỏi `studio.delete`.
+- `admind/lifecycle.py:228-256,270-285,412-424`: xoá các bước domain trên.
+- `admind/ops_realm.py:88-140`: bỏ kiểm slug/`reserved_labels`, yêu cầu `zones.cf_zone_id` (:103-105), `check_sub`, `fqdn`, insert/delete `domains` (:125-133), params `fqdn|domain_id|slug`. Bỏ `confirm_slug` (:243-255).
+- `admind/health.py:49-126`, `admind/ops_realm_admin.py:201-256`: bỏ các view và kiểm tra dựa trên `domains.sub` cho Studio realm.
+- `portal/service.py`: `slug_check` (:460-477), `studio_by_slug` (:420-421).
+- `portal/app.py`: `/studios/check` (:589-595), nhánh apex/landing (:134-157, 190).
+- `realm/ids.py:16,43-45`: `SLUG_RE`, `valid_slug`.
+- `realm/config.py:39-40,165-168`: dùng `RESERVED_LABELS` cho Studio.
+- `web/portal.py:111-116`: `slug_of`.
+
+**Sửa**
+- `realm/store.py`: migration bỏ `slug`, `hub_ref` và index `studios_hub`; thêm `web_port`.
+- `realm/config.py`: thêm `studio_suffix`, `router_port`.
+- `realm/install.py:55-59`: template ingress gồm portal, wildcard và 404; sinh plist router.
+- `admind/ops_realm.py`: mọi op `realm.*` tra theo `studio_id` (:41-46). `studio_create{studio_id, name, owner}` trả `{os_user, web_port, hub_id}`. `studio_list` trả `studio_id`/`state` (:148-154).
+- `admind/lifecycle.py:151-153` (ConfigStep): `web.public_origin = studio_origin(studio_id, suffix)` và `web.portal.studio_id`.
+- `admind/studio_jobs.py:91-102` (PortalConfigStep): thêm `studio_id`.
+- DoctorStep: chỉ `local_probe` với Host đã tính.
+- Allowlist cấu hình `ops_lifecycle.py:399`: thêm `web.portal.studio_id`.
+- `portal/service.py`:
+  - `create()` lưu `web_port`/`hub_id`, không còn slug.
+  - `enter()` trả action `studio_origin(id)+"/login/portal"` (:679).
+  - `mint_handoff` thêm `sid` (:703-712).
+  - Lời gọi admind (:620-651, :681-701) truyền `studio_id`.
+  - Tick đọc `router_hints`.
+- `portal/app.py`, `portal/members.py:75-77,314-315`, `portal/mailer.py:112-114`, các template `_studio.html`, `notice.html`, `invite_open.html`, `create.html:26`:
+  - Route `{slug}` → `{studio_id}`.
+  - CSP `form-action` theo `studio_origin` (:675-678).
+  - Form tạo Studio chỉ hỏi tên.
+  - Xác nhận rời/xoá bằng cách gõ tên Studio.
+  - Cookie admin đổi sang `__Host-` (:~1137).
+- `portal/handoff.py`, `studio/handoff.py`, `studio/service.py:130-177`: kiểm `sid == web.portal.studio_id`.
+- `studio/service.py:390-413` (`validate_setting`): nhãn đầu của `public_origin` phải bằng `host_label(web.portal.studio_id)`.
+- `web/portal.py:128-135`: `portal_url` = `<portal>/s/<studio_id>`. Thêm biến thể `static/handoff.js` cho domain riêng.
+- `web/security.py:52-56`, `web/app.py:608,890`: cookie `__Host-ahub_web_<hash>` trên host public.
+- `web/file_pages.py:148-149`: `RAW_CSP` cho PDF inline.
+- `guard/runtime.py` và classifier: thêm deny cho `router_port`, `router.db`, log router; `cfharness realm router` thành forbidden với agent.
+
+**Thêm**
+- `realm/ids.py`: `host_label`, `studio_id_of_label`, `studio_origin`.
+- `realm/router.py` + CLI `cfharness realm router`:
+  - Parse Host, đọc DB read-only.
+  - Proxy stream bằng httpx: body không buffer (tới `transfer.max_upload_mb`); SSE không timeout đọc và không gzip; báo hiệu ngắt kết nối từ client sang upstream.
+  - Lọc cookie và `Set-Cookie`, chặn service worker, ép header bảo mật, 303/404/502.
+- `realm/router_db.py`: bảng `router_hints`.
+- CLI `cfharness realm dns-wildcard --check`, `cfharness realm decommission-hostnames`.
+- Docs: viết lại `docs/dev-notes/plan-studio-portal.md` (§URL, §domain) và `studio-runbook.md`; thêm dòng vào CHANGELOG mục "Chưa phát hành".
+
+## Lộ trình PR
+
+| # | PR | Phạm vi | Test | Ước tính |
+|---|---|---|---|---|
+| 1 | **Định danh StudioId** | `realm/ids.py` (host_label…), migration `portal.db` (bỏ slug/hub_ref, thêm web_port), `sac.db` (`studio_id` NOT NULL UNIQUE), mọi op `realm.*` khoá theo `studio_id`, route/template/mailer của portal đổi sang `studio_id`, form tạo chỉ hỏi tên | `test_realm_ids` (ánh xạ hai chiều, regex), test portal/admind cập nhật, test xác nhận xoá bằng tên | 2 |
+| 2 | **Gỡ domain khỏi vòng đời Studio** | Xoá DomainStep/HttpsCheck/RevokeDomains, insert `domains`, yêu cầu zone, `check_sub`; ConfigStep tính `public_origin` từ id; sửa health | Test quét mã nguồn: job `studio.*` không import `cloudflare`/`domain_steps`/`tunnel`; test job create/delete không gọi CF giả | 1 |
+| 3 | **Router** | `realm/router.py`, plist, cấu hình `router_port`/`studio_suffix`, `router_hints`, template ingress | `tests/test_realm_router.py` với upstream giả: SSE, upload lớn stream, ngắt kết nối, `Set-Cookie Domain=` hiểm, `Service-Worker`, header giả, Host sai/hoa/`st-x`/`%2e`, Studio ngủ → 303, id lạ → 404 đồng nhất, kết nối bị từ chối → 502 + hint | 2.5 |
+| 4 | **Handoff `sid` + cứng hoá cookie** | Claim `sid`, kiểm ở hub, `portal_url` theo id, cookie `__Host-` (hub và admin portal), `RAW_CSP` cho PDF, biến thể `handoff.js`, deny của sandbox/classifier | Test sai `sid`/`aud`/Host → từ chối; test token của A dùng cho B; test không GET nào ghi trạng thái; test PDF có sandbox; ca classifier | 1.5 |
+| 5 | **Công cụ vận hành + docs** | `dns-wildcard --check` (chỉ đọc), `decommission-hostnames` (dry-run, khớp theo record id + target), runbook, CHANGELOG | Test decommission với CF giả: bản ghi cùng tên nhưng target khác thì không bị xoá; không có `dns_record_id` thì bỏ qua | 1 |
+| | **Tổng** | | | **~8 ngày** |
+
+PR1 và PR3 làm song song được. PR2 cần PR1. PR4 cần PR1 và PR3. Nghiệm thu thật (mỗi realm một lần): đặt wildcard, chạy decommission ở chế độ thử, đọc kế hoạch bằng mắt, rồi mới `--write`.
+
+## Rủi ro & câu hỏi cần chủ repo chốt
+
+1. **`studio_suffix`: dùng `*.<zone>` hay một domain đăng ký riêng?**
+   - Domain riêng đóng hẳn rủi ro cookie cùng site với app không liên quan và với portal, nhưng tốn một domain cho mỗi realm và cần thêm `handoff.js`.
+   - **Mặc định đề xuất:** `*.<zone>` cho tt. Với cc, dùng domain riêng nếu zone cchchn.com đã có bản ghi `*`, hoặc nếu chủ repo muốn tách khỏi website apex.
+2. **Zone đã có bản ghi wildcard chưa?** Nếu có thì không dùng được `*.<zone>`. **Mặc định:** chạy `dns-wildcard --check` trước. Gặp wildcard sẵn có thì tự động chuyển sang Câu hỏi 1 (domain riêng). Không bao giờ ghi đè.
+3. **Router chạy tiến trình riêng hay chung tiến trình portal?** Chung tiến trình thì bớt một LaunchDaemon và một cổng, nhưng response của Studio (có thể độc hại) sẽ được xử lý trong tiến trình giữ khoá ký. **Mặc định:** tiến trình riêng.
+4. **Studio đang ngủ khi bị truy cập trực tiếp:** trả 303 về portal (lộ rằng id tồn tại) hay 404? **Mặc định:** 303. ID có 50 bit ngẫu nhiên và portal đòi đăng nhập trước khi đánh thức.
+5. **Tên không tồn tại trong zone trả 404 thay vì NXDOMAIN:** chấp nhận không? **Mặc định:** chấp nhận, sau khi kiểm `_dmarc`/SPF/MX là bản ghi tường minh.
+6. **Studio realm đang chạy:** dọn bằng `decommission-hostnames` hay tạo lại từ đầu? **Mặc định:** dùng `decommission-hostnames`, chạy thử trước và duyệt từng bản ghi.
+7. **Desktop app (C1/C5) và admin directory:** vẫn liệt kê Studio với origin `st-…`? **Mặc định:** có. `admin_directory` giữ quy tắc "có `public_origin`" (admin_directory.py:97-108), không cần sửa thêm.
+8. **Router là điểm chịu lỗi chung (SPOF) cho mọi Studio của realm.** **Mặc định:** launchd `KeepAlive`, giới hạn kết nối theo Studio (ví dụ 64), và cảnh báo qua kênh admin khi router không có trong health check.
+9. **Hub standalone cũ (user macOS riêng, subdomain riêng):** giữ nguyên hay xoá luôn `domain_steps.py`/`cloudflare.py`? **Mặc định:** giữ module cho hub standalone, chặn bằng test để code realm không gọi tới. Thêm kiểm tra trong `cname_upsert` để từ chối ghi đè CNAME mà nó không tạo.
+
+## Đã chốt (chủ repo, 2026-12-07)
+
+Mọi câu hỏi ở mục trên theo **mặc định đề xuất**: `*.<zone>` cho tt (cc: kiểm `dns-wildcard --check`, có `*` sẵn → domain riêng);
+router là tiến trình riêng; Studio ngủ → 303 về portal; chấp nhận 404 thay NXDOMAIN; dọn bằng `decommission-hostnames` (dry-run trước);
+desktop/directory giữ quy tắc `public_origin`; router `KeepAlive` + trần kết nối + cảnh báo; giữ `domain_steps`/`cloudflare` cho hub
+standalone nhưng `cname_upsert` từ chối ghi đè CNAME nó không tạo.

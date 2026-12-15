@@ -2,7 +2,7 @@
 {% block css %}<link rel="stylesheet" href="/static/admin.css">{% endblock %}
 {% block header %}
 <header class="p-ctx">
-  <a class="p-ctx__realm" href="/admin">{% if logo %}<img class="p-ctx__logo" src="{{ logo }}" alt="">{% endif %}<span class="p-ctx__realm-name">{{ realm.display_name }} · Quản trị hệ</span></a>
+  <a class="p-ctx__realm" href="/admin"><img class="p-ctx__logo" src="{{ logo }}" alt=""><span class="p-wordmark p-wordmark--sm">cfharness</span><span class="p-ctx__sep" aria-hidden="true">/</span><span class="p-ctx__realm-name">{{ realm.display_name }} · Quản trị hệ</span></a>
   {% if admin %}<span class="p-ctx__account"><span class="p-avatar p-avatar--sm" aria-hidden="true">{{ (admin.name or admin.username) | initials }}</span><span class="p-ctx__who"><span class="p-ctx__name">{{ admin.name or admin.username }}</span><span class="p-ctx__email"><span class="p-chip p-chip--realm-admin">Quản trị hệ</span></span></span></span>
   <form action="/admin/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="p-btn p-btn--ghost p-btn--sm" type="submit">Đăng xuất</button></form>{% endif %}
 </header>
