@@ -297,3 +297,17 @@ có nút, hiện "trỏ về chính hub". Form agent: nhãn `claude` cạnh MCP 
 
 ## 5. Thứ tự đề xuất
 PR1 (an toàn, làm ngay) → PR0 spike → PR2 → PR3 → PR4 → PR5. Ước lượng: PR1 nhỏ; PR2–PR3 vừa; PR4 gỡ ~1.450 dòng + test OAuth/proxy (~30 test).
+
+## 6. Tầng 2 — MCP do cfharness quản lý (2026-12, đảo một phần PR7)
+Chủ repo chốt Q2 (plan-parallel-perf-mcp-accounts §C, 2026-12-14): giữ tầng 1 (server/connector của tài khoản Claude) như PR7, thêm tầng 2
+`mcp_client/hub_layer.py` — bảng `hub_mcp` (migration v46), hub nạp vào mcp.json của run (mọi runtime).
+- Trùng tên: tài liệu §C viết "server tài khoản vào `--disallowedTools mcp__<tên>__*`" — nhưng mẫu đó khớp CẢ tool của tầng hub cùng tên,
+  nên tầng hub được nạp dưới tên `<tên>-cfh` (tên tool `mcp__<tên>-cfh__…`), server tài khoản bị gỡ. Chỉ áp cho run claude (codex/grok không
+  có tầng 1). Không dựa vào thứ tự ưu tiên `--mcp-config` / user-scope của claude (chưa kiểm thật).
+- Server OAuth: `mode=accounts` — không nạp vào run; `mcp.sync_accounts` chạy `claude mcp add --scope user` với CLAUDE_CONFIG_DIR từng
+  tài khoản (runner thay được; test dùng runner giả). Từ chối `${SECRET}` ở chế độ này (secret sẽ nằm dạng rõ trong `.claude.json`).
+  Ma trận server × tài khoản chỉ biết "đã thêm / chưa có" (đọc `.claude.json`), không biết đã đăng nhập OAuth chưa.
+- **Chưa làm:** popup đăng nhập OAuth qua PTY (`claude mcp login --no-browser`, dùng lại `accounts/login.py`) — người đăng nhập bằng
+  `claude mcp login <tên>` / `/mcp` trên từng tài khoản. Runtime gemini đã có trong `runtimes` nhưng chưa có runtime để nạp.
+- Chuyển hub: bảng đi theo hub.db trong gói (pathmap viết lại đường dẫn lệnh như mọi bảng thường); secret theo luật `transfer_secrets`;
+  `hub doctor` báo server đang bật thiếu secret / thiếu lệnh trên máy mới.

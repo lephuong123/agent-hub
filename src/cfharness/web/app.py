@@ -2755,6 +2755,11 @@ from . import account_pages as _account_pages  # noqa: E402
 
 _account_pages.register_actions(ACTIONS, Action, _req)
 
+# MCP tầng hub (mcp_client/hub_layer.py): hub_mcp_add / update / rm / enable / disable / sync → RPC mcp.hub_* (HUMAN_ONLY) — trang /mcp
+from . import mcp_pages as _mcp_pages  # noqa: E402
+
+_mcp_pages.register_actions(ACTIONS, Action, _req)
+
 # Tài khoản ChatGPT (Codex) / Grok (runtime/accounts.py): rtacct_login / cancel / logout / refresh / config + thẻ ở Cài đặt → Tài khoản
 from . import runtime_account_pages as _rt_account_pages  # noqa: E402
 

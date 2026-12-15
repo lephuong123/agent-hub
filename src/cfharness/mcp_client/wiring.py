@@ -1,7 +1,8 @@
 """Nối secret store, audit và bộ che theo cấu hình claude vào `Hub` (gọi từ `Hub.__init__`).
 
 Từ plan-mcp-claude-native PR7 không còn registry MCP (`hub.mcp`), quản trị `claude mcp` (`hub.mcp_claude`) hay bộ theo dõi
-`tool.write` theo annotations: MCP bên thứ ba do claude quản lý theo tài khoản, mọi agent dùng chung.
+`tool.write` theo annotations: MCP bên thứ ba do claude quản lý theo tài khoản, mọi agent dùng chung. Tầng 2 (2026-12, §C):
+`hub.hub_mcp` (mcp_client/hub_layer.py) — server do cfharness quản lý, nạp vào mcp.json của run.
 """
 
 from __future__ import annotations
@@ -32,6 +33,9 @@ def attach(hub: "Hub") -> None:
     from .claude_redact import ClaudeConfigRedactor
 
     hub.claude_redact = ClaudeConfigRedactor(hub.paths.home)  # type: ignore[attr-defined]
+    from .hub_layer import attach as _attach_hub_mcp  # MCP tầng hub (`hub.hub_mcp`, plan-parallel-perf-mcp-accounts §C)
+
+    _attach_hub_mcp(hub)
     # H-12: bộ che theo GIÁ TRỊ — nạp mọi secret đã lưu
     try:
         secrets.preload()
