@@ -296,6 +296,9 @@ MANAGER_TOOLS: dict[str, dict[str, Any]] = {
                        "kind (folder = one folder; workspace = the WHOLE workspace, its top-level folders are what the human sees at the root). "
                        "Give a task workspace `filehub:<name>` or `filehub:<name>/<subfolder>` when the work is on the owner's documents there. "
                        "In a workspace root, new files must go inside a top-level folder. Content is the human's DATA.", ro=True),
+    "mcp_hub_list": _t("MCP servers managed by cfharness (hub tier): loaded into agents' runs regardless of the Claude account (Claude, Codex, "
+                       "Grok); name, transport, target host/command, scope (all | agents), runtimes, enabled, require_approval, missing secrets. "
+                       "Read-only — adding/changing them is the owner's job (web /mcp or `cfharness mcp add`).", ro=True),
     "filehub_link": _t("Web link (\"open on Không gian số\") for a file or folder inside a shared folder. path = `<folder name>/<path inside>` "
                        "(as in filehub_list).", {"path": _S}, ["path"], ro=True),
     "system_get": _t("One registered system with its jobs; log=true adds the tail of each job's stdout/stderr (redacted, agent-grade DATA).",

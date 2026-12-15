@@ -39,7 +39,7 @@ METHOD_CAPS: Mapping[str, C] = {
     "learn.policy_get": C.READ, "learn.proposal_get": C.READ, "learn.proposals": C.READ, "learn.review_get": C.READ,
     "learn.reviews": C.READ, "learn.show": C.READ, "learn.signals": C.READ, "learn.status": C.READ, "manager.capabilities": C.READ,
     "manager.conv_work": C.READ, "manager.conversations": C.READ, "manager.get": C.READ, "manager.history": C.READ, "manager.message_get": C.READ, "manager.mentions": C.READ, "mcp.events": C.READ,
-    "mcp.list": C.READ, "mcp.open_requests": C.READ, "mcp.run_status": C.READ, "mcp.task_events": C.READ, "memory.recall": C.READ,
+    "mcp.list": C.READ, "mcp.hub_list": C.READ, "mcp.open_requests": C.READ, "mcp.run_status": C.READ, "mcp.task_events": C.READ, "memory.recall": C.READ,
     "memory.search": C.READ, "office.status": C.READ, "perf.report": C.READ, "privacy.knowledge": C.READ, "privacy.status": C.READ,
     "provider.qualify_results": C.READ, "provider.qualify_status": C.READ, "provider.status": C.READ, "provider.waits": C.READ,
     "question.get": C.READ, "question.list": C.READ, "regression.list": C.READ, "report.cost": C.READ, "report.get": C.READ,
@@ -98,6 +98,9 @@ METHOD_CAPS: Mapping[str, C] = {
     "learn.policy_set": C.MANAGE_POLICY, "manager.set": C.MANAGE_POLICY, "privacy.declassify": C.MANAGE_POLICY,
     "privacy.lower": C.MANAGE_POLICY, "privacy.reset_knowledge": C.MANAGE_POLICY, "telemetry.flush": C.MANAGE_POLICY,
     "trash.purge": C.MANAGE_POLICY,
+    # MCP tầng hub (mcp_client/hub_layer.py): server nạp vào mọi run — chính sách của hub
+    "mcp.hub_add": C.MANAGE_POLICY, "mcp.hub_update": C.MANAGE_POLICY, "mcp.hub_rm": C.MANAGE_POLICY, "mcp.hub_enable": C.MANAGE_POLICY,
+    "mcp.sync_accounts": C.MANAGE_POLICY,
     # --- manage_secrets
     "secret.rm": C.MANAGE_SECRETS, "secret.set": C.MANAGE_SECRETS,
     # --- manage_ai_provider

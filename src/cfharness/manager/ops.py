@@ -333,6 +333,20 @@ class ManagerOps:
         fh = getattr(self.hub, "filehub", None)
         return fh.list() if fh is not None else []
 
+    def op_mcp_hub_list(self, a: dict[str, Any]) -> list[dict[str, Any]]:
+        """MCP tầng hub (chỉ đọc — ghi là việc của người): tên, kiểu, đích (host / lệnh), phạm vi, trạng thái. Không env/header."""
+        from urllib.parse import urlsplit
+
+        svc = getattr(self.hub, "hub_mcp", None)
+        out = []
+        for r in (svc.list() if svc is not None else []):
+            v = svc.view(r)
+            target = (urlsplit(r["url"]).hostname or "") if r["transport"] != "stdio" and r.get("url") else str(r.get("command") or "")
+            out.append({"name": r["name"], "transport": r["transport"], "target": target, "scope": r["scope"], "agents": r["agents"],
+                        "runtimes": r["runtimes"], "mode": r["mode"], "enabled": r["enabled"], "require_approval": r["require_approval"],
+                        "local_ok": r["local_ok"], "missing_secrets": v["missing_secrets"], "description": r.get("description")})
+        return out
+
     def op_filehub_link(self, a: dict[str, Any]) -> Any:
         fh = getattr(self.hub, "filehub", None)
         if fh is None:

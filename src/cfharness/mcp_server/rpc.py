@@ -37,6 +37,8 @@ MUTATING = frozenset(
         "run.start", "run.stop", "run.resume", "run.continue",
         "estop.set", "config.set", "auth.reset", "hub.shutdown",
         "mcp.run", "mcp.agent_create",
+        # MCP tầng hub (mcp_client/hub_rpc.py) — chỉ người; handler gỡ giá trị env/headers khỏi params trước khi audit
+        "mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts",
         "secret.set", "secret.rm",
         # tool hub-self `office_convert` (office/tools.py): ghi tệp kết quả vào cwd của run — audit mỗi lần chuyển
         "officeself.call",
@@ -636,6 +638,9 @@ def register_rpc(daemon: "Daemon") -> IntegrationRpc:
     from ..office.tools import register as _register_office  # tool hub-self office_convert + office.status
 
     _register_office(daemon)
+    from ..mcp_client.hub_rpc import register as _register_hub_mcp  # MCP tầng hub: mcp.hub_list|hub_add|hub_update|hub_rm|hub_enable|sync_accounts
+
+    _register_hub_mcp(daemon)
     for name in list(daemon.methods):
         if name in MUTATING and not name.startswith(NOT_AUDITED_PREFIXES):
             daemon.methods[name] = wrap_with_audit(daemon.hub, name, daemon.methods[name])

@@ -275,6 +275,7 @@ class GuardService:
             hub_socket=str(self.hub.paths.socket),
             git_probe=bool(self.hub.config.get("guard.git_probe")),
             hub_mcp_servers=self.hub_mcp_servers(),
+            hub_mcp_approval=self._hub_mcp_approval(),
             checkpoint_root=((run or {}).get("checkpoint") or {}).get("root") if ((run or {}).get("checkpoint") or {}).get("kind") == "git" else None,
             manager_run=str(((run or {}).get("run_opts") or {}).get("hub_self") or "") == "manager",
             local_only=bool(run) and _run_local_only(self.hub, run),
@@ -897,6 +898,11 @@ class GuardService:
         except Exception:  # best-effort: tài khoản lỗi → chỉ cấu hình mặc định
             log.debug("guard: không đọc được tài khoản claude đang dùng", exc_info=True)
         return dirs
+
+    def _hub_mcp_approval(self) -> frozenset[str]:
+        """MCP tầng hub có `require_approval` (nhớ trong `hub.hub_mcp` tới lần ghi kế tiếp — rẻ ở mọi guard.check)."""
+        svc = getattr(self.hub, "hub_mcp", None)
+        return svc.approval_names() if svc is not None else frozenset()
 
     def hub_mcp_servers(self) -> frozenset[str]:
         """H-18: tên server trong cấu hình claude (mặc định + tài khoản đang dùng) trỏ về CHÍNH hub — nhận theo lệnh

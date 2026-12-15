@@ -31,6 +31,8 @@ def _stub_list(env, monkeypatch, result: Any) -> list[tuple[str, Any]]:
     real = client.call
 
     async def fake(method, params=None, **kw):
+        if method.startswith("mcp.hub_"):  # MCP tầng hub (2026-12): tới daemon thật — tests/test_hub_mcp.py
+            return await real(method, params, **kw)
         if method.startswith("mcp."):
             calls.append((method, params))
             if method != "mcp.list":
@@ -75,7 +77,7 @@ async def test_list_grouped_by_account_with_error_and_empty(env, monkeypatch):
     assert "Tài khoản này chưa có MCP server nào" in html
     assert html.count("Tài khoản này chưa có MCP server nào") == 1  # tài khoản lỗi không hiện thêm trạng thái trống
     # hướng dẫn thêm server bằng claude + mọi agent dùng mọi server
-    for s in ("claude mcp add", "CLAUDE_CONFIG_DIR=", "claude mcp login", "/mcp</code>", "Mọi agent tự động dùng mọi MCP server"):
+    for s in ("claude mcp add", "CLAUDE_CONFIG_DIR=", "claude mcp login", "/mcp</code>", "tự nạp mọi\n  MCP server của tài khoản Claude đang chạy run"):
         assert s in html, s
     # chỉ đọc: không còn thao tác nào
     for gone in ("/do/mcp_", 'href="/mcp/', 'action="/mcp/', "Tin cậy", "Agent dùng"):

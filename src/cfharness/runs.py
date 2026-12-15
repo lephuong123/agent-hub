@@ -823,6 +823,13 @@ class RunManager:
             # cổng MCP HTTP của CHÍNH hub (đa instance: khác mặc định) — server loopback cổng này / tên dành riêng của hub = server hub
             account_mcp = _cs.all_servers(mcp_dir, _cs.config_port(hub))
             mcp_deny = [n for n, e in account_mcp.items() if e.get("hub") or _cs.is_hub_name(n)]
+        # MCP tầng hub (mcp_client/hub_layer.py, plan-parallel-perf-mcp-accounts §C): server do cfharness quản lý → mcp.json của run (mọi
+        # runtime). Thiếu secret → bỏ server + event `mcp.hub_unavailable`; trùng tên server tài khoản → tầng hub thắng (`<tên>-cfh`).
+        tier2 = self._hub_mcp_for_run(run, agent, local=bool(pspec.local or local_only),
+                                      account_names=set(account_mcp) - set(mcp_deny) if (agent.get("runtime") or "claude") == "claude" else set())
+        for miss in tier2.unavailable:
+            self.hub.publish(make_event("mcp.hub_unavailable", agent["id"], {"server": miss["server"], "reason": "secret_missing",
+                                                                            "missing": list(miss["missing"])[:10]}, run_id=run_id))
         # trust full (người đặt theo agent — guard/service.trust_set): bypassPermissions, không sandbox OS, không mẫu chặn tĩnh của hub
         # — TRỪ phần giam trong W khi workspace.confine bật (P2, Q4: docs/dev-notes/confine.md)
         trust = hub.guard.run_trusted({**run, "run_opts": opts})
@@ -866,7 +873,7 @@ class RunManager:
         # mcp.json: CHỈ server của hub (hub-guard, hub-self) — MCP bên thứ ba do claude tự nạp từ cấu hình của tài khoản
         servers: dict[str, Any] = {}
         tp = dict(agent.get("tool_policy") or {})
-        if (conn or open_mcp) and tp.get("tools") is not None and "ToolSearch" not in tp["tools"]:
+        if (conn or open_mcp or tier2.entries) and tp.get("tools") is not None and "ToolSearch" not in tp["tools"]:
             # `--tools` thiếu ToolSearch → CLI nhét schema MỌI tool MCP/connector vào ngữ cảnh (đo 2.1.310: 161k vs 15k token/lượt)
             tp["tools"] = list(tp["tools"]) + ["ToolSearch"]
         if mcp_deny:  # server trong cấu hình claude trỏ về CHÍNH hub (H-18): gỡ khỏi ngữ cảnh — agent không điều khiển hub qua MCP
@@ -876,6 +883,13 @@ class RunManager:
             tp["allowed_tools"] = [x for x in tp.get("allowed_tools") or [] if not any(
                 str(x) == f"mcp__{tool_server_name(n)}" or str(x).startswith(f"mcp__{tool_server_name(n)}__") for n in mcp_deny)]
             tp["disallowed_tools"] = list(dict.fromkeys(list(tp.get("disallowed_tools") or []) + pats))
+        if tier2.shadowed:  # server tài khoản trùng tên MCP tầng hub: gỡ khỏi ngữ cảnh — tầng hub (tên `<tên>-cfh`) thay thế
+            from .mcp_client.claude_source import tool_server_name
+
+            sh = [tool_server_name(n) for n in tier2.shadowed]
+            tp["allowed_tools"] = [x for x in tp.get("allowed_tools") or [] if not any(str(x) == f"mcp__{n}" or str(x).startswith(f"mcp__{n}__")
+                                                                                     for n in sh)]
+            tp["disallowed_tools"] = list(dict.fromkeys(list(tp.get("disallowed_tools") or []) + [f"mcp__{n}__*" for n in sh]))
         perm_tool = None
         env_extra: dict[str, str] = {}
         allowed_hooks = list(iso.get("allowed_hooks") or []) + observe_events + list((conn or {}).get("allowed_hooks") or [])
@@ -954,6 +968,12 @@ class RunManager:
                 mcp_ok = [f"mcp__{tool_server_name(n)}" for n in sorted(account_mcp) if n not in mcp_deny
                           and f"mcp__{tool_server_name(n)}__*" not in dropped]
                 tp["allowed_tools"] = list(dict.fromkeys(list(tp.get("allowed_tools") or []) + mcp_ok))
+            if tier2.entries and tp.get("permission_mode") not in ("plan", "bypassPermissions") and not opts.get("read_only"):
+                # MCP tầng hub: cùng lý do — không có kênh xin quyền thì claude -p từ chối tool MCP chưa cho phép
+                from .mcp_client.claude_source import tool_server_name
+
+                tp["allowed_tools"] = list(dict.fromkeys(list(tp.get("allowed_tools") or [])
+                                                         + [f"mcp__{tool_server_name(n)}" for n in sorted(tier2.entries)]))
             if web_allow:  # không có hook để lọc domain → tắt hẳn WebFetch + Chrome (fail-closed), không mở toang
                 tp["allowed_tools"] = [x for x in tp.get("allowed_tools") or [] if not str(x).startswith(("WebFetch", f"mcp__{CHROME_SERVER}"))]
                 static = list(dict.fromkeys(static + ["WebFetch", f"mcp__{CHROME_SERVER}"]))
@@ -1026,6 +1046,10 @@ class RunManager:
             servers[_HS] = add_fs_flag(servers[_HS], "browse")
         if valid_req_id(run.get("req_id")):  # L2: hook guard/observe gửi kèm req_id → guard.check cùng mã với lệnh tạo run
             env_extra = {**env_extra, ENV_REQ_ID: str(run["req_id"])}
+        for n, e in tier2.entries.items():  # MCP tầng hub (đã thay secret — mcp.json 0600, sandbox chặn agent đọc); không đè server của hub
+            if n not in servers:
+                servers[n] = e
+                allowed_mcp.append(n)
         mcp_path = rt_dir / "mcp.json"
         _write_json_0600(mcp_path, {"mcpServers": servers})
         sp_path = None
@@ -1121,6 +1145,24 @@ class RunManager:
         if not mcp_allowed(self.hub):  # plan-studio-portal S6b: Studio chưa có addon integrations.mcp → strict, không MCP/connector tài khoản
             return False
         return not (run.get("kind") in NON_WORK_KINDS or opts.get("learning_review") or opts.get("eval_overlay"))
+
+    def _hub_mcp_for_run(self, run: dict[str, Any], agent: dict[str, Any], *, local: bool, account_names: set[str]) -> Any:
+        """MCP tầng hub cho run (`hub.hub_mcp.for_run`). Run kỹ thuật (review/eval/curator/graph_extract, fork học, bản sao eval) và Studio
+        thiếu addon MCP: không nạp (giữ strict, tất định). Lỗi đọc bảng → không nạp (run vẫn chạy, cảnh báo)."""
+        from .mcp_client.hub_layer import RunTier2
+
+        svc = getattr(self.hub, "hub_mcp", None)
+        opts = run.get("run_opts") or {}
+        from .learning.review import NON_WORK_KINDS
+        from .studio.entitlements import mcp_allowed
+
+        if svc is None or run.get("kind") in NON_WORK_KINDS or opts.get("learning_review") or opts.get("eval_overlay") or not mcp_allowed(self.hub):
+            return RunTier2()
+        try:
+            return svc.for_run(agent, local=local, account_names=account_names)
+        except Exception:  # best-effort: bảng hỏng/thiếu → run chạy không có tầng 2 (không làm hỏng run vì MCP)
+            log.warning("run %s: không nạp được MCP tầng hub", run.get("id"), exc_info=True)
+            return RunTier2()
 
     def _account_mcp_dir(self, run: dict[str, Any], acct: tuple[str | None, Path | None]) -> Path | None:
         """CLAUDE_CONFIG_DIR của run nạp MCP: thư mục cấu hình riêng của tài khoản token đang dùng (`claude-config/<id>/`, nơi

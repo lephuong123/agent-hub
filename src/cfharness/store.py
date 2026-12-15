@@ -1075,6 +1075,10 @@ MIGRATIONS: list[str] = [
         BEGIN SELECT RAISE(ABORT, 'events là append-only (chỉ job retention xoá được event quá hạn)'); END;
     CREATE INDEX IF NOT EXISTS signals_kind_created ON signals(kind, created_at);
     """,
+    # v46 — MCP tầng hub (plan-parallel-perf-mcp-accounts §C, đảo một phần PR7): bảng `hub_mcp` = server MCP do cfharness quản lý, nạp vào
+    # mcp.json của run (claude/codex/grok) sau `secrets.resolve`. env/headers CHỈ giữ `${SECRET}` hoặc chữ thường không bí mật — không bao
+    # giờ token OAuth (server OAuth phát tán sang cấu hình claude của từng tài khoản, `mode=accounts`). Python để chạy lại an toàn.
+    "store.migrate_v46_hub_mcp",
 ]
 
 
@@ -1204,6 +1208,20 @@ def migrate_v44_runs_account_key(conn: sqlite3.Connection) -> None:
         WHERE account_key IS NULL AND started_at IS NOT NULL""")
     conn.execute("UPDATE runs SET account_id = NULL WHERE account_id IS NOT NULL AND COALESCE(runtime, 'claude') <> 'claude'")
     conn.execute("CREATE INDEX IF NOT EXISTS runs_account_key ON runs(account_key, ended_at)")
+
+
+def migrate_v46_hub_mcp(conn: sqlite3.Connection) -> None:
+    """Bảng `hub_mcp` (mcp_client/hub_layer.py). `scope` = all|agents (`agents` = JSON danh sách id); `runtimes` = JSON danh sách
+    claude|codex|grok|gemini; `mode` = run (nạp vào mcp.json của run) | accounts (phát tán `claude mcp add --scope user` sang cấu hình
+    claude của từng tài khoản — server OAuth, hub không giữ token)."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS hub_mcp (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, "
+        "transport TEXT NOT NULL CHECK (transport IN ('stdio','http','sse')), command TEXT, args TEXT NOT NULL DEFAULT '[]', url TEXT, "
+        "env TEXT NOT NULL DEFAULT '{}', headers TEXT NOT NULL DEFAULT '{}', scope TEXT NOT NULL DEFAULT 'all' CHECK (scope IN ('all','agents')), "
+        "agents TEXT NOT NULL DEFAULT '[]', runtimes TEXT NOT NULL DEFAULT '[\"claude\",\"codex\",\"grok\",\"gemini\"]', "
+        "mode TEXT NOT NULL DEFAULT 'run' CHECK (mode IN ('run','accounts')), local_ok INTEGER NOT NULL DEFAULT 0, "
+        "require_approval INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, description TEXT, created_by TEXT, "
+        "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
 
 
 # Migration bằng Python: phần tử MIGRATIONS là "module.hàm" trong gói cfharness (không khoảng trắng) với một trong các tiền tố này.
