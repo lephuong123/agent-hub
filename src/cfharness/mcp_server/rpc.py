@@ -391,7 +391,9 @@ class IntegrationRpc:
 
     async def audit_verify(self, p: dict[str, Any]) -> dict[str, Any]:
         """L4: kiểm chuỗi băm + bản neo (HUMAN_ONLY, chỉ đọc) — luồng phụ, kết nối SQLite chỉ đọc riêng. Gãy → `audit.tamper_detected`.
-        L5: `archive=true` còn kiểm các file trong `audit-archive/` (sha256 + chuỗi + nối liền)."""
+        L5: `archive=true` còn kiểm các file trong `audit-archive/` (sha256 + chuỗi + nối liền).
+        §A.2: mặc định TĂNG DẦN từ dòng cuối đã kiểm liền mạch (`AuditChain.default_since`; chưa có → cả bảng); `full=true` = cả bảng;
+        `since_id` = từ dòng đó. Kết quả tăng dần nhớ `audit.verify_cache_s` giây khi bảng không có dòng mới (`cached: true`)."""
         since = p.get("since_id")
         if since is not None:
             try:
@@ -399,10 +401,24 @@ class IntegrationRpc:
             except (TypeError, ValueError):
                 raise HubError("since_id phải là số nguyên", code=-32602) from None
         chain = self.hub.audit_chain  # type: ignore[attr-defined]
-        res = await asyncio.to_thread(chain.verify, since_id=since, report=False, archive=bool(p.get("archive")))
+        full, archive = bool(p.get("full")), bool(p.get("archive"))
+        mode = "since" if since is not None else "full"
+        if since is None and not full:
+            since = chain.default_since()
+            mode = "incremental" if since is not None else "full"
+        key = (mode, since, archive)
+        if mode == "incremental":
+            hit = chain.cached(key)
+            if hit is not None:
+                return {**hit, "last_full": chain.last_full()}
+        res = await asyncio.to_thread(chain.verify, since_id=since, report=False, archive=archive)
         if not res["ok"]:
             chain.report(res)
-        return res
+        chain.note_result(res, full=mode == "full")
+        res = {**res, "mode": mode}
+        if mode == "incremental":
+            chain.remember(key, res)
+        return {**res, "last_full": chain.last_full()}
 
     def feedback_record(self, p: dict[str, Any]) -> dict[str, Any]:
         run = self._find_run(_req(p, "run_id"))

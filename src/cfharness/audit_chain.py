@@ -22,6 +22,12 @@ Không neo vào `integrity_baseline`: bảng đó nằm ngay trong hub.db, ai s�
 Kiểm (`verify_db`): duyệt theo id, báo chỗ gãy ĐẦU TIÊN (`unhashed_row`, `id_gap`, `prev_mismatch`, `hash_mismatch`) + đối chiếu các bản neo
 gần nhất (`anchor_missing` = id đã neo không còn → bị xoá; `anchor_mismatch` = băm khác → bị sửa rồi tính lại chuỗi). Gãy → event
 `audit.tamper_detected` (payload chỉ id/mã lý do) + dòng audit cùng tên. Daemon khởi động kiểm phần đuôi (`audit.verify_on_start_rows`).
+
+Kiểm TĂNG DẦN (plan-parallel-perf-mcp-accounts §A.2): RPC `audit.verify` không tham số chỉ kiểm từ dòng cuối đã kiểm LIỀN MẠCH thành công
+(`hub_state audit.verified_through`, mỗi lượt vẫn đối chiếu lại các bản neo gần nhất) — trước đây mỗi lời gọi duyệt cả bảng (~4,5 s/lần trên hub
+thật). `full=true` (CLI `--full`) = cả bảng. Kiểm cả bảng định kỳ ở nền (`audit.full_verify_interval_s`, mặc định 1 ngày, luồng phụ, bỏ lượt khi
+đang sao lưu/xuất gói) — bắt được dòng CŨ bị sửa nội dung mà không tính lại băm (kiểm tăng dần không đọc lại dòng đó). Kết quả tăng dần giống
+hệt trong `audit.verify_cache_s` giây (bảng không có dòng mới) → trả bản nhớ (`cached: true`). Chuỗi gãy → xoá mốc, lần sau kiểm cả bảng.
 """
 
 from __future__ import annotations
@@ -191,6 +197,7 @@ def verify_chain(conn: sqlite3.Connection, *, since_id: int | None = None, tail:
     elif tail is not None:
         mx = conn.execute("SELECT MAX(id) FROM audit_log").fetchone()[0] or 0
         start = max(1, int(mx) - max(1, int(tail)) + 1)
+    out["start_id"] = start
     cur = conn.execute(f"SELECT {_SELECT_COLS} FROM audit_log WHERE id < ? ORDER BY id DESC LIMIT 1", (start,))
     prev = _as_dict(cur, cur.fetchone())
     started = bool(prev and prev.get("row_hash"))
@@ -369,6 +376,11 @@ class AuditChain:
         self._task: asyncio.Task[Any] | None = None
         self._last_anchor_id: int | None = None
         self.last_verify: dict[str, Any] | None = None
+        self._verify_task: asyncio.Task[Any] | None = None
+        self._cache: tuple[float, Any, dict[str, Any]] | None = None  # (lúc, khoá, kết quả) của lần kiểm tăng dần gần nhất
+
+    VERIFIED_STATE = "audit.verified_through"
+    FULL_STATE = "audit.last_full_verify"
 
     @property
     def path(self) -> Path:
@@ -452,11 +464,108 @@ class AuditChain:
     # ------------------------------------------------------------------ kiểm
     def verify(self, *, since_id: int | None = None, tail: int | None = None, report: bool = True, dedupe: bool = False,
                archive: bool = False) -> dict[str, Any]:
+        """Chạy được trong luồng phụ (kết nối chỉ đọc riêng). Cập nhật mốc kiểm liền mạch: gọi `note_result` trên event loop."""
         res = verify_db(self.hub.paths.db, self.hub.paths.home, since_id=since_id, tail=tail, archive=archive)
         self.last_verify = {k: res.get(k) for k in ("ok", "checked", "last_id")}
         if not res["ok"] and report:
             self.report(res, dedupe=dedupe)
         return res
+
+    # ------------------------------------------------------------------ kiểm tăng dần + định kỳ (§A.2)
+    def verified_through(self) -> int | None:
+        """id dòng cuối đã được kiểm LIỀN MẠCH (từ đầu chuỗi hoặc từ mốc trước) mà không gãy. None = chưa có → kiểm cả bảng."""
+        try:
+            v = self.hub.store.state_get(self.VERIFIED_STATE)
+        except Exception:  # best-effort: không đọc được mốc → kiểm cả bảng (chặt hơn)
+            log.debug("không đọc được mốc kiểm audit", exc_info=True)
+            return None
+        return int(v) if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+    def note_result(self, res: dict[str, Any], *, full: bool = False) -> None:
+        """Gọi trên event loop sau mỗi lượt kiểm. Gãy → xoá mốc (lần sau kiểm cả bảng). Liền mạch (bắt đầu ≤ mốc + 1) và qua → nâng mốc."""
+        from .events import iso
+
+        st = self.hub.store
+        try:
+            if full:
+                st.state_set(self.FULL_STATE, {"at": iso(), "ok": bool(res.get("ok")), "checked": int(res.get("checked") or 0),
+                                               "last_id": res.get("last_id"), "duration_ms": res.get("duration_ms")})
+            if not res.get("ok"):
+                st.state_set(self.VERIFIED_STATE, None)
+                self._cache = None
+                return
+            last, start = res.get("last_id"), res.get("start_id") or 1
+            vt = self.verified_through() or 0
+            if isinstance(last, int) and int(start) <= vt + 1 and last > vt:
+                st.state_set(self.VERIFIED_STATE, int(last))
+        except Exception:  # best-effort: mốc chỉ để kiểm nhanh hơn — lỗi ghi thì lần sau kiểm rộng hơn
+            log.debug("không ghi được mốc kiểm audit", exc_info=True)
+
+    def default_since(self) -> int | None:
+        """Điểm bắt đầu của `audit.verify` không tham số: dòng cuối đã kiểm liền mạch (kiểm lại chính dòng đó). None = cả bảng."""
+        return self.verified_through()
+
+    def cached(self, key: Any) -> dict[str, Any] | None:
+        ttl = float(self.cfg("verify_cache_s", 60) or 0)
+        c = self._cache
+        if ttl <= 0 or c is None or c[1] != key or time.monotonic() - c[0] > ttl:
+            return None
+        t = self.tail()
+        if t is not None and c[2].get("tail_id") != t["last_id"]:
+            return None  # có dòng audit mới → kiểm lại
+        return {**c[2], "cached": True}
+
+    def remember(self, key: Any, res: dict[str, Any]) -> None:
+        if res.get("ok"):
+            try:
+                t = self.tail()
+            except sqlite3.Error:
+                return
+            self._cache = (time.monotonic(), key, {**res, "tail_id": t["last_id"] if t else None})
+
+    def last_full(self) -> dict[str, Any] | None:
+        try:
+            v = self.hub.store.state_get(self.FULL_STATE)
+        except Exception:  # best-effort: chỉ để hiển thị
+            log.debug("không đọc được lần kiểm cả bảng gần nhất", exc_info=True)
+            return None
+        return v if isinstance(v, dict) else None
+
+    def full_due(self, now: float | None = None) -> bool:
+        iv = float(self.cfg("full_verify_interval_s", 86400) or 0)
+        if iv <= 0:
+            return False
+        lf = self.last_full() or {}
+        try:
+            from datetime import datetime
+
+            at = datetime.fromisoformat(str(lf.get("at")).replace("Z", "+00:00")).timestamp() if lf.get("at") else 0.0
+        except ValueError:
+            at = 0.0
+        return (now if now is not None else time.time()) - at >= iv
+
+    async def full_verify_tick(self) -> dict[str, Any] | None:
+        """Một nhịp nền: đến hạn + không sao lưu/xuất gói/đóng băng → kiểm cả bảng ở luồng phụ, báo tamper (chống lặp)."""
+        from .runs import export_quiesced
+
+        if not self.full_due() or self._busy() or export_quiesced(self.hub):
+            return None
+        res = await asyncio.to_thread(self.verify, report=False, archive=False)
+        if not res["ok"]:
+            self.report(res, dedupe=True)
+        self.note_result(res, full=True)
+        log.info("kiểm cả bảng chuỗi băm audit: ok=%s checked=%s duration_ms=%s", res.get("ok"), res.get("checked"), res.get("duration_ms"))
+        return res
+
+    async def _verify_loop(self) -> None:
+        while True:
+            await asyncio.sleep(max(60.0, float(self.cfg("full_verify_check_s", 600) or 600)))
+            try:
+                await self.full_verify_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # pragma: no cover
+                log.exception("lượt kiểm cả bảng chuỗi băm audit lỗi")
 
     def report(self, res: dict[str, Any], *, dedupe: bool = False) -> None:
         sig = signature(res)
@@ -485,7 +594,7 @@ class AuditChain:
         rows = int(self.cfg("verify_on_start_rows", 1000) or 0)
         if rows > 0:
             try:  # sửa trong lúc daemon dừng → phát hiện ngay khi lên
-                self.verify(tail=rows, dedupe=True)
+                self.note_result(self.verify(tail=rows, dedupe=True))
             except Exception:
                 log.exception("không kiểm được chuỗi băm audit lúc khởi động")
         self.anchor("start")
@@ -494,6 +603,7 @@ class AuditChain:
         except RuntimeError:
             return
         self._task = loop.create_task(self._loop(), name="audit-anchor")
+        self._verify_task = loop.create_task(self._verify_loop(), name="audit-full-verify")
 
     async def _loop(self) -> None:
         while True:
@@ -508,6 +618,9 @@ class AuditChain:
         if self._task is not None:
             self._task.cancel()
             self._task = None
+        if self._verify_task is not None:
+            self._verify_task.cancel()
+            self._verify_task = None
         try:
             self.anchor("stop")
         except Exception:  # pragma: no cover

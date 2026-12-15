@@ -173,6 +173,7 @@ GROUPS: tuple[tuple[str, str, tuple[Setting, ...]], ...] = (
         _s("retention.soft_delete_days", "Giữ thùng rác (ngày)", "int", "vd 30", min=0),
         _s("retention.auto_purge", "Tự xoá hẳn khi quá hạn thùng rác", "bool"),
         _s("retention.events_days", "Giữ event/transcript (ngày)", "int", "để trống = vĩnh viễn", nullable=True, min=0),
+        _s("retention.events_debug_days", "Giữ event chi tiết/gỡ lỗi (ngày)", "int", "hook, guard, trạng thái… — để trống = như trên", nullable=True, min=0),
         _s("retention.raw_days", "Giữ stdout thô (ngày)", "int", "để trống = vĩnh viễn", nullable=True, min=0),
         _s("retention.checkpoints_days", "Giữ checkpoint (ngày)", "int", "cửa sổ `run revert`", nullable=True, min=0),
     )),

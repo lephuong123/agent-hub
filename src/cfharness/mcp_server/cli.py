@@ -315,9 +315,11 @@ def cmd_audit_export(ctx: Any) -> int:
 
 
 def cmd_audit_verify(ctx: Any) -> int:
-    """L4: `cfharness audit verify [--since-id N] [--json]` — mã thoát 1 khi chuỗi gãy / bản neo lệch."""
+    """L4: `cfharness audit verify [--full] [--since-id N] [--json]` — mã thoát 1 khi chuỗi gãy / bản neo lệch. Mặc định tăng dần (§A.2)."""
     a = ctx.args
     params: dict[str, Any] = {"since_id": a.since_id} if a.since_id is not None else {}
+    if getattr(a, "full", False):
+        params["full"] = True
     if getattr(a, "archive", False):
         params["archive"] = True
     r = ctx.call("audit.verify", params)
@@ -325,6 +327,13 @@ def cmd_audit_verify(ctx: Any) -> int:
     if r.get("no_chain"):
         lines.append("DB chưa có chuỗi băm audit (schema < v30)")
     b = r.get("break")
+    mode = {"incremental": "tăng dần từ dòng đã kiểm trước", "full": "cả bảng", "since": "từ --since-id"}.get(str(r.get("mode") or ""))
+    if mode:
+        lines.append(f"chế độ: {mode}" + (" (kết quả nhớ, bảng chưa có dòng mới)" if r.get("cached") else "")
+                     + ("" if r.get("mode") == "full" else " — `--full` để kiểm cả bảng"))
+    lf = r.get("last_full") or {}
+    if lf.get("at") and r.get("mode") != "full":
+        lines.append(f"lần kiểm cả bảng gần nhất: {lf['at']} — " + ("toàn vẹn" if lf.get("ok") else "CÓ LỖI") + f", {lf.get('checked', 0)} dòng")
     lines.append(f"đã kiểm {r.get('checked', 0)} dòng (#{r.get('first_id') or '-'}…#{r.get('last_id') or '-'}; chuỗi bắt đầu từ #{r.get('chain_start_id') or '-'}"
                  f"{'; ' + str(r['unchained']) + ' dòng trước v30 không kiểm' if r.get('unchained') else ''}) trong {r.get('duration_ms', 0)} ms")
     if b:
@@ -430,6 +439,7 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ae.add_argument("--format", choices=["jsonl", "csv"], default="jsonl")
     av = aus.add_parser("verify", help="kiểm chuỗi băm nhật ký kiểm toán + bản neo (L4)", parents=[common])
     av.add_argument("--since-id", type=int, default=None, help="chỉ kiểm từ dòng id này (dòng trước được tin)")
+    av.add_argument("--full", action="store_true", help="kiểm cả bảng (mặc định: tăng dần từ dòng cuối đã kiểm liền mạch)")
     av.add_argument("--archive", action="store_true", help="kiểm cả các file trong audit-archive/ (sha256 + chuỗi băm)")
     au.set_defaults(fn=cmd_audit)
 

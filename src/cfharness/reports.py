@@ -129,7 +129,7 @@ def task_wait_breakdown(conn, since: datetime, until: datetime | None = None) ->
 def lock_wait_stats(conn, since: datetime) -> dict[str, Any]:
     """Chờ khoá thư mục của run (event `workspace.lock_acquired.wait_s` — 0 = lấy được ngay; event cũ không có `wait_s` bị bỏ)."""
     vals: list[float] = []
-    for (p,) in conn.execute("SELECT payload FROM events WHERE +type='workspace.lock_acquired' AND ts >= ?", (_iso(since),)):
+    for (p,) in conn.execute("SELECT payload FROM events WHERE type='workspace.lock_acquired' AND ts >= ?", (_iso(since),)):
         try:
             w = json.loads(p).get("wait_s")
         except (ValueError, AttributeError):

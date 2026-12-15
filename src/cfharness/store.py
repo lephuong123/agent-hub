@@ -1063,6 +1063,18 @@ MIGRATIONS: list[str] = [
     # `claude:_default`, `codex:machine`) + index (account_key, ended_at). `runs.account_id` từ nay CHỈ là tài khoản Claude (NULL cho run
     # codex/grok). Backfill: xem `migrate_v44_runs_account_key`. Python để chạy lại an toàn.
     "store.migrate_v44_runs_account_key",
+    # v45 — DB phình (plan-parallel-perf-mcp-accounts §A.3): retention THEO LOẠI event. Trigger `events_no_delete` (v12) thêm mốc riêng
+    # theo loại `retention_cutoff('events:<type>')` — job retention (recovery.purge_retention) đặt mốc ngắn (`retention.events_debug_days`)
+    # cho loại debug/detail + loại ồn (`hook.event`, `usage.tick`…) rồi mới xoá; vẫn KHÔNG ai khác xoá được event (không có mốc → không
+    # xoá). + index `signals(kind, created_at)` cho `report` (đếm signal theo kỳ) và golden `_touch_index` (trước: SCAN signals).
+    """
+    DROP TRIGGER IF EXISTS events_no_delete;
+    CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+        WHEN OLD.ts >= COALESCE((SELECT cutoff FROM retention_cutoff WHERE name='events'), '')
+         AND OLD.ts >= COALESCE((SELECT cutoff FROM retention_cutoff WHERE name='events:' || OLD.type), '')
+        BEGIN SELECT RAISE(ABORT, 'events là append-only (chỉ job retention xoá được event quá hạn)'); END;
+    CREATE INDEX IF NOT EXISTS signals_kind_created ON signals(kind, created_at);
+    """,
 ]
 
 

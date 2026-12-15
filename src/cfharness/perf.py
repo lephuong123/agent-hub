@@ -221,6 +221,7 @@ class DaemonPerf:
 
 
 WEB_SECTIONS = ("backend", "frontend", "web_rpc")
+REPORT_CACHE_S = 5.0  # §A.2 (plan-parallel-perf-mcp-accounts): perf.stats nhớ chừng này giây (mất hiệu lực khi web đẩy ảnh chụp mới)
 MAX_REPORT_ROWS = 400
 
 
@@ -264,23 +265,34 @@ def register_rpc(daemon: "Daemon") -> None:
     hub = daemon.hub
     dp: DaemonPerf = daemon.perf
 
+    cache: dict[str, Any] = {}  # §A.2: perf.stats theo (cửa sổ, giới hạn, lần đẩy web) — nhớ REPORT_CACHE_S giây
+
     async def _stats(p: dict[str, Any]) -> dict[str, Any]:
         win = _window_s(hub, p)
         try:
             limit = max(1, min(int(p.get("limit") or 50), 500))
         except (TypeError, ValueError):
             limit = 50
+        key = ("stats", win, limit, dp.web_at)
+        hit = cache.get("stats")
+        now_m = time.monotonic()
+        if hit is not None and hit[0] == key and now_m - hit[1] < REPORT_CACHE_S:
+            return hit[2]
         web = dp.web or {}
         rows = dp.rpc.snapshot(win)
         lag = next((r for r in rows if r["key"] == LOOP_LAG_KEY), None)
-        return {"window_min": round(win / 60, 1), "now": time.time(), "daemon_started": dp.started,
-                "rpc": rows[:limit],
-                "loop": {**(lag or {}), "last": None if dp.loop_lag_last is None else round(dp.loop_lag_last, 1),
-                         "max_since_start": round(dp.loop_lag_max, 1)},
-                "web": {"at": dp.web_at, **{s: (web.get(s) or [])[:limit] for s in WEB_SECTIONS}},
-                "config": perf_config(hub)}
+        out = {"window_min": round(win / 60, 1), "now": time.time(), "daemon_started": dp.started,
+               "rpc": rows[:limit],
+               "loop": {**(lag or {}), "last": None if dp.loop_lag_last is None else round(dp.loop_lag_last, 1),
+                        "max_since_start": round(dp.loop_lag_max, 1)},
+               "web": {"at": dp.web_at, **{s: (web.get(s) or [])[:limit] for s in WEB_SECTIONS}},
+               "config": perf_config(hub)}
+        cache["stats"] = (key, now_m, out)
+        return out
 
     async def _report(p: dict[str, Any]) -> dict[str, Any]:
+        """Web đẩy ảnh chụp (tối đa mỗi `PUSH_EVERY_S` mỗi tiến trình web) — rẻ: chỉ gán RAM + trả cấu hình. Ảnh chụp mới làm mất hiệu lực
+        bản nhớ của perf.stats (khoá có `web_at`)."""
         dp.web = {s: _clean_rows(p.get(s)) for s in WEB_SECTIONS}
         dp.web_at = time.time()
         return perf_config(hub)

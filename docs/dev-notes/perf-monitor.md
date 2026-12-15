@@ -112,3 +112,25 @@ phiên + `origin_guard` + CSRF + khoá phiên ngoài cookie (`k`) như `post_gua
 - Không đo thời gian "trả lời" của điều phối viên/agent end-to-end (gửi tin → reply) — hiện chỉ thấy qua `sse.lag` + RPC `manager.chat`.
 - `sse.lag` phụ thuộc đồng hồ hai phía (cùng máy thì chính xác).
 - Test: `tests/test_perf_monitor.py`, `tests/test_daemon_offload.py` (đọc ngoài loop + `loop.lag`).
+
+## RPC đắt + DB phình (plan-parallel-perf-mcp-accounts §A.2/§A.3, 2026-12-15)
+- `audit.verify` (mcp_server/rpc.py → `AuditChain`): mặc định TĂNG DẦN từ `hub_state audit.verified_through` (dòng cuối đã kiểm liền mạch,
+  vẫn đối chiếu bản neo mỗi lượt); `full=true`/`--full` = cả bảng; kết quả tăng dần nhớ `audit.verify_cache_s` khi bảng không có dòng mới;
+  kiểm cả bảng ở nền mỗi `audit.full_verify_interval_s` (luồng phụ, bỏ lượt khi sao lưu/xuất gói). Lệch kế hoạch: mốc bắt đầu là dòng đã
+  kiểm liền mạch chứ không phải bản neo mới nhất — bản neo ghi mỗi giờ kể cả khi dòng cũ đã bị sửa (chưa ai kiểm) nên bắt đầu từ neo sẽ
+  bỏ sót; chuỗi gãy → xoá mốc (lần sau cả bảng). Không tìm thấy bề mặt web nào gọi `audit.verify` theo lượt xem trang trong repo hub —
+  488 lần/14 ngày đến từ client ngoài (CLI/script); mỗi lần giờ chỉ đọc vài dòng.
+- `perf.stats` nhớ 5 s (khoá gồm `web_at` → ảnh chụp mới làm mất hiệu lực); `perf.report` vốn rẻ (chỉ gán RAM, web đẩy tối đa 30 s/tiến
+  trình) — 3.443 s/898 lần là do event loop bị chặn (§A.1), không nhớ thêm. perf.js không gửi lô theo nhịp khi tab ẩn.
+- Chat lỗi vĩnh viễn: Telegram đã có từ D5 (v0.2.51, ngừng sau lần lỗi ĐẦU — số liệu 7.000 lần gửi hỏng là trước khi D5 lên hub thật;
+  không thêm ngưỡng N). Mới: `diagnose` báo `chats_unreachable` (mọi chat chết → thẻ kênh "error") / `some_unreachable`; Slack cùng cơ chế
+  (`channel_not_found`/`user_not_found` → chat_not_found, `not_in_channel`/`is_archived`/`cannot_dm_bot`/`user_disabled` → blocked), gỡ khi
+  chat nhắn lại bot hoặc được cho phép lại; `slack.status.unreachable_chats`.
+- Retention theo loại (migration v45, `recovery.short_event_types`): loại debug/detail + `retention.events_short_types` giữ
+  `retention.events_debug_days` (3), trừ `retention.events_keep_types`; trigger `events_no_delete` thêm mốc `retention_cutoff('events:<type>')`.
+  Quét retention theo khoảng rowid (`_rowid_bound`, biên 10.000 dòng) thay vì quét cả bảng. Index mới `signals(kind, created_at)`;
+  `reports.lock_wait_stats` bỏ `+type` (trước: SCAN events). Test EXPLAIN: `tests/test_rpc_db_perf.py::test_hot_queries_use_indexes`.
+- `db_maintenance.py` (`hub.db_maintenance`, cấu hình `db_maintenance.*`): incremental_vacuum theo lô khi DB ở INCREMENTAL; DB cũ → một lần
+  VACUUM đầy đủ (đặt INCREMENTAL) trong `quiet_hours`, tối đa mỗi 7 ngày, khi rảnh, ngoài cửa sổ sao lưu, giữ `backup._LOCK` +
+  `hub_transfer._LOCK` trong lúc chạy. Rủi ro: VACUUM giữ khoá ghi suốt thời gian chạy → writer của daemon CHỜ (busy_timeout nới 10 phút)
+  — hub khựng trong lượt đó (chỉ một lần trên hub cũ).

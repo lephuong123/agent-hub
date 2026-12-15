@@ -216,30 +216,69 @@ class SlackChatNotifier(QueuedNotifier):
         api: SlackApi = target["api"]
         n = 0
         p = ev.payload or {}
+        dead = self.bot.unreachable()  # §A.2 (như Telegram D5): chat Slack báo lỗi vĩnh viễn → bỏ qua tới khi chat nhắn lại / được cho phép lại
+        lost: list[str] = []
+        fresh = 0
         for chat in self.bot.route_chats(ev.run_id or p.get("run_id"), p.get("conversation_id")):
             if chat in msg["done"]:
                 continue
-            aid = msg.get("approval_id")
-            if msg.get("golden_id"):
-                s = self.hub.evals.golden.suggestion(msg["golden_id"])
-                if s.get("status") != "open":
-                    return {"chats": n, "skipped": "resolved"}
-                await self.bot.send_golden_suggestion(api, chat, s)
-            elif aid:
-                row = self.hub.approvals.get(aid)
-                if row.get("status") not in ("open", "waiting_human"):
-                    return {"chats": n, "skipped": "resolved"}
-                await self.bot.send_approval(api, chat, row, kind=msg["kind"], payload=msg.get("payload"))
-            elif msg.get("auth_blocked"):
-                await self.bot.send_auth_blocked(api, chat)
-            else:
-                res = await self.bot._send(api, chat, msg["text"])  # chữ thuần → escape (giữ *đậm*/`mã` của định dạng cũ)
-                if msg.get("lane_root"):
-                    mid = res.get("message_id") if isinstance(res, dict) else None
-                    await self.bot.send_lane_delete_buttons(api, chat, msg["lane_root"], reply_to=mid)
+            if chat in dead:
+                msg["done"].add(chat)
+                lost.append(chat)
+                continue
+            try:
+                skipped = await self._send_one(api, chat, msg)
+            except SlackError as e:
+                why = permanent_slack_error(e)
+                if why is None:
+                    raise  # lỗi tạm thời → QueuedNotifier thử lại (chat đã gửi được nằm trong `done`)
+                self.bot.mark_unreachable(chat, why, str(e))
+                msg["done"].add(chat)
+                lost.append(chat)
+                fresh += 1
+                continue
+            if skipped:
+                return {"chats": n, "skipped": "resolved"}
+            self.bot.mark_reachable(chat)
             msg["done"].add(chat)
             n += 1
-        return {"chats": n}
+        if lost and n == 0 and fresh:
+            err = SlackError(f"không chat nào nhận được ({len(lost)} chat không tới được: kênh không còn, bot không ở trong kênh hoặc đã bị gỡ)")
+            err.permanent = True  # type: ignore[attr-defined]  # QueuedNotifier không thử lại
+            raise err
+        return {"chats": n, **({"unreachable": len(lost)} if lost else {})}
+
+    async def _send_one(self, api: SlackApi, chat: str, msg: dict[str, Any]) -> bool:
+        """Gửi một tin tới một chat. True = approval/đề xuất đã được quyết trước khi kịp gửi (dừng, không phải lỗi)."""
+        aid = msg.get("approval_id")
+        if msg.get("golden_id"):
+            s = self.hub.evals.golden.suggestion(msg["golden_id"])
+            if s.get("status") != "open":
+                return True
+            await self.bot.send_golden_suggestion(api, chat, s)
+        elif aid:
+            row = self.hub.approvals.get(aid)
+            if row.get("status") not in ("open", "waiting_human"):
+                return True
+            await self.bot.send_approval(api, chat, row, kind=msg["kind"], payload=msg.get("payload"))
+        elif msg.get("auth_blocked"):
+            await self.bot.send_auth_blocked(api, chat)
+        else:
+            res = await self.bot._send(api, chat, msg["text"])  # chữ thuần → escape (giữ *đậm*/`mã` của định dạng cũ)
+            if msg.get("lane_root"):
+                mid = res.get("message_id") if isinstance(res, dict) else None
+                await self.bot.send_lane_delete_buttons(api, chat, msg["lane_root"], reply_to=mid)
+        return False
+
+
+# Lỗi Slack VĨNH VIỄN cho một chat (thử lại không bao giờ được) → mã lý do chung với Telegram (`ChatBot.UNREACHABLE_REASONS`)
+_SLACK_PERMANENT = {"channel_not_found": "chat_not_found", "user_not_found": "chat_not_found", "not_in_channel": "blocked",
+                    "is_archived": "blocked", "cannot_dm_bot": "blocked", "user_disabled": "blocked"}
+
+
+def permanent_slack_error(e: BaseException) -> str | None:
+    """`SlackError.code` (chuỗi `error` của Slack) → `chat_not_found` | `blocked`; lỗi khác (mạng, 429, token…) → None."""
+    return _SLACK_PERMANENT.get(str(getattr(e, "code", None) or ""))
 
 
 SLACK_ID_RE = re.compile(r"^[A-Z0-9]{6,20}$")
@@ -786,6 +825,7 @@ class SlackBot(ChatBot):
                 return
             self._audit_ignored(cid, ev.get("channel_type"), "message", uid)
             return
+        self.mark_reachable(cid)  # §A.2: chat nhắn bot (đã mời lại bot, mở lại DM) → thông báo tới chat này lại
         if ev.get("subtype") == "file_share":  # P4: ảnh/tệp → điều phối viên (chat/slack/media.py; tải CHỈ sau allowlist ở trên)
             await self.media.handle(cid, uid, ev, api)
             return
@@ -1189,7 +1229,9 @@ class SlackBot(ChatBot):
                     "bot_user_id": self.info.get("bot_user_id"), "allowed_chat_ids": sorted(self.allowed()),
                     "allowed_user_ids": sorted(str(x) for x in (c.get("allowed_user_ids") or [])), "slash_command": self.slash(),
                     "connected_at": self.info.get("connected_at"), "open_modals": self.modals.count(),
-                    "token_team_id": self.info.get("team_id")})
+                    "token_team_id": self.info.get("team_id"),
+                    # §A.2: chat Slack báo lỗi vĩnh viễn (kênh không còn, bot không ở trong kênh) — chỉ id + mã lý do + giờ
+                    "unreachable_chats": [{"chat_id": c, "reason": v.get("reason"), "at": v.get("at")} for c, v in sorted(self.unreachable().items())]})
         # webhook một chiều (SlackNotifier, notify/slack.py) — CHỈ cờ, không bao giờ URL; `webhook_yields`: 2 chiều đang chạy nên webhook nhường
         hook = bool(c.get("webhook_url") or self._secret(str(c.get("webhook_secret") or "SLACK_WEBHOOK_URL")))
         out.update({"webhook": hook, "webhook_yields": hook and self.active()})
