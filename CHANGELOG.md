@@ -8,9 +8,12 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.55 — 2026-12-16
 
-- **Agent đọc output tool dài bằng `sed -n` không còn bị hỏi duyệt nhầm:** khi output của một tool quá dài, Claude Code lưu nó ra `~/.claude/projects/…/tool-results/` và agent thường đọc lại bằng `sed -n 1,400p …`. Guard từng coi lệnh này là "chạm tài nguyên bảo vệ" (phá huỷ) rồi hỏi người, trong khi `cat`/`head` cùng file thì không. Đây là lý do một run eval của `vb-giam-sat` treo chờ duyệt, bị chấm 0 và kéo theo một lần eval rollback nhầm. Giờ `sed` không sửa tại chỗ, với script chỉ gồm số dòng và p/d/n/q, được coi là lệnh chỉ đọc. `sed -i`, script có `w`/`e`/`s///w`, `-f` và script động vẫn bị kiểm như cũ.
+Bản sửa lỗi nhỏ: guard không còn hỏi duyệt nhầm khi agent đọc output tool dài.
+
+### An toàn & phê duyệt
+- **Agent đọc output tool dài bằng `sed -n` không còn bị hỏi duyệt nhầm:** khi output của một tool quá dài, Claude Code lưu nó ra `~/.claude/projects/…/tool-results/` và agent thường đọc lại bằng `sed -n 1,400p …`. Guard từng coi lệnh này là "chạm tài nguyên bảo vệ" (phá huỷ) rồi hỏi người, trong khi `cat`/`head` cùng file thì không. Đây là lý do một run eval của `vb-giam-sat` treo chờ duyệt, bị chấm 0 và kéo theo một lần eval rollback nhầm. Giờ `sed` không sửa tại chỗ, với script chỉ gồm số dòng và p/d/n/q, được coi là lệnh chỉ đọc. `sed -i`, script có `w`/`e`/`s///w`, `-f` và script động vẫn bị kiểm như cũ. (#312)
 
 ## v0.2.54 — 2026-12-15
 
