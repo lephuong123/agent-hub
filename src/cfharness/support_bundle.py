@@ -72,6 +72,7 @@ LOG_TEXT_RE = re.compile(r"^(?:faults\.log|daemon\.out|web\.log|web\.out|update\
 RUN_COLUMNS = ("id", "task_id", "team_id", "agent_id", "agent_config_revision", "kind", "session_id", "status", "outcome", "queued_at",
                "started_at", "ended_at", "cost_usd", "cost_basis", "duration_ms", "num_turns", "exit_code", "terminal_reason", "cli_version",
                "model", "parent_run_id", "resume_reason", "continued_in_run_id", "steer_count", "human_wait_s", "req_id", "account_id",
+               "runtime", "account_key",  # v43: runtime + khoá tài khoản `<kind>:<id>` (metadata)
                "data_label")  # PR5: nhãn local_only (metadata) — raw của run có nhãn không bao giờ vào gói
 # để manifest nói rõ cái KHÔNG có (theo cấu tạo, không phải bộ lọc)
 NEVER_INCLUDED = ("hub.db", "secrets/", "auth/", "mcp_server/tokens.json", "<socket>.auth (token người/web/mcp)", "session Claude",

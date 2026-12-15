@@ -39,7 +39,8 @@ from .events import TERMINAL_RUN_EVENTS, HubEvent, make_event
 from .logs import run_logger, set_run_context
 from .trace import ENV_REQ_ID, REQ_CTX, current_req_id, new_req_id, set_ctx as set_trace_ctx, valid_req_id
 from .prompt import build_system_prompt, prompt_hash
-from .runtime import AgentRuntime, RunHandle, RunSpec, RuntimeError_, make_runtime
+from .runtime import RUNTIME_KINDS, AgentRuntime, RunHandle, RunSpec, RuntimeError_, make_runtime
+from .runtime.accounts import claude_account_key
 from .runtime.accounts import run_account_key as _run_account_key
 from .providers import run_provider
 from .store import now_iso
@@ -153,6 +154,15 @@ class RunManager:
     def runtime(self, kind: str | None = None) -> AgentRuntime:
         """Runtime cho một agent (`agents.runtime`: claude|codex|grok; None = claude). Runtime tiêm vào (test) thắng mọi agent."""
         return self._runtime or make_runtime(self.hub.config.data, getattr(self.hub, "secrets", None), kind, self.hub.paths.home)
+
+    def _account_fields(self, rt_kind: str, local_provider: bool) -> dict[str, Any]:
+        """`runtime` / `account_key` / `account_id` ghi lúc spawn (migration v44)."""
+        if local_provider:
+            return {"runtime": rt_kind, "account_key": None, "account_id": None}
+        if rt_kind in ("codex", "grok"):
+            return {"runtime": rt_kind, "account_key": _run_account_key(self.hub.paths.home, rt_kind), "account_id": None}
+        active = self.store.state_get("claude_account_active")
+        return {"runtime": "claude", "account_key": claude_account_key(active), "account_id": active}
 
     def running_count(self, agent_id: str | None = None, exclude_kind: str | None = None) -> int:
         return sum(1 for a in self.active.values() if (agent_id is None or a.agent_id == agent_id) and (exclude_kind is None or a.kind != exclude_kind))
@@ -1232,6 +1242,8 @@ class RunManager:
                 raise HubError(f"thư mục {', '.join(ar.lock_keys)} đang bị khoá bởi run khác (workspace_locked)")
             runtime = self.runtime(agent.get("runtime"))
             ar.runtime = runtime
+            # runtime THẬT của run (runtime tiêm vào khi test/demo — `fake` — mang runtime của agent)
+            rt_kind = runtime.name if runtime.name in RUNTIME_KINDS else (agent.get("runtime") if agent.get("runtime") in RUNTIME_KINDS else "claude")
             # connector claude.ai / phiên /login chỉ có ở Claude Code — và chỉ provider cloud (model local: auth luôn bằng token provider)
             local_provider = (run.get("provider") or "cloud") != "cloud"
             claude_rt = runtime.name in ("claude", "fake") and not local_provider
@@ -1303,12 +1315,11 @@ class RunManager:
                     "model": spec.model,
                     "raw_log_path": str(spec.raw_log_path) + ".gz",
                     "stderr_log_path": str(spec.stderr_log_path),
-                    # tài khoản Claude đang dùng lúc spawn (accounts/; None = chưa cấu hình) — rate-limit/chi phí theo tài khoản.
-                    # Run model local KHÔNG ghi (không tính rate limit oan cho tài khoản Claude). Run codex/grok: khoá `<kind>:<id>` của
-                    # tài khoản Đang dùng của runtime đó — hạn mức ChatGPT/Grok không bao giờ đè trạng thái của tài khoản Claude
-                    "account_id": None if local_provider else (_run_account_key(hub.paths.home, runtime.name)
-                                                               if runtime.name in ("codex", "grok")
-                                                               else hub.store.state_get("claude_account_active")),
+                    # PR-D0 (v44): runtime thật của run + khoá tài khoản `<kind>:<id>` (rate-limit/chi phí theo tài khoản). Claude:
+                    # tài khoản Claude đang dùng lúc spawn (`account_id` = id trần, None = chưa cấu hình). Codex/grok: tài khoản Đang
+                    # dùng của runtime đó (đúng tài khoản `account_env()` áp cho run) — `account_id` NULL, hạn mức ChatGPT/Grok không
+                    # bao giờ đè trạng thái/cổng của tài khoản Claude. Model local: không tài khoản (không tính rate limit oan).
+                    **self._account_fields(rt_kind, local_provider),
                 },
             )
             hub.store.upsert_session(spec.session_id, agent_id, run_id, forked_from=spec.resume_session_id if spec.fork else None,

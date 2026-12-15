@@ -11,6 +11,7 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 ## Chưa phát hành
 
 - **Đo được mọi kiểu chờ:** run xếp hàng vì thư mục/repo đang bị run khác giữ giờ hiện "Chờ thư mục (run khác đang giữ)" trên web thay vì chỉ "Xếp hàng"; task đang chờ hiện đã chờ bao lâu ("đã chờ 12m03"); `cfharness report` có thêm thời gian task không chạy theo lý do, thời gian chờ khoá thư mục và thời gian guard/chờ duyệt theo từng tool (tách khỏi thời gian tool chạy thật). Lưu ý khi cập nhật: migration v43 (bảng `task_waits`, cột `tasks.wait_since`) chạy tự động.
+- **Chi phí và hạn mức tách đúng theo tài khoản của từng runtime:** mỗi lượt chạy giờ ghi runtime (claude/codex/grok) và khoá tài khoản `<runtime>:<id>` (vd `claude:a_1234abcd`, `codex:machine`); run Codex/Grok không còn mang id tài khoản Claude, nên "chi phí hôm nay" ở thẻ tài khoản Claude không còn cộng nhầm lượt Codex/Grok, và hạn mức của Codex không đóng/mở cổng của tài khoản Claude (cổng của một tài khoản chỉ chặn việc của agent chạy trên đúng runtime đó). Xem chi phí theo tài khoản / runtime: `cfharness cost --by account` / `--by runtime`; trang Chi phí trên web có thêm bảng "Theo tài khoản AI". Migration v44 tự điền cho lượt chạy cũ (lượt Codex/Grok trước đây không rõ tài khoản → để trống).
 
 ---
 

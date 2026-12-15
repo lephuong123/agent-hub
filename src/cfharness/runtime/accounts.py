@@ -89,9 +89,30 @@ def active_account(hub_home: Path | str, kind: str) -> str:
 
 
 def run_account_key(hub_home: Path | str, kind: str) -> str:
-    """Khoá tài khoản của run codex/grok trong `runs.account_id` + cổng/trạng thái hạn mức của dispatcher: `<kind>:<id tài khoản
+    """Khoá tài khoản của run codex/grok trong `runs.account_key` + cổng/trạng thái hạn mức của dispatcher: `<kind>:<id tài khoản
     Đang dùng>` (vd `codex:machine`). Có dấu `:` → không bao giờ trùng id tài khoản Claude (`machine`, `a_xxxxxxxx`, `custom`)."""
     return f"{kind}:{active_account(hub_home, kind)}"
+
+
+CLAUDE_KEY_PREFIX = "claude:"
+CLAUDE_DEFAULT = "_default"  # khoá cổng của dispatcher khi chưa cấu hình tài khoản Claude (`claude_account_active` = None)
+
+
+def claude_account_key(active: Any) -> str:
+    """`runs.account_key` của run Claude: `claude:<tài khoản Claude đang dùng lúc spawn>` (`_default` = chưa cấu hình)."""
+    return f"{CLAUDE_KEY_PREFIX}{active or CLAUDE_DEFAULT}"
+
+
+def gate_key(account_key: Any) -> str | None:
+    """Khoá cổng/trạng thái hạn mức (`hub_state.rate_limit_gates` / `rate_limit_by_account`) từ `runs.account_key`: tài khoản Claude giữ
+    id trần như trước (`a_xxxxxxxx`, `machine`, `custom`, `_default` — thẻ Tài khoản, web, admin đọc khoá này); codex/grok giữ nguyên
+    `<kind>:<id>`. None/rỗng → None."""
+    k = str(account_key or "")
+    if not k:
+        return None
+    if k.startswith(CLAUDE_KEY_PREFIX):
+        return k[len(CLAUDE_KEY_PREFIX):] or CLAUDE_DEFAULT
+    return k
 
 
 def key_kind(key: Any) -> str | None:

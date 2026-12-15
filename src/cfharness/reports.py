@@ -1,4 +1,4 @@
-"""Báo cáo insights (FR-OB-06) và chi phí theo agent/team/ngày (FR-OB-02/03). Chỉ đọc DB, không gọi LLM.
+"""Báo cáo insights (FR-OB-06) và chi phí theo agent/team/ngày/tài khoản/runtime (FR-OB-02/03; tài khoản = `runs.account_key`, v43). Chỉ đọc DB, không gọi LLM.
 
 `report(since)`: số run theo outcome, top tool, top lỗi, chi phí (tổng/agent/team/ngày), tỷ lệ cache
 `cache_read / (input + cache_read + cache_creation)`, số signal theo loại, proposal/rollback (bảng của M4 — `null` khi
@@ -48,9 +48,9 @@ PROVIDER_KEY = ("CASE WHEN provider = 'ollama' THEN 'ollama' WHEN json_extract(r
 
 def cost_breakdown(conn, since: datetime, by: str = "agent") -> list[dict[str, Any]]:
     col = {"agent": "agent_id", "team": "COALESCE(team_id, '(adhoc)')", "day": "substr(ended_at, 1, 10)", "kind": "kind", "model": "COALESCE(model, '-')",
-           "provider": PROVIDER_KEY}.get(by)
+           "provider": PROVIDER_KEY, "account": "COALESCE(account_key, '-')", "runtime": "COALESCE(runtime, '-')"}.get(by)
     if col is None:
-        raise HubError("--by phải là agent|team|day|kind|model|provider")
+        raise HubError("--by phải là agent|team|day|kind|model|provider|account|runtime")
     if by == "provider":  # token vào/ra theo provider (run local tốn 0 USD — token mới là thước đo "hạn mức đã đỡ")
         rows = conn.execute(
             f"SELECT {col} AS k, COUNT(*), COALESCE(SUM(cost_usd),0), COALESCE(SUM(json_extract(usage, '$.input_tokens')),0), "
