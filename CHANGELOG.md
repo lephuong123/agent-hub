@@ -10,6 +10,12 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+---
+
+## v0.2.53 — 2026-12-15
+
+Task có thể chạy tới cả tiếng chủ yếu vì đứng chờ cài phụ thuộc, build và test chạy chồng lên nhau. Bản này cài `node_modules` một lần rồi dùng chung cho mọi worktree, và giới hạn số lệnh nặng chạy cùng lúc. Thay đổi: #299.
+
 ### Task chạy nhanh hơn: cài phụ thuộc một lần, giới hạn lệnh nặng chạy cùng lúc
 Đo trên máy thật (tuần 07–14/12): run dài chủ yếu đứng chờ `npm ci` (6–30 phút mỗi lần, lặp lại ở mỗi worktree và mỗi lần chạy lại), build, test có coverage, và vòng `sleep` chờ log; có lúc 12 run cùng cài/build một lúc.
 - **`cfharness deps ensure .`** — `node_modules` dùng chung theo lockfile: lockfile đã từng cài thì chỉ nối liên kết (vài giây); lockfile mới thì cài một lần rồi đưa vào cache cho các worktree sau. Cache ở `~/.cache/cfharness-deps` (`workspace.deps_cache.dir`, phải cùng ổ đĩa với worktree). Xem/dọn: `cfharness deps status [--all]`, `cfharness deps gc`. Worktree do hub tạo tự nối vào cache khi đã có bản cài khớp.
@@ -18,7 +24,11 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 - System prompt của agent thêm mục "Long and heavy commands": chạy lệnh dài bằng `run_in_background` thay vì vòng `sleep`, dùng `deps ensure` thay `npm ci`.
 - Khối "CLI reference" của điều phối viên: bỏ `slot` (chỉ agent dùng), tham số vị trí tùy chọn hiển thị `[<x>]` thay vì `[<x>...]` (đúng hơn và ngắn hơn, giữ prompt trong ngân sách).
 
-**Lưu ý khi cập nhật:** agent đang có thói quen `npm ci`/`npm run build` trực tiếp sẽ bị từ chối một lần kèm hướng dẫn rồi tự bọc lại. Cache có thể lớn (mỗi lockfile của lighthousewebapp ~1 GB): chạy `cfharness deps gc` định kỳ.
+### Lưu ý khi cập nhật
+- Agent quen chạy `npm ci`/`npm run build` trực tiếp sẽ bị từ chối một lần kèm hướng dẫn rồi tự bọc lại. Muốn tắt: `workspace.heavy.enforce: false`.
+- Cache có thể lớn (mỗi lockfile của lighthousewebapp ~1 GB): chạy `cfharness deps gc` định kỳ.
+- macOS/Linux: nếu sandbox của agent chặn ghi `HUB_HOME/slots` hoặc thư mục cache, lệnh `slot run`/`deps ensure` báo lỗi quyền — tắt `workspace.heavy.enforce` cho tới khi có bản sửa.
+- `limits.max_runtime_s` không đổi: agent đang để null thì vẫn không giới hạn thời gian chạy.
 
 ---
 
