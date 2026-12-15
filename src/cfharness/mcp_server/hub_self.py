@@ -79,11 +79,13 @@ TOOLS: dict[str, dict[str, Any]] = {
                         "depends on. isolate = true asks cfharness for a separate git worktree for this subtask (same as `isolate` in a plan): set "
                         "it when subtasks that can run at the same time write the same repo; cfharness merges it back into your task's "
                         "integration branch when it is done. worktree = {branch, base?, path?} only when the subtask must work on a specific "
-                        "branch of your task's repo (created now, not merged back automatically). Workers never create worktrees themselves."),
+                        "branch of your task's repo (created now, not merged back automatically). repo = path of the git repository the subtask works in, "
+                        "relative to your task's workspace, only when that workspace holds several repositories (cfharness keeps one "
+                        "integration branch per repository). Workers never create worktrees themselves."),
         "inputSchema": {
             "type": "object",
             "properties": {"title": _S, "body": _S, "assignee": _S, "role": _S, "parents": {"type": "array", "items": _S},
-                           "isolate": {"type": "boolean"},
+                           "isolate": {"type": "boolean"}, "repo": _S,
                            "worktree": {"type": "object", "properties": {"repo": _S, "branch": _S, "base": _S, "path": _S}, "required": ["branch"]}},
             "required": ["title", "body"],
         },

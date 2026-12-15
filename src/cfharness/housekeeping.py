@@ -436,13 +436,15 @@ def worktree_entries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 # claude --worktree <tên> tạo worktree + nhánh trong repo; hub đặt tên = workspace.name hoặc id task (dispatcher)
                 ents.append({"path": os.path.join(repo, ".claude", "worktrees", name), "repo": repo, "branch": None,
                              "base": None, "owned": True, "branch_created": False, "legacy": True, "deps": None})
-        integ = ws.get("integration")  # luồng D: worktree tích hợp của task gốc (dọn được khi nhánh đã merge vào base)
-        imeta = integ.get("worktree") if isinstance(integ, dict) else None
-        if isinstance(imeta, dict) and imeta.get("path") and imeta.get("repo"):
-            tm = trusted_worktree_meta(reg, imeta)
-            ents.append({"path": _norm(imeta["path"]), "repo": _norm(imeta["repo"]), "branch": tm.get("branch"), "base": tm.get("base"),
-                         "owned": tm["owned"], "branch_created": tm["branch_created"], "legacy": False, "deps": imeta.get("deps"),
-                         "integration": True})
+        # luồng D: worktree tích hợp của task gốc (dọn được khi nhánh đã merge vào base); nhiều repo → thêm `integrations{repo: …}`
+        integs = [ws.get("integration")] + (list(ws["integrations"].values()) if isinstance(ws.get("integrations"), dict) else [])
+        for integ in integs:
+            imeta = integ.get("worktree") if isinstance(integ, dict) else None
+            if isinstance(imeta, dict) and imeta.get("path") and imeta.get("repo"):
+                tm = trusted_worktree_meta(reg, imeta)
+                ents.append({"path": _norm(imeta["path"]), "repo": _norm(imeta["repo"]), "branch": tm.get("branch"), "base": tm.get("base"),
+                             "owned": tm["owned"], "branch_created": tm["branch_created"], "legacy": False, "deps": imeta.get("deps"),
+                             "integration": True})
         for ent in ents:
             if not ent["path"]:
                 continue

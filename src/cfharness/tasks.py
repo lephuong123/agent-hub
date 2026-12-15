@@ -710,6 +710,8 @@ class TaskService:
             "- Prefer few subtasks (2-5). Model real dependencies with `parents` (e.g. research before writing). Keep the plan acyclic.\n"
             "- `isolate: true` asks cfharness for a separate git worktree for that subtask: set it when subtasks that can run at the same time "
             "write the same repo; leave it out for read-only or strictly sequential subtasks. Workers never create worktrees themselves.\n"
+            "- `repo` (optional): path of the git repository a subtask works in, relative to the task's workspace — only when that workspace "
+            "holds several repositories; cfharness keeps one integration branch per repository.\n"
             "- `summary`: one sentence describing the plan."
         )
         return "\n".join(lines)

@@ -1350,6 +1350,8 @@ class TaskDispatcher:
             rj: dict[str, Any] = {"subtasks": res, "final": final}
             if fin is not None:
                 rj["integration"] = fin["result"]
+                if len(fin.get("results") or []) > 1:  # task gốc nhiều repo: mỗi repo một nhánh tích hợp (§G)
+                    rj["integrations"] = fin["results"]
             rj["outcome_level"] = root_outcome(subs)[0]  # A2: mức kết quả tất định → biểu tượng thẻ kết quả (task_report.owner_level)
             composed = compose_root(subs, open_extra=(fin or {}).get("open_extra"), need_extra=(fin or {}).get("need_extra"))
             capped = cap_summary(composed, self._summary_max())
@@ -1400,11 +1402,18 @@ class TaskDispatcher:
             self.hub.publish(make_event("run.protocol_violation", run["agent_id"], {"error": str(e)}, run_id=run["id"]))
             self.tasks.set_status(t["id"], "blocked", reason=f"lead trả kế hoạch không hợp lệ: {e}", current_run_id=None)
             return
+        try:  # kiểm `repo` của MỌI subtask trước khi tạo task nào (không để kế hoạch tạo dở)
+            wss = [self._subtask_workspace(t, s) for s in subs]
+        except HubError as e:
+            self.store.update_run(run["id"], {"status": "protocol_violation", "outcome": "protocol_violation", "error": f"kế hoạch không hợp lệ: {e.message}", "schema_valid": 0})
+            self.hub.publish(make_event("run.protocol_violation", run["agent_id"], {"error": e.message}, run_id=run["id"]))
+            self.tasks.set_status(t["id"], "blocked", reason=f"lead trả kế hoạch không hợp lệ: {e.message}", current_run_id=None)
+            return
         ids: dict[str, str] = {}
-        for s in subs:
+        for s, sws in zip(subs, wss):
             child = self.tasks.create(
                 {"team": t["team_id"], "title": s["title"], "body": s["body"], "assignee": s["assignee"], "role": s["role"],
-                 "parents": [ids[p] for p in s["parents"]], "workspace": self._subtask_workspace(t, s), "overrides": t.get("overrides"),
+                 "parents": [ids[p] for p in s["parents"]], "workspace": sws, "overrides": t.get("overrides"),
                  "priority": t.get("priority"), "origin_task_id": t["id"], "plan_key": s["key"], "decompose": False},
                 created_by=f"agent:{run['agent_id']}",
             )
@@ -1426,12 +1435,34 @@ class TaskDispatcher:
         from .integrate import strip_internal
 
         ws = strip_internal(t.get("workspace"))  # trạng thái tích hợp của task gốc không đi theo task con
+        if s.get("repo"):
+            base = ws if ws is not None else self.teams.policies(t.get("team_id")).workspace
+            ws = self._subtask_repo_ws(base, str(s["repo"]))
         if not s.get("isolate"):
             return ws
         base = ws if ws is not None else self.teams.policies(t.get("team_id")).workspace
         if not isinstance(base, dict) or not base.get("kind"):
             return ws
         return {**base, "isolate": True}
+
+    def _subtask_repo_ws(self, base: Any, repo: str) -> dict[str, Any]:
+        """`repo` của subtask (§G đa repo): repo git NẰM TRONG workspace `dir` của task gốc (thư mục cha chứa nhiều repo) hoặc trong một
+        `extra_write_roots` của nó — đường dẫn tương đối tính từ workspace. Lead không mở việc ở repo ngoài phạm vi task gốc."""
+        from ..workspace import lock_git_root, validate_workspace
+
+        if not isinstance(base, dict) or base.get("kind") != "dir" or not base.get("path") or base.get("worktree"):
+            raise HubError(f"repo '{repo}': workspace của task gốc không phải thư mục — không chọn repo cho subtask được")
+        root = os.path.realpath(os.path.expanduser(str(base["path"])))
+        cand = os.path.realpath(os.path.join(root, os.path.expanduser(repo)))
+        scopes = [root] + [os.path.realpath(os.path.expanduser(str(x))) for x in base.get("extra_write_roots") or []]
+        if not any(cand == sc or cand.startswith(sc.rstrip(os.sep) + os.sep) for sc in scopes):
+            raise HubError(f"repo '{repo}' nằm ngoài workspace của task gốc ({base['path']})")
+        if not os.path.isdir(cand) or lock_git_root(cand) is None:
+            raise HubError(f"repo '{repo}' không phải thư mục trong một repo git")
+        validate_workspace(self.hub, {"kind": "dir", "path": cand}, f"repo '{repo}' của subtask")
+        if cand == root:
+            return dict(base)
+        return {**{k: v for k, v in base.items() if k not in ("name", "isolate")}, "path": cand}
 
     def _lead_worktree(self, t: dict[str, Any], wt: Any) -> dict[str, Any]:
         """`worktree` của hub-self `task_create` (lead): chỉ trên repo của task gốc — `repo` bỏ trống = repo đó, khác repo → từ chối
@@ -1568,8 +1599,12 @@ class TaskDispatcher:
             isolate = args.get("isolate")
             if isolate is not None and not isinstance(isolate, bool):
                 raise HubError("isolate phải là true/false")
+            repo = args.get("repo")
+            if repo is not None and not isinstance(repo, str):
+                raise HubError("repo phải là chuỗi đường dẫn")
             data = {"team": t["team_id"], "title": args.get("title"), "body": args.get("body") or "", "assignee": args.get("assignee"),
-                    "role": args.get("role"), "parents": parents, "workspace": self._subtask_workspace(t, {"isolate": bool(isolate)}),
+                    "role": args.get("role"), "parents": parents,
+                    "workspace": self._subtask_workspace(t, {"isolate": bool(isolate), "repo": (repo or "").strip() or None}),
                     "overrides": t.get("overrides"), "origin_task_id": tid, "decompose": False}
             if args.get("worktree") is not None:
                 data["worktree"] = self._lead_worktree(t, args["worktree"])
