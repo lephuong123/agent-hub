@@ -22,8 +22,7 @@ from ..rpc import DaemonUnavailable, RpcError
 from .app import rpc, session_of, ws
 
 log = logging.getLogger("cfharness.web.runtime_accounts")
-KINDS = ("codex", "grok")
-LABEL = {"codex": "ChatGPT (Codex)", "grok": "Grok"}
+from ..runtime.accounts import KINDS, LABELS as LABEL  # noqa: E402 — một nguồn danh sách runtime (Gemini PR-D2 = thêm ở đó)
 EFFORTS = ("low", "medium", "high", "xhigh")
 LABEL_MAX = 60
 PLAN_LABEL = {"team": "Business", "business": "Business", "free": "Free", "plus": "Plus", "pro": "Pro", "go": "Go",

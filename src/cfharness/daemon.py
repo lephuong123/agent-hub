@@ -60,6 +60,7 @@ OFFLOAD_READS = frozenset({
     # trang Điều phối (plan-reply-ux C2/C7): việc của hội thoại, thẻ việc theo lô, ảnh chụp gọn thay `tui.snapshot` của /api/manager/flow
     "manager.conv_work", "task.get_many", "flow.snapshot",
     "eval.style",  # chấm phong cách + số đo notify (plan-reply-ux A7) — quét `manager_messages` + audit `manager.notify` theo khoảng
+    "account.usage", "account.summary",  # số liệu sử dụng theo tài khoản (Cài đặt → Tài khoản AI, PR-D3) — quét `runs`/`events` 30 ngày
     "manager.message_get",  # toàn văn một tin điều phối viên (≤ 20k ký tự) cho "Xem đầy đủ" trên web — plan-reply-ux B2
     # `system.list/get` KHÔNG ở đây: handler async, đọc backend trong thread riêng + singleflight (systems/service.snapshot) — không
     # giữ luồng đọc DB 1–3 s chờ PowerShell/launchctl.

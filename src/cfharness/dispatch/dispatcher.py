@@ -372,6 +372,11 @@ class TaskDispatcher:
         prev = by_account.get(key) or {}
         state = {"status": info.get("status"), "utilization": round(util, 4), "resets_at": info.get("resetsAt"), "type": info.get("rateLimitType"),
                  "throttled": throttled, "at": now_iso()}
+        # cửa sổ 5 giờ / 7 ngày (`unifiedWindows` của Claude) cho thanh hạn mức ở Cài đặt → Tài khoản AI (accounts/usage.summary)
+        wins = {str(n)[:40]: {"utilization": round(float(w["utilization"]), 4), "resets_at": w.get("resetsAt")}
+                for n, w in (info.get("unifiedWindows") or {}).items() if isinstance(w, dict) and isinstance(w.get("utilization"), (int, float))}
+        if wins:
+            state["windows"] = wins
         by_account[key] = state
         self.store.state_set(RL_BY_ACCOUNT_KEY, by_account)
         if key == self.active_account():

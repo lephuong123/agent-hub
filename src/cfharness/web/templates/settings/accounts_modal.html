@@ -1,0 +1,7 @@
+{#- Popup Tài khoản AI mở thành trang thường (không JS / mở link trong tab mới) — cùng nội dung _acct_modal.html. -#}
+{% extends "settings/_layout.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Tài khoản AI · Cài đặt{% endblock %}
+{% block h1 %}Tài khoản AI{% endblock %}
+{% block sub %}<a href="/settings/accounts">← Về danh sách tài khoản</a>{% endblock %}
+{% block body %}<section class="card">{% include "_acct_modal.html" %}</section>{% endblock %}

@@ -702,3 +702,24 @@ async def test_privacy_rpcs_human_only_from_agent_run(home):
         assert rows and rows[0]["outcome"] == "ok"
     finally:
         await _stop(d, srv)
+
+
+async def test_account_usage_human_only(home):
+    """Số liệu sử dụng theo tài khoản (accounts/usage.py, PR-D3): lộ chi phí/token THEO AGENT + khoá tài khoản → chỉ người, kể cả agent đọc
+    trộm token người; chỉ đọc (không ∈ mutating), chạy trên luồng đọc (OFFLOAD_READS); người gọi được."""
+    from cfharness.daemon import OFFLOAD_READS
+
+    for m in ("account.usage", "account.summary"):
+        assert m in auth.HUMAN_ONLY and m not in auth.MANAGER_ALLOWED and m not in auth.all_mutating() and m in OFFLOAD_READS, m
+    d, srv = await _start(home)
+    try:
+        for m, prm in (("account.usage", {"account_key": "claude:machine", "days": 7}), ("account.summary", {})):
+            run_n, proc_n, go_n = await _start_run(d)
+            rr = await _in_run(go_n, _client_py(home, m, prm, steal_token=True))
+            resp = json.loads(rr["out"].strip().splitlines()[-1])
+            assert resp.get("error", {}).get("code") == -32003, (m, resp)
+            proc_n.wait(5)
+        r = await asyncio.to_thread(RpcClient(home.socket).call, "account.usage", {"account_key": "claude:machine", "days": 7})
+        assert r["account_key"] == "claude:machine" and len(r["daily"]) == 7
+    finally:
+        await _stop(d, srv)

@@ -148,6 +148,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "account.login_start", "account.login_finish", "account.login_cancel", "account.add_token", "account.use", "account.rename",
         "account.rm", "account.check", "account.claudeai_status", "account.claudeai_login_start", "account.claudeai_login_finish",
         "account.claudeai_logout",
+        # số liệu sử dụng theo tài khoản (accounts/usage.py, PR-D3): lộ chi phí/token theo agent + khoá tài khoản — chỉ người (chỉ đọc)
+        "account.usage", "account.summary",
         # Model local (provider_rpc.py, plan-local-models PR6): bật/tắt/đổi endpoint + model (bật LAN = prompt đi trên LAN), probe theo nhu cầu,
         # trạng thái lộ endpoint/id run chờ — chỉ người (không MANAGER_ALLOWED: điều phối viên không bao giờ đặt provider)
         "provider.status", "provider.waits", "provider.test", "provider.enable", "provider.disable", "provider.set",

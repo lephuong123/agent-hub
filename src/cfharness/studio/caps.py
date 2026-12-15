@@ -104,6 +104,8 @@ METHOD_CAPS: Mapping[str, C] = {
     "account.add_token": C.MANAGE_AI_PROVIDER, "account.claudeai_login_finish": C.MANAGE_AI_PROVIDER,
     "account.claudeai_login_start": C.MANAGE_AI_PROVIDER, "account.claudeai_logout": C.MANAGE_AI_PROVIDER,
     "account.claudeai_status": C.MANAGE_AI_PROVIDER, "account.login_cancel": C.MANAGE_AI_PROVIDER,
+    # số liệu sử dụng theo tài khoản (PR-D3): chỉ đọc, cùng mức với report.cost (chi phí theo agent đã đọc được ở trang Chi phí)
+    "account.usage": C.READ, "account.summary": C.READ,
     "account.login_finish": C.MANAGE_AI_PROVIDER, "account.login_start": C.MANAGE_AI_PROVIDER, "account.rename": C.MANAGE_AI_PROVIDER,
     "account.rm": C.MANAGE_AI_PROVIDER, "account.use": C.MANAGE_AI_PROVIDER, "provider.disable": C.MANAGE_AI_PROVIDER,
     "provider.enable": C.MANAGE_AI_PROVIDER, "provider.qualify": C.MANAGE_AI_PROVIDER, "provider.qualify_cancel": C.MANAGE_AI_PROVIDER,

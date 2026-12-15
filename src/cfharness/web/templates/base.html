@@ -157,6 +157,12 @@
     </div>
   </form>
 </dialog>
+{#- Popup chung (app.js: `a[data-modal]` → htmx nạp partial vào #modal-body rồi showModal; `[data-modal-close]` đóng). Ghi trong popup vẫn
+    là form POST /do/<tên> (CSRF + khoá phiên). Không JS → link mở partial thành trang thường. -#}
+<dialog id="modal-dlg" class="dlg dlg-wide" aria-label="Hộp thoại">
+  <button type="button" class="btn icon ghost sm dlg-x" data-modal-close title="Đóng (Esc)" aria-label="Đóng">{{ _m.icon('x') }}</button>
+  <div id="modal-body"></div>
+</dialog>
 <script src="{{ static(htmx) }}"></script>
 <script src="{{ static("perf.js") }}"></script>
 <script src="{{ static("app.js") }}"></script>
