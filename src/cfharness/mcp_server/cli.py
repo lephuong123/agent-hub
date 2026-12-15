@@ -4,6 +4,7 @@
 `mcp serve` (tiến trình MCP mỏng), `mcp snippet`/`mcp token` (chỉ in cấu hình/đọc file token cục bộ).
 KHÔNG sửa cấu hình Claude Code của người dùng — `mcp snippet` chỉ IN lệnh/JSON để người tự thêm.
 MCP bên thứ ba do claude quản lý (plan-mcp-claude-native PR7): `mcp list` chỉ liệt kê; thêm/gỡ/đăng nhập bằng `claude mcp …`.
+MCP tầng hub (§C, mcp_client/hub_layer.py): `mcp add|rm|enable|disable|hub-list|sync-accounts` (ghi = chỉ người).
 """
 
 from __future__ import annotations
@@ -235,7 +236,88 @@ def cmd_mcp(ctx: Any) -> int:
         return EXIT_OK
     if act == "annotate":
         return _annotate_chrome(ctx)
+    if act in ("add", "rm", "enable", "disable", "hub-list", "sync-accounts"):
+        return _hub_mcp_cmd(ctx, act)
     return EXIT_USER
+
+
+def _kv_list(items: list[str] | None, sep: str, flag: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for it in items or []:
+        if sep not in it:
+            raise SystemExit(f"{flag}: cần dạng KHOÁ{sep}GIÁ_TRỊ (giá trị bí mật: ${{TÊN_SECRET}})")
+        k, v = it.split(sep, 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def _hub_list_text(res: dict[str, Any]) -> str:
+    from ..termsafe import one_line
+
+    rows = res.get("servers") or []
+    if not rows:
+        return "(chưa có MCP tầng hub — thêm: cfharness mcp add <tên> --url <URL> | cfharness mcp add <tên> -- <lệnh> [đối số…])"
+    lines = ["MCP tầng hub (cfharness nạp vào mọi run; tầng hub thắng khi trùng tên server của tài khoản)"]
+    for r in rows:
+        target = r.get("url") if r.get("transport") != "stdio" else " ".join([str(r.get("command") or "")] + [str(a) for a in r.get("args") or []])
+        flags = [x for x, on in (("TẮT", not r.get("enabled")), ("cần duyệt", r.get("require_approval")), ("local_ok", r.get("local_ok")),
+                                 ("phát tán tài khoản", r.get("mode") == "accounts")) if on]
+        scope = "mọi agent" if r.get("scope") == "all" else "agents: " + ",".join(r.get("agents") or [])
+        lines.append(f"  {one_line(str(r.get('name')))[:28]:<28} {r.get('transport', ''):<6} {one_line(str(target or '-'))[:70]}")
+        lines.append(f"      {scope}; runtime: {','.join(r.get('runtimes') or [])}" + (f"; {', '.join(flags)}" if flags else ""))
+        if r.get("missing_secrets"):
+            lines.append(f"      ! thiếu secret: {', '.join(r['missing_secrets'])} (cfharness secret set <TÊN>) — run sẽ bỏ server này")
+        if r.get("command_found") is False:
+            lines.append("      ! lệnh không có trên máy này")
+    mx = res.get("matrix") or {}
+    if mx.get("servers"):
+        lines.append("")
+        lines.append("Phát tán sang tài khoản (server × tài khoản):")
+        for sv in mx["servers"]:
+            cells = ", ".join(f"{a}={'có' if st == 'present' else 'THIẾU'}" for a, st in (sv.get("accounts") or {}).items())
+            lines.append(f"  {sv.get('server')}: {cells or '-'}")
+    return "\n".join(lines)
+
+
+def _hub_mcp_cmd(ctx: Any, act: str) -> int:
+    a = ctx.args
+    if act == "hub-list":
+        res = ctx.call("mcp.hub_list", {})
+        ctx.out(res, _hub_list_text(res))
+        return EXIT_OK
+    if act == "rm":
+        res = ctx.call("mcp.hub_rm", {"name": a.name})
+        ctx.out(res, f"đã xoá MCP tầng hub {a.name}")
+        return EXIT_OK
+    if act in ("enable", "disable"):
+        res = ctx.call("mcp.hub_enable", {"name": a.name, "enabled": act == "enable"})
+        ctx.out(res, f"đã {'bật' if act == 'enable' else 'tắt'} MCP tầng hub {a.name}")
+        return EXIT_OK
+    if act == "sync-accounts":
+        res = ctx.call("mcp.sync_accounts", {"name": a.name})
+        st = {"present": "đã có", "added": "đã thêm", "error": "LỖI"}
+        ctx.out(res, "\n".join(f"{r['account']:<14} {st.get(r['status'], r['status'])}" + (f" — {r['error']}" if r.get("error") else "")
+                                for r in res.get("results") or []) + "\nĐăng nhập OAuth mỗi tài khoản: claude mcp login " + a.name)
+        return EXIT_OK
+    # add
+    cmd = [x for x in (a.cmd or []) if x != "--"]
+    if bool(a.url) == bool(cmd):
+        _eprint("cần đúng một trong: --url <URL> (http/sse) hoặc -- <lệnh> [đối số…] (stdio)")
+        return EXIT_USER
+    p: dict[str, Any] = {"name": a.name, "transport": a.transport or ("http" if a.url else "stdio"),
+                         "env": _kv_list(a.env, "=", "--env"), "headers": _kv_list(a.header, ":", "--header"),
+                         "scope": "agents" if a.agents else "all", "agents": [x.strip() for x in (a.agents or "").split(",") if x.strip()],
+                         "runtimes": [x.strip() for x in (a.runtimes or "").split(",") if x.strip()] or None, "mode": a.mode,
+                         "local_ok": a.local_ok, "require_approval": a.require_approval, "enabled": not a.disabled,
+                         "description": a.description}
+    if a.url:
+        p["url"] = a.url
+    else:
+        p["command"], p["args"] = cmd[0], cmd[1:]
+    res = ctx.call("mcp.hub_add", p)
+    ctx.out(res, f"đã thêm MCP tầng hub {res.get('name')}" + "".join(f"\n  ! {w}" for w in res.get("warnings") or [])
+            + ("\n  phát tán sang tài khoản: cfharness mcp sync-accounts " + str(res.get("name")) if a.mode == "accounts" else ""))
+    return EXIT_OK
 
 
 # ============================================================================ secret / audit / feedback
@@ -315,9 +397,11 @@ def cmd_audit_export(ctx: Any) -> int:
 
 
 def cmd_audit_verify(ctx: Any) -> int:
-    """L4: `cfharness audit verify [--since-id N] [--json]` — mã thoát 1 khi chuỗi gãy / bản neo lệch."""
+    """L4: `cfharness audit verify [--full] [--since-id N] [--json]` — mã thoát 1 khi chuỗi gãy / bản neo lệch. Mặc định tăng dần (§A.2)."""
     a = ctx.args
     params: dict[str, Any] = {"since_id": a.since_id} if a.since_id is not None else {}
+    if getattr(a, "full", False):
+        params["full"] = True
     if getattr(a, "archive", False):
         params["archive"] = True
     r = ctx.call("audit.verify", params)
@@ -325,6 +409,13 @@ def cmd_audit_verify(ctx: Any) -> int:
     if r.get("no_chain"):
         lines.append("DB chưa có chuỗi băm audit (schema < v30)")
     b = r.get("break")
+    mode = {"incremental": "tăng dần từ dòng đã kiểm trước", "full": "cả bảng", "since": "từ --since-id"}.get(str(r.get("mode") or ""))
+    if mode:
+        lines.append(f"chế độ: {mode}" + (" (kết quả nhớ, bảng chưa có dòng mới)" if r.get("cached") else "")
+                     + ("" if r.get("mode") == "full" else " — `--full` để kiểm cả bảng"))
+    lf = r.get("last_full") or {}
+    if lf.get("at") and r.get("mode") != "full":
+        lines.append(f"lần kiểm cả bảng gần nhất: {lf['at']} — " + ("toàn vẹn" if lf.get("ok") else "CÓ LỖI") + f", {lf.get('checked', 0)} dòng")
     lines.append(f"đã kiểm {r.get('checked', 0)} dòng (#{r.get('first_id') or '-'}…#{r.get('last_id') or '-'}; chuỗi bắt đầu từ #{r.get('chain_start_id') or '-'}"
                  f"{'; ' + str(r['unchained']) + ' dòng trước v30 không kiểm' if r.get('unchained') else ''}) trong {r.get('duration_ms', 0)} ms")
     if b:
@@ -363,7 +454,8 @@ def cmd_feedback(ctx: Any) -> int:
 def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     from ..browser import CHROME_SERVER as CHROME
 
-    m = sub.add_parser("mcp", help="MCP: server của hub (serve/snippet/token) + liệt kê MCP của tài khoản Claude (list)", parents=[common])
+    m = sub.add_parser("mcp", help="MCP: server của hub (serve/snippet/token), MCP tầng hub (add/rm/enable/disable/hub-list/sync-accounts) "
+                       "+ liệt kê MCP của tài khoản Claude (list)", parents=[common])
     ms = m.add_subparsers(dest="mcp_action", required=True)
 
     sv = ms.add_parser("serve", help="chạy MCP server của hub (stdio; --http = Streamable HTTP chỉ 127.0.0.1)", parents=[common])
@@ -383,6 +475,28 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
 
     ms.add_parser("list", help="liệt kê (chỉ đọc) server MCP trong cấu hình claude của từng tài khoản — thêm/gỡ/đăng nhập: "
                        "claude mcp add|remove|login (tài khoản khác mặc định: CLAUDE_CONFIG_DIR=<thư mục>)", parents=[common])
+    # MCP tầng hub (mcp_client/hub_layer.py): server do cfharness quản lý — chỉ người (RPC HUMAN_ONLY)
+    ad = ms.add_parser("add", help="thêm MCP tầng hub (cfharness nạp vào mọi run, mọi tài khoản/runtime): "
+                       "mcp add <tên> --url <URL> | mcp add <tên> -- <lệnh> [đối số…]; giá trị bí mật dùng ${TÊN_SECRET}", parents=[common])
+    ad.add_argument("name")
+    ad.add_argument("--url", help="server http/sse")
+    ad.add_argument("--transport", choices=["stdio", "http", "sse"])
+    ad.add_argument("--env", action="append", metavar="KHOÁ=GIÁ_TRỊ", help="biến môi trường (stdio); bí mật: KHOÁ=${TÊN}")
+    ad.add_argument("--header", action="append", metavar="KHOÁ:GIÁ_TRỊ", help="header (http); bí mật: 'Authorization: Bearer ${TÊN}'")
+    ad.add_argument("--agents", help="chỉ cho các agent (phân cách bằng dấu phẩy); mặc định mọi agent")
+    ad.add_argument("--runtimes", help="claude,codex,grok,gemini (mặc định tất cả)")
+    ad.add_argument("--mode", choices=["run", "accounts"], default="run",
+                    help="run = hub nạp vào mỗi run (mặc định); accounts = phát tán sang cấu hình claude từng tài khoản (server OAuth)")
+    ad.add_argument("--local-ok", action="store_true", help="(stdio) dùng được cho run model local / local_only")
+    ad.add_argument("--require-approval", action="store_true", help="mọi lần gọi tool của server này chờ người duyệt")
+    ad.add_argument("--disabled", action="store_true", help="thêm nhưng chưa bật")
+    ad.add_argument("--description")
+    ad.add_argument("cmd", nargs="*", help="-- <lệnh> [đối số…] cho server stdio")
+    for verb, hlp in (("rm", "xoá MCP tầng hub"), ("enable", "bật MCP tầng hub"), ("disable", "tắt MCP tầng hub"),
+                      ("sync-accounts", "phát tán server mode=accounts sang cấu hình claude của mọi tài khoản (claude mcp add --scope user)")):
+        sp = ms.add_parser(verb, help=hlp, parents=[common])
+        sp.add_argument("name")
+    ms.add_parser("hub-list", help="liệt kê MCP tầng hub (+ ma trận phát tán server × tài khoản)", parents=[common])
     an = ms.add_parser("annotate", help=f"ghi đè annotations tool Claude in Chrome (người đặt), vd: mcp annotate {CHROME} 'read_*' --read-only",
                        parents=[common])
     an.add_argument("name", choices=[CHROME], help="chỉ Claude in Chrome (MCP bên thứ ba không còn phân loại/hỏi duyệt)")
@@ -430,6 +544,7 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ae.add_argument("--format", choices=["jsonl", "csv"], default="jsonl")
     av = aus.add_parser("verify", help="kiểm chuỗi băm nhật ký kiểm toán + bản neo (L4)", parents=[common])
     av.add_argument("--since-id", type=int, default=None, help="chỉ kiểm từ dòng id này (dòng trước được tin)")
+    av.add_argument("--full", action="store_true", help="kiểm cả bảng (mặc định: tăng dần từ dòng cuối đã kiểm liền mạch)")
     av.add_argument("--archive", action="store_true", help="kiểm cả các file trong audit-archive/ (sha256 + chuỗi băm)")
     au.set_defaults(fn=cmd_audit)
 

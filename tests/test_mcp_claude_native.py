@@ -99,11 +99,12 @@ def test_cli_parser_only_list_and_hub_server_commands():
 
     p = build_parser()
     assert p.parse_args(["mcp", "list", "--json"]).mcp_action == "list"
-    for removed in (["mcp", "add", "x"], ["mcp", "claude", "status"], ["mcp", "edit", "x"], ["mcp", "assign", "x", "y"],
-                    ["mcp", "show", "x"], ["mcp", "rm", "x"], ["mcp", "claude-servers"]):
+    # `mcp add|rm|enable|disable|hub-list|sync-accounts` từ 2026-12 là MCP TẦNG HUB (mcp_client/hub_layer.py, §C) — tests/test_hub_mcp.py
+    for removed in (["mcp", "claude", "status"], ["mcp", "edit", "x"], ["mcp", "assign", "x", "y"],
+                    ["mcp", "show", "x"], ["mcp", "claude-servers"]):
         with pytest.raises(SystemExit):
             p.parse_args(removed)
-    for keep in (["mcp", "serve"], ["mcp", "snippet"], ["mcp", "token"]):
+    for keep in (["mcp", "serve"], ["mcp", "snippet"], ["mcp", "token"], ["mcp", "hub-list"], ["mcp", "rm", "x"]):
         assert p.parse_args(keep).mcp_action == keep[1]
 
 

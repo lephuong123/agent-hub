@@ -162,7 +162,7 @@ async def test_missing_cli_and_bad_kind(tmp_path, monkeypatch):
     c = acc.list("codex")["codex"]
     assert c["binary"] is None and not c["accounts"][0]["checking"]  # không có CLI → không kiểm
     with pytest.raises(Exception):
-        acc.list("gemini")
+        acc.list("antigravity")
     with pytest.raises(Exception):
         await acc.login_start("codex", label="x")
 
@@ -193,8 +193,9 @@ def test_runtime_account_methods_are_human_only():
     from cfharness import auth
 
     for m in ("runtime_account.list", "runtime_account.refresh", "runtime_account.detect", "runtime_account.login_start",
-              "runtime_account.login_cancel", "runtime_account.logout", "runtime_account.use", "runtime_account.rm"):
-        assert m in auth.HUMAN_ONLY
+              "runtime_account.login_cancel", "runtime_account.logout", "runtime_account.use", "runtime_account.rm",
+              "runtime_account.login_code", "runtime_account.add_key"):
+        assert m in auth.HUMAN_ONLY and m not in auth.MANAGER_ALLOWED
 
 
 def test_template_login_field_is_not_named_method():

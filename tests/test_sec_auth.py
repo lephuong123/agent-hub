@@ -499,11 +499,14 @@ def test_claude_files_read_denied_every_hub(tmp_path, monkeypatch):
             assert f"{t}(/{rule_path(uh)}/.claude/backups/**)" in deny, (trust, sb, t)
             assert f"{t}(/{rule_path(ccd)}/.claude.json)" in deny and f"{t}(/{rule_path(ccd)}/.credentials.json)" in deny, (trust, sb, t)
             assert f"{t}(/{rule_path(home)}/claude-config/**)" in deny, (trust, sb, t)
+            # §D.3: phiên runtime codex/grok/gemini cùng nhóm (trust full không gỡ)
+            assert f"{t}(/{rule_path(home)}/runtime-accounts/**)" in deny, (trust, sb, t)
+            assert f"{t}(/{rule_path(uh)}/.gemini/oauth_creds.json)" in deny, (trust, sb, t)
         assert not any("/.claude/projects" in x or "/.claude/settings.json" in x for x in deny if x.startswith(("Read(", "Grep(", "Glob(")))
         if not trust and sb and s.get("sandbox", {}).get("enabled"):
             dr = s["sandbox"]["filesystem"]["denyRead"]
             for p in (f"{uh}/.claude.json", f"{uh}/.claude/.credentials.json", f"{uh}/.claude/backups", f"{ccd}/.claude.json",
-                      f"{ccd}/.credentials.json", f"{home}/claude-config"):
+                      f"{ccd}/.credentials.json", f"{home}/claude-config", f"{home}/runtime-accounts", f"{uh}/.gemini/oauth_creds.json"):
                 assert p.replace("\\", "/") in dr, p
             assert not any(x.rstrip("/").endswith(("/.claude", "/.claude/projects")) for x in dr)
 
@@ -700,5 +703,26 @@ async def test_privacy_rpcs_human_only_from_agent_run(home):
         assert r["data_policy"] is None and d.hub.store.get_agent("priv")["data_policy"] is None
         rows = [x for x in d.hub.audit.query(limit=50) if x["kind"] == "privacy.lower"]
         assert rows and rows[0]["outcome"] == "ok"
+    finally:
+        await _stop(d, srv)
+
+
+async def test_account_usage_human_only(home):
+    """Số liệu sử dụng theo tài khoản (accounts/usage.py, PR-D3): lộ chi phí/token THEO AGENT + khoá tài khoản → chỉ người, kể cả agent đọc
+    trộm token người; chỉ đọc (không ∈ mutating), chạy trên luồng đọc (OFFLOAD_READS); người gọi được."""
+    from cfharness.daemon import OFFLOAD_READS
+
+    for m in ("account.usage", "account.summary"):
+        assert m in auth.HUMAN_ONLY and m not in auth.MANAGER_ALLOWED and m not in auth.all_mutating() and m in OFFLOAD_READS, m
+    d, srv = await _start(home)
+    try:
+        for m, prm in (("account.usage", {"account_key": "claude:machine", "days": 7}), ("account.summary", {})):
+            run_n, proc_n, go_n = await _start_run(d)
+            rr = await _in_run(go_n, _client_py(home, m, prm, steal_token=True))
+            resp = json.loads(rr["out"].strip().splitlines()[-1])
+            assert resp.get("error", {}).get("code") == -32003, (m, resp)
+            proc_n.wait(5)
+        r = await asyncio.to_thread(RpcClient(home.socket).call, "account.usage", {"account_key": "claude:machine", "days": 7})
+        assert r["account_key"] == "claude:machine" and len(r["daily"]) == 7
     finally:
         await _stop(d, srv)

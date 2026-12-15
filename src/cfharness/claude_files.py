@@ -13,6 +13,10 @@ Phạm vi (hẹp có chủ ý — KHÔNG chặn `~/.claude/projects`, `~/.claude
 - `<thư mục cấu hình>/.credentials.json`, `<thư mục cấu hình>/.claude.json*`, `<thư mục cấu hình>/backups/` (Claude Code chép
   `.claude.json.backup.<ts>` vào đây) — thư mục cấu hình = `~/.claude` và `$CLAUDE_CONFIG_DIR` của daemon (nếu đặt);
 - `HUB_HOME/claude-config/` (thư mục cấu hình theo tài khoản — vô hại nếu chưa có).
+Cùng nhóm (plan-parallel-perf-mcp-accounts §D.3 — phiên đăng nhập của runtime khác, cùng 3 lớp, cùng rule):
+- `HUB_HOME/runtime-accounts/` (thư mục phiên của tài khoản codex/grok/gemini thêm từ hub — `runtime/accounts.py`) và
+  `HUB_HOME/runtime-homes/gemini/.gemini/` (home của tài khoản Gemini `machine`, symlink/bản chép phiên);
+- `~/.gemini/oauth_creds.json`, `google_accounts.json`, `gemini-credentials.json` (phiên Gemini CLI của máy).
 Hàm THUẦN theo `home`/`env`/`hub_home` (test truyền giá trị giả).
 """
 
@@ -28,6 +32,9 @@ REASON = "agent không được đọc cấu hình/đăng nhập của Claude Co
 JSON_NAME = ".claude.json"
 CRED_NAME = ".credentials.json"
 HUB_DIR = "claude-config"
+RUNTIME_ACCOUNTS_DIR = "runtime-accounts"  # runtime/accounts.py
+GEMINI_MACHINE_DIR = "runtime-homes/gemini/.gemini"  # runtime/gemini.prepare_machine_home
+GEMINI_FILES = ("oauth_creds.json", "google_accounts.json", "gemini-credentials.json")
 
 
 def _home(home: str | Path | None) -> str:
@@ -54,13 +61,15 @@ def json_parents(home: str | Path | None = None, env: dict[str, str] | None = No
 def secret_files(home: str | Path | None = None, env: dict[str, str] | None = None) -> list[str]:
     out = [f"{p}/{JSON_NAME}" for p in json_parents(home, env)]
     out += [f"{d}/{CRED_NAME}" for d in config_dirs(home, env)]
+    out += [f"{_home(home)}/.gemini/{n}" for n in GEMINI_FILES]
     return list(dict.fromkeys(out))
 
 
 def secret_dirs(home: str | Path | None = None, env: dict[str, str] | None = None, hub_home: str | Path | None = None) -> list[str]:
     out = [f"{d}/backups" for d in config_dirs(home, env)]
     if hub_home is not None:
-        out.append(f"{str(hub_home).replace(chr(92), '/').rstrip('/')}/{HUB_DIR}")
+        hh = str(hub_home).replace(chr(92), '/').rstrip('/')
+        out += [f"{hh}/{HUB_DIR}", f"{hh}/{RUNTIME_ACCOUNTS_DIR}", f"{hh}/{GEMINI_MACHINE_DIR}"]
     return list(dict.fromkeys(out))
 
 
@@ -135,5 +144,5 @@ def deny_read_paths(hub_home: str | Path | None = None, home: str | Path | None 
     return list(dict.fromkeys(_with_real(out)))
 
 
-__all__ = ["CRED_NAME", "HUB_DIR", "JSON_NAME", "REASON", "RULE", "config_dirs", "deny_read_paths", "glob_may_touch", "is_secret",
+__all__ = ["CRED_NAME", "GEMINI_FILES", "GEMINI_MACHINE_DIR", "HUB_DIR", "RUNTIME_ACCOUNTS_DIR", "JSON_NAME", "REASON", "RULE", "config_dirs", "deny_read_paths", "glob_may_touch", "is_secret",
            "json_parents", "secret_dirs", "secret_files"]

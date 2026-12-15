@@ -16,6 +16,9 @@ Retention (hardening H-09, NFR-28/Q-10/Q-17) — `purge_retention(hub, now)`, g�
 approvals) tối đa 1 lần / `retention.interval_s`:
 - `events` cũ hơn `retention.events_days` (30; 0/null = vĩnh viễn) — gồm transcript (event text/tool của run). Trigger
   append-only chỉ cho xoá hàng cũ hơn mốc `retention_cutoff('events')` do job này đặt (migration v12).
+- §A.3 (migration v45): loại event debug/detail (`EVENT_LEVELS`) + loại ồn `retention.events_short_types` (vd `usage.tick`) chỉ giữ
+  `retention.events_debug_days` (3), trừ `retention.events_keep_types` (loại báo cáo/transcript còn đọc lại lâu). Mốc riêng theo loại
+  `retention_cutoff('events:<type>')` đặt TRƯỚC khi xoá — trigger chỉ cho xoá hàng cũ hơn mốc của chính loại đó.
 - stdout thô `runs/<id>.jsonl(.gz)` + `runs/<id>.stderr.log` cũ hơn `retention.raw_days` (30), trừ run đang chạy.
 - `checkpoints/<run>/` (bản sao file trước/sau run để diff/revert) cũ hơn `retention.checkpoints_days` (30) tính từ lúc run
   kết thúc. GIỮ checkpoint của run chưa kết thúc hẳn (`queued|running|waiting_human|interrupted` — còn resume/đối soát file).
@@ -263,6 +266,50 @@ def _due(ts: str | None, now: datetime) -> bool:
         return False
 
 
+def _num_cfg(cfg: Any, key: str) -> float | None:
+    try:
+        v = cfg(key)
+    except KeyError:
+        return None
+    try:
+        return float(v) if v not in (None, "", False) and float(v) > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _list_cfg(cfg: Any, key: str) -> list[str]:
+    try:
+        v = cfg(key)
+    except KeyError:
+        return []
+    return [str(x) for x in v if isinstance(x, str) and x] if isinstance(v, (list, tuple)) else []
+
+
+def short_event_types(cfg: Any) -> list[str]:
+    """Loại event giữ ngắn (`retention.events_debug_days`): mức debug/detail trong `EVENT_LEVELS` + `retention.events_short_types`,
+    trừ `retention.events_keep_types`. Theo LOẠI (không theo cột `level`) để khớp mốc `retention_cutoff('events:<type>')` của trigger v45."""
+    from .events import EVENT_LEVELS
+
+    keep = set(_list_cfg(cfg, "retention.events_keep_types"))
+    types = {t for t, lv in EVENT_LEVELS.items() if lv in ("debug", "detail")} | set(_list_cfg(cfg, "retention.events_short_types"))
+    return sorted(t for t in types - keep if len(t) <= 64)
+
+
+ROWID_BOUND_MARGIN = 10_000  # dòng ghi lệch thứ tự ts (epoch cũ, đồng hồ lùi) ngay sau mốc vẫn được xét
+
+
+def _rowid_bound(conn: Any, ts: str) -> int:
+    """Cận trên rowid cho "event có ts < `ts`": rowid đầu tiên có ts ≥ `ts` (tìm nhị phân — rowid tăng theo thời gian ghi) + biên an toàn.
+    Không có dòng nào ≥ `ts` → mọi dòng."""
+    from .trace_view import _rowid_at
+
+    r = _rowid_at(conn, ts)
+    if r is None:
+        mx = conn.execute("SELECT MAX(rowid) FROM events").fetchone()[0]
+        return int(mx or 0) + 1
+    return int(r) + ROWID_BOUND_MARGIN
+
+
 EVENT_DELETE_BATCH = 1000  # dòng event xoá mỗi lô (xoá theo rowid — PK, nhanh); giữa hai lô bản async nhường event loop
 
 
@@ -274,12 +321,23 @@ def _retention_plan(hub: "Hub", now: datetime, active: set[str]) -> dict[str, An
     daemon đứng hàng chục giây mỗi giờ (faults.log: ~100 lần). Giờ: quét ở đây, phần ghi/xoá đi theo lô (`_retention_steps`)."""
     cfg = hub.config.get
     conn = hub.store.conn
-    plan: dict[str, Any] = {"events_cutoff": None, "event_rowids": [], "raw_files": [], "checkpoints": [], "skills": [], "teams": []}
+    plan: dict[str, Any] = {"events_cutoff": None, "event_rowids": [], "short_cutoff": None, "short_types": [], "short_rowids": [],
+                            "raw_files": [], "checkpoints": [], "skills": [], "teams": []}
     days = cfg("retention.events_days")
     if days:
         cutoff = _iso(now - timedelta(days=float(days)))
         plan["events_cutoff"] = cutoff
-        plan["event_rowids"] = [r[0] for r in conn.execute("SELECT rowid FROM events WHERE ts < ? ORDER BY rowid", (cutoff,))]
+        bound = _rowid_bound(conn, cutoff)  # rowid tăng theo thời gian ghi → khoảng rowid thay vì quét cả bảng (ts không có index)
+        plan["event_rowids"] = [r[0] for r in conn.execute("SELECT rowid FROM events WHERE rowid < ? AND ts < ? ORDER BY rowid", (bound, cutoff))]
+    short_days = _num_cfg(cfg, "retention.events_debug_days")
+    types = short_event_types(cfg)
+    if short_days and types and (not days or float(short_days) < float(days)):
+        scut = _iso(now - timedelta(days=float(short_days)))
+        plan["short_cutoff"], plan["short_types"] = scut, types
+        q = ",".join("?" * len(types))  # index events_type_ts (type, ts)
+        rows = conn.execute(f"SELECT rowid FROM events WHERE type IN ({q}) AND ts < ?", (*types, scut)).fetchall()
+        done = set(plan["event_rowids"])
+        plan["short_rowids"] = sorted(r[0] for r in rows if r[0] not in done)
     raw_days = cfg("retention.raw_days")
     runs_dir = hub.paths.runs_dir
     if raw_days and runs_dir.is_dir():
@@ -346,6 +404,24 @@ def _retention_steps(hub: "Hub", plan: dict[str, Any], now: datetime, out: dict[
                 out["events"] += conn.execute(f"DELETE FROM events WHERE rowid IN ({','.join('?' * len(chunk))}) AND ts < ?",
                                               (*chunk, plan["events_cutoff"])).rowcount
             yield None
+    if plan.get("short_cutoff"):
+        # §A.3: mốc theo loại (trigger v45) trước, rồi xoá theo lô; mốc của loại không còn trong danh sách ngắn bị gỡ (không xoá thêm gì)
+        types = list(plan["short_types"])
+        with hub.store.tx():
+            conn.execute(f"DELETE FROM retention_cutoff WHERE name LIKE 'events:%' AND name NOT IN ({','.join('?' * len(types))})",
+                         [f"events:{t}" for t in types])
+            conn.executemany("INSERT INTO retention_cutoff (name, cutoff, updated_at) VALUES (?, ?, ?) "
+                             "ON CONFLICT(name) DO UPDATE SET cutoff=excluded.cutoff, updated_at=excluded.updated_at",
+                             [(f"events:{t}", plan["short_cutoff"], now_iso()) for t in types])
+        out["events_short_cutoff"] = plan["short_cutoff"]
+        ids = plan["short_rowids"]
+        q = ",".join("?" * len(types))
+        for i in range(0, len(ids), EVENT_DELETE_BATCH):
+            chunk = ids[i:i + EVENT_DELETE_BATCH]
+            with hub.store.tx():
+                out["events_short"] += conn.execute(f"DELETE FROM events WHERE rowid IN ({','.join('?' * len(chunk))}) AND ts < ? AND type IN ({q})",
+                                                    (*chunk, plan["short_cutoff"], *types)).rowcount
+            yield None
 
     def unlink_all(paths: list[Path]) -> int:
         n = 0
@@ -380,13 +456,13 @@ def _retention_steps(hub: "Hub", plan: dict[str, Any], now: datetime, out: dict[
 
 
 def _retention_out() -> dict[str, Any]:
-    return {"events": 0, "raw_files": 0, "checkpoints": 0, "skills": 0, "teams": 0}
+    return {"events": 0, "events_short": 0, "raw_files": 0, "checkpoints": 0, "skills": 0, "teams": 0}
 
 
 def _retention_done(out: dict[str, Any]) -> dict[str, Any]:
     from .approvals import audit_record
 
-    if any(out[k] for k in ("events", "raw_files", "checkpoints", "skills", "teams")):
+    if any(out[k] for k in ("events", "events_short", "raw_files", "checkpoints", "skills", "teams")):
         audit_record("retention.purged", None, None, {**out, "actor": "retention", "channel": "hub"})
         log.info("retention: %s", out)
     return out

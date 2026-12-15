@@ -58,7 +58,8 @@ HTMX = "htmx-2.0.4.min.js"
 HEARTBEAT_S = 15.0
 CHANNEL = "web"
 MODELS = ("sonnet", "opus", "haiku", "fable")
-RUNTIME_CHOICES = (("claude", "claude (mặc định)"), ("codex", "codex — gói ChatGPT"), ("grok", "grok — Grok Build"))
+RUNTIME_CHOICES = (("claude", "claude (mặc định)"), ("codex", "codex — gói ChatGPT"), ("grok", "grok — Grok Build"),
+                   ("gemini", "gemini — Gemini CLI (Google Business)"))
 # plan-local-models PR6: provider model của runtime claude + chính sách dữ liệu (agents.provider / agents.data_policy — chỉ người đặt)
 PROVIDER_CHOICES = (("cloud", "cloud — Claude"), ("ollama", "ollama — model local"))
 DATA_POLICY_CHOICES = (("local_only", "local_only — chỉ chạy trên máy"),)
@@ -1119,7 +1120,7 @@ def agent_changes(form: FormData, *, creating: bool, from_template: bool, curren
         switched = current is not None and ai != agent_ai(current)
         if "model" not in ch and (switched or (creating and ai == "ollama")):
             ch["model"] = "default"
-        if ai in ("claude", "codex", "grok") and ch.get("data_policy", (current or {}).get("data_policy")) == "local_only":
+        if ai in ("claude", "codex", "grok", "gemini") and ch.get("data_policy", (current or {}).get("data_policy")) == "local_only":
             raise ValueError("Agent có nhãn local_only chỉ dùng được Ollama.")
         if ai != "ollama" and str(ch.get("model") or "").startswith("ollama/"):
             raise ValueError("Hãy chọn Ollama (AI local) để dùng model Ollama.")
@@ -1592,9 +1593,11 @@ async def costs_page(request: Request) -> Response:
     by_agent = await rpc(request, "report.cost", {"by": "agent", "since": since})
     by_day = await rpc(request, "report.cost", {"by": "day", "since": since})
     by_team = await rpc(request, "report.cost", {"by": "team", "since": since})
+    by_account = await rpc(request, "report.cost", {"by": "account", "since": since})
     rep = await rpc(request, "report.get", {"since": since})
     snap = await rpc(request, "tui.snapshot")
-    return await render(request, "costs.html", {"nav": "costs", "by_agent": by_agent, "by_day": by_day, "by_team": by_team, "rep": rep, "days": days,
+    return await render(request, "costs.html", {"nav": "costs", "by_agent": by_agent, "by_day": by_day, "by_team": by_team, "by_account": by_account,
+                                                "rep": rep, "days": days,
                                                 "hub": snap.get("hub") or {}})
 
 
@@ -1666,7 +1669,11 @@ async def _tab_accounts(request: Request) -> dict[str, Any]:
     status = await rpc(request, "hub.status")
     # khối "Tài khoản Claude" (web/account_pages.py) + công tắc connector (main #235) + thẻ ChatGPT (Codex)/Grok vẽ NGAY từ cache
     groups = _settings.view(await rpc(request, "config.get") or {})["groups"]
-    return {"status": status, **await _account_pages.accounts_ctx(request, status), **await _rt_account_pages.ctx(request),
+    acct = await _account_pages.accounts_ctx(request, status)
+    rt = await _rt_account_pages.ctx(request)
+    # lưới thẻ + popup (web/accounts_popup.py, plan-parallel-perf-mcp-accounts §D.4): thẻ mỗi loại, gợi ý đổi tài khoản, popup mở sẵn
+    grid = await _accounts_popup.grid_ctx(request, status, acct, rt)
+    return {"status": status, **acct, **rt, **grid,
             "conn_group": next((g for g in groups if g["id"] == "connectors"), None),
             "groups": [g for g in groups if g["id"] == "runtimes"], "cfg_local": _local(request)}
 
@@ -2625,7 +2632,7 @@ def make_templates() -> Jinja2Templates:
                         "question_view": P.question_view, "run_title": P.run_title, "static": static_url, "cut_note": P.cut_note,
                         "run_state": P.run_state, "agent_state": P.agent_state, "board_columns": P.board_columns, "run_kind": P.run_kind,
                         "destructive_why": P.destructive_why, "provider_badge": P.provider_badge, "privacy_badge": P.privacy_badge})
-    env.filters.update({"cost": P.fmt_cost, "tok": P.fmt_tokens, "dur": P.fmt_dur, "ts": P.fmt_ts, "ago": P.ago, "first": P.first_line,
+    env.filters.update({"cost": P.fmt_cost, "tok": P.fmt_tokens, "dur": P.fmt_dur, "ts": P.fmt_ts, "ago": P.ago, "waited": P.waited, "first": P.first_line,
                         "tool": P.short_tool, "md": lambda s: Markup(P.md(s)), "usd": lambda v: "—" if v is None else f"${float(v):.4f}",
                         "j": lambda v: json.dumps(v, ensure_ascii=False, indent=2, default=str), "iso": P.iso_ts, "avatar": P.avatar_tone,
                         "fpaths": P.mentioned_paths, "pname": P.path_name})
@@ -2685,6 +2692,7 @@ def create_app(paths: HubPaths, *, auth: WebAuth | None = None, host: str = "127
         Route("/audit", audit_page),
         *_debug_routes(),  # /logs "Nhật ký hệ thống" + /trace/{id} — chỉ đọc (web/debug_pages.py, L6)
         Route("/settings", settings_index),
+        *_accounts_popup.routes(),  # /settings/accounts/m/<popup> — popup tài khoản AI (lưới thẻ, PR-D3) + URL cũ (TRƯỚC /settings/{tab})
         Route("/settings/{tab}", settings_tab),
         Route("/do/{name}", do_action, methods=["POST"]),
         Route("/sse/run/{id}", sse_run),
@@ -2747,10 +2755,17 @@ from . import account_pages as _account_pages  # noqa: E402
 
 _account_pages.register_actions(ACTIONS, Action, _req)
 
+# MCP tầng hub (mcp_client/hub_layer.py): hub_mcp_add / update / rm / enable / disable / sync → RPC mcp.hub_* (HUMAN_ONLY) — trang /mcp
+from . import mcp_pages as _mcp_pages  # noqa: E402
+
+_mcp_pages.register_actions(ACTIONS, Action, _req)
+
 # Tài khoản ChatGPT (Codex) / Grok (runtime/accounts.py): rtacct_login / cancel / logout / refresh / config + thẻ ở Cài đặt → Tài khoản
 from . import runtime_account_pages as _rt_account_pages  # noqa: E402
 
 _rt_account_pages.register_actions(ACTIONS, Action, _req)
+# Lưới thẻ + popup Tài khoản AI (PR-D3): chỉ GET + RPC đọc; ghi vẫn qua các ACTIONS ở trên
+from . import accounts_popup as _accounts_popup  # noqa: E402
 
 # Nút "Cập nhật hệ thống" (updater.py): update_start + thẻ ở đầu Cài đặt, trang /update
 from . import update_pages as _update_pages  # noqa: E402

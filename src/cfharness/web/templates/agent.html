@@ -22,6 +22,7 @@
 </div>
 
 {% if pend %}<div class="need">{% for ap in pend %}{{ m.approval_card(ap, "/agents/" ~ a.id) }}{% endfor %}</div><div class="section-title"></div>{% endif %}
+{% if a.workspace_warning %}<div class="banner warn">{{ m.icon('alert') }}<span>{{ a.workspace_warning }}</span></div>{% endif %}
 {% if live and live.current_run_id %}<div class="banner info">{{ m.icon('dot', 'pulse') }}<span>Đang làm: <b>{{ (live.task or '')|first(100) }}</b></span> <a href="/runs/{{ live.current_run_id }}">Xem trực tiếp</a></div>{% endif %}
 
 <div class="grid2">

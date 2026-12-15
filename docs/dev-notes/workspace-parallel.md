@@ -194,11 +194,156 @@ thuộc vùng luồng D. `commits_made` của diff phản ánh mọi commit trê
   nó không vào nhánh tích hợp); lý do `conflict` → như cũ (comment + chờ khoá). `ensure_integration` chạy `git worktree prune` trước khi
   dựng lại worktree tích hợp bị xoá tay.
 - **Nhập hub**: `_adjust_db` xoá bảng `file_leases` (trạng thái tạm của máy cũ, như `repo_locks_shared`), báo `file_leases_cleared`.
-- **Lease trên vòng lặp sự kiện**: `leases.HASH_MAX_BYTES` hạ 20 MB → 2 MB (file lớn hơn dùng chữ ký size+mtime). TODO: `GuardService.check`
-  vẫn băm file (≤ 2 MB) và chạy `git diff --cached` (timeout 10 s, chỉ với `git commit` không đường dẫn) ĐỒNG BỘ — nên chuyển sang
-  `asyncio.to_thread` khi tách phần đọc DB khỏi phần I/O.
+- **Lease trên vòng lặp sự kiện**: `leases.HASH_MAX_BYTES` hạ 20 MB → 2 MB (file lớn hơn dùng chữ ký size+mtime). `GuardService.check`
+  băm file (≤ 2 MB) và chạy `git diff --cached` trong thread (`leases.io_needed` → `run_io`, 2026-12 — `perf-monitor.md` "Dọn event loop");
+  `hook.observe` → `after_write` vẫn băm đồng bộ.
 - Test: `tests/test_workspace_parallel_worktree.py` (metadata giả, -D, nhánh legacy, khoá chia sẻ), `…_integrate.py` (khoá độc quyền,
   fast-forward bị khoá, git treo, ghép tay dở, cô lập thất bại, prune), `…_leases.py` (nhập hub, ngưỡng băm).
+
+## Đo thời gian chờ — 2026-12
+Mục tiêu: đo được task/run chờ khoá bao lâu và tách "guard chậm" / "chờ duyệt" / "tool chậm" (Edit p90 61 s, Write p90 24 s trên hub thật
+không phân biệt được). Migration **v43** (`store.migrate_v43_task_waits`). Test: `tests/test_wait_metrics.py`.
+- **`workspace.lock_acquired.wait_s`** (`guard/locks.py`): giây từ lần ĐẦU session bị khoá chặn (`try_acquire*` thất bại đầu tiên, nhớ trong RAM
+  theo session) tới lúc lấy được; `0.0` = lấy ngay. Chọn mốc này (không phải `queued_at`) để chỉ đo phần chờ VÌ KHOÁ — chờ slot/provider/
+  agent bận trước đó không bị gộp vào. Chỉ đo khoá do `RunManager.tick` xin; task chờ khoá TRƯỚC khi có run (dispatcher kiểm `blockers`)
+  được đo qua `task_waits` bên dưới. Mốc bị bỏ khi `release_session`; bộ nhớ có trần (2.000 session, cắt mốc > 24 h).
+- **`queue_wait = workspace_locked`** (`RunManager.tick`): run xếp hàng vì khoá → web (`/runs`, trang run: "Chờ thư mục (run khác đang giữ)",
+  `present.QUEUE_WAIT_STATES`), `run.get.queue_wait` + `queue_wait_holder` (run đang giữ, lấy từ `RepoLocks.last_blockers` — không truy vấn
+  thêm), `provider.waits`. Không vào `provider_rpc.WAIT_KEYS` (tóm tắt hàng đợi model local giữ nguyên).
+- **`tasks.wait_since` + bảng `task_waits`** (một hàng = một quãng chờ: task, lý do, bắt đầu, kết thúc): duy trì bằng TRIGGER
+  (`TASK_WAIT_TRIGGERS`) vì `wait_reason` có nhiều writer (TaskService, dispatcher, `hub_transfer` SQL thô) — một chỗ, không sót. Chọn bảng
+  riêng thay vì trường JSON: báo cáo cần LỊCH SỬ quãng chờ, không chỉ lý do hiện tại. `wait_since` có trong `task.list|get|get_many`; web
+  hiện "đã chờ 12m03" cạnh lý do (bảng task + trang task), CLI `task show` in "(từ …)". Nâng cấp: task đang chờ lấy `updated_at` làm mốc.
+- **`tool.complete.guard_ms` / `approval_wait_ms` / `guard_checks`**: `GuardService.check` đo toàn bộ lời gọi (gồm cả lúc GIỮ chờ duyệt) và
+  lưu theo `(run_id, tool_use_id)` trong RAM (hook gửi `tool_use_id` của Claude Code); `RunManager._on_event` lấy ra một lần và gắn vào
+  `tool.complete` cùng `tool_id`. `duration_s` của `tool.complete` vẫn tính từ `tool_use` tới `tool_result` (GỒM guard) — thời gian tool thật
+  ≈ `duration_s − guard_ms/1000`. `approval_wait_ms` chỉ là phần giữ TRONG lời gọi này (≤ `approval.timeout_s`); hết giờ → run dừng
+  `waiting_human`, phần chờ người sau đó nằm ở approval (`created_at`→`resolved_at`), không ở tool. Hook + permission-prompt-tool cùng
+  hỏi một tool → cộng dồn (`guard_checks` = 2). Không có `tool_use_id` (kênh `sandbox_network`) → không đo. Chỉ số/metadata, không input.
+  Chưa đưa vào OTel/`trace_view` (cần thêm allowlist — việc sau nếu cần).
+- **Báo cáo** (`reports.report` → `waits`, `cfharness report`): thời gian task không chạy theo lý do (quãng cắt theo cửa sổ, quãng mở tính
+  tới bây giờ, `blocked:<chữ>` gom về `blocked`), thống kê chờ khoá (số lần, p50/p90/max), guard theo tool (p50/p90 ms, số lần + tổng chờ
+  duyệt, p90 tổng thời gian tool). Hàm rời: `task_wait_breakdown`, `lock_wait_stats`.
+
+## Khoá theo repo, lười — 2026-12
+Kế hoạch: `plan-parallel-perf-mcp-accounts.md` §B1 + §B3 (chủ repo chốt Q3 = bỏ khoá cả cây cho thư mục không phải git). Không migration.
+Test: `tests/test_parallel_locks.py`. Bench: `python -m cfharness.dispatch.bench_parallel`.
+
+**Vấn đề đo được** (hub thật): ~10% lượt khởi chạy task chờ khoá (~38 h). Nguyên nhân: thư mục cha không phải git (vd `~/Workspace`) khoá
+CẢ CÂY (khoá mọi repo bên dưới và ngược lại); `workspace_default` dùng chung; `extra_write_roots` tất cả-hoặc-không; `waiting_human` giữ khoá
+tới 4 h; `max_in_progress` mặc định 1.
+
+**Thiết kế**
+- **Khi nào khoá lười** (`WorkspaceLocks.lazy_enabled(agent)`): guard bật (có hook PreToolUse → MỌI lần ghi qua `guard.check`), `guard.repo_lock`
+  khác `off`, runtime agent là Claude. Còn lại (guard tắt, Codex/Grok) → khoá lúc vào hàng như cũ (cả cây, extra tất cả-hoặc-không).
+- **Một họ hàm tính khoá** (`WorkspaceLocks`): `keys_for(..., lazy=)` (khoá lúc vào hàng — vẫn là hàm DUY NHẤT cho dispatcher/tick/
+  `lock_pending`/`_same_lock_tasks`), `lazy_roots` (gốc khoá lười của run: cwd "đa repo" + mỗi `extra_write_roots`), `lazy_key(đích, gốc)`.
+  `RunManager.lock_keys` / `lazy_roots` dùng chung `_lock_workspace` (cwd, kind, extra; `workspace_default` khi run không có cwd).
+- **"Đa repo"** = thư mục không có `.git` mà chứa repo con (`workspace.contains_git_repo`: quét sâu ≤ 3, ≤ 1.500 thư mục, bỏ thư mục ẩn/
+  `SKIP_DIRS`/symlink; hết trần → coi như đa repo — an toàn vì mọi lần ghi vẫn lấy khoá; cache 30 s như `lock_git_root`). Không khoá lúc vào
+  hàng. Thư mục thường KHÔNG chứa repo → khoá lúc vào hàng như cũ (khoá cây — không có repo bên dưới để chặn nhầm). Repo git → không đổi.
+- **Khoá của một đích ghi** (`lazy_key`): trong repo → gốc repo (`tree: False`, trùng khoá lúc vào hàng của run có workspace là repo đó →
+  hai kiểu run chặn nhau đúng); ngoài repo → tổ tiên CAO NHẤT (từ gốc lười xuống) không chứa repo (khoá cây — trùng khoá lúc vào hàng của run
+  có cwd là chính thư mục đó); mọi tổ tiên đều chứa repo (file nằm thẳng trong `~/Workspace`) → thư mục chứa nó với `tree: False` (`exact`
+  — không chặn repo con). `RepoLocks.try_acquire_many(..., exact=, lazy=True)` lưu `tree`/`lazy` vào người giữ; `blockers(exact=)` dùng cùng
+  cờ cho phía xin. `RepoLocks` (lớp gốc) và `is_tree_key` KHÔNG đổi nghĩa.
+- **Lấy lúc ghi** (`GuardService.lazy_lock_check`, trong `_check` sau ESTOP, TRƯỚC lease và lối tắt trust — điều phối, không phải quyền):
+  đích ghi (`guard/lazy_locks.write_targets`): Write/Edit/MultiEdit/NotebookEdit → file; Bash → mỗi lệnh đơn theo `cd`/`pushd`/`git -C`: lệnh
+  chỉ đọc đã biết (`ls`, `cat`, `grep`, `git status|log|diff|show`, `sed` không `-i`, `find` không `-delete/-exec`…) bỏ qua; lệnh khác (kể cả
+  lệnh lạ `npm test`, `make`, `python x.py`) → thư mục làm việc + đối số dạng đường dẫn có thư mục cha thật; chuyển hướng `>`/`>>` luôn là đích;
+  `sh -c`/`$(..)` đệ quy; không phân tích được → thư mục làm việc (khoá khi không chắc). Tính đích + khoá (git, quét) trong thread; lấy khoá
+  đồng bộ trên loop, nguyên tử cho mọi đích của lượt gọi. Session đã giữ khoá trùng / khoá cây chứa nó (`covers`) → bỏ qua. Session khác giữ
+  → deny NGAY: `[cfharness] Repository <đường dẫn, one_line> is being modified by another session (agent X (run R)). Do not write there now
+  and do not work around this with Bash: work on something else … or retry later.` + `guard_decisions` rule `repo_lock_busy` + event
+  `workspace.lock_blocked{lazy: true}` (một lần mỗi cặp session/người giữ); lấy được → `workspace.lock_acquired{lazy: true, wait_s}`.
+  Chế độ `files`: khoá lười lấy kiểu CHIA SẺ (`default_mode`) rồi lease file như cũ (lease chỉ thấy repo đã có người giữ chia sẻ).
+- **Vòng đời**: khoá lười thuộc SESSION như khoá thường (sweep người giữ chết, `release_session`, gỡ tay). Run kết thúc (không
+  `waiting_human`) → `RunManager._run` nhả cả khoá của run lẫn `lazy_held(session)`. `waiting_human` ≥ `guard.lock_release_waiting_s`
+  (mặc định 900; null/0 = tắt) → `sweep` nhả RIÊNG khoá lười (lý do `waiting_release`, chỉ lease của các khoá đó — `PARTIAL_RELEASE_REASONS`);
+  duyệt xong mà cần ghi lại → xin lại (hoặc nhận thông báo bận). Khoá lúc vào hàng của workspace git vẫn theo `guard.lock_waiting_ttl_s` (4 h).
+- **B3**: run không workspace + agent không có `workspace_default` = scratch riêng (đã vậy từ trước — không khoá); có `workspace_default` đa repo →
+  khoá lười như trên. `agent.get` thêm `workspace_warning` (chỉ khi có) — trang agent (banner) + `agent show`: thư mục cha nhiều repo, hoặc repo
+  dùng chung với agent khác. `teams.default_max_in_progress` (mặc định 2, kiểm `validate_setting`, có trong Cài đặt web nhóm Task & team) cho
+  thành viên mới không nêu số; thành viên cũ giữ số đã lưu. Hai task cùng khoá của MỘT agent không chạy cùng lúc: run thứ nhất giữ (hoặc đang
+  xếp hàng — `lock_pending`) khoá → `_lock_block` = `workspace_locked` cho task thứ hai (test `test_default_max_in_progress_two_tasks_…`).
+- **Prompt**: `learning/runtime.workspace_context` đặt `multi_repo` khi cwd là gốc lười → khối Workspace rules thêm dòng "repository is reserved
+  for your session the first time you write … if denied, continue with another part or retry later" + quy tắc stage theo đường dẫn.
+
+**Thay đổi hành vi**
+- Workspace đa repo (guard bật, Claude): không còn checkpoint/diff/`run revert` cho cả thư mục cha (`ar.lock_key` None). Trước đây là
+  checkpoint kiểu "files" (chỉ danh sách file, không hoàn tác được) và gán MỌI thay đổi trong cây cho run — sai khi nhiều run ghi song song.
+- `extra_write_roots` không khoá lúc vào hàng (guard bật): task không còn chờ cả 3 repo cùng rảnh; ghi vào repo phụ đang bận → bị từ chối
+  từng lần ghi. Test cũ `test_b4_run_holds_cwd_and_extra_write_roots` giờ chạy với `guard.enabled=false` (đường dự phòng giữ hành vi cũ).
+- Thành viên team mới: `max_in_progress` 2 (trước 1). `tests/test_team_task.py::test_global_limit_and_member_limit` đặt lại 1.
+- Run trong thư mục cha bị từ chối ghi vào repo đang bận phải tự làm phần khác — agent có thể lặp thử (bench: 46–167 lần từ chối cho 20 task,
+  mỗi lần thử lại sau 50 ms trong bench; agent thật thử thưa hơn nhiều).
+
+**Bench** (`python -m cfharness.dispatch.bench_parallel --work-s 1.5`, 20 task / 6 repo / 4 agent, máy dev macOS; `before` = mô phỏng hành vi
+cũ bằng guard tắt + `max_in_progress` 1; song song lý thuyết = mô phỏng xếp lịch lý tưởng với cùng ràng buộc của từng chế độ):
+
+| workspace | chế độ | tường (s) | lý tưởng (s) | song song thực / lý thuyết | tỉ lệ | `workspace_locked` (lần / s) | từ chối "bận" |
+|---|---|---|---|---|---|---|---|
+| thư mục cha | before | 31,2 | 7,5 | 0,96 / 4,0 | 0,24 | 55 / 232 | 0 |
+| thư mục cha | after | 6,8 | 6,0 | 4,41 / 5,0 | 0,88 | 0 / 0 | 167 |
+| nửa cha, nửa repo | before | 23,9 | 7,5 | 1,26 / 4,0 | 0,31 | 43 / 139 | 0 |
+| nửa cha, nửa repo | after | 7,1 | 6,0 | 4,24 / 5,0 | 0,85 | 10 / 12,5 | 80 |
+| repo | before | 9,1 | 7,5 | 3,31 / 4,0 | 0,83 | 0 / 0 | 0 |
+| repo | after | 7,6 | 6,0 | 3,96 / 5,0 | 0,79 | 29 / 26 | 0 |
+
+Với `--work-s 0.4` (mặc định) tỉ lệ thấp hơn (after/cha 0,68) vì chi phí cố định mỗi lượt (tick 50 ms, phát lại fixture) chiếm phần lớn.
+`workspace_locked` còn lại ở chế độ after chỉ là chờ CÙNG repo (agent có 2 task cùng repo). Chưa đạt mục tiêu ≥ 0,9 ở mọi kịch bản: phần
+còn thiếu là run cùng repo chiếm chỗ của agent trong lúc thử lại (PR-B2 worktree cho repo đang bận sẽ gỡ).
+
+**Giới hạn / chưa làm**: phát hiện ghi của Bash là heuristic (script ghi vào repo khác qua biến/đường dẫn tính toán không thấy được — điều phối
+giữa agent hợp tác, không phải an ninh); file nằm thẳng trong thư mục cha khoá đúng thư mục đó; khoá lười đã nhả lúc chờ duyệt không kiểm
+`resume_conflicts` (workspace đa repo không có checkpoint); B2 (worktree tự động cho repo bận): xem §G.
+
+## G — Worktree cho mọi việc ghi vào repo đang bận (PR-B2, 2026-12)
+Module `busy_worktree.py` (git thuần, chạy trong thread) + `Integrator` (`dispatch/integrate.py`) + `RunManager.isolator`. Công tắc
+`workspace.isolate_busy` (mặc định **true**; false = chờ khoá như cũ); `workspace.isolate: never` (hub hoặc `policies.isolate` của team) cũng tắt.
+Không migration (trạng thái ở `tasks.workspace.isolation` / `runs.run_opts.isolation`).
+
+- **Task đứng một mình** (không thuộc task gốc tách việc), chưa từng chạy, agent không chỉ đọc, workspace `dir` là repo git (không phải thư
+  mục cha "đa repo"), task không `workspace.isolate=false`: lúc dispatch mà khoá repo đang bị session khác giữ / có run ghi cùng repo đang
+  xếp hàng (`_lock_block` — cùng hàm khoá với run) → lý do `busy`: worktree `cfh/<task id>` tách từ nhánh hiện tại của repo
+  (vướng ref → `cfh/<id>-wt`, `cfharness-wt/<id>`). `workspace.isolation = {root: null, standalone: true, reason: busy, repo, branch,
+  base, origin_path, at}`, event `task.isolated{standalone: true}`. Task chỉ "có task mở khác cùng khoá" (chưa ai giữ khoá) KHÔNG tách —
+  task đầu tiên chạy thẳng trên checkout chính, task sau mới tách (tránh N worktree + N task Merge khi chỉ xếp hàng).
+- **Task đó `done`** → (thread) auto-commit thay đổi chưa commit TRONG worktree + đếm commit so với base → có việc: hub giao task
+  `Merge: <tiêu đề>` (cùng assignee, workspace = checkout chính, `isolate=false`, `merge_for`) — agent merge `--no-ff`, không stash/reset;
+  checkout bẩn / sai nhánh → `task_block`. Không có việc → gỡ worktree. Event `task.branch_ready{branch, base, path, ahead, merge_task_id}`.
+  Task Merge xong + nhánh nằm trong base → gỡ worktree (nhánh hub tạo đã merge → xoá); chưa → ghi chú (không chặn gì).
+- **Run ad-hoc / lịch** (`kind adhoc|schedule`, không task, không resume/run cha, cwd trong repo git, không `worktree`/filehub/chỉ đọc):
+  `RunManager.tick` không lấy được khoá CHÍNH (khoá cwd) → `RunIsolator.maybe_start`: worktree `cfh/<run id>` trong thread, run chờ
+  `queue_wait=isolating`; xong → `cwd` của run = thư mục tương ứng trong worktree, `extra_write_roots` nằm trong repo đổi sang worktree,
+  `run_opts.isolation`, event `run.isolated`, rồi `tick` lại (khoá lấy ĐỒNG BỘ trong tick như mọi run — H-21 giữ nguyên). Run kết thúc
+  (`completed|blocked`) → auto-commit trong worktree (thread), `run_opts.isolation.result {commit, ahead}`, payload `run.completed.isolation`
+  + dòng `[cfharness] … nhánh cfh/<run>` nối vào tóm tắt run (web/Telegram/điều phối viên đều thấy). Run nối tiếp (continue/resume/khôi
+  phục) chạy cùng cwd worktree, mang theo `isolation`, không tách lại. Hub KHÔNG BAO GIỜ commit/stash/merge trên checkout chính.
+- **Git ngoài event loop**: `worktree add` + `link_deps` (+ nhánh tích hợp của task con luồng D, đổi cùng lúc) chạy trong
+  `asyncio.to_thread`; kế hoạch (đọc DB, kiểm `validate_workspace`) và ghi kết quả (sổ worktree, task/run, event) trên loop. Task chờ lý do
+  `isolating`, dispatcher `kick` khi xong. Task con của cùng task gốc: một lần tách mỗi repo cùng lúc (nhánh tích hợp dùng chung); task đứng
+  riêng / run: ≤ 4 lần tách song song mỗi repo. Không có event loop (script) → làm đồng bộ như trước. Tách lỗi: lý do `busy|conflict` → ghi
+  chú + `workspace.isolate=false` (không thử lại mỗi tick) + chờ khoá; `requested|integration|always` → task bị chặn như trước.
+- **Khoá lười** (B1): run trên worktree có cwd = repo (worktree) → không có gốc lười từ cwd; khoá lúc vào hàng và khoá lười đều tính theo gốc
+  WORKTREE (`git rev-parse --show-toplevel`), `extra_write_roots` trong repo đã đổi sang worktree → không bao giờ lấy khoá repo chính
+  (`tests/test_auto_worktree.py::test_isolated_run_does_not_take_main_repo_lock`).
+- **Hoãn**: task gốc nhiều repo (mỗi repo một nhánh tích hợp) — trạng thái `integration` là MỘT dict và gate/finalize/reconcile/fast-forward
+  đều giả định một repo; đổi sang `integrations{repo: …}` cần sửa cả 4 đường + migration dữ liệu task cũ → PR riêng. Hiện tại: task con
+  trên repo thứ hai (tự cô lập vì xung đột) chờ khoá như cũ thay vì lỗi; yêu cầu cô lập tường minh (`isolate: true`/`always`) trên repo thứ hai
+  vẫn bị chặn kèm lý do. Thư mục cha "đa repo": repo con bận chỉ được báo qua khoá lười (agent làm việc khác), chưa tách worktree giữa run.
+
+Bench (`python -m cfharness.dispatch.bench_parallel`, FakeRuntime, máy đang bận, 4 agent, `max_in_progress` 2):
+
+| kịch bản | `--work-s` | knob tắt (tỉ lệ / tường) | knob bật (tỉ lệ / tường) | task tách |
+|---|---|---|---|---|
+| `--scenario same-repo` 12 task / 1 repo (lý thuyết không ràng buộc repo = 6,0) | 0,4 | 0,13 / 6,1 s | 0,27 / 3,0 s | 10 |
+| như trên | 2 | 0,16 / 25,5 s | 0,66 / 6,1 s | 10 |
+| `--workspace repo` 20 task / 6 repo (lý thuyết mỗi repo một người ghi = 5,0) | 0,4 | 0,49 / 3,3 s | 0,44 / 3,7 s | 10 |
+| như trên | 2 | 0,83 / 9,7 s | 0,92 / 8,8 s | 10 |
+
+Với lượt rất ngắn (0,4 s) chi phí tách worktree (~0,15–0,3 s mỗi lần trên máy bận) + task Merge (chạy lần lượt trên checkout chính, chiếm
+chỗ của agent) ăn hết phần lợi ở kịch bản 6 repo; lượt dài hơn (việc thật: phút) thì lợi rõ. `workspace_locked` về 0 ở mọi kịch bản bật knob.
 
 ## Kiểm thử
 `uv run pytest -q` (không gọi claude thật). Mỗi luồng thêm test riêng (`tests/test_workspace_parallel_*.py`). Thêm dòng vào

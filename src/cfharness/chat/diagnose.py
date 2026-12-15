@@ -125,6 +125,14 @@ def diagnose(kind: str, status: dict[str, Any]) -> dict[str, Any]:
         if st.get("pairing_active"):
             return _out("pairing", "Đang chờ bạn nhắn mã ghép nối cho bot.", "pair", None, st)
         return _out("pairing", "Bot đã chạy nhưng chưa có ai được phép — ghép nối điện thoại/tài khoản của bạn.", "pair", None, st)
+    dead = {str(u.get("chat_id")) for u in (st.get("unreachable_chats") or []) if isinstance(u, dict)}
+    allowed = {str(c) for c in st.get("allowed_chat_ids") or []}
+    if dead and allowed and allowed <= dead:  # §A.2: mọi chat được phép đều báo lỗi vĩnh viễn → không thông báo nào tới ai
+        return _out("error", f"Không chat nào nhận được thông báo {label}: nền tảng báo chat không tồn tại hoặc đã chặn bot — "
+                    "mở chat với bot (gửi /start, gỡ chặn, mời lại bot vào kênh) hoặc ghép nối lại.", "pair", "chats_unreachable", st)
+    if dead & allowed:
+        return _out("ok", f"{label} đang hoạt động — {len(dead & allowed)} chat không nhận được thông báo (chưa mở chat với bot hoặc đã chặn bot).",
+                    None, "some_unreachable", st)
     return _out("ok", f"{label} đang hoạt động.", None, None, st)
 
 

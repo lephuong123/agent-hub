@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 FILE_WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 EXCLUSIVE = ""  # `path` của hàng dấu độc quyền cả repo
 DEFAULT_EXCLUSIVE_TTL_S = 600
+_NO_SIG: Any = object()  # `acquire(sig=…)` không truyền → băm tại chỗ
 HASH_MAX_BYTES = 2_000_000  # file lớn hơn → chữ ký size+mtime thay sha256 (check chạy ĐỒNG BỘ trên vòng lặp sự kiện của daemon)
 
 LOCKFILES = frozenset({"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock", "poetry.lock",
@@ -398,13 +399,15 @@ class FileLeases:
             log.debug("phát event %s lỗi", kind, exc_info=True)
 
     # ------------------------------------------------------------------ lấy / làm mới
-    def acquire(self, repo_key: str, rel: str, abs_path: str, session_id: str, run_id: str | None, agent_id: str | None) -> dict[str, Any]:
-        """{status: ok | held | changed | busy, …}. ok = session giữ lease (mới hoặc đã có) và được ghi."""
+    def acquire(self, repo_key: str, rel: str, abs_path: str, session_id: str, run_id: str | None, agent_id: str | None,
+                *, sig: Any = _NO_SIG) -> dict[str, Any]:
+        """{status: ok | held | changed | busy, …}. ok = session giữ lease (mới hoặc đã có) và được ghi. `sig` = `file_sig(abs_path)`
+        đã tính sẵn (trong thread — `GuardService.lease_check_async`); bỏ trống = băm tại chỗ."""
         path = norm_rel(rel)
         for o in self.others(repo_key, session_id):
             if o["path"] == EXCLUSIVE:
                 return {"status": "busy", "holder": o}
-        cur = file_sig(abs_path)
+        cur = file_sig(abs_path) if sig is _NO_SIG else sig
         now = _now()
         rk = norm_key(repo_key)
         fresh = self.conn.execute(
@@ -417,7 +420,7 @@ class FileLeases:
             if self._alive(row):
                 return {"status": "held", "holder": row}
             self._drop(row, "no_live_run")
-            return self.acquire(repo_key, rel, abs_path, session_id, run_id, agent_id)
+            return self.acquire(repo_key, rel, abs_path, session_id, run_id, agent_id, sig=cur)
         if fresh:
             self._emit("lease_acquired", repo_key, rel, session_id, run_id, "edit")
             return {"status": "ok", "lease": row}
@@ -522,9 +525,47 @@ def _who(rows: list[dict[str, Any]], store: Any) -> str:
     return "; ".join(parts) + (f" and {len(rows) - 4} more" if len(rows) > 4 else "")
 
 
-def check(hub: Any, run: dict[str, Any], tool_name: str, tool_input: dict[str, Any], cwd: str) -> dict[str, Any] | None:
+def io_needed(hub: Any, run: dict[str, Any], tool_name: str, tool_input: dict[str, Any], cwd: str) -> dict[str, list[str]] | None:
+    """I/O mà `check` sẽ cần cho lượt gọi tool này: {"sig": [đường dẫn tuyệt đối cần băm], "staged": [gốc repo cần `git diff --cached`]}
+    — chạy trên loop (rẻ: đọc khoá trong RAM/DB, phân tích lệnh), phần I/O (`run_io`) chạy trong thread. None = không cần I/O."""
+    if repo_lock_mode(hub.config) != "files":
+        return None
+    leases: FileLeases | None = getattr(hub.runs.locks, "leases", None)
+    if leases is None or not run.get("session_id"):
+        return None
+    sig: list[str] = []
+    staged: list[str] = []
+    if tool_name in FILE_WRITE_TOOLS:
+        raw = (tool_input or {}).get(FILE_WRITE_TOOLS[tool_name])
+        if raw and isinstance(raw, str):
+            ap = _abs(raw, cwd)
+            if leases.locate(ap) is not None:
+                sig.append(ap)
+    elif tool_name == "Bash":
+        cmd = (tool_input or {}).get("command")
+        if isinstance(cmd, str) and cmd.strip():
+            for op in repo_ops(cmd, cwd):
+                if op.kind not in ("exclusive", "paths"):  # index: commit cả index dùng chung
+                    loc = leases.locate(op.cwd)
+                    repo_key = loc[0] if loc else next((k for k in leases.locks.list_shared() if norm_key(k) == norm_key(op.cwd)), None)
+                    if repo_key is not None and repo_key not in staged:
+                        staged.append(repo_key)
+    return {"sig": sig, "staged": staged} if sig or staged else None
+
+
+def run_io(need: dict[str, list[str]]) -> dict[str, dict[str, Any]]:
+    """Thực hiện I/O `io_needed` trả về (THUẦN I/O — chạy trong thread, không đụng DB/trạng thái hub)."""
+    return {"sig": {p: file_sig(p) for p in need.get("sig") or []},
+            "staged": {r: staged_paths(r) for r in need.get("staged") or []}}
+
+
+def check(hub: Any, run: dict[str, Any], tool_name: str, tool_input: dict[str, Any], cwd: str, *,
+          io: dict[str, dict[str, Any]] | None = None) -> dict[str, Any] | None:
     """None = không liên quan / được phép (lease đã lấy); dict {rule, reason, message, key, path, holder} = deny. CHỈ khi
-    `guard.repo_lock: files`. Lỗi ném ra → GuardService/hook từ chối (fail-closed)."""
+    `guard.repo_lock: files`. Lỗi ném ra → GuardService/hook từ chối (fail-closed). `io` = kết quả `run_io` đã tính sẵn (thread);
+    thiếu mục nào thì tính tại chỗ như trước."""
+    sigs = (io or {}).get("sig") or {}
+    staged_io = (io or {}).get("staged") or {}
     if repo_lock_mode(hub.config) != "files":
         return None
     locks = hub.runs.locks
@@ -543,7 +584,7 @@ def check(hub: Any, run: dict[str, Any], tool_name: str, tool_input: dict[str, A
         if loc is None:
             return None
         repo_key, rel = loc
-        res = leases.acquire(repo_key, rel, ap, sid, rid, agent)
+        res = leases.acquire(repo_key, rel, ap, sid, rid, agent, **({"sig": sigs[ap]} if ap in sigs else {}))
         if res["status"] == "ok":
             return None
         h = res.get("holder") or {}
@@ -597,7 +638,7 @@ def check(hub: Any, run: dict[str, Any], tool_name: str, tool_input: dict[str, A
                 hits += [r for r in others if r["path"] == pr or r["path"].startswith(pr + "/")]
         else:  # index: commit cả index dùng chung
             others = [r for r in leases.others(repo_key, sid) if r["path"] != EXCLUSIVE]
-            staged = {norm_rel(x) for x in staged_paths(repo_key)} if others else set()
+            staged = {norm_rel(x) for x in (staged_io[repo_key] if repo_key in staged_io else staged_paths(repo_key))} if others else set()
             hits = [r for r in others if r["path"] in staged]
         if hits:
             files = sorted({r["rel"] for r in hits})

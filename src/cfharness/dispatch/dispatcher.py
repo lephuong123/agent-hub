@@ -24,7 +24,7 @@ Kết quả run (listener bus → `call_soon`, idempotent vì chỉ xử lý khi
   event `ratelimit.gate`): tới lúc reset dispatcher không claim task nào (`wait_reason=rate_limit_reset`). Không biết → backoff
   30 s nhân đôi tới 10 phút như cũ.
 - Nhiều tài khoản Claude (`docs/dev-notes/plan-claude-accounts.md`): cổng và trạng thái hạn mức tính THEO TÀI KHOẢN
-  (`hub_state.rate_limit_gates` / `rate_limit_by_account`, khoá = `runs.account_id` của run hoặc tài khoản đang dùng,
+  (`hub_state.rate_limit_gates` / `rate_limit_by_account`, khoá = `runs.account_key` của run (`claude:<id>` → id trần; `codex:<id>`) hoặc tài khoản đang dùng,
   `"_default"` khi chưa cấu hình). Dispatcher chỉ xét cổng của tài khoản ĐANG dùng; khoá cũ `rate_limit` / `rate_limit_gate`
   luôn là bản của tài khoản đang dùng. KHÔNG tự đổi tài khoản: chỉ phản ứng khi NGƯỜI đổi (event `account.switched`) —
   task chờ hạn mức reset chạy lại ngay, task `blocked` vì "claude chưa đăng nhập" về `ready`.
@@ -286,13 +286,19 @@ class TaskDispatcher:
         return self.store.state_get(ACTIVE_ACCOUNT_KEY) or DEFAULT_ACCOUNT
 
     def account_of_run(self, run_id: str | None) -> str:
-        """Tài khoản của một run: `runs.account_id` (ghi lúc spawn, migration v25). NULL = spawn lúc CHƯA cấu hình tài khoản
+        """Tài khoản của một run: `runs.account_key` (ghi lúc spawn, migration v44; trước đó `runs.account_id`, v25). NULL = spawn lúc CHƯA cấu hình tài khoản
         (con trỏ None) → `"_default"`, KHÔNG phải tài khoản đang dùng bây giờ (người có thể đã đổi sau khi run spawn). Chỉ khi
         không có run (event không gắn run / run không tồn tại) mới coi là tài khoản đang dùng."""
         if run_id:
-            row = self.conn.execute("SELECT account_id FROM runs WHERE id=?", (run_id,)).fetchone()
+            row = self.conn.execute("SELECT account_key, account_id FROM runs WHERE id=?", (run_id,)).fetchone()
             if row is not None:
-                return str(row[0]) if row[0] else DEFAULT_ACCOUNT
+                from ..runtime.accounts import gate_key, key_kind
+
+                # v44: run codex/grok → `account_key` (`codex:<id>`); run Claude → `account_id` (id trần, như trước v44) rồi tới
+                # `account_key` (`claude:<id>` → id trần); không có gì → `_default`
+                if key_kind(row[0]):
+                    return str(row[0])
+                return str(row[1]) if row[1] else (gate_key(row[0]) or DEFAULT_ACCOUNT)
         return self.active_account()
 
     def active_account_for(self, key: str | None) -> str:
@@ -310,7 +316,9 @@ class TaskDispatcher:
         if prov != "cloud":
             return None
         kind = (self.store.get_agent(agent_id) or {}).get("runtime") if agent_id else None
-        if kind in ("codex", "grok"):
+        from ..runtime.accounts import KINDS as ACCOUNT_KINDS
+
+        if kind in ACCOUNT_KINDS:  # codex / grok / gemini: cổng của tài khoản Đang dùng của runtime đó
             from ..runtime.accounts import run_account_key
 
             return self.gate_until(run_account_key(self.hub.paths.home, kind))
@@ -366,6 +374,11 @@ class TaskDispatcher:
         prev = by_account.get(key) or {}
         state = {"status": info.get("status"), "utilization": round(util, 4), "resets_at": info.get("resetsAt"), "type": info.get("rateLimitType"),
                  "throttled": throttled, "at": now_iso()}
+        # cửa sổ 5 giờ / 7 ngày (`unifiedWindows` của Claude) cho thanh hạn mức ở Cài đặt → Tài khoản AI (accounts/usage.summary)
+        wins = {str(n)[:40]: {"utilization": round(float(w["utilization"]), 4), "resets_at": w.get("resetsAt")}
+                for n, w in (info.get("unifiedWindows") or {}).items() if isinstance(w, dict) and isinstance(w.get("utilization"), (int, float))}
+        if wins:
+            state["windows"] = wins
         by_account[key] = state
         self.store.state_set(RL_BY_ACCOUNT_KEY, by_account)
         if key == self.active_account():
@@ -978,10 +991,12 @@ class TaskDispatcher:
                 if reason is None:
                     cur = t
                     iso = self.integrator.maybe_isolate(t, agent_id, lock_blocked=lambda: self._lock_block(cur, agent_id, None, False) is not None)
-                    if iso is not None and iso.get("status") == "blocked":  # cô lập bắt buộc mà thất bại → task bị chặn, không chạy
+                    if iso == "isolating":  # PR-B2: worktree đang được tạo trong thread → tick sau (kick khi xong) chạy trên worktree
+                        reason = "isolating"
+                    elif isinstance(iso, dict) and iso.get("status") == "blocked":  # cô lập bắt buộc mà thất bại → task bị chặn, không chạy
                         self._refresh_root(iso)
                         continue
-                    if iso is not None:
+                    elif isinstance(iso, dict):
                         t = iso
             if reason is None:
                 reason = self._lock_block(t, agent_id, retry["session_id"] if resume else None, read_only=False)
@@ -1016,9 +1031,13 @@ class TaskDispatcher:
     ) -> dict[str, Any] | None:
         """Claim nguyên tử rồi submit run. Trả run hoặc None (đã bị tick khác claim / submit bị chặn). `provider` = ép provider của
         session MỚI (PR4: đảo chiều sang local khi cloud bị khoá hạn mức)."""
-        if json_schema and (self.store.get_agent(agent_id) or {}).get("runtime") == "grok":
-            # Grok (ACP) không có output schema → run chắc chắn hỏng; chặn với lý do rõ thay vì đốt 2 lượt rồi circuit open
-            self.tasks.set_status(t["id"], "blocked", reason=f"agent '{agent_id}' chạy Grok không trả được kết quả theo schema ({kind}) — "
+        from ..runtime import NO_SCHEMA_RUNTIMES
+
+        rt = (self.store.get_agent(agent_id) or {}).get("runtime")
+        if json_schema and rt in NO_SCHEMA_RUNTIMES:
+            # Grok/Gemini (ACP) không có output schema → run chắc chắn hỏng; chặn với lý do rõ thay vì đốt 2 lượt rồi circuit open
+            label = "Grok" if rt == "grok" else "Gemini"
+            self.tasks.set_status(t["id"], "blocked", reason=f"agent '{agent_id}' chạy {label} không trả được kết quả theo schema ({kind}) — "
                                   "giao cho agent Claude hoặc ChatGPT (Codex)")
             return None
         now = now_iso()

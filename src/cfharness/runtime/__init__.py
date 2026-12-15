@@ -3,6 +3,7 @@ from .base import AgentRuntime, OneShotRequest, OneShotResult, RawLog, RunHandle
 from .claude_cli import ArgvError, ClaudeCliRuntime, build_argv, claude_version
 from .codex import CodexRuntime
 from .fake import FakeRuntime, default_fixture
+from .gemini import GeminiRuntime
 
 __all__ = [
     "AcpRuntime",
@@ -11,6 +12,7 @@ __all__ = [
     "ClaudeCliRuntime",
     "CodexRuntime",
     "FakeRuntime",
+    "GeminiRuntime",
     "OneShotRequest",
     "OneShotResult",
     "RUNTIME_KINDS",
@@ -21,11 +23,14 @@ __all__ = [
     "build_argv",
     "claude_version",
     "default_fixture",
+    "NO_SCHEMA_RUNTIMES",
     "make_runtime",
 ]
 
 # runtime chọn được THEO AGENT (`agents.runtime`, plan-codex-grok-runtime). `fake` chỉ đặt toàn hub (`runtime.kind`) cho test/demo.
-RUNTIME_KINDS = ("claude", "codex", "grok")
+RUNTIME_KINDS = ("claude", "codex", "grok", "gemini")
+# runtime ACP không có output schema → không làm lead/reviewer/verifier, không nhận task có json_schema
+NO_SCHEMA_RUNTIMES = ("grok", "gemini")
 
 
 def make_runtime(cfg: dict, secrets: object = None, kind: str | None = None, hub_home: object = None) -> AgentRuntime:
@@ -40,4 +45,6 @@ def make_runtime(cfg: dict, secrets: object = None, kind: str | None = None, hub
         return CodexRuntime({**(rt.get("codex") or {}), **({"hub_home": str(hub_home)} if hub_home else {})})
     if kind == "grok":
         return AcpRuntime({**(rt.get("grok") or {}), **({"hub_home": str(hub_home)} if hub_home else {})})
+    if kind == "gemini":  # tắt mặc định: GeminiRuntime từ chối spawn khi `runtime.gemini.enabled` false
+        return GeminiRuntime({**(rt.get("gemini") or {}), **({"hub_home": str(hub_home)} if hub_home else {})}, secrets=secrets)
     return ClaudeCliRuntime(rt.get("claude") or {}, secrets=secrets)

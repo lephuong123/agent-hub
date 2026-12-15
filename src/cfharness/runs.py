@@ -39,7 +39,8 @@ from .events import TERMINAL_RUN_EVENTS, HubEvent, make_event
 from .logs import run_logger, set_run_context
 from .trace import ENV_REQ_ID, REQ_CTX, current_req_id, new_req_id, set_ctx as set_trace_ctx, valid_req_id
 from .prompt import build_system_prompt, prompt_hash
-from .runtime import AgentRuntime, RunHandle, RunSpec, RuntimeError_, make_runtime
+from .runtime import RUNTIME_KINDS, AgentRuntime, RunHandle, RunSpec, RuntimeError_, make_runtime
+from .runtime.accounts import KINDS as RUNTIME_ACCOUNT_KINDS, claude_account_key
 from .runtime.accounts import run_account_key as _run_account_key
 from .providers import run_provider
 from .store import now_iso
@@ -121,10 +122,15 @@ class RunManager:
         # chạy khi xuất xong). Chỉ trong RAM — không bao giờ vào hub.db (gói xuất không mang trạng thái này)
         self.quiesced: str | None = None
         # run còn trong hàng đợi vì sao (RAM): provider_busy (đủ trần Ollama) | external_busy (Ollama đang nạp model khác) | rate_limit
+        # + workspace_locked (đo thời gian chờ 2026-12: khoá thư mục/repo do session khác giữ — `queue_wait_holder` = run đang giữ)
         self.queue_wait: dict[str, str] = {}
+        self.queue_wait_holder: dict[str, str] = {}
         from .workspace import WorkspaceLocks
 
         self.locks = WorkspaceLocks(hub.store, hub)  # M3: khoá theo gốc repo (FR-RT-12), thay bản tối thiểu M1-B
+        from .busy_worktree import RunIsolator
+
+        self.isolator = RunIsolator(self)  # PR-B2: run ad-hoc/lịch trên repo đang bận → worktree riêng thay vì chờ khoá
 
     # ------------------------------------------------------------------ state
     @property
@@ -151,6 +157,15 @@ class RunManager:
     def runtime(self, kind: str | None = None) -> AgentRuntime:
         """Runtime cho một agent (`agents.runtime`: claude|codex|grok; None = claude). Runtime tiêm vào (test) thắng mọi agent."""
         return self._runtime or make_runtime(self.hub.config.data, getattr(self.hub, "secrets", None), kind, self.hub.paths.home)
+
+    def _account_fields(self, rt_kind: str, local_provider: bool) -> dict[str, Any]:
+        """`runtime` / `account_key` / `account_id` ghi lúc spawn (migration v44)."""
+        if local_provider:
+            return {"runtime": rt_kind, "account_key": None, "account_id": None}
+        if rt_kind in RUNTIME_ACCOUNT_KINDS:
+            return {"runtime": rt_kind, "account_key": _run_account_key(self.hub.paths.home, rt_kind), "account_id": None}
+        active = self.store.state_get("claude_account_active")
+        return {"runtime": "claude", "account_key": claude_account_key(active), "account_id": active}
 
     def running_count(self, agent_id: str | None = None, exclude_kind: str | None = None) -> int:
         return sum(1 for a in self.active.values() if (agent_id is None or a.agent_id == agent_id) and (exclude_kind is None or a.kind != exclude_kind))
@@ -424,6 +439,12 @@ class RunManager:
                 if fb_run and isinstance(e.data, dict):
                     e.data.setdefault("wait_reason", "budget")
                 raise
+        if parent_run_id and not (run_opts or {}).get("isolation"):  # PR-B2: run nối tiếp chạy cùng worktree tách → mang theo nhánh
+            from .busy_worktree import RunIsolator
+
+            _iso = RunIsolator.inherit(self.store.get_run(parent_run_id), str(Path(cwd).expanduser().resolve()) if cwd else None)
+            if _iso is not None:
+                run_opts = {**(run_opts or {}), "isolation": _iso}
         run_id = "r_" + uuid.uuid4().hex[:12]
         session_id = resume_session_id or str(uuid.uuid4())
         if resume_session_id and (run_opts or {}).get("fork"):  # M4-A: fork → session MỚI, session gốc không đổi
@@ -571,8 +592,16 @@ class RunManager:
             prov_active["ollama"] = prov_active.get("ollama", 0) + routing.active_local()
         from .provider_routing import is_p2
 
-        # chụp TRƯỚC vòng lặp: run bị bỏ qua trong tick này rời `self.queue` tạm thời (danh sách `skipped`)
-        p01_waiting = bool(routing is not None and self.queue and routing.enabled() and routing.p01_waiting())
+        # chụp TRƯỚC vòng lặp: run bị bỏ qua trong tick này rời `self.queue` tạm thời (danh sách `skipped`). Tính LƯỜI — chỉ khi gặp
+        # run P2 ollama đầu tiên (đa số tick không có): `p01_waiting` gọi `get_run` cho cả hàng đợi + một truy vấn `tasks` trên
+        # event loop ở MỖI tick (faults.log 2026-12-14). Kết quả y như chụp trước vòng lặp: hàng đợi tại lúc chụp được giữ lại.
+        p01_snapshot = list(self.queue) if routing is not None and self.queue else []
+        p01_cache: list[bool] = []
+
+        def p01_waiting() -> bool:
+            if not p01_cache:
+                p01_cache.append(bool(p01_snapshot and routing is not None and routing.enabled() and routing.p01_waiting(p01_snapshot)))
+            return p01_cache[0]
         skipped: list[str] = []
         while self.queue and (limit is None or len(self.active) < limit):
             rid = self.queue.popleft()
@@ -588,7 +617,7 @@ class RunManager:
                 continue
             if prov == "ollama" and routing is not None and is_p2(run):
                 # PR4 (§4.2): việc nền (P2) chỉ lấy slot khi không có P0/P1 nào đang chờ Ollama
-                if p01_waiting:
+                if p01_waiting():
                     self.queue_wait[rid] = "provider_busy"
                     skipped.append(rid)
                     continue
@@ -623,12 +652,27 @@ class RunManager:
             agent_limit = (agent.get("limits") or {}).get("max_concurrent_runs")  # null = không giới hạn
             is_review = run.get("kind") == "review"  # M4-A: review fork không chiếm slot của agent (run mới không bị chặn)
             if agent["status"] == "paused" or (not is_review and agent_limit and self.running_count(agent["id"], exclude_kind="review") >= int(agent_limit)):
+                if self.queue_wait.get(rid) == "workspace_locked":
+                    self.queue_wait.pop(rid, None)  # không còn chờ vì khoá — đừng hiển thị lý do cũ
+                skipped.append(rid)
+                continue
+            if self.isolator.pending(rid):  # PR-B2: worktree riêng đang được tạo (thread) — không chạy trên checkout chính giữa chừng
+                self.queue_wait[rid] = "isolating"
                 skipped.append(rid)
                 continue
             lock_key, lock_keys = self.lock_keys(run, agent)
             # H-21: GIỮ khoá repo ĐỒNG BỘ ngay trong tick, trước create_task — task/run khác trong cùng tick (dispatcher)
             # thấy khoá ngay, không spawn rồi chết `workspace_locked` (run waiting_human vẫn giữ khoá theo session)
             if not self.locks.try_acquire_many(lock_keys, run["session_id"], rid):
+                if self.isolator.maybe_start(run, lock_key):  # PR-B2: repo bận → tách worktree (git trong thread), tick lại khi xong
+                    self.queue_wait[rid] = "isolating"
+                    self.queue_wait_holder.pop(rid, None)
+                    skipped.append(rid)
+                    continue
+                self.queue_wait[rid] = "workspace_locked"  # đo thời gian chờ 2026-12: web/TUI thấy vì sao run còn xếp hàng
+                holder = next((h.get("run_id") for h in (self.locks.last_blockers or {}).values() if h.get("run_id")), None)
+                if holder:
+                    self.queue_wait_holder[rid] = str(holder)
                 skipped.append(rid)
                 continue
             ar = ActiveRun(rid, agent["id"], task_id=run.get("task_id"), team_id=run.get("team_id"), kind=run.get("kind") or "adhoc",
@@ -645,6 +689,9 @@ class RunManager:
         # giữ thứ tự FIFO cho run bị bỏ qua
         for rid in reversed(skipped):
             self.queue.appendleft(rid)
+        if self.queue_wait_holder:
+            for k in [k for k in self.queue_wait_holder if self.queue_wait.get(k) != "workspace_locked"]:
+                self.queue_wait_holder.pop(k, None)
         return started
 
     def _external_busy(self, run: dict[str, Any]) -> bool:
@@ -776,6 +823,13 @@ class RunManager:
             # cổng MCP HTTP của CHÍNH hub (đa instance: khác mặc định) — server loopback cổng này / tên dành riêng của hub = server hub
             account_mcp = _cs.all_servers(mcp_dir, _cs.config_port(hub))
             mcp_deny = [n for n, e in account_mcp.items() if e.get("hub") or _cs.is_hub_name(n)]
+        # MCP tầng hub (mcp_client/hub_layer.py, plan-parallel-perf-mcp-accounts §C): server do cfharness quản lý → mcp.json của run (mọi
+        # runtime). Thiếu secret → bỏ server + event `mcp.hub_unavailable`; trùng tên server tài khoản → tầng hub thắng (`<tên>-cfh`).
+        tier2 = self._hub_mcp_for_run(run, agent, local=bool(pspec.local or local_only),
+                                      account_names=set(account_mcp) - set(mcp_deny) if (agent.get("runtime") or "claude") == "claude" else set())
+        for miss in tier2.unavailable:
+            self.hub.publish(make_event("mcp.hub_unavailable", agent["id"], {"server": miss["server"], "reason": "secret_missing",
+                                                                            "missing": list(miss["missing"])[:10]}, run_id=run_id))
         # trust full (người đặt theo agent — guard/service.trust_set): bypassPermissions, không sandbox OS, không mẫu chặn tĩnh của hub
         # — TRỪ phần giam trong W khi workspace.confine bật (P2, Q4: docs/dev-notes/confine.md)
         trust = hub.guard.run_trusted({**run, "run_opts": opts})
@@ -819,7 +873,7 @@ class RunManager:
         # mcp.json: CHỈ server của hub (hub-guard, hub-self) — MCP bên thứ ba do claude tự nạp từ cấu hình của tài khoản
         servers: dict[str, Any] = {}
         tp = dict(agent.get("tool_policy") or {})
-        if (conn or open_mcp) and tp.get("tools") is not None and "ToolSearch" not in tp["tools"]:
+        if (conn or open_mcp or tier2.entries) and tp.get("tools") is not None and "ToolSearch" not in tp["tools"]:
             # `--tools` thiếu ToolSearch → CLI nhét schema MỌI tool MCP/connector vào ngữ cảnh (đo 2.1.310: 161k vs 15k token/lượt)
             tp["tools"] = list(tp["tools"]) + ["ToolSearch"]
         if mcp_deny:  # server trong cấu hình claude trỏ về CHÍNH hub (H-18): gỡ khỏi ngữ cảnh — agent không điều khiển hub qua MCP
@@ -829,6 +883,13 @@ class RunManager:
             tp["allowed_tools"] = [x for x in tp.get("allowed_tools") or [] if not any(
                 str(x) == f"mcp__{tool_server_name(n)}" or str(x).startswith(f"mcp__{tool_server_name(n)}__") for n in mcp_deny)]
             tp["disallowed_tools"] = list(dict.fromkeys(list(tp.get("disallowed_tools") or []) + pats))
+        if tier2.shadowed:  # server tài khoản trùng tên MCP tầng hub: gỡ khỏi ngữ cảnh — tầng hub (tên `<tên>-cfh`) thay thế
+            from .mcp_client.claude_source import tool_server_name
+
+            sh = [tool_server_name(n) for n in tier2.shadowed]
+            tp["allowed_tools"] = [x for x in tp.get("allowed_tools") or [] if not any(str(x) == f"mcp__{n}" or str(x).startswith(f"mcp__{n}__")
+                                                                                     for n in sh)]
+            tp["disallowed_tools"] = list(dict.fromkeys(list(tp.get("disallowed_tools") or []) + [f"mcp__{n}__*" for n in sh]))
         perm_tool = None
         env_extra: dict[str, str] = {}
         allowed_hooks = list(iso.get("allowed_hooks") or []) + observe_events + list((conn or {}).get("allowed_hooks") or [])
@@ -907,6 +968,12 @@ class RunManager:
                 mcp_ok = [f"mcp__{tool_server_name(n)}" for n in sorted(account_mcp) if n not in mcp_deny
                           and f"mcp__{tool_server_name(n)}__*" not in dropped]
                 tp["allowed_tools"] = list(dict.fromkeys(list(tp.get("allowed_tools") or []) + mcp_ok))
+            if tier2.entries and tp.get("permission_mode") not in ("plan", "bypassPermissions") and not opts.get("read_only"):
+                # MCP tầng hub: cùng lý do — không có kênh xin quyền thì claude -p từ chối tool MCP chưa cho phép
+                from .mcp_client.claude_source import tool_server_name
+
+                tp["allowed_tools"] = list(dict.fromkeys(list(tp.get("allowed_tools") or [])
+                                                         + [f"mcp__{tool_server_name(n)}" for n in sorted(tier2.entries)]))
             if web_allow:  # không có hook để lọc domain → tắt hẳn WebFetch + Chrome (fail-closed), không mở toang
                 tp["allowed_tools"] = [x for x in tp.get("allowed_tools") or [] if not str(x).startswith(("WebFetch", f"mcp__{CHROME_SERVER}"))]
                 static = list(dict.fromkeys(static + ["WebFetch", f"mcp__{CHROME_SERVER}"]))
@@ -979,6 +1046,10 @@ class RunManager:
             servers[_HS] = add_fs_flag(servers[_HS], "browse")
         if valid_req_id(run.get("req_id")):  # L2: hook guard/observe gửi kèm req_id → guard.check cùng mã với lệnh tạo run
             env_extra = {**env_extra, ENV_REQ_ID: str(run["req_id"])}
+        for n, e in tier2.entries.items():  # MCP tầng hub (đã thay secret — mcp.json 0600, sandbox chặn agent đọc); không đè server của hub
+            if n not in servers:
+                servers[n] = e
+                allowed_mcp.append(n)
         mcp_path = rt_dir / "mcp.json"
         _write_json_0600(mcp_path, {"mcpServers": servers})
         sp_path = None
@@ -1075,6 +1146,24 @@ class RunManager:
             return False
         return not (run.get("kind") in NON_WORK_KINDS or opts.get("learning_review") or opts.get("eval_overlay"))
 
+    def _hub_mcp_for_run(self, run: dict[str, Any], agent: dict[str, Any], *, local: bool, account_names: set[str]) -> Any:
+        """MCP tầng hub cho run (`hub.hub_mcp.for_run`). Run kỹ thuật (review/eval/curator/graph_extract, fork học, bản sao eval) và Studio
+        thiếu addon MCP: không nạp (giữ strict, tất định). Lỗi đọc bảng → không nạp (run vẫn chạy, cảnh báo)."""
+        from .mcp_client.hub_layer import RunTier2
+
+        svc = getattr(self.hub, "hub_mcp", None)
+        opts = run.get("run_opts") or {}
+        from .learning.review import NON_WORK_KINDS
+        from .studio.entitlements import mcp_allowed
+
+        if svc is None or run.get("kind") in NON_WORK_KINDS or opts.get("learning_review") or opts.get("eval_overlay") or not mcp_allowed(self.hub):
+            return RunTier2()
+        try:
+            return svc.for_run(agent, local=local, account_names=account_names)
+        except Exception:  # best-effort: bảng hỏng/thiếu → run chạy không có tầng 2 (không làm hỏng run vì MCP)
+            log.warning("run %s: không nạp được MCP tầng hub", run.get("id"), exc_info=True)
+            return RunTier2()
+
     def _account_mcp_dir(self, run: dict[str, Any], acct: tuple[str | None, Path | None]) -> Path | None:
         """CLAUDE_CONFIG_DIR của run nạp MCP: thư mục cấu hình riêng của tài khoản token đang dùng (`claude-config/<id>/`, nơi
         `CLAUDE_CONFIG_DIR=<thư mục> claude mcp add/login` ghi server + token MCP) khi tài khoản ĐÃ có thư mục đó, dù auth_mode là token
@@ -1149,6 +1238,15 @@ class RunManager:
 
             k = lock_key(str(lane["server"]), str(lane["root"]))
             return k, [k]
+        cwd, kind, extra = self._lock_workspace(run, agent)
+        lazy = self.locks.lazy_enabled(agent)
+        primary = self.locks.keys_for(cwd, kind, worktree=opts.get("worktree"), lazy=lazy) if cwd else []
+        keys = self.locks.keys_for(cwd, kind, worktree=opts.get("worktree"), extra_write_roots=extra, lazy=lazy)
+        return (primary[0] if primary else None), keys
+
+    def _lock_workspace(self, run: dict[str, Any], agent: dict[str, Any] | None) -> tuple[str | None, str, list[str]]:
+        """(cwd, kind, extra_write_roots) mà khoá tính trên — dùng chung cho `lock_keys` và `lazy_roots`."""
+        opts = run.get("run_opts") or {}
         extra = [str(x) for x in (opts.get("extra_write_roots") or []) if x]
         cwd, kind = run.get("cwd"), ("worktree" if opts.get("workspace_kind") == "worktree" else "dir")
         if cwd:
@@ -1156,15 +1254,31 @@ class RunManager:
                 cwd = None  # M7: scratch cố định của agent (hội thoại manager) — không phải repo người
         elif agent is not None and agent.get("workspace_default"):
             cwd, kind = agent["workspace_default"], "dir"
-        primary = self.locks.keys_for(cwd, kind, worktree=opts.get("worktree")) if cwd else []
-        keys = self.locks.keys_for(cwd, kind, worktree=opts.get("worktree"), extra_write_roots=extra)
-        return (primary[0] if primary else None), keys
+        return cwd, kind, extra
+
+    def lazy_roots(self, run: dict[str, Any], agent: dict[str, Any] | None) -> list[str]:
+        """Gốc khoá LƯỜI của run (B1 2026-12): workspace "đa repo" (thư mục không phải git chứa repo) + extra_write_roots — guard
+        (`GuardService.lazy_lock_check`) khoá repo/thư mục con lúc run GHI lần đầu vào đó. Rỗng = mọi khoá đã lấy lúc vào hàng."""
+        from .guard.locks import repo_lock_mode
+
+        if repo_lock_mode(self.hub.config) == "off":
+            return []
+        opts = run.get("run_opts") or {}
+        if opts.get("read_only") or (agent is not None and _agent_read_only(agent)) or opts.get("filehub_lane"):
+            return []
+        if not self.locks.lazy_enabled(agent):
+            return []
+        cwd, kind, extra = self._lock_workspace(run, agent)
+        return self.locks.lazy_roots(cwd, kind, extra)
 
     async def _check_cli_version(self, runtime: AgentRuntime, agent_id: str, run_id: str) -> str | None:
         v = await asyncio.to_thread(runtime.version)
         if runtime.name == "claude" and v is None:
             raise RuntimeError_("không chạy được `claude --version` — kiểm `claude` có trong PATH (cfharness doctor)")
-        if runtime.name in ("codex", "grok"):
+        if runtime.name == "gemini" and not self.hub.config.get("runtime.gemini.enabled"):
+            raise RuntimeError_("runtime gemini chưa bật — người bật bằng `cfharness config set runtime.gemini.enabled true` rồi đăng "
+                                "nhập ở Cài đặt › Tài khoản AI")
+        if runtime.name in RUNTIME_ACCOUNT_KINDS:
             if v is None:
                 raise RuntimeError_(f"không chạy được `{runtime.name} --version` — cài CLI và đặt runtime.{runtime.name}.binary "
                                     "(cfharness doctor)")
@@ -1221,6 +1335,8 @@ class RunManager:
                 raise HubError(f"thư mục {', '.join(ar.lock_keys)} đang bị khoá bởi run khác (workspace_locked)")
             runtime = self.runtime(agent.get("runtime"))
             ar.runtime = runtime
+            # runtime THẬT của run (runtime tiêm vào khi test/demo — `fake` — mang runtime của agent)
+            rt_kind = runtime.name if runtime.name in RUNTIME_KINDS else (agent.get("runtime") if agent.get("runtime") in RUNTIME_KINDS else "claude")
             # connector claude.ai / phiên /login chỉ có ở Claude Code — và chỉ provider cloud (model local: auth luôn bằng token provider)
             local_provider = (run.get("provider") or "cloud") != "cloud"
             claude_rt = runtime.name in ("claude", "fake") and not local_provider
@@ -1292,12 +1408,11 @@ class RunManager:
                     "model": spec.model,
                     "raw_log_path": str(spec.raw_log_path) + ".gz",
                     "stderr_log_path": str(spec.stderr_log_path),
-                    # tài khoản Claude đang dùng lúc spawn (accounts/; None = chưa cấu hình) — rate-limit/chi phí theo tài khoản.
-                    # Run model local KHÔNG ghi (không tính rate limit oan cho tài khoản Claude). Run codex/grok: khoá `<kind>:<id>` của
-                    # tài khoản Đang dùng của runtime đó — hạn mức ChatGPT/Grok không bao giờ đè trạng thái của tài khoản Claude
-                    "account_id": None if local_provider else (_run_account_key(hub.paths.home, runtime.name)
-                                                               if runtime.name in ("codex", "grok")
-                                                               else hub.store.state_get("claude_account_active")),
+                    # PR-D0 (v44): runtime thật của run + khoá tài khoản `<kind>:<id>` (rate-limit/chi phí theo tài khoản). Claude:
+                    # tài khoản Claude đang dùng lúc spawn (`account_id` = id trần, None = chưa cấu hình). Codex/grok: tài khoản Đang
+                    # dùng của runtime đó (đúng tài khoản `account_env()` áp cho run) — `account_id` NULL, hạn mức ChatGPT/Grok không
+                    # bao giờ đè trạng thái/cổng của tài khoản Claude. Model local: không tài khoản (không tính rate limit oan).
+                    **self._account_fields(rt_kind, local_provider),
                 },
             )
             hub.store.upsert_session(spec.session_id, agent_id, run_id, forked_from=spec.resume_session_id if spec.fork else None,
@@ -1350,7 +1465,8 @@ class RunManager:
                     pass
             final = self.store.get_run(run_id) or {}
             if final.get("status") != "waiting_human":
-                self.locks.release_many(ar.lock_keys or [ar.lock_key], run.get("session_id"))
+                # + khoá LƯỜI guard lấy lúc ghi (B1 2026-12) — cùng vòng đời với khoá của run
+                self.locks.release_many([*(ar.lock_keys or [ar.lock_key]), *self.locks.lazy_held(run.get("session_id"))], run.get("session_id"))
             ar.done.set()
             w = self.waiters.pop(run_id, None)
             if w:
@@ -1473,6 +1589,12 @@ class RunManager:
                 )
         if ev.type == "isolation.violation":
             ar.violations.append(ev.payload)
+        if ev.type == "tool.complete":
+            # đo thời gian chờ 2026-12: tách "guard/chờ duyệt" khỏi thời gian tool (duration_s tính từ tool_use → tool_result, GỒM guard)
+            guard = getattr(self.hub, "guard", None)
+            timing = guard.pop_timing(ar.run_id, ev.payload.get("tool_id")) if guard is not None else None
+            if timing:
+                ev.payload = {**ev.payload, **timing}
         self.hub.publish(ev)
 
     async def _finalize(self, ar: ActiveRun) -> None:
@@ -1513,7 +1635,7 @@ class RunManager:
         elif res is not None and outcome != "completed":
             error = res.get("summary") or "; ".join(str(x) for x in res.get("errors") or []) or res.get("subtype")
         rt_name = ar.runtime.name if ar.runtime is not None else "claude"
-        if rt_name in ("codex", "grok"):
+        if rt_name in RUNTIME_ACCOUNT_KINDS:
             # đăng nhập ChatGPT/Grok là của RIÊNG runtime đó — không bao giờ dựng `auth_block` (chặn mọi run, kể cả Claude);
             # chỉ run này lỗi, kèm chỉ dẫn đăng nhập lại
             if outcome != "completed" and error and AUTH_PATTERNS.search(f"{error}\n{h.stderr_tail}"):
@@ -1563,6 +1685,13 @@ class RunManager:
                 data["schema_valid"] = 1 if raw.get("structured_output") is not None else 0
             if res.get("subagent_stats"):
                 data["subagent_stats"] = res["subagent_stats"]
+        wt_iso = await self.isolator.finalize(ar.run_id, outcome)  # PR-B2: run trên worktree tách → auto-commit (thread) + nhánh vào kết quả
+        if wt_iso is not None:
+            from .busy_worktree import note as _wt_note
+
+            data["summary"] = f"{data.get('summary') or ''}\n\n{_wt_note(wt_iso)}".strip()
+            if res is not None:
+                res["summary"] = data["summary"]
         self.store.update_run(ar.run_id, data)
         payload = {
             **(res or {}),
@@ -1571,6 +1700,8 @@ class RunManager:
             "isolation_violations": ar.violations,
             "exit_code": h.exit_code,
         }
+        if wt_iso is not None:
+            payload["isolation"] = wt_iso
         if est_cost is not None:
             payload.update({"cost_usd": est_cost, "cost_basis": data.get("cost_basis")})
         etype = {"completed": "run.completed", "blocked": "run.completed", "cancelled": "run.cancelled"}.get(outcome, "run.failed")

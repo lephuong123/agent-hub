@@ -681,7 +681,8 @@ class Pipeline:
 
     def _on_gate(self, prop: dict[str, Any], plan: dict[str, Any], v: dict[str, Any]) -> dict[str, Any]:
         st = v.get("status")
-        self._update(prop["id"], eval={k: v.get(k) for k in ("status", "scores", "reason", "eval_id")})
+        retry_h, misses = self._eval_retry_backoff(prop, v)
+        self._update(prop["id"], eval={**{k: v.get(k) for k in ("status", "scores", "reason", "eval_id")}, **({"env_misses": misses} if misses else {})})
         if st == "passed":
             return self._apply(prop, plan, eval_scores=v.get("scores"))
         if st == "eval_failed":
@@ -689,9 +690,26 @@ class Pipeline:
             self._emit("learning.eval_failed", prop, {"scores": v.get("scores"), "reason": v.get("reason")})
             return self._result(prop, "eval_failed", reason=v.get("reason"), scores=v.get("scores"))
         why = str(v.get("reason") or "chưa có golden task (Q-23)")
-        self._update(prop["id"], status="deferred_no_eval", block_reason="no_eval", block_detail=why[:500], not_before=_utc(datetime.now(timezone.utc) + timedelta(hours=1)))
+        self._update(prop["id"], status="deferred_no_eval", block_reason="no_eval", block_detail=why[:500], not_before=_utc(datetime.now(timezone.utc) + timedelta(hours=retry_h)))
         self._emit("learning.deferred", prop, {"reason": "no_eval", "detail": why, "hint": "đánh dấu run tốt làm golden task: cfharness golden add …"})
         return self._result(prop, "deferred_no_eval", reason=why)
+
+    ENV_MISS_REASONS = ("inconclusive:", "baseline_runs_failed", "eval_error")
+
+    def _eval_retry_backoff(self, prop: dict[str, Any], v: dict[str, Any]) -> tuple[float, int]:
+        """Eval hỏng 74 % (2026-12): proposal hoãn vì eval KHÔNG kết luận được do môi trường (rate limit, mất đăng nhập, mọi run baseline
+        lỗi…) trước đây được thử lại MỖI GIỜ mãi mãi (2 proposal × 24 lần/ngày × đủ run baseline + ứng viên). Thử lại giãn dần
+        1 → 2 → 4 … ≤ 24 h theo số lần hỏng liên tiếp (`eval.env_misses` của proposal); lần chấm được thì đếm lại từ đầu.
+        Không hoãn theo hạn mức (chủ repo không muốn) — chỉ giãn nhịp THỬ LẠI sau khi eval đã hỏng."""
+        reason = str(v.get("reason") or "")
+        if v.get("status") != "deferred_no_eval" or not (reason.startswith(self.ENV_MISS_REASONS) or "inconclusive" in (v.get("flags") or [])):
+            return 1.0, 0
+        try:
+            prev = (self.get(prop["id"]).get("eval") or {}) if prop.get("id") else {}
+        except NotFound:
+            prev = {}
+        misses = int((prev.get("env_misses") if isinstance(prev, dict) else 0) or 0) + 1
+        return float(min(24, 2 ** (misses - 1))), misses
 
     def _apply(self, prop: dict[str, Any], plan: dict[str, Any], eval_scores: dict[str, Any] | None = None,
                tier_verdict: dict[str, Any] | None = None) -> dict[str, Any]:

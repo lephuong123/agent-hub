@@ -265,6 +265,13 @@ def cmd_eval(ctx: Any) -> int:
         r = ctx.call("eval.list", {"agent_id": a.agent, "limit": a.limit})
         ctx.out(r, _table([[e["id"], e["kind"], e["agent_id"], e["status"], e.get("before_score"), e.get("after_score"), _usd(e.get("cost_usd")), e["created_at"][:19], (e.get("reason") or "")[:50]] for e in r],
                           ["ID", "LOẠI", "AGENT", "KẾT QUẢ", "TRƯỚC", "SAU", "CHI PHÍ", "LÚC", "LÝ DO"]) if r else "(chưa có eval)")
+    elif act == "health":
+        r = ctx.call("eval.health", {"agent_id": a.agent, "days": a.days})
+        rows = [[e["agent_id"], e["runs"], e["completed"], e["failed"], "-" if e.get("failure_rate") is None else f"{e['failure_rate'] * 100:.0f}%",
+                 ", ".join(f"{k} {n}" for k, n in sorted(e["classes"].items(), key=lambda x: -x[1])) or "-",
+                 ", ".join(f"{k} {n}" for k, n in sorted(e["gates"].items(), key=lambda x: -x[1])) or "-"] for e in r["agents"]]
+        ctx.out(r, (f"run eval {r['days']} ngày qua (từ {r['since'][:10]}):\n" + _table(rows, ["AGENT", "RUN", "XONG", "HỎNG", "TỈ LỆ HỎNG", "LOẠI LỖI", "KẾT QUẢ GATE"]))
+                if rows else f"(không có run eval nào trong {r['days']} ngày)")
     elif act == "style":
         opts: dict[str, Any] = {k: getattr(a, k) for k in ("short_budget", "short_request_chars", "min_vi_ratio") if getattr(a, k) is not None}
         if a.skip:
@@ -383,6 +390,9 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     x.add_argument("agent", nargs="?")
     x.add_argument("--limit", type=int, default=30)
     es.add_parser("show", parents=[common]).add_argument("id")
+    x = es.add_parser("health", parents=[common], help="tỉ lệ run eval hỏng theo agent + loại lỗi (chỉ đọc)")
+    x.add_argument("--agent", help="chỉ một agent (cờ, không phải tham số vị trí: giữ khối CLI reference của điều phối viên dưới trần)")
+    x.add_argument("--days", type=int, default=14)
     x = es.add_parser("style", parents=[common], help="chấm phong cách câu trả lời thật của điều phối viên/agent (chỉ đọc, không gọi model)")
     x.add_argument("run", nargs="?", help="chỉ chấm câu trả lời của run này (bỏ trống = tin điều phối viên trong --since)")
     x.add_argument("--since", help="7d, 24h, 2026-11-01 (mặc định 7d)")

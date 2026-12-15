@@ -98,6 +98,7 @@ EVENT_LEVELS: dict[str, str] = {
     # M1 luồng A — tích hợp
     "tool.write": "summary",  # (≤ v0.2.32) tool MCP không readOnlyHint — không còn phát (PR7), giữ cho event cũ trong DB
     "mcp.changed": "summary",  # (≤ v0.2.32) registry MCP — không còn phát (PR7), giữ cho event cũ trong DB
+    "mcp.hub_unavailable": "summary",  # MCP tầng hub bị bỏ khỏi run vì thiếu secret — chỉ {server, reason, missing: [tên secret]}
     "learning.signal": "summary",  # hub_feedback ghi Signal (FR-LN-01)
     # M1 luồng B — an toàn & vòng đời
     "approval.open": "summary",
@@ -169,6 +170,10 @@ EVENT_LEVELS: dict[str, str] = {
     "task.isolated": "summary",
     "task.integrated": "summary",
     "task.integration_conflict": "summary",
+    # PR-B2 (busy_worktree.py): task đứng một mình đã chạy trên worktree riêng vì repo bận → nhánh sẵn sàng merge ({branch, base, path,
+    # ahead, merge_task_id}); run ad-hoc/lịch tách worktree vì repo bận ({ok, repo, branch, base, path, origin_cwd} | {ok:false, repo, error})
+    "task.branch_ready": "summary",
+    "run.isolated": "summary",
     "run.protocol_violation": "summary",
     "run.reverted": "summary",
     "workspace.checkpoint": "debug",

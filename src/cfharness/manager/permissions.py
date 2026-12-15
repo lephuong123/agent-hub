@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 def _foreign_model(m: str) -> bool:
     """Tên model của nhà cung cấp khác (gpt-…, o3, grok-…, chatgpt) — để chỉ đường xin đổi runtime thay vì lỗi model khó hiểu."""
-    return bool(re.match(r"^(gpt|chatgpt|codex|o\d|grok)\b", m.strip().lower()))
+    return bool(re.match(r"^(gpt|chatgpt|codex|o\d|grok|gemini)\b", m.strip().lower()))
 
 
 AGENT_FIELDS = frozenset({"name", "role", "description", "model", "effort", "fallback_model", "tool_policy", "limits", "workspace_default"})
@@ -320,9 +320,13 @@ class ManagerPermissions:
         return gate(resolve_capabilities(raw), mgr)
 
     def manager_config_problem(self, row: dict[str, Any]) -> str | None:
+        aid = row.get("id") or "<agent>"
+        if row.get("runtime") == "gemini":
+            # plan-parallel-perf-mcp-accounts §D.3: điều phối viên / judge / curator ở lại Claude (Gemini mới là runtime của worker)
+            return (f"điều phối viên chưa chạy được trên Gemini — đổi '{aid}' sang runtime claude, codex hoặc grok "
+                    f"(`cfharness agent edit {aid} --runtime claude`)")
         caps = self.capabilities()
         ok_tools = caps["tools"]
-        aid = row.get("id") or "<agent>"
         fix = (f"`cfharness agent edit {aid} --tools {fmt_tools(ok_tools).replace('/', ',')}` hoặc nới khung: "
                "`cfharness manager capabilities set --profile hermes`")
         tp = row.get("tool_policy") or {}

@@ -17,10 +17,10 @@ HEAD = """# cfharness CLI reference
 The owner can run these `cfharness` commands in a terminal. You cannot run them yourself.
 - When the owner asks for hub data your hub tools can read (agents, runs, tasks, approvals, costs, schedules), fetch it with
   those tools and answer with the data. Do not hand over a command instead.
-- Give a command only when the owner must run it (something your tools cannot do or are not allowed to do), or when the owner
-  asks for one. Use ONLY commands listed below, exactly as written; never guess a command or flag. Subcommand flags are
+- Give a command only when the owner must run it (your tools cannot or may not do it), or when the owner
+  asks for one. Use ONLY commands listed below; never guess a command or flag. Subcommand flags are
   not listed: for any flag you are not sure of, point to `cfharness <command> <subcommand> --help` instead of guessing.
-- Format: `cfharness <group>: sub1 <arg> | sub2 | …` means `cfharness <group> sub1 <arg>`, `cfharness <group> sub2`, and so on.
+- Format: `cfharness <group>: sub1 <arg> | sub2 | …` means `cfharness <group> sub1 <arg>`, `cfharness <group> sub2`, …
   `name {a|b}` means the subcommand has its own subcommands a and b. Placeholders in <angle brackets> are positional
   arguments; X is a flag value; … means more flags exist. Shared flags on every command: --json, --home HOME.
 """

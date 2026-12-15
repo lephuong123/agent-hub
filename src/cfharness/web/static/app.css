@@ -1097,6 +1097,33 @@ html.mgr-info-closed .mgr-side { display: none; }
 .acct-connector { overflow-wrap: anywhere; } /* email dài không làm tràn ngang /settings ở 390px */
 .acct-login { border: 1px solid var(--line); border-radius: var(--r); padding: var(--s3); background: var(--surface); }
 #acct-switch select { max-width: 100%; }
+/* Tài khoản AI — lưới thẻ + popup (web/accounts_popup.py, PR-D3). Không style= inline: thanh hạn mức = <meter>, biểu đồ = SVG thuộc tính. */
+.acct-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s3); margin-bottom: var(--s3); }
+.acct-grid .acct-card { margin: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.acct-card .card-head { margin-bottom: 0; }
+.acct-card p { margin: 0; }
+.acct-card-actions { margin-top: auto; }
+.acct-quota { display: grid; gap: 4px; }
+.acct-quota label { display: grid; grid-template-columns: 1fr; gap: 2px; font-weight: 500; }
+.acct-quota meter { width: 100%; height: 8px; }
+.acct-grid-foot { margin-bottom: var(--s4); }
+.acct-manage > summary { cursor: pointer; padding: var(--s2) 0; }
+.acct-manage[open] > summary { margin-bottom: var(--s3); }
+.acct-suggest .btn { margin-left: auto; }
+.dlg-wide { max-width: min(720px, calc(100vw - 32px)); position: relative; }
+.dlg-x { position: absolute; top: 10px; right: 10px; }
+.acct-modal h2 { padding-right: 32px; }
+.acct-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s2); }
+.acct-list { list-style: none; padding: 0; margin: 0 0 var(--s3); display: grid; gap: var(--s3); }
+.acct-list > li { border: 1px solid var(--line); border-radius: var(--r); padding: var(--s3); display: grid; gap: var(--s2); }
+.acct-li-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.acct-days { margin: var(--s2) 0; }
+.acct-chart { margin: 0 0 var(--s3); }
+.acct-chart svg { width: 100%; height: auto; display: block; }
+.acct-chart .bar { fill: var(--accent); }
+.acct-chart .bar.rl { fill: var(--warn); }
+.acct-chart .axis { stroke: var(--line); stroke-width: 1; }
+.acct-usage td, .acct-usage th { white-space: nowrap; }
 @media (max-width: 760px) { #acct-switch form { width: 100%; } #acct-switch select { flex: 1 1 auto; } }
 
 /* ---- quản lý skill (web/skill_pages.py) ---- */

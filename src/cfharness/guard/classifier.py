@@ -121,7 +121,7 @@ HUB_HUMAN_ONLY_CLI: dict[str, set[str] | None] = {
     "secret": {"set", "rm", "remove", "delete"},
     "secrets": {"set", "rm", "remove", "delete"},
     "mcp": {"add", "edit", "update", "rm", "remove", "restore", "assign", "unassign", "token", "agent-config", "annotate",
-            "claude-servers", "claude"},
+            "claude-servers", "claude", "enable", "disable", "sync-accounts"},
     "estop": {"on", "off", "set", "clear"},
     "team": {"create", "edit", "update", "archive", "restore", "member", "estop", "rm"},
     "run": {"revert", "takeover"},
@@ -274,6 +274,7 @@ class GuardContext:
     git_probe: bool = True  # gọi `git` để biết thay đổi chưa commit/nhánh đã push (tắt trong test thuần)
     max_walk: int = 3000
     hub_mcp_servers: frozenset[str] = frozenset()  # H-18: tên đăng ký của MCP server trỏ về chính hub (theo lệnh/URL)
+    hub_mcp_approval: frozenset[str] = frozenset()  # MCP tầng hub người đánh dấu require_approval (tên dạng trong tên tool, cả `<tên>-cfh`)
     # chế độ Chrome / allowlist domain của agent: Playwright bị gỡ khỏi run (runs.py) → gọi = forbidden (`playwright_not_in_run`)
     playwright_off: bool = False
     playwright_servers: frozenset[str] = frozenset()  # tên server Playwright trong cấu hình claude (gồm server tổ chức cấp)
@@ -1354,6 +1355,10 @@ def classify_mcp(tool_name: str, ti: dict[str, Any], ctx: GuardContext) -> Verdi
         # chế độ Chrome / allowlist domain: Playwright đã bị gỡ khỏi run (--disallowedTools) — lớp thứ hai nếu CLI vẫn gọi được
         return Verdict("destructive", "playwright_not_in_run", "mcp", f"{tool_name}: Playwright bị gỡ khỏi run (chế độ Chrome / allowlist domain)",
                        [tool_name[:200]], forbidden=True)
+    if ctx.hub_mcp_approval and (server in ctx.hub_mcp_approval or any(rest.startswith(n + "__") for n in ctx.hub_mcp_approval)):
+        # MCP tầng hub (mcp_client/hub_layer.py) người đánh dấu `require_approval`: mọi tool giữ chờ người (luôn giữ — ALWAYS_HOLD_RULES)
+        return Verdict("uncertain", "mcp_require_approval", "mcp", f"{tool_name}: MCP tầng hub được người đánh dấu cần duyệt từng lần gọi",
+                       [tool_name[:200]])
     return Verdict("safe", "mcp_third_party")
 
 

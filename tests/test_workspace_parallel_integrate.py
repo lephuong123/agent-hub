@@ -500,10 +500,10 @@ async def test_isolation_failure_blocks_requested_task_instead_of_main_checkout(
     plan = _plan(("a", "Edit A", "dev1", {"isolate": True}))
     h, rt = make_hub(plan, lambda title, spec: {"files": {"a.txt": "x\n"}})
 
-    def boom(self, t, reason):
+    def boom(self, plan):  # PR-B2: phần git của lần tách (chạy trong thread)
         raise HubError("git worktree add thất bại: giả lập")
 
-    monkeypatch.setattr(Integrator, "isolate", boom)
+    monkeypatch.setattr(Integrator, "_build_isolation", boom)
     root = _root(h, repo)
     rid = root["id"]
     await settle(lambda: any(s["status"] == "blocked" for s in h.tasks.subtasks(rid)))

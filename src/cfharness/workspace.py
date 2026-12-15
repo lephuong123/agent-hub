@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import Conflict, HubError
-from .guard.locks import RepoLocks
+from .guard.locks import RepoLocks, is_tree_key
 from .oscompat import IS_WINDOWS, no_window_kwargs
 
 log = logging.getLogger(__name__)
@@ -169,6 +169,87 @@ def lock_git_root(path: str | Path) -> str | None:
         _lock_roots.clear()
     _lock_roots[key] = (now, r)
     return r
+
+
+REPO_SCAN_DEPTH = 3
+REPO_SCAN_MAX_DIRS = 1500
+_repo_scan: dict[str, tuple[float, bool]] = {}
+
+
+def _scan_for_repo(top: str) -> bool:
+    """Quét có trần tìm thư mục con có `.git` (thư mục hoặc file). Bỏ thư mục ẩn, `SKIP_DIRS`, symlink. Hết trần → True."""
+    seen = 0
+    frontier = [top]
+    for _depth in range(REPO_SCAN_DEPTH):
+        nxt: list[str] = []
+        for d in frontier:
+            try:
+                with os.scandir(d) as it:
+                    entries = list(it)
+            except OSError:
+                continue
+            for e in entries:
+                if e.name.startswith(".") or e.name in SKIP_DIRS:
+                    continue
+                try:
+                    if not e.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                seen += 1
+                if seen > REPO_SCAN_MAX_DIRS:
+                    return True  # không biết chắc → coi như đa repo (khoá lười, mịn hơn — mọi lần ghi vẫn lấy khoá)
+                if os.path.lexists(os.path.join(e.path, ".git")):
+                    return True
+                nxt.append(e.path)
+        frontier = nxt
+        if not frontier:
+            break
+    return False
+
+
+def contains_git_repo(path: str | Path) -> bool:
+    """Thư mục KHÔNG phải repo `path` có chứa repo git bên dưới không ("đa repo" — khoá lười theo repo con, B1 2026-12). Quét có trần
+    (`REPO_SCAN_DEPTH`, `REPO_SCAN_MAX_DIRS`; hết trần → True), cache `LOCK_ROOT_TTL_S` như `lock_git_root` (gọi trên event loop)."""
+    key = os.path.normcase(os.path.realpath(os.path.expanduser(str(path))))
+    now = time.monotonic()
+    hit = _repo_scan.get(key)
+    if hit is not None and now - hit[0] < LOCK_ROOT_TTL_S:
+        return hit[1]
+    r = os.path.isdir(key) and not os.path.lexists(os.path.join(key, ".git")) and _scan_for_repo(key)
+    if len(_repo_scan) > 4096:
+        _repo_scan.clear()
+    _repo_scan[key] = (now, r)
+    return r
+
+
+def workspace_default_warning(store: Any, agent: dict[str, Any]) -> str | None:
+    """Cảnh báo ngắn cho trang agent / `agent show` khi `workspace_default` làm các run xếp hàng (B3 2026-12): thư mục cha chứa nhiều repo
+    (khoá lười theo repo lúc ghi), hoặc repo dùng chung với agent khác (mọi run ghi chạy lần lượt). None = không có gì đáng báo."""
+    wd = str(agent.get("workspace_default") or "")
+    if not wd or wd.startswith("filehub:"):
+        return None
+    p = os.path.realpath(os.path.expanduser(wd))
+    if not os.path.isdir(p):
+        return None
+    root = lock_git_root(p)
+    if root is None:
+        if contains_git_repo(p):
+            return ("Thư mục làm việc mặc định là thư mục cha chứa nhiều repo: run khoá từng repo khi ghi vào, hai run ghi cùng một repo sẽ "
+                    "có một run bị báo bận. Nên giao việc kèm thư mục repo cụ thể.")
+        return None
+    others = []
+    for a in store.list_agents():
+        if a.get("id") == agent.get("id") or not a.get("workspace_default") or str(a["workspace_default"]).startswith("filehub:"):
+            continue
+        q = os.path.realpath(os.path.expanduser(str(a["workspace_default"])))
+        if os.path.isdir(q) and lock_git_root(q) == root:
+            others.append(str(a["id"]))
+    if others:
+        return (f"Thư mục làm việc mặc định là repo dùng chung với agent {', '.join(others[:3])}"
+                f"{' …' if len(others) > 3 else ''}: các run ghi vào repo này chạy lần lượt. Để trống (mỗi run một thư mục tạm riêng) "
+                "hoặc giao việc kèm worktree.")
+    return None
 
 
 def git_root(path: str | Path) -> str | None:
@@ -494,7 +575,7 @@ def trusted_worktree_meta(src: Any, meta: dict[str, Any] | None) -> dict[str, An
 
 
 def ensure_worktree_meta(hub: Any, repo: str, branch: str, base: str | None = None, path: str | None = None, *,
-                         deps_mode: str | None = None) -> dict[str, Any]:
+                         deps_mode: str | None = None, validate: bool = True) -> dict[str, Any]:
     """Git worktree riêng cho một task (để nhiều task cùng repo chạy SONG SONG: khoá repo tính theo gốc của worktree, không theo
     repo chính). Trả metadata lưu trong `workspace.worktree` của task:
     `{repo, branch, base, path, owned, created_at, branch_created, deps}` — `owned` = hub vừa tạo thư mục này (dọn được qua
@@ -503,14 +584,17 @@ def ensure_worktree_meta(hub: Any, repo: str, branch: str, base: str | None = No
     Mặc định `<thư mục cha của repo>/_wt/<worktree_slug(repo, nhánh)>`.
     Đã có thư mục: phải là worktree của CÙNG repo và đang ở `branch` thì dùng lại (`owned=false`, không đụng node_modules); khác → lỗi.
     Nhánh đã có → checkout nó (git từ chối nếu nhánh đang mở ở worktree khác); chưa có → tạo từ `base` (mặc định HEAD của repo).
-    Tạo mới → `link_deps` theo `workspace.deps` (hoặc `deps_mode`)."""
+    Tạo mới → `link_deps` theo `workspace.deps` (hoặc `deps_mode`).
+    Gọi trong THREAD (busy_worktree.py): `validate=False` (bên gọi đã kiểm trên event loop) và `hub` không có `store` → không ghi sổ
+    worktree (bên gọi `register_worktree` trên loop sau khi xong)."""
     from .store import now_iso
 
     rp = Path(str(repo)).expanduser()
     root = git_root(rp)
     if root is None:
         raise HubError(f"worktree: '{repo}' không phải repo git")
-    validate_workspace(hub, {"kind": "dir", "path": root}, "repo của worktree")
+    if validate:
+        validate_workspace(hub, {"kind": "dir", "path": root}, "repo của worktree")
     branch = str(branch or "").strip()
     if not branch or _git(root, "check-ref-format", "--branch", branch).returncode != 0:
         raise HubError(f"worktree: tên nhánh không hợp lệ: {branch!r}")
@@ -521,7 +605,8 @@ def ensure_worktree_meta(hub: Any, repo: str, branch: str, base: str | None = No
     else:
         wp = Path(root).parent / "_wt" / worktree_slug(Path(root).name, branch)
     wp = wp.resolve()
-    validate_workspace(hub, {"kind": "dir", "path": str(wp)}, "thư mục worktree")
+    if validate:
+        validate_workspace(hub, {"kind": "dir", "path": str(wp)}, "thư mục worktree")
     mode = deps_mode if deps_mode in DEPS_MODES else _deps_mode(hub)
     base_name = str(base).strip() if base else None
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
@@ -887,11 +972,18 @@ class WorkspaceLocks(RepoLocks):
             return None
         return lock_git_root(cwd) or os.path.realpath(os.path.expanduser(cwd))
 
+    @staticmethod
+    def multi_repo(key: str | None) -> bool:
+        """Khoá là thư mục KHÔNG phải git có chứa repo con ("đa repo") → không khoá lúc vào hàng, khoá lười theo repo khi ghi."""
+        return bool(key) and os.path.isabs(str(key)) and is_tree_key(str(key)) and contains_git_repo(str(key))
+
     def keys_for(self, cwd: str | None, kind: str, *, worktree: str | None = None,
-                 extra_write_roots: list[str] | tuple[str, ...] | None = None) -> list[str]:
+                 extra_write_roots: list[str] | tuple[str, ...] | None = None, lazy: bool = False) -> list[str]:
         """HÀM DUY NHẤT tính khoá của một workspace (B1/B4): [khoá cwd, khoá mỗi extra_write_roots] (bỏ trùng, khoá cwd đứng đầu
         nếu có). Kind `worktree` (đường cũ: cwd = repo, `claude --worktree <tên>`) → khoá = thư mục worktree của CLI, KHÔNG khoá
-        repo chính; thiếu tên (CLI tự đặt tên ngẫu nhiên) → không khoá cwd. `scratch` → chỉ khoá extra_write_roots."""
+        repo chính; thiếu tên (CLI tự đặt tên ngẫu nhiên) → không khoá cwd. `scratch` → chỉ khoá extra_write_roots.
+        `lazy` (B1 2026-12 — `lazy_enabled`): cwd "đa repo" và MỌI extra_write_roots KHÔNG khoá lúc vào hàng — guard khoá lười theo
+        repo lúc ghi (`lazy_roots` + `lazy_key`, cùng họ hàm này)."""
         keys: list[str] = []
         if cwd:
             if kind == "worktree":
@@ -899,13 +991,82 @@ class WorkspaceLocks(RepoLocks):
                     keys.append(claude_worktree_dir(str(cwd), str(worktree)))
             elif kind in ("dir", "filehub"):
                 k = self.key_for(str(cwd), "dir")
+                if k and not (lazy and self.multi_repo(k)):
+                    keys.append(k)
+        if not lazy:
+            for x in extra_write_roots or ():
+                k = self.key_for(str(x), "dir") if x else None
                 if k:
                     keys.append(k)
-        for x in extra_write_roots or ():
-            k = self.key_for(str(x), "dir") if x else None
-            if k:
-                keys.append(k)
         return list(dict.fromkeys(keys))
+
+    def lazy_enabled(self, agent: dict[str, Any] | None) -> bool:
+        """Khoá lười chỉ khi MỌI lần ghi đi qua `guard.check` (hook PreToolUse của Claude Code): guard bật, khoá không `off`, runtime
+        claude (agent không biết → mặc định claude). Còn lại → khoá lúc vào hàng như cũ (cả cây, extra_write_roots tất cả-hoặc-không)."""
+        if self.hub is None or self.mode() == "off":
+            return False
+        try:
+            if not self.hub.config.get("guard.enabled"):
+                return False
+        except KeyError:
+            return False
+        return (agent or {}).get("runtime") in (None, "", "claude")
+
+    def lazy_roots(self, cwd: str | None, kind: str, extra_write_roots: list[str] | tuple[str, ...] | None = None) -> list[str]:
+        """Gốc khoá lười của run (đã `lazy_enabled`): cwd "đa repo" (kind dir) + mỗi extra_write_roots (realpath)."""
+        roots: list[str] = []
+        if cwd and kind == "dir" and not str(cwd).startswith("filehub:"):
+            k = self.key_for(str(cwd), "dir")
+            if k and self.multi_repo(k):
+                roots.append(k)
+        for x in extra_write_roots or ():
+            if x:
+                roots.append(os.path.realpath(os.path.expanduser(str(x))))
+        return list(dict.fromkeys(roots))
+
+    @staticmethod
+    def lazy_key(target: str, roots: list[str]) -> tuple[str, bool] | None:
+        """Khoá lười cho một ĐÍCH ghi (đường dẫn tuyệt đối): (khoá, theo cây?) hoặc None khi đích nằm ngoài mọi gốc lười.
+        - Trong repo git → gốc repo (như khoá lúc vào hàng của workspace repo).
+        - Ngoài repo → thư mục tổ tiên CAO NHẤT (từ gốc lười xuống) không chứa repo nào (khoá cây — trùng khoá lúc vào hàng của run có
+          cwd là chính thư mục đó); mọi tổ tiên đều chứa repo → thư mục chứa đích, `tree=False` (chỉ file nằm thẳng trong nó)."""
+        t = os.path.realpath(os.path.expanduser(str(target)))
+        nt = os.path.normcase(t)
+        best: str | None = None
+        for r in roots:
+            nr = os.path.normcase(os.path.realpath(r))
+            if (nt == nr or nt.startswith(nr.rstrip(os.sep) + os.sep)) and (best is None or len(nr) > len(os.path.normcase(best))):
+                best = os.path.realpath(r)
+        if best is None or not os.path.isdir(best):
+            return None
+        d = t
+        while not os.path.isdir(d):
+            up = os.path.dirname(d)
+            if up == d:
+                return None
+            d = up
+        g = lock_git_root(d)
+        if g:
+            return g, False
+        chain: list[str] = []
+        cur = d
+        nb = os.path.normcase(best)
+        while True:
+            chain.append(cur)
+            if os.path.normcase(cur) == nb:
+                break
+            up = os.path.dirname(cur)
+            if up == cur:
+                return None
+            cur = up
+        for a in reversed(chain):  # từ gốc lười xuống
+            if not contains_git_repo(a):
+                return a, True
+        return d, False
+
+    def try_acquire_lazy(self, key: str, tree: bool, session_id: str, run_id: str) -> bool:
+        """Khoá lười cho session (chế độ theo `default_mode`: `files` → chia sẻ, lease file vẫn áp sau đó)."""
+        return self.try_acquire_many([key], session_id, run_id, exact=() if tree else (key,), lazy=True)
 
     def _session_live(self, session_id: str) -> bool:
         return self._session_reason(session_id) is None
@@ -913,9 +1074,11 @@ class WorkspaceLocks(RepoLocks):
     def _release_reason(self, session_id: str | None, entry: dict[str, Any]) -> str | None:
         if self.is_active != self._session_live:  # is_active được tiêm thay (test/tuỳ biến) → theo nó
             return super()._release_reason(session_id, entry)
-        return self._session_reason(session_id)
+        return self._session_reason(session_id, lazy=bool(entry.get("lazy")))
 
-    def _session_reason(self, session_id: str | None) -> str | None:
+    def _session_reason(self, session_id: str | None, *, lazy: bool = False) -> str | None:
+        """None = session còn giữ khoá. `lazy` = xét cho khoá LƯỜI: thêm ngưỡng ngắn `guard.lock_release_waiting_s` (mặc định 900 s) khi
+        session chỉ còn run `waiting_human` (lý do `waiting_release`: session vẫn sống, chỉ nhả khoá lười — duyệt xong ghi lại thì xin lại)."""
         if not session_id or self.hub is None:
             return None
         rows = self.store.conn.execute(
@@ -925,18 +1088,26 @@ class WorkspaceLocks(RepoLocks):
             return "no_live_run"
         if any(r[0] != "waiting_human" for r in rows):
             return None
-        try:
-            ttl = self.hub.config.get("guard.lock_waiting_ttl_s")
-        except KeyError:
-            ttl = None
-        if ttl in (None, "", 0, False):
-            return None
         now = time.time()
-        for r in rows:
-            ts = r[1] or r[2] or r[3]
-            if not ts or now - _ts(ts) < float(ttl):
-                return None
-        return "waiting_ttl"
+
+        def over(key: str) -> bool:
+            try:
+                ttl = self.hub.config.get(key)
+            except KeyError:
+                ttl = None
+            if ttl in (None, "", False) or isinstance(ttl, bool) or float(ttl) <= 0:
+                return False
+            for r in rows:
+                ts = r[1] or r[2] or r[3]
+                if not ts or now - _ts(ts) < float(ttl):
+                    return False
+            return True
+
+        if over("guard.lock_waiting_ttl_s"):
+            return "waiting_ttl"
+        if lazy and over("guard.lock_release_waiting_s"):
+            return "waiting_release"
+        return None
 
     def _publish(self, etype: str, payload: dict[str, Any]) -> None:
         from .events import make_event

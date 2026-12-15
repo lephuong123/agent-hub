@@ -22,8 +22,7 @@ from ..rpc import DaemonUnavailable, RpcError
 from .app import rpc, session_of, ws
 
 log = logging.getLogger("cfharness.web.runtime_accounts")
-KINDS = ("codex", "grok")
-LABEL = {"codex": "ChatGPT (Codex)", "grok": "Grok"}
+from ..runtime.accounts import KINDS, LABELS as LABEL  # noqa: E402 — một nguồn danh sách runtime (Gemini PR-D2 = thêm ở đó)
 EFFORTS = ("low", "medium", "high", "xhigh")
 LABEL_MAX = 60
 PLAN_LABEL = {"team": "Business", "business": "Business", "free": "Free", "plus": "Plus", "pro": "Pro", "go": "Go",
@@ -147,6 +146,9 @@ def _cfg_params(f: FormData) -> dict[str, Any]:
 def _login_params(f: FormData) -> dict[str, Any]:
     # ô form tên `via` (KHÔNG `method`: input tên "method" che `form.method` → JS gắn khoá phiên lỗi, POST bị từ chối)
     p: dict[str, Any] = {"kind": _kind(f), "method": "browser" if f.get("via") == "browser" else "device"}
+    project = str(f.get("project") or "").strip()
+    if project and p["kind"] == "gemini":
+        p["project"] = project
     if f.get("new") == "1":
         label = " ".join(str(f.get("label") or "").split())
         if not label:
@@ -166,12 +168,40 @@ def _login_ok(r: Any, f: FormData) -> str:
     return "Đã mở lượt đăng nhập — bấm link, đăng nhập tài khoản của bạn, nhập mã nếu được hỏi; trang tự cập nhật khi xong"
 
 
+def _code_params(f: FormData) -> dict[str, Any]:
+    code = str(f.get("code") or "").strip()
+    if not code:
+        raise ValueError("dán mã trang Google hiện sau khi bạn đồng ý")
+    return {"kind": _kind(f), "code": code}
+
+
+def _key_params(f: FormData) -> dict[str, Any]:
+    label = " ".join(str(f.get("label") or "").split())
+    if not label:
+        raise ValueError("đặt tên cho tài khoản (vd Công ty, Cá nhân)")
+    if len(label) > LABEL_MAX:
+        raise ValueError(f"tên tài khoản tối đa {LABEL_MAX} ký tự")
+    key = str(f.get("api_key") or "").strip()
+    if not key:
+        raise ValueError("dán khoá API Gemini")
+    p: dict[str, Any] = {"kind": _kind(f), "label": label, "api_key": key}
+    project = str(f.get("project") or "").strip()
+    if project:
+        p["project"] = project
+    return p
+
+
 def _who(f: FormData) -> str:
     return str(f.get("name") or f.get("id") or "")
 
 
 def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
     actions["rtacct_login"] = Action("runtime_account.login_start", _login_params, _login_ok)
+    # gemini: mã dán + khoá API là bí mật — không bao giờ sang trang xác nhận (không có confirm) và daemon gỡ trước khi audit
+    actions["rtacct_code"] = Action("runtime_account.login_code", _code_params,
+                                    "Đã gửi mã — đang chờ Gemini lưu đăng nhập; trang tự cập nhật khi xong", secret_fields=("code",))
+    actions["rtacct_addkey"] = Action("runtime_account.add_key", _key_params, lambda r, f: f"Đã thêm tài khoản Gemini «{_who(f) or f.get('label')}» (khoá API)",
+                                      secret_fields=("api_key",))
     actions["rtacct_cancel"] = Action("runtime_account.login_cancel", lambda f: {"kind": _kind(f)}, "Đã huỷ lượt đăng nhập")
     actions["rtacct_use"] = Action(
         "runtime_account.use", lambda f: {"kind": _kind(f), "id": _acct(f)},

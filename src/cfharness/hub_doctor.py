@@ -104,6 +104,7 @@ def run(paths: "HubPaths", *, probe: bool = False, claude_binary: str | None = N
         _secret_refs(ck, paths, c, secrets)
         if c is not None:
             _import_mcp_claude(ck, c, home)
+            _hub_mcp(ck, c, secrets)
         _channels(ck, cfg, secrets)
         _unreachable_chats(ck, cfg, c)
         _filehub(ck, cfg, c, home)
@@ -313,6 +314,41 @@ def _import_mcp_claude(ck: _Checks, c: sqlite3.Connection, home: Path) -> None:
     ck.add("mcp_claude_import", "MCP của claude sau khi nhập", False,
            "thêm lại MCP " + "; ".join(f"{it['server']} trên tài khoản {', '.join(it['accounts'])}" for it in todo[:6])
            + " — cấu hình + token ở máy cũ (url đầy đủ không đi theo gói: dùng URL gốc của server)", "warning", fix="; ".join(steps[:4]))
+
+
+def _hub_mcp(ck: _Checks, c: sqlite3.Connection, secrets: set[str]) -> None:
+    """MCP tầng hub (mcp_client/hub_layer.py): server đang bật thiếu secret (run sẽ bỏ server) hoặc lệnh stdio không có trên máy này
+    (thường gặp sau `hub import` từ máy khác). Chỉ đọc bảng + TÊN secret — không bao giờ giá trị."""
+    if "hub_mcp" not in _tables(c):
+        return
+    from .mcp_client.hub_layer import command_found, entry_of
+
+    probs: list[str] = []
+    fixes: list[str] = []
+    n = 0
+    try:
+        rows = c.execute("SELECT name, transport, command, args, url, env, headers FROM hub_mcp WHERE enabled=1 AND mode='run' ORDER BY name").fetchall()
+    except sqlite3.Error:
+        return
+    for r in rows:
+        n += 1
+        row = dict(r)
+        for k in ("args", "env", "headers"):
+            try:
+                row[k] = json.loads(row[k] or ("[]" if k == "args" else "{}"))
+            except ValueError:
+                row[k] = [] if k == "args" else {}
+        missing = sorted(x for x in REF_RE.findall(json.dumps(entry_of(row))) if x not in secrets and x not in os.environ)
+        if missing:
+            probs.append(f"{row['name']}: thiếu secret {', '.join(missing)}")
+            fixes += [f"cfharness secret set {x}" for x in missing]
+        if row["transport"] == "stdio" and not command_found(row.get("command")):
+            probs.append(f"{row['name']}: lệnh '{row.get('command')}' không có trên máy này")
+            fixes.append(f"cài lệnh hoặc cfharness mcp disable {row['name']}")
+    if not n:
+        return
+    ck.add("hub_mcp", "MCP tầng hub", not probs, "; ".join(probs[:8]) if probs else f"{n} server đang bật đều sẵn sàng", "warning",
+           fix="; ".join(dict.fromkeys(fixes))[:500] or None)
 
 
 def _channels(ck: _Checks, cfg: dict[str, Any], secrets: set[str]) -> None:

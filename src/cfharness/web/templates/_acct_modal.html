@@ -1,0 +1,180 @@
+{#- Nội dung popup Tài khoản AI (web/accounts_popup.py). Ghi = form POST /do/<tên> (ACTIONS: CSRF + khoá phiên + audit web). Popup "Dùng"/"Xoá"
+    là bước xác nhận → form mang confirm=yes. Token/key/code: chỉ ô type=password không value. Link đăng nhập chỉ https (đã lọc ở server). -#}
+{% import "_macros.html" as m with context %}
+<div class="acct-modal" data-view="{{ view }}">
+{% if view == 'add' %}
+  {% if not kind %}
+  <h2>Thêm tài khoản</h2>
+  <p class="muted small">Bước 1/3 — chọn loại. Bước 2: đăng nhập (link + mã) hoặc dán key. Bước 3: hub kiểm tra rồi bạn bấm <b>Dùng</b>.</p>
+  <div class="acct-kinds">{% for k in kinds %}
+    <a class="btn" data-modal href="{{ murl('add', kind=k.kind) }}">{{ m.icon('bot') }}<span>{{ k.label }}</span></a>{% endfor %}</div>
+  {% elif kind == 'claude' %}
+  <h2>Thêm tài khoản Claude</h2>
+  <p class="muted small">Bước 2/3 — đăng nhập (khuyên dùng) hoặc dán token. Xong hub kiểm tra tài khoản và hỏi gắn connector claude.ai.</p>
+  <form method="post" action="/do/account_login_start" class="form" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/settings/accounts?m=login&amp;kind=claude">
+    <label>Tên tài khoản <input name="label" required maxlength="60" placeholder="VD: Công ty, Cá nhân" autocomplete="off"></label>
+    <p class="muted small">Hub mở lượt <code>claude setup-token</code> và đưa bạn link trang đăng nhập + ô dán code.</p>
+    <div class="row end"><button class="btn primary" type="submit">Tiếp tục</button></div>
+  </form>
+  <details class="cfg-group"><summary>Dán token</summary>
+    <form method="post" action="/do/account_add_token" class="form" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+      <label>Tên tài khoản <input name="label" required maxlength="60" autocomplete="off"></label>
+      <label>Token <input name="token" type="password" required autocomplete="off" spellcheck="false" placeholder="sk-ant-oat01-…"></label>
+      <div class="row end"><button class="btn" type="submit">Thêm tài khoản</button></div>
+    </form></details>
+  {% elif kind == 'ollama' %}
+  <h2>Model local (Ollama)</h2>
+  <p class="small">Model local không có tài khoản: bật Ollama, chọn model ở thẻ <b>Model local</b> (Quản lý chi tiết). Run local tốn 0 USD và không tính vào hạn mức cloud.</p>
+  <p><a class="btn" href="/settings/accounts#local-model" data-modal-close>{{ m.icon('settings') }}<span>Mở thẻ Model local</span></a></p>
+  {% else %}
+  <h2>Thêm tài khoản {{ card.label if card else kind }}</h2>
+  {% if card and not card.can_add %}<p class="banner warn small">{{ m.icon('alert') }} Chưa tìm thấy CLI <code>{{ kind }}</code> trên máy chạy hub — cài rồi đặt đường dẫn ở «Quản lý chi tiết».</p>
+  {% else %}
+  <p class="muted small">Bước 2/3 — hub mở lượt đăng nhập của CLI vào thư mục phiên RIÊNG cho tài khoản này (không đụng phiên của máy) và đưa bạn link + mã.
+    Dùng tài khoản <b>của chính bạn</b>. Hub không lưu token.</p>
+  <form method="post" action="/do/rtacct_login" class="form" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="new" value="1">
+    <input type="hidden" name="next" value="/settings/accounts?m=login&amp;kind={{ kind }}">
+    <label>Tên tài khoản <input name="label" required maxlength="60" placeholder="VD: Công ty, Cá nhân"></label>
+    <div class="row end gap">
+      {% if kind == 'codex' %}<button class="btn sm" type="submit" name="via" value="browser">Qua trình duyệt</button>{% endif %}
+      <button class="btn sm primary" type="submit" name="via" value="device">Đăng nhập bằng mã</button>
+    </div>
+  </form>
+  {% endif %}
+  {% endif %}
+
+{% elif view == 'manage' %}
+  <h2>Tài khoản {{ card.label }}</h2>
+  <p class="small">Trạng thái: <span class="pill {{ card.tone }}">{{ card.status }}</span></p>
+  {% if card.local %}
+  <p class="small">Model: <b>{{ card.active.label if card.active else '—' }}</b> · hôm nay {{ card.runs_today }} run (0 USD).</p>
+  <div class="row gap wrap-row">
+    <a class="btn sm" data-modal href="{{ murl('usage', key='ollama', label='Ollama') }}">{{ m.icon('graph') }}<span>Chi tiết sử dụng</span></a>
+    <a class="btn sm ghost" href="/settings/accounts#local-model" data-modal-close>{{ m.icon('settings') }}<span>Cấu hình model local</span></a>
+  </div>
+  {% else %}
+  <ul class="acct-list">
+  {% for a in card.accounts %}
+    <li id="acct-m-{{ card.kind }}-{{ a.id }}"><div class="acct-li-head"><b>{{ a.label }}</b>{% if a.active %} <span class="pill ok strong">{{ m.icon('check') }}Đang dùng</span>{% endif %}
+        {% if a.chip %}<span class="pill {{ a.tone }}">{{ a.chip }}</span>{% endif %}
+        {% if a.gate %}<span class="pill warn">cổng đóng tới {{ a.gate.until|ts }}</span>{% endif %}</div>
+      {% if a.windows %}<div class="acct-quota">{% for w in a.windows %}<label class="small">{{ w.label }} <span class="muted">{{ w.pct }}%</span>
+        <meter min="0" max="100" low="70" high="90" optimum="0" value="{{ w.pct }}">{{ w.pct }}%</meter></label>{% endfor %}</div>{% endif %}
+      <div class="row gap wrap-row">
+        {% if a.can_use %}<a class="btn sm primary" data-modal href="{{ murl('use', kind=card.kind, id=a.id) }}">Dùng tài khoản này</a>{% endif %}
+        <a class="btn sm" data-modal href="{{ murl('usage', key=a.key, label=a.label) }}">{{ m.icon('graph') }}<span>Chi tiết sử dụng</span></a>
+        {% if card.kind == 'claude' %}{% if a.id != 'custom' %}{{ m.act("account_check", "Kiểm tra", {"id": a.id, "name": a.label}, "btn sm", next=next) }}{% endif %}
+        {% else %}{{ m.act("rtacct_refresh", "Kiểm tra", {"kind": card.kind, "id": a.id}, "btn sm", next=next) }}
+          {% if card.can_add and (card.login or {}).state != 'pending' and (a.logged_in is sameas false or a.machine) %}{{ m.act("rtacct_login", "Đăng nhập" if not a.logged_in else "Đăng nhập lại", {"kind": card.kind, "id": a.id, "via": "device"}, "btn sm", next="/settings/accounts?m=login&kind=" ~ card.kind) }}{% endif %}{% endif %}
+        {% if a.can_rename %}<a class="btn sm ghost" data-modal href="{{ murl('rename', kind=card.kind, id=a.id) }}">{{ m.icon('edit') }}<span>Đổi tên</span></a>{% endif %}
+        {% if a.can_rm %}<a class="btn sm ghost" data-modal href="{{ murl('rm', kind=card.kind, id=a.id) }}">{{ m.icon('trash') }}<span>Xoá</span></a>{% endif %}
+      </div></li>
+  {% else %}<li class="muted small">Chưa có tài khoản nào.</li>{% endfor %}
+  </ul>
+  <div class="row gap wrap-row">
+    {% if card.can_add %}<a class="btn sm primary" data-modal href="{{ murl('add', kind=card.kind) }}">{{ m.icon('plus') }}<span>Thêm tài khoản {{ card.label }}</span></a>{% endif %}
+    <a class="btn sm ghost" href="/settings/accounts#{{ 'accounts' if card.kind == 'claude' else 'rt-' ~ card.kind }}" data-modal-close>Bảng đầy đủ &amp; cấu hình</a>
+  </div>
+  {% endif %}
+
+{% elif view == 'use' %}
+  <h2>Dùng tài khoản {{ card.label }} «{{ a.label }}»?</h2>
+  {% if not allowed %}<p class="small">Tài khoản này đang dùng hoặc không chuyển sang được.</p>
+  {% else %}
+  <p class="small">Run MỚI (và việc đang chờ hạn mức / chờ đăng nhập) chạy bằng tài khoản này; run đang chạy giữ tài khoản cũ tới khi xong. Hub không bao giờ tự đổi.</p>
+  <div class="row end gap"><button type="button" class="btn ghost" data-modal-close>Huỷ</button>
+    {% if card.kind == 'claude' %}{{ m.act("account_use", "Dùng tài khoản này", {"id": a.id, "name": a.label, "confirm": "yes"}, "btn primary", next=next) }}
+    {% else %}{{ m.act("rtacct_use", "Dùng tài khoản này", {"kind": card.kind, "id": a.id, "name": a.label, "confirm": "yes"}, "btn primary", next=next) }}{% endif %}
+  </div>
+  {% endif %}
+
+{% elif view == 'rm' %}
+  <h2>Xoá tài khoản {{ card.label }} «{{ a.label }}»?</h2>
+  {% if not allowed %}<p class="small">Không xoá được tài khoản đang dùng hoặc tài khoản của máy — đổi sang tài khoản khác trước.</p>
+  {% else %}
+  <p class="small">{% if card.kind == 'claude' %}Token của tài khoản bị xoá khỏi secret store{% else %}Phiên đăng nhập (thư mục riêng của hub) bị xoá{% endif %}; muốn dùng lại phải đăng nhập lần nữa.</p>
+  <div class="row end gap"><button type="button" class="btn ghost" data-modal-close>Huỷ</button>
+    {% if card.kind == 'claude' %}{{ m.act("account_rm", "Xoá", {"id": a.id, "name": a.label, "confirm": "yes"}, "btn danger", next=next) }}
+    {% else %}{{ m.act("rtacct_rm", "Xoá", {"kind": card.kind, "id": a.id, "name": a.label, "confirm": "yes"}, "btn danger", next=next) }}{% endif %}
+  </div>
+  {% endif %}
+
+{% elif view == 'rename' %}
+  <h2>Đổi tên tài khoản {{ card.label }}</h2>
+  {% if not allowed %}<p class="small">Tài khoản này không đổi tên được.</p>
+  {% else %}
+  <form method="post" action="/do/account_rename" class="form" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ a.id }}"><input type="hidden" name="next" value="{{ next }}">
+    <label>Tên mới <input name="label" value="{{ a.label }}" required maxlength="60"></label>
+    <div class="row end gap"><button type="button" class="btn ghost" data-modal-close>Huỷ</button><button class="btn primary" type="submit">Lưu</button></div>
+  </form>
+  {% endif %}
+
+{% elif view == 'login' %}
+  {% if kind in ('claude', 'claudeai') %}
+  <h2>{% if kind == 'claude' %}Đăng nhập tài khoản Claude{% else %}Gắn connector claude.ai{% endif %}</h2>
+  {% if lg %}
+  <p class="small"><b>{{ lg.label or lg.account_label or '' }}</b> — mở trang đăng nhập (tab mới), đăng nhập đúng tài khoản, bấm <b>Authorize</b>, copy code rồi dán vào đây.</p>
+  <p><a class="btn primary" href="{{ lg.url }}" target="_blank" rel="noopener noreferrer">{{ m.icon('external') }}<span>Mở trang đăng nhập</span></a></p>
+  <form method="post" action="/do/{{ 'account_login_finish' if kind == 'claude' else 'claudeai_login_finish' }}" class="form" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="login_id" value="{{ lg.login_id }}"><input type="hidden" name="next" value="{{ next }}">
+    <label>Code <input name="code" type="password" required autocomplete="off" spellcheck="false" placeholder="dán code sau khi đăng nhập"></label>
+    <div class="row end gap"><button class="btn primary" type="submit">{{ 'Hoàn tất' if kind == 'claude' else 'Gắn connector' }}</button></div>
+  </form>
+  {{ m.act("account_login_cancel" if kind == 'claude' else "claudeai_login_cancel", "Huỷ" if kind == 'claude' else "Bỏ qua", {"login_id": lg.login_id}, "btn sm ghost", next=next) }}
+  {% else %}
+  <p class="small muted">Không có lượt đăng nhập nào đang chờ.</p>
+  {% if kind == 'claude' %}<p><a class="btn" data-modal href="{{ murl('add', kind='claude') }}">{{ m.icon('plus') }}<span>Thêm tài khoản Claude</span></a></p>{% endif %}
+  {% endif %}
+  {% else %}
+  {#- Codex/Grok…: trạng thái lượt đăng nhập của daemon; đang chờ → tự làm mới 3 s (chỉ trong popup) -#}
+  <div{% if lg.state == 'pending' %} hx-get="{{ murl('login', kind=kind) }}" hx-trigger="every 3s" hx-target="#modal-body" hx-swap="innerHTML"{% endif %}>
+  <h2>Đăng nhập {{ card.label }}</h2>
+  {% if lg.state == 'pending' %}
+  <p><b>{{ 'Thêm tài khoản' if lg.new else 'Đăng nhập' }} «{{ lg.label }}»</b></p>
+  <p>{{ m.icon('external') }} <b>1.</b> Mở <a href="{{ lg.url }}" target="_blank" rel="noopener noreferrer">{{ 'trang đăng nhập' if lg.method == 'browser' else lg.url }}</a> và đăng nhập tài khoản {{ card.label }} của bạn.</p>
+  {% if lg.code %}<p><b>2.</b> Nhập mã: <span class="pair-code"><code>{{ lg.code }}</code></span></p>{% endif %}
+  <p class="muted small">Đang chờ bạn xác nhận… popup tự cập nhật. Mã dùng một lần, hết hạn sau 15 phút.</p>
+  {{ m.act("rtacct_cancel", "Huỷ", {"kind": kind}, "btn sm ghost", next=next) }}
+  {% elif lg.state == 'done' %}
+  <p class="banner ok small">{{ m.icon('check') }} {{ 'Đã thêm' if lg.new else 'Đã đăng nhập' }} «{{ lg.label }}». Bước 3/3 — kiểm tra rồi bấm <b>Dùng</b>.</p>
+  <div class="row gap wrap-row">{% for a in card.accounts if a.id == lg.account_id %}
+    {{ m.act("rtacct_refresh", "Kiểm tra", {"kind": kind, "id": a.id}, "btn sm", next="/settings/accounts?m=manage&kind=" ~ kind) }}
+    {% if a.can_use %}<a class="btn sm primary" data-modal href="{{ murl('use', kind=kind, id=a.id) }}">Dùng tài khoản này</a>{% endif %}{% endfor %}</div>
+  {% elif lg.state == 'failed' %}
+  <p class="banner danger small">{{ m.icon('alert') }} Đăng nhập «{{ lg.label }}» không thành công: {{ lg.error or 'lỗi không rõ' }}</p>
+  {% else %}<p class="small muted">Không có lượt đăng nhập nào đang chờ.</p>{% endif %}
+  </div>
+  {% endif %}
+
+{% elif view == 'usage' %}
+  <h2>Chi tiết sử dụng — {{ kind_label }} «{{ acct_label }}»</h2>
+  {% if error %}<p class="banner warn small">{{ m.icon('alert') }} {{ error }}</p>
+  {% else %}{% set t = u.totals %}
+  <table class="tbl acct-usage"><thead><tr><th></th><th>Hôm nay</th><th>7 ngày</th><th>30 ngày</th></tr></thead><tbody>
+    <tr><th>Run</th><td>{{ t.today.runs }}</td><td>{{ t.d7.runs }}</td><td>{{ t.d30.runs }}</td></tr>
+    <tr><th>Token vào / ra</th>{% for w in (t.today, t.d7, t.d30) %}<td>{{ w.input_tokens|tok }} / {{ w.output_tokens|tok }}</td>{% endfor %}</tr>
+    <tr><th>Chi phí</th>{% for w in (t.today, t.d7, t.d30) %}<td>{% if u.local %}0 USD (local){% elif w.cost_usd %}{{ w.cost_usd|cost }}{% elif w.runs %}gói thuê bao{% else %}—{% endif %}</td>{% endfor %}</tr>
+  </tbody></table>
+  <div class="row gap acct-days">{% for d in day_choices %}<a class="btn sm {{ 'primary' if d == days else 'ghost' }}" data-modal href="{{ murl('usage', key=key, label=acct_label, days=d) }}">{{ d }} ngày</a>{% endfor %}</div>
+  <figure class="acct-chart">
+    <svg viewBox="0 0 {{ ch.w }} {{ ch.h }}" role="img" aria-label="{{ 'Chi phí' if ch.metric == 'cost_usd' else 'Số run' }} theo ngày, {{ days }} ngày gần nhất">
+      <line x1="0" y1="{{ ch.h }}" x2="{{ ch.w }}" y2="{{ ch.h }}" class="axis"></line>
+      {% for b in ch.bars %}{% if b.h %}<rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" class="bar{{ ' rl' if b.rl }}"><title>{{ b.title }}</title></rect>{% endif %}{% endfor %}
+    </svg>
+    <figcaption class="muted small row between"><span>{{ ch.first }}</span><span>{{ 'Chi phí (USD)' if ch.metric == 'cost_usd' else 'Số run' }} · cao nhất {{ ch.max|round(2) }}{% if ch.bars|selectattr('rl')|list %} · cột cam = có run chạm hạn mức{% endif %}</span><span>{{ ch.last }}</span></figcaption>
+  </figure>
+  {% set r = u.rate %}
+  <p class="small"><b>Hạn mức ({{ days }} ngày):</b> {{ r.hits }} lần đóng cổng · cổng đóng tổng {{ closed }} · {{ r.rate_limited_runs }} run dừng vì hạn mức
+    {% if r.open_until %}· <span class="pill warn">đang đóng tới {{ r.open_until|ts }}</span>{% endif %}</p>
+  <h3 class="small">Agent dùng nhiều nhất ({{ days }} ngày)</h3>
+  {% if u.top_agents %}<table class="tbl acct-top"><thead><tr><th>Agent</th><th>Run</th><th>Token</th><th>Chi phí</th></tr></thead><tbody>
+    {% for g in u.top_agents %}<tr><td><a href="/agents/{{ g.agent_id }}">{{ g.agent_id }}</a></td><td>{{ g.runs }}</td><td>{{ g.tokens|tok }}</td>
+      <td>{% if u.local %}0{% elif g.cost_usd %}{{ g.cost_usd|cost }}{% else %}gói thuê bao{% endif %}</td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="muted small">Chưa có run nào trong {{ days }} ngày.</p>{% endif %}
+  {% endif %}
+{% endif %}
+</div>

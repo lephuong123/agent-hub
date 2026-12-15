@@ -1503,7 +1503,11 @@ class ManagerService:
         if row.get("status") == "paused":
             return self._skip("manager_paused")
         async with self._tick_lock:
-            if self._active_runs(aid):
+            # phần ĐỌC (run manager còn sống, việc mở + dấu vân tay) chạy trên luồng đọc: vòng nhịp gọi mỗi `check_s` (10 s) — trước đây
+            # 3–4 truy vấn trên event loop mỗi lượt (faults.log: `_active_runs` trong `maybe_tick`). Run manager có thể vừa được tạo giữa
+            # lượt đọc và lúc tạo run nhịp → kiểm LẠI `_active_runs` trên loop ngay trước `_tick` (đồng bộ, không await xen giữa).
+            busy, work, fp = await self.hub.store.read(self._tick_reads, aid)
+            if busy:
                 return self._skip("manager_busy")  # khoá chống chồng: sự kiện giữ lại cho tick sau
             tk = dict(self.hub.store.state_get("manager_tick") or {})
             now = datetime.now(timezone.utc)
@@ -1511,20 +1515,24 @@ class ManagerService:
             periodic = now >= self._next_tick_at(tk, now)
             if not (due_events or periodic or force):
                 return {"run_id": None, "skipped": "not_due", "pending_events": len(self.pending)}
-            work = self._open_work()
             if not self.pending and not work and not force:
                 tk.update({"last_check": iso(now), "last_skip": "nothing_to_do"})
                 self.hub.store.state_set("manager_tick", tk)
                 self.hub.publish(make_event("manager.tick", aid, {"status": "skipped", "reason": "nothing_to_do"}))
                 return {"run_id": None, "skipped": "nothing_to_do"}
-            fp = self._open_work_fp()
             if not self.pending and not force and self._unchanged_skip(tk, now, fp):
                 tk.update({"last_check": iso(now), "last_skip": "no_change"})
                 self.hub.store.state_set("manager_tick", tk)
                 self.hub.publish(make_event("manager.tick", aid, {"status": "skipped", "reason": "no_change"}))
                 return {"run_id": None, "skipped": "no_change"}
+            if self._active_runs(aid):  # kiểm lại trên loop (xem trên) — run manager vừa bắt đầu sau lượt đọc
+                return self._skip("manager_busy")
             tk.update({"open_fp": fp, "open_fp_at": iso(now)})
             return self._tick(aid, tk, reason="events" if self.pending else ("forced" if force else "periodic"), open_work=work)
+
+    def _tick_reads(self, aid: str) -> tuple[bool, int, str]:
+        """Phần chỉ đọc của `maybe_tick` (chạy được trên luồng đọc): (có run manager còn sống, số việc mở, dấu vân tay việc mở)."""
+        return bool(self._active_runs(aid)), self._open_work(), self._open_work_fp()
 
     def _heartbeat_conv(self, aid: str, wid: str | None) -> dict[str, Any]:
         """Hội thoại nhịp: một cuộc chung (sự kiện không thuộc luồng nào) + một cuộc mỗi luồng (session riêng, ngữ cảnh = STATE luồng)."""

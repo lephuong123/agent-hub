@@ -124,3 +124,73 @@ Mỗi PR có test không gọi CLI thật.
 - javis-os (tham khảo cách một hệ khác chạy nhiều engine, gồm `agy` và Gemini API): https://github.com/blogminhquy/javis-os — `docs/10-models-va-engine.md`, `docs/dev/2026-11-antigravity-noi-mach-va-model-spec.txt`
 - Gemini CLI ngừng phục vụ tài khoản cá nhân, chuyển sang Antigravity CLI: https://www.aibuilderclub.com/blog/google-kills-gemini-cli-june-18-2026 , https://avinashsangle.com/blog/gemini-cli-to-antigravity-cli-guide
 - Spike tương ứng cho Claude: `docs/spikes/M0-spike-report.md`
+
+## Spike 2026-12-15 (đọc mã nguồn, chưa chạy thật)
+
+Bối cảnh mới (chủ repo chốt Q1, `plan-parallel-perf-mcp-accounts.md` §D): đăng nhập Gemini CLI bằng **tài khoản Google Business**
+(Workspace + Gemini Code Assist) — đường A ở mục 0, không phải gói cá nhân. Máy CHƯA cài Gemini CLI, chưa ai đăng nhập: spike này chỉ
+cài `@google/gemini-cli@0.73.0` vào thư mục tạm (không cài toàn cục), chạy `gemini --version`/`--help`, và **đọc mã nguồn** (repo
+`google-gemini/gemini-cli`, gói `packages/core` + `packages/cli`). Không có fixture ghi từ CLI thật: `tests/fake_gemini.py` là dạng
+message **tổng hợp từ mã nguồn**. Mọi kết luận dưới đây là "đúng theo mã nguồn 0.73.0", chưa phải "đã đo".
+
+### Kết luận G-02: **GO — qua ACP (`gemini --acp`), KHÔNG qua hook**
+
+- Hook (`BeforeTool`) là **fail-OPEN**: hết giờ, bị signal, hay ném lỗi đều cho tool chạy (`core/src/hooks/hookAggregator.ts`,
+  `hookRunner`). Như Claude Code, không dùng hook làm guard → hub TẮT hook (`hooksConfig.enabled=false`).
+- Kênh guard = ACP `session/request_permission` (`cli/src/acp/acpSession.ts`): Gemini hỏi client trước mỗi tool cần duyệt và **chờ
+  không giới hạn** (đủ cho "giữ chờ người" ≥ 150 s). Hub trả `allow_once`/`reject_once`, không bao giờ `allow_always`; lỗi/hết giờ/
+  không có bộ xử lý guard → `reject_once` (fail-closed ở phía hub, `runtime/gemini.py` `_on_request`).
+- Để MỌI tool đi qua kênh đó: `--approval-mode default` + `--admin-policy <toml>` với luật `toolName="*" decision="ask_user"
+  priority=999` (tầng admin = 5, cao nhất; `core/src/policy/config.ts`) + cài đặt hệ thống `disableYoloMode`, `disableAlwaysAllow`,
+  `enablePermanentToolApproval=false`. Tool bị từ chối trả lỗi cho model, lượt vẫn chạy tiếp (không thành `cancelled`).
+- G-03: kênh "ask" chính là ACP — không cần `--permission-prompt-tool`.
+
+### Sự thật khác (theo mã nguồn, dùng trong code)
+
+| Mục | Kết quả | Nguồn |
+|---|---|---|
+| G-01 stream | Không dùng `-p --output-format stream-json`; dùng ACP (JSON-RPC stdio) như Grok: `initialize` → `session/new|load` → `session/prompt`, update `agent_message_chunk`/`tool_call`/`tool_call_update`; `result.usage` (inputTokens, outputTokens, cachedReadTokens, thoughtTokens), model ở `_meta.quota.model_usage` | `cli/src/acp/` |
+| Tool call ACP | KHÔNG có `rawInput`; chỉ `kind`/`title` (shell: title = đúng chuỗi lệnh)/`content` diff/`locations`/`_meta['gemini-cli'].mcp` → hub dựng input kiểu Claude (`map_tool`) cho classifier | `acpSession.ts` |
+| G-06 cô lập | `GEMINI_CLI_HOME` đổi HOME của CLI → `~/.gemini/` (settings, GEMINI.md, extension, MCP, phiên đăng nhập) theo tài khoản; `GEMINI_CLI_SYSTEM_SETTINGS_PATH` = tầng cài đặt ưu tiên CAO NHẤT (hub ghi file 0600 mỗi run); `-e none` tắt extension; `mcp.allowed` + `--allowed-mcp-server-names` chỉ server của hub | `core/src/utils/paths.ts`, `cli/src/config/settings.ts` |
+| G-07 MCP | MCP truyền qua `session/new{mcpServers}`; tên tool hiện cho hub là `mcp__<server>__<tool>` (từ `_meta`) | `acpSession.ts` |
+| G-08 xác thực | `oauth-personal` (Google, Code Assist) cần `settings.security.auth.selectedType` (ACP/interactive bỏ qua env) hoặc `GOOGLE_GENAI_USE_GCA=true`; tài khoản Workspace cần `GOOGLE_CLOUD_PROJECT` (project id); khoá API → `gemini-api-key` + `GEMINI_API_KEY` | `core/src/code_assist/oauth2.ts`, `setup.ts` |
+| Phiên đăng nhập | `$HOME/.gemini/oauth_creds.json` (+ `google_accounts.json`), ghi bằng rename nguyên tử (symlink bị thay bằng file). `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE` dùng khoá Keychain chung `main-account` → hub BỎ biến này | `oauth2.ts`, `oauth-credential-storage.ts` |
+| Đăng nhập | `NO_BROWSER=true` + interactive → `authWithUserCode` in URL (có `client_id`, `response_type`) rồi hỏi "Enter the authorization code:" (5 phút) → hub dùng PTY + ô dán mã (`runtime_account.login_code`) | `oauth2.ts` |
+| G-04 steer | `session/prompt` mới HUỶ prompt đang chạy (không chèn như Claude) | `acpSession.ts` |
+| G-05 resume | `session/load` theo id; đổi tài khoản (HOME khác) → không tìm thấy phiên → hub mở phiên mới | `acpSession.ts` |
+| Hạn mức | 429 về dưới dạng lỗi JSON-RPC của `session/prompt` → hub phát `rate_limit_event` (`rateLimitType: gemini`) + outcome `rate_limited` gắn `gemini:<id>` | `acpSession.ts`, `googleQuotaErrors.ts` |
+| G-09 chi phí | Không có budget flag; chỉ token → `cost_usd = 0` (Code Assist trả theo giấy phép) | — |
+
+### Rủi ro còn lại (đã chặn được thì ghi cách chặn)
+
+1. **Tool MCP không có input** qua ACP → guard chỉ thấy tên `mcp__server__tool` (luật MCP theo tên/annotations vẫn áp, luật theo
+   tham số thì không).
+2. **`--admin-policy` bị bỏ qua** khi thư mục chính sách hệ thống (`/Library/Application Support/GeminiCli/policies`,
+   `/etc/gemini-cli/policies`, `C:\ProgramData\gemini-cli\policies`) có file `.toml` → hub TỪ CHỐI chạy (`system_policy_files`,
+   doctor báo).
+3. Tool không có messageBus: `getMessageBusDecision` cho phép khi không có bus (`core/src/tools/tools.ts`) — theo mã nguồn mọi tool
+   của phiên ACP đều có bus, nhưng PHẢI kiểm thật.
+4. **Không có sandbox OS** cho run Gemini (sandbox của Claude Code không áp): chỉ guard từng tool. Dùng cho repo/scratch tin cậy.
+5. Tài khoản `machine` dùng home riêng của hub (`HUB_HOME/runtime-homes/gemini`) với symlink tới `~/.gemini/oauth_creds.json`; sau
+   lần làm mới token đầu, symlink thành bản sao → hai bản có thể lệch (hub nối lại khi `~/.gemini` mới hơn).
+6. Steer huỷ prompt đang chạy (mục G-04).
+7. Chưa có: kết quả theo schema (Gemini không làm lead/reviewer/verifier), connector claude.ai, subagent, plugin; điều phối viên/
+   judge/curator giữ Claude.
+
+### Chủ repo PHẢI kiểm thật sau khi đăng nhập (trước khi bật cho việc thật)
+
+1. `npm i -g @google/gemini-cli` (ghi phiên bản), `cfharness config set runtime.gemini.enabled true`, thêm tài khoản ở Cài đặt ›
+   Tài khoản AI › Gemini: link hiện ra, dán mã xong thì `oauth_creds.json` xuất hiện trong `HUB_HOME/runtime-accounts/gemini/<id>/.gemini/`
+   và `~/.gemini` KHÔNG bị đụng.
+2. Agent `runtime: gemini` chạy "echo hi": guard hiện approval/`guard.decision` cho Bash; **deny** → lệnh KHÔNG chạy; để hết giờ duyệt →
+   KHÔNG chạy; không thấy nút/lựa chọn "luôn cho phép" nào được chọn.
+3. Ghi file bằng Edit/Write và xoá file: guard thấy đúng đường dẫn (map từ diff); tool đọc (`read_file`, `glob`, `grep`) cũng hỏi guard.
+4. Tool MCP `hub-self` gọi được; MCP user-scope trong `~/.gemini/settings.json` (đặt một server "bẫy") KHÔNG nạp; `GEMINI.md` ở thư mục cha
+   KHÔNG vào ngữ cảnh.
+5. Tài khoản Workspace: chạy được khi có project; thiếu project → lỗi rõ (ghi chữ lỗi để làm thông báo tiếng Việt).
+6. Hạn mức: chữ lỗi 429 thật khớp `RATE_LIMIT_PATTERNS` → run `rate_limited`, cổng `gemini:<id>` đóng, tài khoản Claude không bị đụng.
+7. `usage` có trong `session/prompt` result (tokens khác 0); resume cùng tài khoản (`session/load`) nối đúng hội thoại.
+8. Khoá API (tài khoản dự phòng): chạy được; `grep` khoá trong `HUB_HOME/logs`, raw log, DB → không có.
+9. Ghi lại fixture JSONL thật vào `tests/fixtures/gemini/` và thay dạng tổng hợp trong `tests/fake_gemini.py` nếu lệch.
+
+Code: `src/cfharness/runtime/gemini.py`, `runtime/accounts.py` (kind `gemini`), test `tests/test_gemini_runtime.py` + `tests/fake_gemini.py`.

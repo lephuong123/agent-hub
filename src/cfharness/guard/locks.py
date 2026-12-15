@@ -18,6 +18,14 @@ Xung đột (B5): hai khoá xung đột khi trùng nhau, hoặc khi một khoá 
 kia. So trên đường dẫn đã chuẩn hoá (`normcase` — không phân biệt hoa thường trên Windows). Khoá gốc repo git KHÔNG khoá
 worktree/repo lồng bên trong nó (worktree có khoá riêng).
 Event (`on_event(type, payload)`): `workspace.lock_acquired|lock_released|lock_blocked`, payload {key, session_id, run_id, reason}.
+`lock_acquired` có thêm `wait_s` (đo thời gian chờ — 2026-12): số giây từ lần ĐẦU session bị chặn bởi khoá (lần `try_acquire*` thất bại
+đầu tiên) tới lúc lấy được; 0.0 = lấy được ngay lần đầu (không tranh chấp). Chỉ đo phần chờ VÌ KHOÁ (không gộp chờ slot/provider trước đó).
+`last_blockers` = người giữ đã chặn lần `try_acquire*` thất bại gần nhất (RunManager hiển thị "chờ thư mục, run X đang giữ").
+
+Khoá LƯỜI (B1/B3 "khoá theo repo, lười" — docs/dev-notes/workspace-parallel.md): `try_acquire_many(..., lazy=True, exact=…)` ghi thêm
+`lazy: True` vào người giữ (guard lấy lúc session GHI lần đầu vào một repo dưới workspace "đa repo"); khoá trong `exact` lưu `tree: False`
+(thư mục cha chứa repo — chỉ khoá đúng các file nằm thẳng trong nó, không khoá repo con). `blockers(exact=…)` dùng cùng cờ cho phía XIN.
+`_release_reason(session, entry)` nhận cả người giữ → lớp con nhả riêng khoá lười (vd `waiting_human` quá `guard.lock_release_waiting_s`).
 
 Chế độ khoá (luồng E, `guard.repo_lock` ∈ `repo|files|off` — đọc qua `repo_lock_mode`): `repo` (mặc định) = khoá ĐỘC QUYỀN như trên
 (map `repo_locks`). `files` = run giữ khoá repo kiểu CHIA SẺ (map `repo_locks_shared`: {khoá: {session: người giữ}}) — nhiều session
@@ -89,12 +97,26 @@ def is_tree_key(key: str) -> bool:
 
 
 class RepoLocks:
+    PARTIAL_RELEASE_REASONS: frozenset[str] = frozenset({"waiting_release"})  # lý do nhả CHỈ khoá lười (session vẫn sống)
+
     def __init__(self, store: Any, is_active: Callable[[str], bool] | None = None,
                  on_event: Callable[[str, dict[str, Any]], None] | None = None) -> None:
         self.store = store
         self.is_active = is_active
         self.on_event = on_event
         self._blocked_seen: set[tuple[str, str, str]] = set()  # (session, khoá, session giữ) đã báo lock_blocked — không spam mỗi tick
+        self._blocked_since: dict[str, float] = {}  # session → time.time() lần đầu bị chặn (RAM) — `wait_s` của lock_acquired
+        self.last_blockers: dict[str, dict[str, Any]] = {}
+
+    def _note_blocked(self, session_id: str) -> None:
+        if len(self._blocked_since) > 2000:  # session bị huỷ khi còn chờ không bao giờ lấy khoá — giữ bộ nhớ có trần
+            cut = time.time() - 86400
+            self._blocked_since = {k: v for k, v in self._blocked_since.items() if v >= cut}
+        self._blocked_since.setdefault(session_id, time.time())
+
+    def _wait_s(self, session_id: str, now: float) -> float:
+        since = self._blocked_since.pop(session_id, None)
+        return round(max(0.0, now - since), 3) if since is not None else 0.0
 
     def _all(self) -> dict[str, dict[str, Any]]:
         d = self.store.state_get(STATE_KEY, {}) or {}
@@ -173,12 +195,13 @@ class RepoLocks:
         cache: dict[Any, str | None] = {}
 
         def reason(sid: Any, h: dict[str, Any]) -> str | None:
-            if sid not in cache:
+            ck = (sid, bool(h.get("lazy")))  # khoá lười có lý do nhả riêng (lớp con: `waiting_human` quá ngưỡng ngắn hơn)
+            if ck not in cache:
                 try:
-                    cache[sid] = self._release_reason(sid, h)
+                    cache[ck] = self._release_reason(sid, h)
                 except Exception:  # pragma: no cover  # fail-closed: lỗi tra DB → coi như còn sống (không gỡ nhầm)
-                    cache[sid] = None
-            return cache[sid]
+                    cache[ck] = None
+            return cache[ck]
 
         gone: list[tuple[str, dict[str, Any], str]] = []
         for k, h in d.items():
@@ -203,8 +226,14 @@ class RepoLocks:
             self._save_shared(sh)
         for k, h, r in gone + gone_sh:
             self._emit("lock_released", k, h.get("session_id"), h.get("run_id"), r)
-        for sid in dict.fromkeys(h.get("session_id") for _k, h, _r in gone + gone_sh):
-            self._on_session_released(sid, None, str(cache.get(sid) or "no_live_run"))
+        by_sid: dict[Any, list[tuple[str, str]]] = {}
+        for k, h, r in gone + gone_sh:
+            by_sid.setdefault(h.get("session_id"), []).append((k, r))
+        for sid, items in by_sid.items():
+            if all(r in self.PARTIAL_RELEASE_REASONS for _k, r in items):  # chỉ một phần khoá của session (khoá lười) → chỉ lease của các khoá đó
+                self._on_session_released(sid, [k for k, _r in items], items[0][1])
+            else:
+                self._on_session_released(sid, None, next(r for _k, r in items if r not in self.PARTIAL_RELEASE_REASONS))
         return [k for k, _h, _r in gone + gone_sh]
 
     def holder(self, key: str) -> dict[str, Any] | None:
@@ -229,13 +258,19 @@ class RepoLocks:
         return self._shared()
 
     def blockers(self, keys: Iterable[str | None], session_id: str | None, *, sweep: bool = True,
-                 mode: str | None = None) -> dict[str, dict[str, Any]]:
+                 mode: str | None = None, exact: Iterable[str] = ()) -> dict[str, dict[str, Any]]:
         """Khoá đang giữ (của session KHÁC) xung đột với một trong `keys` → {khoá đang giữ: người giữ + `wanted` + `mode`}.
-        Người giữ độc quyền luôn chặn; người giữ chia sẻ chỉ chặn khi xin `exclusive` (`mode` None = `default_mode()`)."""
+        Người giữ độc quyền luôn chặn; người giữ chia sẻ chỉ chặn khi xin `exclusive` (`mode` None = `default_mode()`).
+        `exact` = khoá xin KHÔNG theo cây (thư mục cha chứa repo của khoá lười)."""
         want = [k for k in dict.fromkeys(keys) if k]
         if not want:
             return {}
         mode = mode or self.default_mode()
+        ex = {norm_key(k) for k in exact}
+
+        def a_tree(k: str) -> bool | None:
+            return False if norm_key(k) in ex else None
+
         if sweep:
             self.sweep()
         out: dict[str, dict[str, Any]] = {}
@@ -243,7 +278,7 @@ class RepoLocks:
             if h.get("session_id") == session_id:
                 continue
             for k in want:
-                if self.conflicts(k, hk, b_tree=self._tree(hk, h)):
+                if self.conflicts(k, hk, a_tree=a_tree(k), b_tree=self._tree(hk, h)):
                     out[hk] = {**h, "wanted": k, "mode": "exclusive"}
                     break
         if mode == "exclusive":
@@ -253,7 +288,7 @@ class RepoLocks:
                 for sid, h in holders.items():
                     if sid == session_id:
                         continue
-                    hit = next((k for k in want if self.conflicts(k, hk, b_tree=self._tree(hk, h))), None)
+                    hit = next((k for k in want if self.conflicts(k, hk, a_tree=a_tree(k), b_tree=self._tree(hk, h))), None)
                     if hit is not None:
                         out[hk] = {**h, "session_id": sid, "wanted": hit, "mode": "shared"}
                         break
@@ -271,60 +306,76 @@ class RepoLocks:
     def try_acquire(self, key: str | None, session_id: str, run_id: str, mode: str | None = None) -> bool:
         return self.try_acquire_many([key], session_id, run_id, mode=mode)
 
-    def try_acquire_many(self, keys: Iterable[str | None], session_id: str, run_id: str, mode: str | None = None) -> bool:
+    def try_acquire_many(self, keys: Iterable[str | None], session_id: str, run_id: str, mode: str | None = None, *,
+                         exact: Iterable[str] = (), lazy: bool = False) -> bool:
         """Lấy MỌI khoá trong `keys` cho session, nguyên tử: một khoá bị session khác giữ (hoặc xung đột cha/con) → không lấy
         khoá nào. Cùng session → kế thừa (giữ `since`). `mode` `shared` (chế độ `files`): nhiều session cùng giữ, chỉ người giữ
-        độc quyền chặn; `exclusive`: người giữ chia sẻ cũng chặn. None = `default_mode()`."""
+        độc quyền chặn; `exclusive`: người giữ chia sẻ cũng chặn. None = `default_mode()`. `lazy` = khoá lười (guard lấy lúc ghi);
+        `exact` = khoá không theo cây (`tree: False`)."""
         want = [k for k in dict.fromkeys(keys) if k]
         if not want:
             return True
         mode = mode or self.default_mode()
-        b = self.blockers(want, session_id, mode=mode)
+        exact = [k for k in exact if k]
+        ex = {norm_key(k) for k in exact}
+        b = self.blockers(want, session_id, mode=mode, exact=exact)
+        self.last_blockers = b
         if b:
+            if session_id:
+                self._note_blocked(session_id)
             for hk, h in b.items():
                 wanted = h.get("wanted") or hk
                 sig = (session_id, wanted, str(h.get("session_id")))
                 if sig not in self._blocked_seen:
                     self._blocked_seen.add(sig)
                     self._emit("lock_blocked", wanted, session_id, run_id, "held", holder_key=hk,
-                               holder_session_id=h.get("session_id"), holder_run_id=h.get("run_id"))
+                               holder_session_id=h.get("session_id"), holder_run_id=h.get("run_id"), **({"lazy": True} if lazy else {}))
             return False
         if mode == "shared":
-            return self._acquire_shared(want, session_id, run_id)
+            return self._acquire_shared(want, session_id, run_id, ex=ex, lazy=lazy)
         d = self._all()
         idx = {norm_key(k): k for k in d}
         fresh: list[str] = []
         now = time.time()
+        wait_s = self._wait_s(session_id, now)
         for k in want:
             cur = idx.get(norm_key(k), k)
             h = d.pop(cur, None)
             if h is None:
                 fresh.append(k)
-            d[k] = {"session_id": session_id, "run_id": run_id, "since": (h or {}).get("since") or now, "tree": is_tree_key(k)}
+            d[k] = self._entry(k, {"session_id": session_id, "run_id": run_id, "since": (h or {}).get("since") or now}, ex, lazy)
         self._save(d)
         if self._blocked_seen:
             self._blocked_seen = {s for s in self._blocked_seen if s[0] != session_id}
         for k in fresh:
-            self._emit("lock_acquired", k, session_id, run_id, "acquire")
+            self._emit("lock_acquired", k, session_id, run_id, "acquire", wait_s=wait_s, **({"lazy": True} if lazy else {}))
         return True
 
-    def _acquire_shared(self, want: list[str], session_id: str, run_id: str) -> bool:
+    @staticmethod
+    def _entry(key: str, base: dict[str, Any], ex: set[str], lazy: bool) -> dict[str, Any]:
+        out = {**base, "tree": False if norm_key(key) in ex else is_tree_key(key)}
+        if lazy:
+            out["lazy"] = True
+        return out
+
+    def _acquire_shared(self, want: list[str], session_id: str, run_id: str, *, ex: set[str] | None = None, lazy: bool = False) -> bool:
         sh = self._shared()
         idx = {norm_key(k): k for k in sh}
         fresh: list[str] = []
         now = time.time()
+        wait_s = self._wait_s(session_id, now)
         for k in want:
             cur = idx.get(norm_key(k), k)
             holders = sh.setdefault(cur, {})
             h = holders.get(session_id)
             if h is None:
                 fresh.append(cur)
-            holders[session_id] = {"run_id": run_id, "since": (h or {}).get("since") or now, "tree": is_tree_key(k)}
+            holders[session_id] = self._entry(k, {"run_id": run_id, "since": (h or {}).get("since") or now}, ex or set(), lazy)
         self._save_shared(sh)
         if self._blocked_seen:
             self._blocked_seen = {s for s in self._blocked_seen if s[0] != session_id}
         for k in fresh:
-            self._emit("lock_acquired", k, session_id, run_id, "acquire", mode="shared")
+            self._emit("lock_acquired", k, session_id, run_id, "acquire", mode="shared", wait_s=wait_s, **({"lazy": True} if lazy else {}))
         return True
 
     def release(self, key: str | None, session_id: str | None, reason: str = "run_ended") -> None:
@@ -353,6 +404,8 @@ class RepoLocks:
         self._on_session_released(session_id, keys, reason)
 
     def release_session(self, session_id: str | None, reason: str = "session_ended") -> None:
+        if session_id:
+            self._blocked_since.pop(session_id, None)
         d = self._all()
         gone = [(k, v) for k, v in d.items() if v.get("session_id") == session_id]
         if gone:
@@ -399,6 +452,29 @@ class RepoLocks:
     def list(self) -> dict[str, dict[str, Any]]:
         """Khoá ĐỘC QUYỀN đang giữ {khoá: người giữ} (giao diện cũ). Khoá chia sẻ: `list_shared`."""
         return self._all()
+
+    def held_by(self, session_id: str | None) -> dict[str, dict[str, Any]]:
+        """{khoá: người giữ} session đang giữ (độc quyền lẫn chia sẻ)."""
+        if not session_id:
+            return {}
+        out = {k: h for k, h in self._all().items() if h.get("session_id") == session_id}
+        for k, holders in self._shared().items():
+            if session_id in holders:
+                out.setdefault(k, {**holders[session_id], "session_id": session_id, "mode": "shared"})
+        return out
+
+    def lazy_held(self, session_id: str | None) -> list[str]:
+        """Khoá LƯỜI session đang giữ (guard lấy lúc ghi) — RunManager nhả cùng khoá của run khi run kết thúc."""
+        return [k for k, h in self.held_by(session_id).items() if h.get("lazy")]
+
+    def covers(self, session_id: str | None, key: str) -> bool:
+        """Session đã giữ `key` (trùng) hoặc một khoá cây chứa nó → không cần xin thêm."""
+        nk = norm_key(key)
+        for k, h in self.held_by(session_id).items():
+            hk = norm_key(k)
+            if hk == nk or (_contains(hk, nk) and self._tree(k, h)):
+                return True
+        return False
 
 
 BROWSER_STATE_KEY = "browser_locks"

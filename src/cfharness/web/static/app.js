@@ -311,6 +311,36 @@
   var cancel = document.getElementById("confirm-cancel");
   if (cancel) cancel.addEventListener("click", function () { dlg.close(); });
 
+  // ------------------------------------------------------------ popup chung (#modal-dlg, base.html) — vd Cài đặt → Tài khoản AI
+  // `a[data-modal][href]`: nạp partial (htmx, header HX-Request → server trả phần thân popup) vào #modal-body rồi showModal. Không JS /
+  // không htmx → link mở thành trang thường. HTML do server vẽ (autoescape); ghi trong popup vẫn là form POST /do/<tên> (khoá phiên ở trên).
+  var mdlg = document.getElementById("modal-dlg");
+  var mbody = document.getElementById("modal-body");
+  function openModal(url) {
+    if (!mdlg || !mbody || !window.htmx || typeof mdlg.showModal !== "function") return false;
+    if (!/^\/[A-Za-z0-9]/.test(url || "")) return false;  // chỉ đường dẫn nội bộ
+    window.htmx.ajax("GET", url, { target: "#modal-body", swap: "innerHTML" }).then(function () {
+      if (!mdlg.open) mdlg.showModal();
+      var f = mbody.querySelector("input:not([type=hidden]), button[type=submit], a.btn");
+      if (f) f.focus();
+    }).catch(function () { window.location.href = url; });
+    return true;
+  }
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[data-modal]");
+    if (a && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) {
+      if (openModal(a.getAttribute("href"))) e.preventDefault();
+      return;
+    }
+    var x = e.target.closest && e.target.closest("[data-modal-close]");
+    if (x && mdlg && mdlg.open) mdlg.close();
+  });
+  if (mdlg && mbody) {
+    mdlg.addEventListener("close", function () { mbody.innerHTML = ""; });  // dừng poll trong popup (vd chờ đăng nhập)
+    var auto = document.querySelector("[data-modal-autoopen]");
+    if (auto) openModal(auto.getAttribute("data-modal-autoopen"));
+  }
+
   // chống bấm hai lần
   document.addEventListener("submit", function (e) {
     var form = e.target;

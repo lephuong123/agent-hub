@@ -521,6 +521,7 @@ def _agent_text(ag: dict[str, Any]) -> str:
         f"  plugins: {', '.join(ag.get('plugins') or []) or '-'}",
         f"  limits: {json.dumps(lim, ensure_ascii=False)}",
         f"  workspace: {ag.get('workspace_default') or '(scratch theo run)'}",
+        *([f"  cảnh báo: {ag['workspace_warning']}"] if ag.get("workspace_warning") else []),
         f"  home: {ag['home_path']}",
         f"  skills: {', '.join(ag.get('skills') or []) or '-'}  memory: {ag.get('memory_chars', 0)} ký tự",
         f"  chi phí hôm nay: {_fmt_usd(ag.get('cost_today_usd'))}",
@@ -840,8 +841,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--name")
         sp.add_argument("--role")
         sp.add_argument("--description")
-        sp.add_argument("--runtime", choices=["claude", "codex", "grok"],
-                        help="runtime chạy agent: claude (mặc định), codex (gói ChatGPT — `codex login`), grok (Grok Build — `grok login`)")
+        sp.add_argument("--runtime", choices=["claude", "codex", "grok", "gemini"],
+                        help="runtime chạy agent: claude (mặc định), codex (gói ChatGPT — `codex login`), grok (Grok Build — `grok login`), "
+                             "gemini (Gemini CLI — tắt mặc định, người bật runtime.gemini.enabled)")
         sp.add_argument("--model", help="claude: opus|sonnet|haiku|fable hoặc id 'claude-…'; codex/grok: id model của nhà cung cấp hoặc 'default'")
         sp.add_argument("--provider", choices=["cloud", "ollama", "default"],
                         help="provider model (runtime claude): cloud = tài khoản Claude, ollama = model local (runtime.ollama), "

@@ -25,7 +25,7 @@ METHOD_CAPS: Mapping[str, C] = {
     "account.check": C.MANAGE_AI_PROVIDER, "account.list": C.READ, "agent.get": C.READ, "agent.list": C.READ, "agent.revisions": C.READ,
     "approval.get": C.READ, "approval.list": C.READ, "approval.profile": C.READ, "approval.stats": C.READ, "config.get": C.READ,
     "curation.detect": C.READ, "curation.list": C.READ, "curation.show": C.READ, "curation.status": C.READ, "curator.status": C.READ,
-    "digest.list": C.READ, "digest.show": C.READ, "estop.get": C.READ, "eval.list": C.READ, "eval.show": C.READ, "eval.style": C.READ,
+    "digest.list": C.READ, "digest.show": C.READ, "estop.get": C.READ, "eval.list": C.READ, "eval.show": C.READ, "eval.style": C.READ, "eval.health": C.READ,
     "events.query": C.READ, "feedback.list": C.READ, "file.read": C.READ, "filehub.lane_status": C.READ, "filehub.link": C.READ,
     "filehub.list": C.READ, "filehub.status": C.READ, "golden.candidates": C.READ, "golden.list": C.READ, "golden.show": C.READ,
     "golden.suggestion_show": C.READ, "golden.suggestions": C.READ, "guard.grant.list": C.READ, "guard.integrity.check": C.READ,
@@ -39,7 +39,7 @@ METHOD_CAPS: Mapping[str, C] = {
     "learn.policy_get": C.READ, "learn.proposal_get": C.READ, "learn.proposals": C.READ, "learn.review_get": C.READ,
     "learn.reviews": C.READ, "learn.show": C.READ, "learn.signals": C.READ, "learn.status": C.READ, "manager.capabilities": C.READ,
     "manager.conv_work": C.READ, "manager.conversations": C.READ, "manager.get": C.READ, "manager.history": C.READ, "manager.message_get": C.READ, "manager.mentions": C.READ, "mcp.events": C.READ,
-    "mcp.list": C.READ, "mcp.open_requests": C.READ, "mcp.run_status": C.READ, "mcp.task_events": C.READ, "memory.recall": C.READ,
+    "mcp.list": C.READ, "mcp.hub_list": C.READ, "mcp.open_requests": C.READ, "mcp.run_status": C.READ, "mcp.task_events": C.READ, "memory.recall": C.READ,
     "memory.search": C.READ, "office.status": C.READ, "perf.report": C.READ, "privacy.knowledge": C.READ, "privacy.status": C.READ,
     "provider.qualify_results": C.READ, "provider.qualify_status": C.READ, "provider.status": C.READ, "provider.waits": C.READ,
     "question.get": C.READ, "question.list": C.READ, "regression.list": C.READ, "report.cost": C.READ, "report.get": C.READ,
@@ -98,12 +98,17 @@ METHOD_CAPS: Mapping[str, C] = {
     "learn.policy_set": C.MANAGE_POLICY, "manager.set": C.MANAGE_POLICY, "privacy.declassify": C.MANAGE_POLICY,
     "privacy.lower": C.MANAGE_POLICY, "privacy.reset_knowledge": C.MANAGE_POLICY, "telemetry.flush": C.MANAGE_POLICY,
     "trash.purge": C.MANAGE_POLICY,
+    # MCP tầng hub (mcp_client/hub_layer.py): server nạp vào mọi run — chính sách của hub
+    "mcp.hub_add": C.MANAGE_POLICY, "mcp.hub_update": C.MANAGE_POLICY, "mcp.hub_rm": C.MANAGE_POLICY, "mcp.hub_enable": C.MANAGE_POLICY,
+    "mcp.sync_accounts": C.MANAGE_POLICY,
     # --- manage_secrets
     "secret.rm": C.MANAGE_SECRETS, "secret.set": C.MANAGE_SECRETS,
     # --- manage_ai_provider
     "account.add_token": C.MANAGE_AI_PROVIDER, "account.claudeai_login_finish": C.MANAGE_AI_PROVIDER,
     "account.claudeai_login_start": C.MANAGE_AI_PROVIDER, "account.claudeai_logout": C.MANAGE_AI_PROVIDER,
     "account.claudeai_status": C.MANAGE_AI_PROVIDER, "account.login_cancel": C.MANAGE_AI_PROVIDER,
+    # số liệu sử dụng theo tài khoản (PR-D3): chỉ đọc, cùng mức với report.cost (chi phí theo agent đã đọc được ở trang Chi phí)
+    "account.usage": C.READ, "account.summary": C.READ,
     "account.login_finish": C.MANAGE_AI_PROVIDER, "account.login_start": C.MANAGE_AI_PROVIDER, "account.rename": C.MANAGE_AI_PROVIDER,
     "account.rm": C.MANAGE_AI_PROVIDER, "account.use": C.MANAGE_AI_PROVIDER, "provider.disable": C.MANAGE_AI_PROVIDER,
     "provider.enable": C.MANAGE_AI_PROVIDER, "provider.qualify": C.MANAGE_AI_PROVIDER, "provider.qualify_cancel": C.MANAGE_AI_PROVIDER,
@@ -111,7 +116,8 @@ METHOD_CAPS: Mapping[str, C] = {
     "runtime_account.detect": C.MANAGE_AI_PROVIDER, "runtime_account.login_cancel": C.MANAGE_AI_PROVIDER,
     "runtime_account.login_start": C.MANAGE_AI_PROVIDER, "runtime_account.logout": C.MANAGE_AI_PROVIDER,
     "runtime_account.refresh": C.MANAGE_AI_PROVIDER, "runtime_account.rm": C.MANAGE_AI_PROVIDER,
-    "runtime_account.use": C.MANAGE_AI_PROVIDER,
+    "runtime_account.use": C.MANAGE_AI_PROVIDER, "runtime_account.login_code": C.MANAGE_AI_PROVIDER,
+    "runtime_account.add_key": C.MANAGE_AI_PROVIDER,
     # --- manage_integrations
     "filehub.lane_add": C.MANAGE_INTEGRATIONS, "filehub.lane_disable": C.MANAGE_INTEGRATIONS, "filehub.lane_orphan": C.MANAGE_INTEGRATIONS,
     "filehub.lane_setup": C.MANAGE_INTEGRATIONS, "filehub.lane_test": C.MANAGE_INTEGRATIONS, "filehub.remove": C.MANAGE_INTEGRATIONS,

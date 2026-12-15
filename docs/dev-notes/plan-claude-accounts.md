@@ -100,3 +100,18 @@ duyệt trên máy daemon, đọc URL/token bằng regex chịu mã ANSI + xuố
 Mỗi tài khoản token có phiên claude.ai RIÊNG trong `HUB_HOME/claude-config/<id>/` (CLAUDE_CONFIG_DIR); run có connector dùng phiên
 của tài khoản ĐANG DÙNG, không mượn phiên tài khoản khác. `Account.claudeai = {logged_in, email}` (cache, không chạy claude khi list);
 `account.claudeai_*` nhận `id`. Chi tiết: `docs/dev-notes/manager-connectors.md` — "Mỗi tài khoản một connector riêng".
+
+## PR-D3 — lưới thẻ + popup (plan-parallel-perf-mcp-accounts §D.4, 2026-12)
+- `web/accounts_popup.py`: thẻ theo `kinds()` = Claude + `runtime.accounts.KINDS` + Ollama (Gemini = thêm vào `KINDS`/`LABELS`, không sửa web).
+  Popup = `<dialog id="modal-dlg">` chung ở `base.html` + `GET /settings/accounts/m/<view>` (HX-Request → partial `_acct_modal.html`, không →
+  trang `settings/accounts_modal.html`). View: manage/add/login/rename/rm/use/usage. Ghi vẫn qua `ACTIONS` (popup Dùng/Xoá = bước xác nhận,
+  form mang `confirm=yes`). Sau POST mở lại popup bằng `next=/settings/accounts?m=<view>&kind=…` → `data-modal-autoopen`; lượt đăng nhập đang
+  chờ (Claude/connector/Codex/Grok) cũng tự mở popup. Bảng cũ (`_accounts.html`, `_runtime_accounts.html`, thẻ Model local) giữ nguyên trong
+  `<details id="acct-manage">` (đường không JS + cấu hình).
+- RPC đọc `account.usage{account_key, days}` / `account.summary{}` (`accounts/usage.py`): HUMAN_ONLY (chi phí theo agent), ∈ `OFFLOAD_READS`.
+  Khoá `ollama` = run `provider='ollama'`. Thời gian cổng đóng tính từ event `ratelimit.gate` (gộp lần đóng chồng, cắt theo cửa sổ/bây giờ).
+- Dispatcher ghi thêm `windows` (`unifiedWindows` 5 giờ / 7 ngày) vào `rate_limit_by_account` cho thanh hạn mức Claude; Codex/Grok lấy từ cache
+  `runtime_account` (`rate_limits.primary|secondary`).
+- Gợi ý đổi tài khoản (`suggestions`): cổng của tài khoản đang dùng đã đóng > 1 giờ HOẶC còn đóng > 1 giờ, và có tài khoản cùng loại dùng được.
+  Không bao giờ tự đổi.
+- Chưa có ảnh `docs/screenshots/web/` (repo không có kịch bản chụp tự động).

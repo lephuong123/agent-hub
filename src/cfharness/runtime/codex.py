@@ -36,7 +36,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 def rate_limit_info(rl: dict[str, Any]) -> dict[str, Any]:
     """`account/rateLimits/updated` của Codex (`primary`/`secondary` = {usedPercent, windowDurationMins, resetsAt}, `rateLimitReachedType`)
     → `rate_limit_info` dạng Claude mà dispatcher hiểu (`status` allowed|allowed_warning|rejected, `utilization` 0..1, `resetsAt`,
-    `rateLimitType`). Bản gốc giữ ở khoá `codex`. Dispatcher ghi nó vào cổng/trạng thái của khoá `codex:<tài khoản>` (runs.account_id),
+    `rateLimitType`). Bản gốc giữ ở khoá `codex`. Dispatcher ghi nó vào cổng/trạng thái của khoá `codex:<tài khoản>` (runs.account_key),
     không bao giờ của tài khoản Claude."""
     wins: list[tuple[str, float, Any]] = []
     for key in ("primary", "secondary"):

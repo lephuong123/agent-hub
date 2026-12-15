@@ -60,6 +60,7 @@ OFFLOAD_READS = frozenset({
     # trang Điều phối (plan-reply-ux C2/C7): việc của hội thoại, thẻ việc theo lô, ảnh chụp gọn thay `tui.snapshot` của /api/manager/flow
     "manager.conv_work", "task.get_many", "flow.snapshot",
     "eval.style",  # chấm phong cách + số đo notify (plan-reply-ux A7) — quét `manager_messages` + audit `manager.notify` theo khoảng
+    "account.usage", "account.summary",  # số liệu sử dụng theo tài khoản (Cài đặt → Tài khoản AI, PR-D3) — quét `runs`/`events` 30 ngày
     "manager.message_get",  # toàn văn một tin điều phối viên (≤ 20k ký tự) cho "Xem đầy đủ" trên web — plan-reply-ux B2
     # `system.list/get` KHÔNG ở đây: handler async, đọc backend trong thread riêng + singleflight (systems/service.snapshot) — không
     # giữ luồng đọc DB 1–3 s chờ PowerShell/launchctl.
@@ -375,6 +376,8 @@ class Daemon:
             qw = "budget_wait"  # plan-reply-ux D7: đã quyết duyệt, chờ ngân sách ngày để chạy tiếp
         if qw:  # plan-local-models PR6: lý do run còn xếp hàng (RAM) — trạng thái hiển thị "Chờ model local" (present.display_state)
             run["queue_wait"] = qw
+            if qw == "workspace_locked" and self.hub.runs.queue_wait_holder.get(run["id"]):
+                run["queue_wait_holder"] = self.hub.runs.queue_wait_holder[run["id"]]  # run đang giữ khoá (đo thời gian chờ 2026-12)
         return run
 
     def _events_query(self, p: dict[str, Any]) -> list[dict[str, Any]]:

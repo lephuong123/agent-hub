@@ -54,6 +54,11 @@ DEFAULTS: dict[str, Any] = {
         # hardening H-09 (NFR-28, Q-10): event/transcript và stdout thô giữ 30 ngày (0/null = vĩnh viễn); cost tổng hợp,
         # ledger, snapshot, audit, guard_decisions giữ vĩnh viễn. Job retention chạy tối đa 1 lần / interval_s.
         "events_days": 30,
+        # §A.3 (plan-parallel-perf-mcp-accounts): event debug/detail (hook.event, guard.decision, status.update…) + loại ồn dưới đây chỉ
+        # giữ chừng này ngày (0/null = theo events_days); trừ events_keep_types (báo cáo/transcript còn đọc lại lâu hơn)
+        "events_debug_days": 3,
+        "events_short_types": ["usage.tick", "notify.failed"],
+        "events_keep_types": ["workspace.lock_acquired", "workspace.checkpoint", "audit.anchored", "reasoning.complete"],
         "raw_days": 30,
         "checkpoints_days": 30,  # checkpoints/<run>/ — cửa sổ `run revert` (giữ run chưa kết thúc hẳn)
         "interval_s": 3600,
@@ -106,6 +111,9 @@ DEFAULTS: dict[str, Any] = {
         # run `waiting_human` giữ khoá repo tối đa ngần này giây (4 giờ) rồi nhả; resume sau đó xin lại khoá + kiểm file bị sửa
         # (`resume_conflicts`). null = giữ tới khi có người quyết (như cũ)
         "lock_waiting_ttl_s": 14400,
+        # khoá LƯỜI (guard lấy lúc ghi vào repo dưới workspace "đa repo" / extra_write_roots): run `waiting_human` quá ngần này giây nhả các
+        # khoá đó (duyệt xong mà cần ghi lại → xin lại, hoặc nhận thông báo "repo đang bận"). null/0 = như khoá thường (lock_waiting_ttl_s)
+        "lock_release_waiting_s": 900,
         # lớp tĩnh --disallowedTools cho mẫu luôn-phá-huỷ (CLI tự chặn nếu hook không chạy)
         "static_disallowed_tools": [
             "Bash(git push --force:*)",
@@ -413,6 +421,8 @@ DEFAULTS: dict[str, Any] = {
         "turn_retry": {"enabled": True, "network_delay_s": 60, "fallback_s": 900, "auth_probe_s": 300},
     },
     # M3 — team & điều phối (FR-TK-*, FR-RT-12/16, FR-OB-03)
+    # team: số task chạy cùng lúc mặc định của thành viên mới (khi không nêu max_in_progress). Hai task cùng khoá repo vẫn không chạy cùng lúc
+    "teams": {"default_max_in_progress": 2},
     "tasks": {
         "tick_s": 5,  # FR-TK-06: chu kỳ tick dispatcher (ngoài tick theo sự kiện)
         "lease_ttl_s": 120,  # không heartbeat quá TTL + tiến trình chết → crashed
@@ -668,6 +678,10 @@ DEFAULTS: dict[str, Any] = {
         "anchor_interval_s": 3600,  # neo (last_id, row_hash) vào HUB_HOME/audit-anchors.jsonl (+ metadata admin) mỗi chừng này giây + khi dừng
         "anchor_notify": False,  # Q4: gửi bản neo vào Telegram/Slack (event audit.anchored) — tắt mặc định
         "verify_on_start_rows": 1000,  # daemon khởi động kiểm chừng này dòng audit cuối + bản neo (0 = không kiểm)
+        # §A.2 (plan-parallel-perf-mcp-accounts): `audit verify` mặc định tăng dần; kiểm CẢ bảng ở nền mỗi chừng này giây (0 = tắt)
+        "full_verify_interval_s": 86400,
+        "full_verify_check_s": 600,  # nhịp xét "đến hạn chưa" của vòng kiểm cả bảng
+        "verify_cache_s": 60,  # kết quả kiểm tăng dần được nhớ chừng này giây khi audit_log không có dòng mới (0 = không nhớ)
         # L5 (A9, Q3): 0 = giữ audit vĩnh viễn trong DB (mặc định). N > 0 = dồn dòng của các THÁNG đã trọn trước (bây giờ − N ngày) ra
         # HUB_HOME/audit-archive/<yyyy-mm>.jsonl.gz (0600, giữ chuỗi băm, có MANIFEST.json) rồi mới xoá khỏi DB (audit_archive.py)
         "archive_after_days": 0,
@@ -692,6 +706,21 @@ DEFAULTS: dict[str, Any] = {
         "before_update": True,  # update.start tạo bản pre-update trước khi cài (để tự quay về DB khi migration đã tăng)
         "compresslevel": 5,
         "tick_s": 60,
+    },
+    # §A.3 (plan-parallel-perf-mcp-accounts, db_maintenance.py): thu lại chỗ trống của hub.db khi RẢNH — incremental_vacuum theo lô;
+    # DB cũ (auto_vacuum=NONE) → một lần VACUUM đầy đủ (chuyển sang INCREMENTAL) trong quiet_hours, tối đa mỗi full_interval_days.
+    # Không chạy khi có run, đang sao lưu/xuất gói, hay trong backup_margin_min phút trước lượt sao lưu theo lịch.
+    "db_maintenance": {
+        "enabled": True,
+        "check_s": 900,
+        "idle_s": 1800,  # không có hoạt động run trong chừng này giây
+        "min_free_mb": 64,
+        "min_free_ratio": 0.1,  # chỉ cho VACUUM đầy đủ
+        "full_interval_days": 7,
+        "quiet_hours": "01:00-06:00",  # giờ máy, chỉ cho VACUUM đầy đủ; "" = mọi lúc
+        "backup_margin_min": 30,
+        "incremental_pages": 2048,
+        "incremental_max_s": 30,
     },
     # Xuất/nhập hub (hub_transfer_web.py, web /hub-transfer): trần cỡ gói tải lên qua web (MB) — kiểm Content-Length trước khi nhận
     "transfer": {
@@ -862,6 +891,10 @@ DEFAULTS: dict[str, Any] = {
         # chờ khoá); auto = khi lead yêu cầu (`isolate`) hoặc repo đang có task mở khác cùng khoá; always = mọi task con ghi trên repo git.
         # Team ghi đè bằng `policies.isolate`, task bằng `workspace.isolate` (false = không cô lập task đó).
         "isolate": "auto",
+        # PR-B2 (docs/dev-notes/workspace-parallel.md §G): task ĐỨNG MỘT MÌNH và run ad-hoc/lịch ghi vào repo git đang bị session khác
+        # khoá → hub tách worktree `cfh/<task|run>` (git trong thread) thay vì chờ; xong → nhánh để merge (task: hub giao task Merge;
+        # run: nhánh ghi trong kết quả + event). false = như cũ (chờ khoá). `isolate: never` (hub/team) cũng tắt.
+        "isolate_busy": True,
         # fast_forward: task gốc xong → fast-forward nhánh base ở checkout chính tới nhánh tích hợp, CHỈ khi checkout chính sạch và
         # đang ở base. Mặc định false: hub để nguyên nhánh tích hợp (không push, không đụng nhánh của người) và báo trong kết quả.
         "integrate": {"fast_forward": False},
@@ -943,6 +976,17 @@ DEFAULTS: dict[str, Any] = {
             "effort": "low",  # ACP mặc định "high" — tốn quota (spike K-07)
             "isolate": True,  # env tắt nạp cấu hình Claude Code/Cursor + bộ nhớ + tự cập nhật (GROK_ISOLATION_ENV)
             "env": {},  # vd {"GROK_HOME": "<thư mục riêng>"} (rồi `GROK_HOME=… grok login`) để cô lập hẳn khỏi ~/.grok
+            "extra_args": [],
+            "approval_timeout_s": 1800,
+        },
+        # Gemini CLI (`gemini --acp`, tài khoản Google Business / Code Assist — docs/dev-notes/plan-gemini-runtime.md). TẮT mặc định:
+        # chỉ người bật (nhánh `runtime` ∈ integrity.SECURITY_KEYS). Guard = ACP request_permission + admin policy mọi tool hỏi hub.
+        "gemini": {
+            "enabled": False,
+            "binary": "gemini",
+            "model": None,  # null = model mặc định của tài khoản
+            "project": None,  # project ID Google Cloud mặc định (Workspace / Code Assist Standard cần) — tài khoản đặt riêng thì thắng
+            "env": {},
             "extra_args": [],
             "approval_timeout_s": 1800,
         },
@@ -1211,6 +1255,7 @@ RUNTIME_CHOICES: dict[str, tuple[Any, ...]] = {
     "runtime.codex.windows_sandbox": ("mxc", "elevated"),  # KHÔNG "unelevated": treo + ghi được ra ngoài cwd (spike X-02)
     "runtime.codex.mcp_approval_mode": ("prompt", "writes"),
     "runtime.grok.isolate": (True, False),
+    "runtime.gemini.enabled": (True, False),
 }
 
 
@@ -1331,6 +1376,10 @@ def validate_setting(key: str, value: Any) -> None:
             validate_repo_lock(value)
         elif isinstance(value, dict) and "repo_lock" in value:
             validate_repo_lock(value["repo_lock"])
+    if key == "teams.default_max_in_progress" and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+        raise ValueError("teams.default_max_in_progress phải là số nguyên ≥ 1")
+    if key == "guard.lock_release_waiting_s" and value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+        raise ValueError("guard.lock_release_waiting_s phải là số giây ≥ 0 (null/0 = tắt)")
     if key == "guard.lease_exclusive_ttl_s" and (isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0):
         raise ValueError("guard.lease_exclusive_ttl_s phải là số giây > 0")
     if key in ("approval.timeout_s", "notify.reminder_interval_s", "guard.hook_timeout_s"):
@@ -1351,6 +1400,8 @@ def validate_setting(key: str, value: Any) -> None:
         _validate_confine(key, value)
     if key == "workspace.deps" and value not in ("link", "install", "none"):
         raise ValueError("workspace.deps chỉ nhận 'link', 'install' hoặc 'none'")
+    if key == "workspace.isolate_busy" and not isinstance(value, bool):
+        raise ValueError("workspace.isolate_busy phải là true/false")
     if key == "workspace.isolate" and value not in ("never", "auto", "always"):
         raise ValueError("workspace.isolate chỉ nhận 'never', 'auto' hoặc 'always'")
     if key == "workspace.integrate.fast_forward" and not isinstance(value, bool):
@@ -1393,16 +1444,25 @@ def validate_setting(key: str, value: Any) -> None:
     elif key in RUNTIME_CHOICES:
         if value not in RUNTIME_CHOICES[key]:
             raise ValueError(f"{key} phải là {'|'.join(str(x) for x in RUNTIME_CHOICES[key])}")
-    elif key in ("runtime.codex.approval_timeout_s", "runtime.grok.approval_timeout_s"):
+    elif key in ("runtime.codex.approval_timeout_s", "runtime.grok.approval_timeout_s", "runtime.gemini.approval_timeout_s"):
         if isinstance(value, bool) or not isinstance(value, int) or value < 10:
             raise ValueError(f"{key} phải là số nguyên ≥ 10")
     elif key in ("runtime.codex.effort", "runtime.grok.effort"):
         if value not in (None, "low", "medium", "high", "xhigh", "max"):
             raise ValueError(f"{key} phải là low|medium|high|xhigh|max hoặc null")
-    elif key in ("runtime.codex.model", "runtime.grok.model"):
+    elif key in ("runtime.codex.model", "runtime.grok.model", "runtime.gemini.model"):
         if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > 80 or any(c.isspace() for c in value)):
             raise ValueError(f"{key} phải là id model (không khoảng trắng) hoặc null")
-    elif key in ("runtime.codex.binary", "runtime.grok.binary"):
+    elif key == "runtime.gemini.project":
+        if value is not None:
+            from .errors import HubError
+            from .runtime.accounts import valid_project
+
+            try:
+                valid_project(value)
+            except HubError as e:
+                raise ValueError(str(e)) from None
+    elif key in ("runtime.codex.binary", "runtime.grok.binary", "runtime.gemini.binary"):
         if not isinstance(value, str) or not value.strip() or "\n" in value:
             raise ValueError(f"{key} phải là tên lệnh hoặc đường dẫn")
     elif key == "runtime.claude.default_permission_mode":

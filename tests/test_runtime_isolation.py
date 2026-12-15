@@ -62,7 +62,7 @@ async def test_codex_usage_limit_gates_only_codex_account(codex_hub):
     run = h.runs.submit("gpt", "please limit")
     final = await h.runs.wait(run["id"], 60)
     assert final["outcome"] == "rate_limited", final
-    assert final["account_id"] == "codex:machine"
+    assert final["account_id"] is None and final["account_key"] == "codex:machine" and final["runtime"] == "codex"
     # trạng thái/cổng Claude KHÔNG đổi (trước đây event của codex ghi `throttled=false` đè lên tài khoản Claude)
     by_acct = h.store.state_get("rate_limit_by_account") or {}
     assert set(by_acct) <= {"codex:machine"} | set((before[1] or {}))

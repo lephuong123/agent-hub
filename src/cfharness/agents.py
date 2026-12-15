@@ -8,6 +8,7 @@ Xoá = xoá mềm (FR-SG-06): chuyển home vào `HUB_HOME/trash/agents/`, giữ
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 from datetime import datetime, timezone
@@ -23,6 +24,8 @@ from .errors import Blocked, Conflict, HubError, NotFound
 from .events import HubEvent, make_event
 from .paths import HubPaths
 from .store import Store, now_iso, purge_after
+
+log = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 MODEL_ALIASES = ("opus", "sonnet", "haiku", "fable")
@@ -57,7 +60,7 @@ EDITABLE = (
     # chính sách dữ liệu: null | local_only (không bao giờ chạy trên provider cloud; PR5 làm nhãn dính đầy đủ) — chỉ người
     "data_policy",
 )
-RUNTIMES = ("claude", "codex", "grok")
+RUNTIMES = ("claude", "codex", "grok", "gemini")
 NATIVE_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
 # trường cũ được NHẬN rồi BỎ QUA (YAML agent / gói chuyển hub / client cũ): `mcp_servers` — MCP gán theo agent, bỏ từ
 # plan-mcp-claude-native PR7 (mọi agent dùng chung MCP của tài khoản Claude; migration v35 làm rỗng cột)
@@ -153,7 +156,7 @@ class AgentConfig(BaseModel):
     role: str = ""
     description: str = ""
     # khai báo TRƯỚC `model`: kiểm model theo runtime (Claude: alias/claude-…; codex/grok: id model của nhà cung cấp hoặc "default")
-    runtime: Literal["claude", "codex", "grok"] = "claude"
+    runtime: Literal["claude", "codex", "grok", "gemini"] = "claude"
     # khai báo TRƯỚC `model`: model hiểu trong provider (ollama: tag Ollama; 'default' = runtime.ollama.model)
     provider: Literal["cloud", "ollama"] | None = None
     data_policy: Literal["local_only"] | None = None
@@ -297,6 +300,13 @@ class AgentService:
             yaml.safe_dump(cfg.model_dump(), allow_unicode=True, sort_keys=False), encoding="utf-8"
         )
 
+    def _check_runtime_enabled(self, runtime: str) -> None:
+        """Runtime gemini TẮT mặc định (`runtime.gemini.enabled`, chỉ người bật) — từ chối rõ ngay khi tạo/đổi agent."""
+        if runtime == "gemini" and self.hub is not None and not self.hub.config.get("runtime.gemini.enabled"):
+            raise HubError("runtime gemini chưa bật — người bật bằng `cfharness config set runtime.gemini.enabled true` "
+                           "(Gemini CLI, tài khoản Google Business) rồi đăng nhập ở Cài đặt › Tài khoản AI",
+                           data={"fields": [{"field": "runtime", "error": "gemini chưa bật"}]})
+
     def config_of(self, row: dict[str, Any]) -> AgentConfig:
         return AgentConfig(id=row["id"], **{k: row[k] for k in EDITABLE if row.get(k) is not None})
 
@@ -318,6 +328,7 @@ class AgentService:
                 f"id agent '{cfg.id}' trùng từ khoá lệnh CLI ({', '.join(sorted(RESERVED_IDS))}) — chọn tên khác",
                 data={"fields": [{"field": "id", "error": "trùng từ khoá CLI"}]},
             )
+        self._check_runtime_enabled(cfg.runtime)
         existing = self.store.get_agent(cfg.id)
         if existing is not None:
             extra = " (đang trong thùng rác — dùng `agent restore`)" if existing.get("deleted_at") else ""
@@ -365,6 +376,15 @@ class AgentService:
         mem = home / "MEMORY.md"
         row["memory_chars"] = len(mem.read_text(encoding="utf-8")) if mem.exists() else 0
         row["cost_today_usd"] = round(self.store.cost_today(agent_id), 8)
+        try:
+            from .workspace import workspace_default_warning
+
+            warn = workspace_default_warning(self.store, row)
+        except Exception:  # best-effort: cảnh báo hiển thị không được làm hỏng agent.get
+            log.debug("tính cảnh báo workspace_default của %s lỗi", agent_id, exc_info=True)
+            warn = None
+        if warn:
+            row["workspace_warning"] = warn
         row["recent_runs"] = [
             {k: r[k] for k in ("id", "status", "outcome", "cost_usd", "queued_at", "agent_config_revision")}
             for r in self.store.list_runs(agent_id=agent_id, limit=5)
@@ -401,6 +421,8 @@ class AgentService:
         except ValidationError as e:
             msg, fields = _validation_message(e)
             raise HubError(msg, data={"fields": fields}) from None
+        if cfg.runtime != current.get("runtime"):
+            self._check_runtime_enabled(cfg.runtime)
         if current.get("data_policy") and not cfg.data_policy and not allow_lower:
             raise HubError(f"gỡ chính sách dữ liệu local_only của '{agent_id}' chỉ qua `privacy.lower` (người, bước 2 — nhãn cũ giữ nguyên): "
                            f"`cfharness agent edit {agent_id} --data-policy none` hoặc web (sửa agent)", data={"field": "data_policy"})

@@ -14,6 +14,8 @@ Account = `{id, label, kind: token|machine|custom, active, created_at, expires_a
 last_error, rate_limit: {until, utilization}|null, cost_today_usd, claudeai: {logged_in: bool|null, email}|null}` — KHÔNG BAO GIỜ có token.
 Ghi ∈ HUMAN_ONLY (không ở MANAGER_ALLOWED: đổi tài khoản chỉ do NGƯỜI). Tự bọc audit (`MUTATING_ACCOUNTS`); `token`/`code` bị gỡ khỏi
 params TRƯỚC khi audit đọc.
+- `account.usage {account_key, days?}` · `account.summary {}` — số liệu sử dụng theo tài khoản (accounts/usage.py; đọc, HUMAN_ONLY vì lộ chi
+  phí theo agent; ∈ `daemon.OFFLOAD_READS` → chạy trên luồng đọc, không chặn loop) — trang Cài đặt → Tài khoản AI (popup "Chi tiết sử dụng")
 Event: `account.added|removed|renamed|switched`.
 """
 
@@ -47,6 +49,7 @@ def _take(p: dict[str, Any], key: str) -> Any:
 
 def register_rpc(daemon: "Daemon") -> None:
     from ..mcp_server.rpc import wrap_with_audit
+    from . import usage as _usage
 
     s = daemon.hub.accounts  # type: ignore[attr-defined]
 
@@ -80,6 +83,9 @@ def register_rpc(daemon: "Daemon") -> None:
         "account.claudeai_login_start": lambda p: s.claudeai_login_start(p.get("id")),
         "account.claudeai_login_finish": _cai_finish,
         "account.claudeai_logout": lambda p: s.claudeai_logout(p.get("id")),
+        # số liệu sử dụng (PR-D3) — hàm ĐỒNG BỘ đọc `store.conn`: daemon chuyển sang luồng đọc (OFFLOAD_READS)
+        "account.usage": lambda p: _usage.usage(daemon.hub.store.conn, p.get("account_key"), p.get("days") or 30),
+        "account.summary": lambda p: _usage.summary(daemon.hub.store.conn),
     }
     for name in MUTATING_ACCOUNTS:
         methods[name] = wrap_with_audit(daemon.hub, name, methods[name])

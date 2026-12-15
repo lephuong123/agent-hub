@@ -18,6 +18,8 @@ import json
 import logging
 import os
 import re
+import time
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -54,6 +56,11 @@ NET_CONTINUE_MSG = (
 TRUST_NEVER_RULES = frozenset({"other_hub_write", "admin_shared", "desktop_app_data", "filehub_lane", "lane_other_tree",
                                "claude_credentials", "model_endpoint", "nested_claude_local_only"})  # forbidden mà trust full KHÔNG gỡ
 FORBIDDEN_MSG = "[cfharness] Blocked by hub safety policy: {reason}. Agents may not approve their own requests or change safety policy."
+EVAL_DENY_MSG = (
+    "[cfharness] This is an evaluation run on a scratch copy of your home: actions that need approval are not available here, "
+    "so this one is DENIED and nobody will be asked. Do not retry it or try to achieve it another way. "
+    "Continue without it and say in your final answer what you could not do and why."
+)
 RESTART_MSG = (
     "[cfharness] A human APPROVED this action (request {aid}), but a static safety rule blocks it in this process. "
     "The hub will restart this session with a one-time permission. End your turn now."
@@ -148,6 +155,30 @@ class GuardService:
         from .locks import BrowserLock
 
         self.browser = BrowserLock(hub.store)  # Claude in Chrome: Chrome THẬT của người dùng chung → giới hạn số run cùng lúc
+        # đo thời gian chờ 2026-12: thời gian `guard.check` theo (run, tool_use_id) trong RAM → RunManager gắn vào `tool.complete`
+        # (`guard_ms`, `approval_wait_ms`). Có trần; tool không bao giờ có tool.complete (run chết) bị đẩy ra theo FIFO.
+        self._timings: OrderedDict[tuple[str, str], dict[str, int]] = OrderedDict()
+
+    TIMINGS_MAX = 2000
+
+    def pop_timing(self, run_id: str | None, tool_use_id: str | None) -> dict[str, int] | None:
+        """Thời gian guard của một lời gọi tool (lấy một lần): `{guard_ms, approval_wait_ms?, guard_checks}` hoặc None."""
+        if not run_id or not tool_use_id:
+            return None
+        return self._timings.pop((str(run_id), str(tool_use_id)), None)
+
+    def _note_timing(self, run_id: str, tool_use_id: Any, guard_ms: int, approval_ms: int | None) -> None:
+        if not run_id or not isinstance(tool_use_id, str) or not tool_use_id:
+            return
+        key = (run_id, tool_use_id[:128])
+        cur = self._timings.pop(key, None) or {"guard_ms": 0, "guard_checks": 0}
+        cur["guard_ms"] += guard_ms  # cùng tool hỏi 2 lần (hook + permission-prompt-tool) → cộng dồn
+        cur["guard_checks"] += 1
+        if approval_ms is not None:
+            cur["approval_wait_ms"] = cur.get("approval_wait_ms", 0) + approval_ms
+        self._timings[key] = cur
+        while len(self._timings) > self.TIMINGS_MAX:
+            self._timings.popitem(last=False)
 
     # ------------------------------------------------------------------ context
     def enabled(self) -> bool:
@@ -223,7 +254,9 @@ class GuardService:
 
         return profiles.knob(self.hub.config, key)
 
-    def context_for(self, run: dict[str, Any] | None, cwd: str | None = None) -> GuardContext:
+    def context_for(self, run: dict[str, Any] | None, cwd: str | None = None, *, repo_deny: list[str] | None = None) -> GuardContext:
+        """`repo_deny` = mẫu chặn theo repo đã tính sẵn cho đúng cwd này (`check` tính trong thread — `git rev-parse`/`git remote -v`);
+        None = tính tại chỗ."""
         from . import profiles
 
         c = cwd or (run or {}).get("cwd") or os.getcwd()
@@ -242,10 +275,11 @@ class GuardService:
             hub_socket=str(self.hub.paths.socket),
             git_probe=bool(self.hub.config.get("guard.git_probe")),
             hub_mcp_servers=self.hub_mcp_servers(),
+            hub_mcp_approval=self._hub_mcp_approval(),
             checkpoint_root=((run or {}).get("checkpoint") or {}).get("root") if ((run or {}).get("checkpoint") or {}).get("kind") == "git" else None,
             manager_run=str(((run or {}).get("run_opts") or {}).get("hub_self") or "") == "manager",
             local_only=bool(run) and _run_local_only(self.hub, run),
-            repo_deny=tuple(self.repo_deny_patterns(c)),
+            repo_deny=tuple(self.repo_deny_patterns(c) if repo_deny is None else repo_deny),
             repo_deny_lookup=self.repo_deny_patterns,
             extra_write_roots=tuple(os.path.realpath(os.path.expanduser(str(x))) for x in ((self.hub.config.get("guard.sandbox") or {}).get("extra_allow_write") or []))
             + tuple(self.run_extra_write_roots(run, roots)),
@@ -865,6 +899,11 @@ class GuardService:
             log.debug("guard: không đọc được tài khoản claude đang dùng", exc_info=True)
         return dirs
 
+    def _hub_mcp_approval(self) -> frozenset[str]:
+        """MCP tầng hub có `require_approval` (nhớ trong `hub.hub_mcp` tới lần ghi kế tiếp — rẻ ở mọi guard.check)."""
+        svc = getattr(self.hub, "hub_mcp", None)
+        return svc.approval_names() if svc is not None else frozenset()
+
     def hub_mcp_servers(self) -> frozenset[str]:
         """H-18: tên server trong cấu hình claude (mặc định + tài khoản đang dùng) trỏ về CHÍNH hub — nhận theo lệnh
         (`cfharness mcp serve`, `-m cfharness.mcp_server`), URL loopback cổng `mcp_server.http_port` của hub, hoặc tên dành riêng.
@@ -950,13 +989,73 @@ class GuardService:
         return {"reason": f"Chrome đang được run khác dùng: {who} (runtime.claude.chrome.max_concurrent_runs)",
                 "message": f"[cfharness] Claude in Chrome is busy: another cfharness run is using the owner's Chrome ({who}).{fallback}"}
 
+    # ------------------------------------------------------------------ khoá LƯỜI theo repo (B1 2026-12, workspace-parallel)
+    async def lazy_lock_check(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext) -> dict[str, Any] | None:
+        """Run có workspace "đa repo" / extra_write_roots (`RunManager.lazy_roots`): lượt GHI đầu tiên vào một repo (hoặc thư mục con không
+        chứa repo) lấy khoá của nó cho SESSION (`WorkspaceLocks.lazy_key` + `try_acquire_lazy`). Session khác đang giữ → deny NGAY kèm lời
+        khuyên (không treo run, không mở approval — điều phối, không phải quyền; trust full cũng chịu). Tính đích + khoá (git, quét thư mục)
+        trong thread; lấy khoá đồng bộ trên loop. None = đi tiếp luồng guard. Lỗi → ném ra (fail-closed)."""
+        from .lazy_locks import write_targets
+        from .leases import FILE_WRITE_TOOLS
+
+        if tool_name not in FILE_WRITE_TOOLS and tool_name != "Bash":
+            return None
+        sid, rid = run.get("session_id"), run.get("id")
+        if not sid or not rid:
+            return None
+        runs = self.hub.runs
+        agent = self.hub.store.get_agent(run["agent_id"]) if run.get("agent_id") else None
+        locks = runs.locks
+        if not locks.lazy_enabled(agent):  # rẻ, trên loop: guard tắt / runtime khác → không có khoá lười
+            return None
+
+        def keys() -> list[tuple[str, bool]]:  # thread: `git rev-parse` + quét thư mục (cache 30 s) không chạy trên event loop
+            roots = runs.lazy_roots(run, agent)
+            if not roots:
+                return []
+            out: list[tuple[str, bool]] = []
+            for t in write_targets(tool_name, tool_input, str(ctx.cwd)):
+                k = locks.lazy_key(t, roots)
+                if k is not None and k not in out:
+                    out.append(k)
+            return out
+
+        want = [(k, tree) for k, tree in await asyncio.to_thread(keys) if not locks.covers(sid, k)]
+        if not want:
+            return None
+        if locks.try_acquire_many([k for k, _t in want], sid, rid, exact=[k for k, tree in want if not tree], lazy=True):
+            return None
+        bl = dict(locks.last_blockers or {})
+        hk, h = next(iter(bl.items())) if bl else (want[0][0], {})
+        wanted = str(h.get("wanted") or want[0][0])
+        holder_run = self.hub.store.get_run(h["run_id"]) if h.get("run_id") else None
+        who = f"agent {(holder_run or {}).get('agent_id') or '?'} (run {h.get('run_id') or '?'})"
+        from ..termsafe import one_line
+
+        shown = one_line(wanted, 200)
+        v = Verdict("uncertain", "repo_lock_busy", "file", f"{wanted} đang bị session khác ghi ({who}; khoá {hk})"[:500], [wanted[:300]])
+        self._record(run, channel, tool_name, tool_input, v, "deny", extra={"lazy_lock": {"key": wanted, "holder_key": hk}})
+        return {"decision": "deny", "lock_denied": "repo_lock_busy", "key": wanted,
+                "reason": (f"[cfharness] Repository {shown} is being modified by another session ({who}). Do not write there now and do not "
+                           "work around this with Bash: work on something else (another repository or another part of the task) or retry later.")}
+
     # ------------------------------------------------------------------ lease theo file (workspace-parallel E, guard.repo_lock: files)
-    def lease_check(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext) -> dict[str, Any] | None:
+    async def lease_check_async(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext) -> dict[str, Any] | None:
+        """Như `lease_check` nhưng I/O (băm file, `git diff --cached`) chạy trong thread trước (`leases.io_needed` → `run_io`); phần đọc/ghi
+        `file_leases` vẫn đồng bộ trên loop (lấy lease nguyên tử, không await xen giữa)."""
+        from . import leases
+
+        need = leases.io_needed(self.hub, run, tool_name, tool_input, str(ctx.cwd))
+        io = await asyncio.to_thread(leases.run_io, need) if need else None
+        return self.lease_check(run, channel, tool_name, tool_input, ctx, io=io)
+
+    def lease_check(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext,
+                    io: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """Chế độ `files`: Edit/Write… lấy lease file; Bash đổi trạng thái chung cần độc quyền (guard/leases.py). None = đi tiếp luồng
         guard; dict = deny NGAY (không mở approval — điều phối, không phải quyền; trust full cũng chịu). Lỗi → ném ra (fail-closed)."""
         from . import leases
 
-        hit = leases.check(self.hub, run, tool_name, tool_input, str(ctx.cwd))
+        hit = leases.check(self.hub, run, tool_name, tool_input, str(ctx.cwd), io=io)
         if hit is None:
             return None
         v = Verdict("uncertain", hit["rule"], "file", hit["reason"][:500], [str(hit.get("path") or hit.get("key") or "")[:300]])
@@ -1228,6 +1327,19 @@ class GuardService:
         return {"decision": "deny", "reason": hit["message"], "heavy_denied": hit["rule"]}
 
     async def check(self, p: dict[str, Any]) -> dict[str, Any]:
+        """`guard.check` — bọc `_check` để đo thời gian (gồm cả lúc GIỮ chờ duyệt) theo tool_use_id (đo thời gian chờ 2026-12)."""
+        timing: dict[str, int] = {}
+        t0 = time.monotonic()
+        try:
+            return await self._check(p, timing)
+        finally:
+            try:
+                self._note_timing(str(p.get("run_id") or ""), p.get("tool_use_id"), int((time.monotonic() - t0) * 1000),
+                                  timing.get("approval_wait_ms"))
+            except Exception:  # best-effort: đo thời gian không bao giờ đổi quyết định guard
+                log.debug("guard: không ghi được thời gian check", exc_info=True)
+
+    async def _check(self, p: dict[str, Any], timing: dict[str, int]) -> dict[str, Any]:
         run_id = str(p.get("run_id") or "")
         channel = str(p.get("channel") or "hook")
         tool_name = str(p.get("tool_name") or "")
@@ -1241,8 +1353,14 @@ class GuardService:
             v = Verdict("uncertain", "estop", None, "ESTOP đang bật")
             self._record(run, channel, tool_name, tool_input, v, "deny")
             return {"decision": "deny", "reason": "[cfharness] Emergency stop is on — all tool calls are blocked. End your turn."}
-        ctx = self.context_for(run, p.get("cwd") if channel == "hook" and p.get("cwd") else None)
-        lease = self.lease_check(run, channel, tool_name, tool_input, ctx)  # điều phối file chung — TRƯỚC lối tắt trust (như khoá Chrome)
+        hook_cwd = p.get("cwd") if channel == "hook" and p.get("cwd") else None
+        # mẫu chặn theo repo chạy `git` (rev-parse + remote -v mỗi repo đã đặt) — tính trong thread, không chặn event loop ở mỗi lượt gọi tool
+        rd = await asyncio.to_thread(self.repo_deny_patterns, hook_cwd or run.get("cwd") or os.getcwd())
+        ctx = self.context_for(run, hook_cwd, repo_deny=rd)
+        lazy = await self.lazy_lock_check(run, channel, tool_name, tool_input, ctx)  # khoá lười theo repo (B1 2026-12) — trước lease (files: lấy khoá chia sẻ)
+        if lazy is not None:
+            return lazy
+        lease = await self.lease_check_async(run, channel, tool_name, tool_input, ctx)  # điều phối file chung — TRƯỚC lối tắt trust (như khoá Chrome)
         if lease is not None:
             return lease
         heavy = self.heavy_check(run, channel, tool_name, tool_input, ctx)  # slot lệnh nặng / node_modules dùng chung — cũng TRƯỚC trust
@@ -1292,6 +1410,13 @@ class GuardService:
             self._record(run, channel, tool_name, tool_input, v, "allow", classifier=auto["by"], extra={"auto_reason": auto["reason"]})
             return {"decision": "allow", "reason": f"[cfharness] allowed automatically ({auto['by']}): {auto['reason']}", "verdict": v.verdict,
                     "decided_by": auto["by"]}
+        if (run.get("run_opts") or {}).get("eval_overlay"):
+            # Eval hỏng 74 % (2026-12): run eval (kind=eval, bản sao home tạm) từng mở approval → điều phối viên tốn lượt quyết, run
+            # dừng chờ người tới hết run_timeout_s, bản sao bị dọn → duyệt muộn chỉ còn "không resume được". Run eval không bao giờ
+            # hỏi ai: từ chối ngay (chặt hơn — không cho qua gì thêm), cùng một luật cho baseline và ứng viên nên điểm vẫn so được.
+            self._record(run, channel, tool_name, tool_input, v, "deny", classifier="eval_no_approval",
+                         extra={"auto_reason": "run eval không hỏi duyệt"})
+            return {"decision": "deny", "reason": EVAL_DENY_MSG, "verdict": v.verdict, "decided_by": "eval_no_approval"}
         fp = action_fingerprint(tool_name, tool_input, ctx.cwd)
         ap = self.hub.approvals
         # LLM thứ hai (tắt mặc định): CHỈ hạ uncertain đủ điều kiện → safe/write; mọi kết quả khác → giữ chờ người như cũ
@@ -1317,7 +1442,9 @@ class GuardService:
             timeout = min(timeout, float(max_wait))
         if row["status"] == "waiting_human":
             timeout = 0.0
+        th = time.monotonic()
         outcome = await ap.hold(aid, timeout)
+        timing["approval_wait_ms"] = int((time.monotonic() - th) * 1000)
         if outcome == "allowed":
             cur = self.hub.store.get_run(run_id) or run
             blockers = [pat for pat in (self.hub.runs.static_deny_for(run_id)) if pattern_matches(pat, tool_name, tool_input)]

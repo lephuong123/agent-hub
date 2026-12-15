@@ -13,11 +13,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..prompt import build_system_prompt, prompt_hash
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ..hub import Hub
@@ -189,9 +192,16 @@ def workspace_context(hub: "Hub", run: dict[str, Any], agent: dict[str, Any]) ->
             ctx["worktree"] = {}
         elif _in_git(cwd):
             ctx["checkout"] = "cwd"
+        else:
+            try:  # B1 2026-12: thư mục cha chứa nhiều repo → khoá lười theo repo lúc ghi (chỉ khi có hook guard)
+                runs = getattr(hub, "runs", None)
+                if runs is not None and str(cwd) in [str(Path(r)) for r in runs.lazy_roots(run, agent)]:
+                    ctx["multi_repo"] = True
+            except Exception:  # best-effort: thiếu dòng hướng dẫn không chặn run
+                log.debug("không xác định được workspace đa repo của run %s", run.get("id"), exc_info=True)
     if opts.get("extra_write_roots") and "checkout" not in ctx:
         ctx["checkout"] = "extra"
-    return ctx if ("worktree" in ctx or "checkout" in ctx) else None
+    return ctx if ("worktree" in ctx or "checkout" in ctx or "multi_repo" in ctx) else None
 
 
 def _pdf_note(hub: "Hub") -> str | None:

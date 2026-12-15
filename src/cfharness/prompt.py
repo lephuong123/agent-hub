@@ -113,7 +113,8 @@ def workspace_rules_block(ctx: dict[str, Any] | None) -> str:
     - `worktree`: metadata worktree hub cấp (`workspace.worktree` của task: branch, base, repo, deps{mode, needs_install}) hoặc
       `{}` khi run dùng `claude --worktree` (kind `worktree` cũ, không có metadata) → ngữ cảnh (a) cô lập;
     - `checkout`: `"cwd"` khi cwd là checkout git dùng chung, `"extra"` khi chỉ các `extra_write_roots` là repo git → ngữ cảnh (b);
-      `locked`: hub giữ khoá repo độc quyền (`guard.repo_lock: repo`); `file_leases`: chế độ `files` (lease theo file, luồng E).
+      `locked`: hub giữ khoá repo độc quyền (`guard.repo_lock: repo`); `file_leases`: chế độ `files` (lease theo file, luồng E);
+    - `multi_repo`: cwd là thư mục cha chứa nhiều repo — khoá lười theo repo lúc ghi (B1 2026-12).
     Không chứa đường dẫn/id run → ngữ cảnh (b) ổn định giữa các run (giữ prompt cache); (a) đổi theo nhánh của task."""
     if not ctx:
         return ""
@@ -133,6 +134,13 @@ def workspace_rules_block(ctx: dict[str, Any] | None) -> str:
             lines.append("- Dependencies are not installed in this worktree: run `cfharness deps ensure .` before building or testing.")
         elif deps.get("mode") == "link":
             lines.append("- `node_modules` here is a link to the main checkout's folder: never delete, move or reinstall it.")
+    if ctx.get("multi_repo"):
+        lines.append("- Your working directory contains several git repositories that other agents and people also use. The first time you "
+                     "write into one of them, cfharness reserves that repository for your session. If a write is denied because another "
+                     "agent is modifying that repository, do not work around it: continue with another part of the task or retry later.")
+        if not ctx.get("checkout"):
+            lines.append("- Inside each repository: stage only the files you changed, by path (never `git add -A`, `git add .` or "
+                         "`git commit -a`), and do not checkout, switch, reset, rebase or stash its branch unless the task explicitly says so.")
     if ctx.get("checkout"):
         where = "Your working directory is" if ctx["checkout"] == "cwd" else "The extra write folders granted to this task may be"
         lines.append(f"- {where} a git checkout that other agents and people also use"

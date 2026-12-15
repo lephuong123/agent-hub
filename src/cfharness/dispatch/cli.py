@@ -120,7 +120,7 @@ def _task_text(t: dict[str, Any]) -> str:
     if t.get("block_reason"):
         lines.append(f"blocked: {t['block_reason']}")
     if t.get("wait_reason"):
-        lines.append(f"đang chờ: {t['wait_reason']}")
+        lines.append(f"đang chờ: {t['wait_reason']}" + (f" (từ {t['wait_since']})" if t.get("wait_since") else ""))
     if t.get("workspace"):
         lines.append(f"workspace: {json.dumps(t['workspace'], ensure_ascii=False)}")
     if t.get("body"):
@@ -470,8 +470,8 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     rp = sub.add_parser("report", help="báo cáo insights (FR-OB-06)", parents=[common])
     rp.add_argument("--since", help="7d (mặc định), 24h, 2026-10-01")
     rp.set_defaults(fn=cmd_report)
-    co = sub.add_parser("cost", help="chi phí theo agent|team|day|kind|model|provider", parents=[common])
-    co.add_argument("--by", default="agent", choices=["agent", "team", "day", "kind", "model", "provider"])
+    co = sub.add_parser("cost", help="chi phí theo agent|team|day|kind|model|provider|account|runtime", parents=[common])
+    co.add_argument("--by", default="agent", choices=["agent", "team", "day", "kind", "model", "provider", "account", "runtime"])
     co.add_argument("--since", help="1d (mặc định), 7d, 2026-10-01")
     co.set_defaults(fn=cmd_cost)
 

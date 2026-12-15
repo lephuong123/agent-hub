@@ -64,9 +64,13 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         # tài khoản runtime codex/grok (runtime/accounts.py): đăng nhập/đăng xuất CLI của người dùng — chỉ người
         "runtime_account.list", "runtime_account.refresh", "runtime_account.detect", "runtime_account.login_start",
         "runtime_account.login_cancel", "runtime_account.logout", "runtime_account.use", "runtime_account.rm",
+        "runtime_account.login_code", "runtime_account.add_key",  # gemini: mã đăng nhập Google / khoá API (bí mật — gỡ trước audit)
         # vòng đời / cấu hình agent (tool_policy, permission_mode… là bề mặt nâng quyền)
         "agent.create", "agent.update", "agent.delete", "agent.restore", "agent.purge", "agent.clone", "agent.import",
         "agent.create_from_template", "mcp.agent_create",
+        # MCP tầng hub (mcp_client/hub_layer.py, §C): server được nạp vào MỌI run (chạy ngoài sandbox OS) + phát tán sang cấu hình claude
+        # của tài khoản — chỉ người (không MANAGER_ALLOWED: điều phối viên chỉ đọc `mcp.hub_list`)
+        "mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts",
         # học (H-05): propose bị HẠ xuống created_by=agent thay vì từ chối — xem `DOWNGRADE`
         "learn.propose", "learn.rollback", "learn.retry", "learn.refine", "learn.policy_set", "learn.review_cancel",
         "knowledge.pin", "curation.rollback", "eval.post_apply",
@@ -148,6 +152,8 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "account.login_start", "account.login_finish", "account.login_cancel", "account.add_token", "account.use", "account.rename",
         "account.rm", "account.check", "account.claudeai_status", "account.claudeai_login_start", "account.claudeai_login_finish",
         "account.claudeai_logout",
+        # số liệu sử dụng theo tài khoản (accounts/usage.py, PR-D3): lộ chi phí/token theo agent + khoá tài khoản — chỉ người (chỉ đọc)
+        "account.usage", "account.summary",
         # Model local (provider_rpc.py, plan-local-models PR6): bật/tắt/đổi endpoint + model (bật LAN = prompt đi trên LAN), probe theo nhu cầu,
         # trạng thái lộ endpoint/id run chờ — chỉ người (không MANAGER_ALLOWED: điều phối viên không bao giờ đặt provider)
         "provider.status", "provider.waits", "provider.test", "provider.enable", "provider.disable", "provider.set",
@@ -815,6 +821,23 @@ class CallerResolver:
                 continue
         return out
 
+    def _recent_run(self, pid: int) -> tuple[str, str, float | None] | None:
+        """Run trong 24 h qua có pid (= session id) = `pid` — như `_recent_runs().get(pid)` nhưng tra MỘT pid (index `runs_started_pid`,
+        lấy run mới nhất) thay vì nạp mọi run 24 h ở mỗi RPC qua socket (chạy trên event loop trong `_caller_for`)."""
+        since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - self.RECENT_S))
+        try:
+            r = self.hub.store.conn.execute(
+                "SELECT id, agent_id, pid, pid_start_time FROM runs WHERE pid IS NOT NULL AND started_at >= ? AND pid=? ORDER BY started_at DESC LIMIT 1",
+                (since, int(pid))).fetchone()
+        except Exception:  # best-effort: như `_recent_runs` — không đọc được run → không nhận diện pid là run (lớp chặn chính là token người)
+            return None
+        if r is None:
+            return None
+        try:
+            return (r[0], r[1], float(r[3]) if r[3] is not None else None)
+        except (TypeError, ValueError):
+            return None
+
     def resolve(self, pid: int | None, token: Any, expected_token: str | None, *, cred: str | None = None) -> Caller:
         """`cred` (L3): loại token daemon đã khớp trước (human|web|mcp) — có thì token đã đúng."""
         c = Caller(via="socket", pid=pid, token_ok=cred is not None or token_ok(token, expected_token), cred=cred)
@@ -847,7 +870,7 @@ class CallerResolver:
                 c.run_id, c.agent_id = c.run_id or live[sid][0], c.agent_id or live[sid][1]
                 c.evidence.append(f"session_of_run:{sid}")
             else:
-                recent = self._recent_runs().get(sid)
+                recent = self._recent_run(sid)
                 if recent is not None:
                     leader = proc_info(sid)
                     # leader còn sống nhưng khởi động khác lúc run → pid đã bị tái dùng (vd shell của người) → bỏ qua

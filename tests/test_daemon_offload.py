@@ -130,6 +130,8 @@ PARAMS = {
     "flow.snapshot": [{}],
     "eval.style": [{}, {"since": "30d", "limit": 5}],
     "manager.message_get": [{"message_id": 1}],
+    "account.usage": [{"account_key": "claude:_default"}, {"account_key": "ollama", "days": 7}],  # PR-D3
+    "account.summary": [{}],
 }
 
 

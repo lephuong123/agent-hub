@@ -95,3 +95,17 @@ Cách làm: **guard quyết trước khi chạy, fail-closed**:
 5. UI/CLI/doctor: chọn runtime khi tạo agent, ẩn tính năng theo `capabilities()`, `cfharness doctor` kiểm `codex`/`grok` + đăng nhập.
 6. (Sau) Codex steer qua `app-server`.
 7. Tài liệu: BRD (O3/C-05), README, CHANGELOG.
+
+## 2026-12: account_key theo runtime (PR-D0, migration v44)
+
+- `runs.runtime` (claude|codex|grok) + `runs.account_key` (`<kind>:<id>`: `claude:a_xxxxxxxx|machine|custom|_default`, `codex:<id>`,
+  `grok:<id>`) ghi lúc spawn (`RunManager._account_fields`); index `(account_key, ended_at)`. `runs.account_id` từ nay CHỈ là tài khoản
+  Claude (NULL cho codex/grok — trước đây là `codex:<id>`, và trước f9fe252c là tài khoản Claude ghi nhầm).
+- Khoá cổng/trạng thái hạn mức (`rate_limit_gates`/`rate_limit_by_account`) KHÔNG đổi: Claude = id trần, codex/grok = `<kind>:<id>`
+  (`runtime.accounts.gate_key`). `Dispatcher.account_of_run`: `account_key` codex/grok → nó; Claude → `account_id` rồi `account_key`.
+- Chi phí hôm nay của tài khoản Claude (`AccountService._usage`) lọc `account_key = claude:<id>`. `cost_breakdown(by=account|runtime)`
+  → `cfharness cost --by account|runtime`, bảng "Theo tài khoản AI" ở `/costs`.
+- Backfill v44 (chỉ run đã spawn): runtime theo tiền tố `account_id` → tên binary `argv_redacted[0]` → `agents.runtime`; run codex/grok cũ
+  không rõ tài khoản → `account_key` NULL + gỡ `account_id`. Test: `tests/test_runtime_account_key.py`.
+- Chưa làm: đổi tài khoản codex/grok (`runtime_account.use`) chưa phát event để đánh thức task đang chờ hạn mức reset của tài khoản cũ
+  (task vẫn chạy khi tới giờ reset; cổng của tài khoản mới mở nên không bị chặn thêm).

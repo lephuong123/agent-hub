@@ -1054,7 +1054,64 @@ MIGRATIONS: list[str] = [
     """
     CREATE INDEX IF NOT EXISTS signals_run ON signals(run_id, kind);
     """,
+    # v43 — đo thời gian chờ (docs/dev-notes/workspace-parallel.md "Đo thời gian chờ — 2026-12"): `tasks.wait_since` = lúc `wait_reason`
+    # hiện tại bắt đầu + bảng `task_waits` (một hàng = một quãng chờ: task, lý do, bắt đầu, kết thúc) cho báo cáo "thời gian task không
+    # chạy theo lý do". Duy trì bằng TRIGGER (mọi writer của `wait_reason`: TaskService, dispatcher, hub_transfer SQL thô). Python để chạy
+    # lại an toàn (cột đã có → bỏ qua).
+    "store.migrate_v43_task_waits",
+    # v44 — tài khoản theo runtime (PR-D0): `runs.runtime` (claude|codex|grok) + `runs.account_key` (`<kind>:<id>`, vd `claude:a_1234abcd`,
+    # `claude:_default`, `codex:machine`) + index (account_key, ended_at). `runs.account_id` từ nay CHỈ là tài khoản Claude (NULL cho run
+    # codex/grok). Backfill: xem `migrate_v44_runs_account_key`. Python để chạy lại an toàn.
+    "store.migrate_v44_runs_account_key",
+    # v45 — DB phình (plan-parallel-perf-mcp-accounts §A.3): retention THEO LOẠI event. Trigger `events_no_delete` (v12) thêm mốc riêng
+    # theo loại `retention_cutoff('events:<type>')` — job retention (recovery.purge_retention) đặt mốc ngắn (`retention.events_debug_days`)
+    # cho loại debug/detail + loại ồn (`hook.event`, `usage.tick`…) rồi mới xoá; vẫn KHÔNG ai khác xoá được event (không có mốc → không
+    # xoá). + index `signals(kind, created_at)` cho `report` (đếm signal theo kỳ) và golden `_touch_index` (trước: SCAN signals).
+    """
+    DROP TRIGGER IF EXISTS events_no_delete;
+    CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+        WHEN OLD.ts >= COALESCE((SELECT cutoff FROM retention_cutoff WHERE name='events'), '')
+         AND OLD.ts >= COALESCE((SELECT cutoff FROM retention_cutoff WHERE name='events:' || OLD.type), '')
+        BEGIN SELECT RAISE(ABORT, 'events là append-only (chỉ job retention xoá được event quá hạn)'); END;
+    CREATE INDEX IF NOT EXISTS signals_kind_created ON signals(kind, created_at);
+    """,
+    # v46 — MCP tầng hub (plan-parallel-perf-mcp-accounts §C, đảo một phần PR7): bảng `hub_mcp` = server MCP do cfharness quản lý, nạp vào
+    # mcp.json của run (claude/codex/grok) sau `secrets.resolve`. env/headers CHỈ giữ `${SECRET}` hoặc chữ thường không bí mật — không bao
+    # giờ token OAuth (server OAuth phát tán sang cấu hình claude của từng tài khoản, `mode=accounts`). Python để chạy lại an toàn.
+    "store.migrate_v46_hub_mcp",
 ]
+
+
+_WAIT_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"  # cùng định dạng `events.iso()` (ms, Z)
+TASK_WAIT_TRIGGERS = (
+    f"""CREATE TRIGGER IF NOT EXISTS task_wait_upd AFTER UPDATE OF wait_reason ON tasks WHEN NEW.wait_reason IS NOT OLD.wait_reason
+        BEGIN
+          UPDATE task_waits SET ended_at={_WAIT_NOW} WHERE task_id=NEW.id AND ended_at IS NULL;
+          INSERT INTO task_waits(task_id, reason, started_at) SELECT NEW.id, NEW.wait_reason, {_WAIT_NOW} WHERE NEW.wait_reason IS NOT NULL;
+          UPDATE tasks SET wait_since=CASE WHEN NEW.wait_reason IS NULL THEN NULL ELSE {_WAIT_NOW} END WHERE id=NEW.id;
+        END""",
+    f"""CREATE TRIGGER IF NOT EXISTS task_wait_ins AFTER INSERT ON tasks WHEN NEW.wait_reason IS NOT NULL
+        BEGIN
+          INSERT INTO task_waits(task_id, reason, started_at) VALUES (NEW.id, NEW.wait_reason, {_WAIT_NOW});
+          UPDATE tasks SET wait_since={_WAIT_NOW} WHERE id=NEW.id;
+        END""",
+)
+
+
+def migrate_v43_task_waits(conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    if "wait_since" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN wait_since TEXT")
+    conn.execute("CREATE TABLE IF NOT EXISTS task_waits (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, reason TEXT NOT NULL, "
+                 "started_at TEXT NOT NULL, ended_at TEXT)")
+    conn.execute("CREATE INDEX IF NOT EXISTS task_waits_started ON task_waits(started_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS task_waits_open ON task_waits(task_id) WHERE ended_at IS NULL")
+    for sql in TASK_WAIT_TRIGGERS:
+        conn.execute(sql)
+    # task đang chờ lúc nâng cấp: mốc bắt đầu = updated_at (lần ghi cuối — xấp xỉ tốt nhất có được)
+    conn.execute("UPDATE tasks SET wait_since=COALESCE(updated_at, " + _WAIT_NOW + ") WHERE wait_reason IS NOT NULL AND wait_since IS NULL")
+    conn.execute("INSERT INTO task_waits(task_id, reason, started_at) SELECT id, wait_reason, wait_since FROM tasks "
+                 "WHERE wait_reason IS NOT NULL AND id NOT IN (SELECT task_id FROM task_waits WHERE ended_at IS NULL)")
 
 
 def migrate_v41_conv_creator(conn: sqlite3.Connection) -> None:
@@ -1121,6 +1178,50 @@ def migrate_v39_privacy(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS runs_data_label ON runs(data_label) WHERE data_label IS NOT NULL")
     for t in PRIVACY_TRIGGERS:
         conn.execute(t)
+
+
+def migrate_v44_runs_account_key(conn: sqlite3.Connection) -> None:
+    """Backfill (chỉ run đã spawn — `started_at` có giá trị; run chưa spawn chưa có tài khoản):
+    - `runtime`: `account_id` dạng `codex:…`/`grok:…` (từ v0.2.4x) → runtime đó; không thì tên binary `argv_redacted[0]` chứa
+      `codex`/`grok` (binary khác → claude); không có argv thì `agents.runtime` hiện tại (NULL → claude).
+    - `account_key`: `codex:…`/`grok:…` giữ nguyên; run claude provider cloud → `claude:<account_id | _default>` (NULL = spawn lúc chưa
+      cấu hình tài khoản — đúng khoá cổng `_default` của dispatcher); run model local / codex·grok cũ không biết tài khoản → NULL.
+    - `account_id` của run KHÔNG phải claude → NULL (bản cũ ghi nhầm tài khoản Claude đang dùng cho run codex/grok → chi phí "hôm nay"
+      của tài khoản Claude bị cộng nhầm)."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
+    for c in ("runtime", "account_key"):
+        if c not in have:
+            conn.execute(f"ALTER TABLE runs ADD COLUMN {c} TEXT")
+    argv0 = "lower(CASE WHEN json_valid(r.argv_redacted) THEN COALESCE(json_extract(r.argv_redacted, '$[0]'), '') ELSE '' END)"
+    conn.execute(f"""UPDATE runs AS r SET runtime = CASE
+            WHEN r.account_id LIKE 'codex:%' THEN 'codex'
+            WHEN r.account_id LIKE 'grok:%' THEN 'grok'
+            WHEN {argv0} LIKE '%codex%' THEN 'codex'
+            WHEN {argv0} LIKE '%grok%' THEN 'grok'
+            WHEN {argv0} <> '' THEN 'claude'
+            ELSE COALESCE((SELECT a.runtime FROM agents a WHERE a.id = r.agent_id AND a.runtime IN ('claude', 'codex', 'grok')), 'claude') END
+        WHERE r.runtime IS NULL AND r.started_at IS NOT NULL""")
+    conn.execute("""UPDATE runs SET account_key = CASE
+            WHEN account_id LIKE 'codex:%' OR account_id LIKE 'grok:%' THEN account_id
+            WHEN runtime = 'claude' AND COALESCE(provider, 'cloud') = 'cloud' THEN 'claude:' || COALESCE(account_id, '_default')
+            END
+        WHERE account_key IS NULL AND started_at IS NOT NULL""")
+    conn.execute("UPDATE runs SET account_id = NULL WHERE account_id IS NOT NULL AND COALESCE(runtime, 'claude') <> 'claude'")
+    conn.execute("CREATE INDEX IF NOT EXISTS runs_account_key ON runs(account_key, ended_at)")
+
+
+def migrate_v46_hub_mcp(conn: sqlite3.Connection) -> None:
+    """Bảng `hub_mcp` (mcp_client/hub_layer.py). `scope` = all|agents (`agents` = JSON danh sách id); `runtimes` = JSON danh sách
+    claude|codex|grok|gemini; `mode` = run (nạp vào mcp.json của run) | accounts (phát tán `claude mcp add --scope user` sang cấu hình
+    claude của từng tài khoản — server OAuth, hub không giữ token)."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS hub_mcp (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, "
+        "transport TEXT NOT NULL CHECK (transport IN ('stdio','http','sse')), command TEXT, args TEXT NOT NULL DEFAULT '[]', url TEXT, "
+        "env TEXT NOT NULL DEFAULT '{}', headers TEXT NOT NULL DEFAULT '{}', scope TEXT NOT NULL DEFAULT 'all' CHECK (scope IN ('all','agents')), "
+        "agents TEXT NOT NULL DEFAULT '[]', runtimes TEXT NOT NULL DEFAULT '[\"claude\",\"codex\",\"grok\",\"gemini\"]', "
+        "mode TEXT NOT NULL DEFAULT 'run' CHECK (mode IN ('run','accounts')), local_ok INTEGER NOT NULL DEFAULT 0, "
+        "require_approval INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, description TEXT, created_by TEXT, "
+        "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
 
 
 # Migration bằng Python: phần tử MIGRATIONS là "module.hàm" trong gói cfharness (không khoảng trắng) với một trong các tiền tố này.
@@ -1520,6 +1621,14 @@ class Store:
         sql = f"SELECT {self._runs_list_cols()} FROM runs" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY queued_at DESC LIMIT ?"
         args.append(limit)
         return [self._row("runs", r) for r in self.conn.execute(sql, args)]  # type: ignore[misc]
+
+    def last_activity_at(self) -> str | None:
+        """Mốc hoạt động run gần nhất = `MAX(COALESCE(ended_at, queued_at))` trên `runs`, tính bằng hai câu dùng index (`runs_ended`):
+        biểu thức COALESCE không có index nên câu gốc quét cả bảng `runs` (~1,3 s trên hub 100 MB) — đứng loop ở mỗi lượt curation."""
+        ended = self.conn.execute("SELECT MAX(ended_at) FROM runs").fetchone()[0]
+        queued = self.conn.execute("SELECT MAX(queued_at) FROM runs WHERE ended_at IS NULL").fetchone()[0]
+        vals = [v for v in (ended, queued) if v is not None]
+        return max(vals) if vals else None
 
     def cost_since(self, since: datetime, agent_id: str | None = None) -> float:
         """Tổng chi phí run kết thúc từ `since`. Dùng index `runs_ended` / `runs_agent_ended` (v32) — không quét bảng."""
