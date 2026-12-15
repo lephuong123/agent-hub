@@ -121,7 +121,7 @@ HUB_HUMAN_ONLY_CLI: dict[str, set[str] | None] = {
     "secret": {"set", "rm", "remove", "delete"},
     "secrets": {"set", "rm", "remove", "delete"},
     "mcp": {"add", "edit", "update", "rm", "remove", "restore", "assign", "unassign", "token", "agent-config", "annotate",
-            "claude-servers", "claude", "enable", "disable", "sync-accounts"},
+            "claude-servers", "claude", "enable", "disable", "sync-accounts", "login"},
     "estop": {"on", "off", "set", "clear"},
     "team": {"create", "edit", "update", "archive", "restore", "member", "estop", "rm"},
     "run": {"revert", "takeover"},

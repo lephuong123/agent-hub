@@ -493,6 +493,14 @@ class LoginHandle:
     _BAD_REDIRECT_MSG = ("URL chuyển hướng không khớp lượt đăng nhập này — chép NGUYÊN địa chỉ trên thanh trình duyệt của ĐÚNG lượt vừa mở "
                          "(link cũ mất hiệu lực khi mở lượt mới). Bấm đăng nhập lại để lấy link mới.")
 
+    def exited_ok(self) -> bool | None:
+        """Trạng thái tiến trình khi CHƯA dán gì: None = còn chạy (hoặc đã dán), True = đã thoát và màn hình báo thành công (claude tự
+        nhận callback `http://localhost:<cổng>/callback` khi người đăng nhập trên trình duyệt của chính máy hub), False = đã thoát không
+        rõ / lỗi. Không bao giờ trả chữ màn hình."""
+        if self._used or not (self._eof or self._closed):
+            return None
+        return bool(self._raw) and bool(_MCP_OK_RE.search(clean_screen(self._raw)))
+
     async def _redirect(self, redirect_url: str, timeout: float) -> bool:
         self._type_code(redirect_url)
         await asyncio.sleep(0.3)

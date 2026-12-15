@@ -311,6 +311,7 @@ class Hub:
         self.qualify.stop()  # type: ignore[attr-defined]
         await self.filehub.stop()  # type: ignore[attr-defined]  # SIGTERM tiến trình sync (dừng êm, không bỏ dở commit)
         await self.accounts.close_all_logins()  # type: ignore[attr-defined]  # kill tiến trình `claude setup-token` đang chờ code
+        await self.hub_mcp_logins.close_all()  # type: ignore[attr-defined]  # kill `claude mcp login` đang chờ URL (MCP tầng hub)
         await self.runs.shutdown()
         self.integrity.stop()
         self.audit_watch.stop()  # type: ignore[attr-defined]

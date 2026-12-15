@@ -5,6 +5,10 @@
 - `mcp.hub_add {name, transport, command?, args?, url?, env?, headers?, scope?, agents?, runtimes?, mode?, local_ok?, require_approval?,
   enabled?, description?}` → `{name, server, warnings}` · `mcp.hub_update {name, …trường cần đổi}` · `mcp.hub_rm {name}` ·
   `mcp.hub_enable {name, enabled}` · `mcp.sync_accounts {name}` → `{name, results: [{account, status, error?}]}`.
+- Đăng nhập OAuth theo tài khoản (mcp_client/hub_login.py, §C.2): `mcp.login_start {name, account}` → `{login_id, state, url, …}` ·
+  `mcp.login_code {login_id, code}` (URL chuyển hướng hoặc code; xử lý ở nền → `state: verifying`) · `mcp.login_status {login_id}` ·
+  `mcp.login_cancel {login_id}`. Cả bốn ∈ HUMAN_ONLY; start/code/cancel ∈ MUTATING (handler gỡ `code` khỏi params trước khi audit đọc;
+  kết quả audit chỉ `name`/`status`, không bao giờ link); status là đọc (popup poll 3 s — không ghi audit mỗi lần).
 Ghi ∈ `auth.HUMAN_ONLY` (không MANAGER_ALLOWED), ∈ `mcp_server.rpc.MUTATING` (bọc audit). Handler thay `env`/`headers` trong params bằng
 danh sách KHOÁ trước khi audit đọc (audit append-only không giữ giá trị cấu hình).
 """
@@ -20,6 +24,8 @@ if TYPE_CHECKING:
     from ..daemon import Daemon
 
 MUTATING_HUB_MCP = ("mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts")
+MUTATING_LOGIN = ("mcp.login_start", "mcp.login_code", "mcp.login_cancel")
+HUMAN_ONLY_LOGIN = (*MUTATING_LOGIN, "mcp.login_status")
 SPEC_KEYS = ("transport", "command", "args", "url", "env", "headers", "scope", "agents", "runtimes", "mode", "local_ok", "require_approval",
              "enabled", "description")
 
@@ -50,7 +56,7 @@ def register(daemon: "Daemon") -> None:
     s = daemon.hub.hub_mcp  # type: ignore[attr-defined]
 
     def _list(p: dict[str, Any]) -> dict[str, Any]:
-        return {"servers": [s.view(r) for r in s.list()], "matrix": s.matrix()}
+        return {"servers": [s.view(r) for r in s.list()], "matrix": s.matrix(), "logins": daemon.hub.hub_mcp_logins.list_open()}  # type: ignore[attr-defined]
 
     def _add(p: dict[str, Any]) -> dict[str, Any]:
         spec = _take_spec(p)
@@ -75,8 +81,32 @@ def register(daemon: "Daemon") -> None:
         runner = getattr(daemon.hub, "hub_mcp_runner", None)  # test cắm runner giả — không bao giờ chạy claude thật
         return await asyncio.get_running_loop().run_in_executor(None, lambda: s.sync_run(plan, runner=runner))
 
+    lg = daemon.hub.hub_mcp_logins  # type: ignore[attr-defined]
+
+    def _login_id(p: dict[str, Any]) -> str:
+        v = p.get("login_id")
+        if not isinstance(v, str) or not v.strip():
+            raise HubError("thiếu tham số 'login_id'", code=-32602)
+        return v.strip()
+
+    async def _login_start(p: dict[str, Any]) -> dict[str, Any]:
+        return await lg.start(_name(p), p.get("account"))
+
+    async def _login_code(p: dict[str, Any]) -> dict[str, Any]:
+        code = p.pop("code", None)  # URL chuyển hướng chứa code dùng một lần — gỡ khỏi params TRƯỚC khi audit đọc
+        p.pop("redirect_url", None)
+        return await lg.submit(_login_id(p), code)
+
+    def _login_status(p: dict[str, Any]) -> dict[str, Any]:
+        return lg.status(_login_id(p))
+
+    async def _login_cancel(p: dict[str, Any]) -> dict[str, Any]:
+        return await lg.cancel(_login_id(p))
+
+    daemon.methods.update({"mcp.login_start": _login_start, "mcp.login_code": _login_code, "mcp.login_status": _login_status,
+                           "mcp.login_cancel": _login_cancel})
     daemon.methods.update({"mcp.hub_list": _list, "mcp.hub_add": _add, "mcp.hub_update": _update, "mcp.hub_rm": _rm,
                            "mcp.hub_enable": _enable, "mcp.sync_accounts": _sync})
 
 
-__all__ = ["MUTATING_HUB_MCP", "register"]
+__all__ = ["HUMAN_ONLY_LOGIN", "MUTATING_HUB_MCP", "MUTATING_LOGIN", "register"]

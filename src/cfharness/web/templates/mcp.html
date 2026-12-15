@@ -4,6 +4,7 @@
 {% block content %}
 <div class="page-head"><h1>MCP server</h1><span class="muted">{{ (hub.servers or [])|length }} của cfharness · {{ total }} theo tài khoản</span></div>
 {% set ef = edit_form %}
+{% if login_autoopen %}<div hidden data-modal-autoopen="{{ login_autoopen }}"></div>{% endif %}
 <section class="card" id="mcp-hub">
   <h2 class="pad">{{ m.icon('plug') }} MCP của cfharness</h2>
   <p class="muted small pad">cfharness nạp các server này vào run của agent (Claude, Codex, Grok) — không phụ thuộc tài khoản Claude đang dùng.
@@ -34,10 +35,17 @@
   {% if hub.matrix and hub.matrix.servers %}
   <h3 class="pad">Phát tán sang tài khoản (server × tài khoản)</h3>
   <p class="muted small pad">Server OAuth (Notion, Atlassian…) không lưu token trong hub: cfharness thêm server vào cấu hình claude của từng tài khoản,
-    rồi đăng nhập một lần trên mỗi tài khoản (<code>claude mcp login &lt;tên&gt;</code> hoặc <code>/mcp</code> trong <code>claude</code>).</p>
+    rồi đăng nhập một lần trên mỗi tài khoản — bấm <b>Đăng nhập</b> ở ô tương ứng (hoặc <code>claude mcp login &lt;tên&gt;</code> trong terminal).</p>
   <table class="tbl stack"><thead><tr><th>Server</th>{% for a in hub.matrix.accounts %}<th>{{ a.label or a.id }}</th>{% endfor %}</tr></thead><tbody>
   {% for r in hub.matrix.servers %}<tr><td data-label="Server"><b>{{ r.server }}</b></td>
-    {% for a in hub.matrix.accounts %}{% set st = r.accounts.get(a.id) %}<td data-label="{{ a.label or a.id }}">{% if st == 'present' %}<span class="pill ok">đã thêm</span>{% else %}<span class="pill warn">chưa có</span>{% endif %}</td>{% endfor %}
+    {% for a in hub.matrix.accounts %}{% set st = r.accounts.get(a.id) %}{% set busy = open_logins.get(r.server ~ '|' ~ a.id) %}<td data-label="{{ a.label or a.id }}" id="mcp-cell-{{ r.server }}-{{ a.id }}">
+      {%- if st == 'logged_in' %}<span class="pill ok">đã đăng nhập</span>
+      {%- elif st == 'present' %}<span class="pill outline">đã thêm</span>
+      {%- else %}<span class="pill warn">chưa có</span>{% endif %}
+      {%- if st in ('present', 'logged_in') and r.enabled %}
+        {%- if busy %} <a class="btn sm" data-modal href="/mcp/login/{{ busy }}">Đang đăng nhập…</a>
+        {%- else %} <a class="btn sm{{ ' ghost' if st == 'logged_in' }}" data-modal href="{{ login_url(r.server, a.id) }}">{{ 'Đăng nhập lại' if st == 'logged_in' else 'Đăng nhập' }}</a>{% endif %}
+      {%- endif %}</td>{% endfor %}
   </tr>{% endfor %}</tbody></table>
   {% endif %}
   <details class="pad" id="mcp-hub-form"{% if edit %} open{% endif %}>

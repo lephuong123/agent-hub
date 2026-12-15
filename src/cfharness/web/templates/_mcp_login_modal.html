@@ -1,0 +1,45 @@
+{#- Popup đăng nhập OAuth MCP tầng hub theo tài khoản (web/mcp_pages.py, mcp_client/hub_login.py). Link authorize: chỉ chữ cố định + host,
+    chỉ https, rel=noopener noreferrer. URL chuyển hướng: ô password, không bao giờ vẽ lại. -#}
+{% import "_macros.html" as m with context %}
+{% if view == 'start' %}
+<h2>Đăng nhập MCP {{ name }}</h2>
+<p>Tài khoản Claude: <b>{{ account_label }}</b></p>
+<p class="small muted">cfharness chạy <code>claude mcp login {{ name }}</code> trên cấu hình claude của tài khoản này rồi đưa link đăng nhập. Token do claude giữ —
+  hub không lưu. Mỗi tài khoản đăng nhập một lần.</p>
+{% if busy %}
+<p class="banner warn small">Đang có lượt đăng nhập cho ô này.</p>
+<p><a class="btn primary" data-modal href="/mcp/login/{{ busy }}">Tiếp tục lượt đang mở</a></p>
+{% else %}
+<form method="post" action="/do/hub_mcp_login_start" class="form" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ name }}"><input type="hidden" name="account" value="{{ account }}">
+  <input type="hidden" name="next" value="/mcp#mcp-hub">
+  <div class="row end gap"><button type="button" class="btn ghost" data-modal-close>Huỷ</button><button class="btn primary" type="submit">{{ m.icon('external') }}<span>Bắt đầu đăng nhập</span></button></div>
+</form>
+{% endif %}
+{% else %}
+<h2>Đăng nhập MCP {{ lg.name or '' }}</h2>
+{% if lg.account %}<p class="small">Tài khoản: <b>{{ lg.account }}</b></p>{% endif %}
+{% if state == 'pending' %}
+  <p><b>1.</b> Mở trang đăng nhập (tab mới), đăng nhập và đồng ý cấp quyền.</p>
+  {% if host %}<p><a class="btn primary" href="{{ lg.url }}" target="_blank" rel="noopener noreferrer">{{ m.icon('external') }}<span>Mở trang đăng nhập · {{ host }}</span></a></p>
+  {% else %}<p class="banner warn small">Link đăng nhập không hợp lệ — huỷ rồi thử lại.</p>{% endif %}
+  <p><b>2.</b> Trình duyệt chuyển tới một địa chỉ <code>http://localhost:…/callback?code=…</code> (có thể báo không mở được trang — bình thường).
+    Chép NGUYÊN địa chỉ trên thanh trình duyệt rồi dán vào đây.</p>
+  <form method="post" action="/do/hub_mcp_login_code" class="form" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="login_id" value="{{ lid }}"><input type="hidden" name="next" value="/mcp#mcp-hub">
+    <label>URL chuyển hướng (hoặc code) <input name="code" type="password" required autocomplete="off" spellcheck="false" placeholder="http://localhost:…/callback?code=…"></label>
+    <div class="row end gap"><button class="btn primary" type="submit">Hoàn tất</button></div>
+  </form>
+  {% include "_mcp_login_poll.html" %}
+  {{ m.act("hub_mcp_login_cancel", "Huỷ lượt đăng nhập", {"login_id": lid}, "btn sm ghost", next="/mcp#mcp-hub") }}
+{% elif state == 'verifying' %}
+  {% include "_mcp_login_poll.html" %}
+  {{ m.act("hub_mcp_login_cancel", "Huỷ", {"login_id": lid}, "btn sm ghost", next="/mcp#mcp-hub") }}
+{% elif state == 'done' %}
+  <div data-modal-done="{{ done_to }}"><p class="banner ok small">{{ m.icon('check') }} Đã đăng nhập MCP {{ lg.name }} trên tài khoản {{ lg.account }}. Đang cập nhật bảng…</p></div>
+  <p><a class="btn" href="{{ done_to }}">Đóng</a></p>
+{% else %}
+  <p class="banner warn small">{% if state == 'cancelled' %}Lượt đăng nhập đã huỷ.{% elif state == 'expired' %}Lượt đăng nhập đã hết hạn.{% elif state == 'gone' %}Không còn lượt đăng nhập này{% if error %} ({{ error }}){% endif %}.{% else %}Đăng nhập chưa xong{% if lg.error %}: {{ lg.error }}{% endif %}.{% endif %}</p>
+  <div class="row end gap"><a class="btn" href="/mcp#mcp-hub">Đóng</a>{% if lg.name and lg.account %}<a class="btn primary" data-modal href="/mcp/login?name={{ lg.name|urlencode }}&amp;account={{ lg.account|urlencode }}">Đăng nhập lại</a>{% endif %}</div>
+{% endif %}
+{% endif %}

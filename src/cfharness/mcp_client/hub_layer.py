@@ -365,6 +365,9 @@ class HubMcpService:
         self.get(name)
         self.conn.execute("DELETE FROM hub_mcp WHERE name=?", (str(name),))
         self._approval_cache = None
+        from .hub_login import forget
+
+        forget(self.hub, str(name))
         return {"name": name, "removed": True}
 
     def set_enabled(self, name: str, on: bool) -> dict[str, Any]:
@@ -447,15 +450,24 @@ class HubMcpService:
         return out
 
     def matrix(self) -> dict[str, Any]:
-        """Ma trận server × tài khoản: server tầng hub có trong cấu hình claude của tài khoản chưa (`present`/`missing`). Không biết
-        trạng thái đăng nhập OAuth (cần chạy `claude`) — người đăng nhập bằng `claude mcp login` / `/mcp` trên tài khoản đó."""
+        """Ma trận server × tài khoản: server tầng hub có trong cấu hình claude của tài khoản chưa (`present`/`missing`), `logged_in` khi
+        đã đăng nhập OAuth qua popup của hub (mcp_client/hub_login.py — dấu, không chạy `claude` để kiểm)."""
+        from .hub_login import recorded
+
         targets = self._targets()
+        logged = recorded(self.hub)
         rows = []
         for row in self.list():
             if row["mode"] != "accounts":
                 continue
-            rows.append({"server": row["name"], "enabled": row["enabled"],
-                         "accounts": {str(t["id"] or "default"): ("present" if row["name"] in t["servers"] else "missing") for t in targets}})
+            cells: dict[str, str] = {}
+            for t in targets:
+                aid = str(t["id"] or "default")
+                if row["name"] not in t["servers"]:
+                    cells[aid] = "missing"
+                else:  # "logged_in" = đã đăng nhập qua popup của hub (dấu hub_state; đăng nhập ngoài hub vẫn hiện "present")
+                    cells[aid] = "logged_in" if aid in (logged.get(row["name"]) or {}) else "present"
+            rows.append({"server": row["name"], "enabled": row["enabled"], "accounts": cells})
         return {"accounts": [{"id": str(t["id"] or "default"), "label": t["label"]} for t in targets], "servers": rows}
 
     @staticmethod

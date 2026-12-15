@@ -1,0 +1,7 @@
+{#- Popup đăng nhập MCP mở thành trang thường (không JS / mở link trong tab mới) — cùng nội dung _mcp_login_modal.html. -#}
+{% extends "base.html" %}
+{% block title %}Đăng nhập MCP{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Đăng nhập MCP</h1><a href="/mcp#mcp-hub">← Về trang MCP</a></div>
+<section class="card pad">{% include "_mcp_login_modal.html" %}</section>
+{% endblock %}
