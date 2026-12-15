@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable
 
 from ..errors import HubError, NotFound
@@ -108,6 +109,52 @@ class LearningOpsRpc:
         args.append(int(p.get("limit") or 30))
         return [dict(r) for r in self.hub.store.conn.execute(sql, args)]
 
+    def eval_health(self, p: dict[str, Any]) -> dict[str, Any]:
+        """CHỈ ĐỌC: tỉ lệ run eval hỏng theo agent trong `days` ngày (mặc định 14) + phân loại lỗi (chỉ số đếm, không chữ lỗi) và kết quả gate.
+        Eval hỏng 74 % (2026-12, docs/dev-notes/M4-B.md)."""
+        from ..evals.gate import inconclusive_reason
+
+        days = max(1, min(int(p.get("days") or 14), 90))
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat().replace("+00:00", "Z")
+        agent = p.get("agent_id") or p.get("agent")
+        where, args = ["kind='eval'", "queued_at>=?"], [since]
+        if agent:
+            where.append("agent_id=?")
+            args.append(agent)
+        conn = self.hub.store.conn
+        agents: dict[str, dict[str, Any]] = {}
+        for r in conn.execute(f"SELECT agent_id, status, error, fail_code FROM runs WHERE {' AND '.join(where)}", args):
+            a = agents.setdefault(r["agent_id"], {"agent_id": r["agent_id"], "runs": 0, "completed": 0, "failed": 0, "classes": {}})
+            a["runs"] += 1
+            st = r["status"]
+            if st == "completed":
+                a["completed"] += 1
+                continue
+            if st in ("queued", "running", "waiting_human"):
+                continue
+            a["failed"] += 1
+            err = str(r["error"] or "")
+            cls = inconclusive_reason(st, {"error": err, "fail_code": r["fail_code"]}) or st
+            if cls == "failed" and err.startswith("không resume được"):
+                cls = "approval_resume"  # run eval treo chờ duyệt, bản sao đã bị dọn khi được duyệt
+            a["classes"][cls] = a["classes"].get(cls, 0) + 1
+        gw, ga = ["created_at>=?"], [since]
+        if agent:
+            gw.append("agent_id=?")
+            ga.append(agent)
+        for r in conn.execute(f"SELECT agent_id, status, reason FROM eval_runs WHERE {' AND '.join(gw)}", ga):
+            a = agents.setdefault(r["agent_id"], {"agent_id": r["agent_id"], "runs": 0, "completed": 0, "failed": 0, "classes": {}})
+            g = a.setdefault("gates", {})
+            k = "inconclusive" if str(r["reason"] or "").startswith("inconclusive:") else r["status"]
+            g[k] = g.get(k, 0) + 1
+        out = []
+        for a in sorted(agents.values(), key=lambda x: (-x["failed"], x["agent_id"])):
+            done = a["completed"] + a["failed"]
+            a["failure_rate"] = round(a["failed"] / done, 4) if done else None
+            a.setdefault("gates", {})
+            out.append(a)
+        return {"days": days, "since": since, "agents": out}
+
     def eval_show(self, p: dict[str, Any]) -> dict[str, Any]:
         ref = _req(p, "id")
         r = self.hub.store.conn.execute("SELECT * FROM eval_runs WHERE id LIKE ? ORDER BY created_at DESC LIMIT 1", (ref + "%",)).fetchone()
@@ -171,6 +218,7 @@ class LearningOpsRpc:
             "eval.batch": self.eval_batch,
             "eval.list": self.eval_list,
             "eval.show": self.eval_show,
+            "eval.health": self.eval_health,  # CHỈ ĐỌC: tỉ lệ run eval hỏng theo agent (2026-12)
             "eval.style": self.eval_style,  # CHỈ ĐỌC: chấm phong cách câu trả lời thật (evals/style_report.py)
             "digest.run": lambda p: self.ops.digest.run(since=p.get("since"), agent_id=p.get("agent_id"), send=not p.get("no_send")),
             "digest.list": lambda p: self.ops.digest.list(int(p.get("limit") or 20)),

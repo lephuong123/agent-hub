@@ -25,7 +25,7 @@ METHOD_CAPS: Mapping[str, C] = {
     "account.check": C.MANAGE_AI_PROVIDER, "account.list": C.READ, "agent.get": C.READ, "agent.list": C.READ, "agent.revisions": C.READ,
     "approval.get": C.READ, "approval.list": C.READ, "approval.profile": C.READ, "approval.stats": C.READ, "config.get": C.READ,
     "curation.detect": C.READ, "curation.list": C.READ, "curation.show": C.READ, "curation.status": C.READ, "curator.status": C.READ,
-    "digest.list": C.READ, "digest.show": C.READ, "estop.get": C.READ, "eval.list": C.READ, "eval.show": C.READ, "eval.style": C.READ,
+    "digest.list": C.READ, "digest.show": C.READ, "estop.get": C.READ, "eval.list": C.READ, "eval.show": C.READ, "eval.style": C.READ, "eval.health": C.READ,
     "events.query": C.READ, "feedback.list": C.READ, "file.read": C.READ, "filehub.lane_status": C.READ, "filehub.link": C.READ,
     "filehub.list": C.READ, "filehub.status": C.READ, "golden.candidates": C.READ, "golden.list": C.READ, "golden.show": C.READ,
     "golden.suggestion_show": C.READ, "golden.suggestions": C.READ, "guard.grant.list": C.READ, "guard.integrity.check": C.READ,
