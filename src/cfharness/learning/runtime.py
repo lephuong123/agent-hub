@@ -76,10 +76,17 @@ def system_prompt_for(hub: "Hub", run: dict[str, Any], agent: dict[str, Any]) ->
 
     text = build_system_prompt(agent["id"], soul, blocks, charter=team_charter(hub, run.get("team_id")), browser=effective_mode(agent, hub.config),
                                cli_ref=_manager_cli_ref(hub, agent["id"]), shared_folders=_shared_folders(hub), pdf_note=_pdf_note(hub),
-                               workspace_rules=_workspace_rules(hub, run, agent))
+                               workspace_rules=_workspace_rules(hub, run, agent), long_commands=_heavy_enforced(hub))
     _warn_if_large(hub, agent["id"], text)
     save_prompt(hub, text)
     return text, info
+
+
+def _heavy_enforced(hub: "Hub") -> bool:
+    try:
+        return bool(hub.config.get("workspace.heavy.enforce"))
+    except KeyError:
+        return False
 
 
 def _warn_if_large(hub: "Hub", agent_id: str, text: str) -> None:

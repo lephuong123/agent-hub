@@ -1786,6 +1786,15 @@ class BashAnalyzer:
 
     def unwrap(self, base: str, words: list[shell.Word]) -> list[shell.Word] | None:
         args = words[1:]
+        if base in _names.HUB_CLI_NAMES:
+            # `cfharness slot run -- <lệnh>` chạy <lệnh> sau khi có slot (slots.py) → phân loại CHÍNH <lệnh>, không phải "cfharness"
+            # (không thì bọc bất kỳ lệnh nào vào slot run là lách được guard)
+            from .heavy import _is_slot_run
+
+            j = _is_slot_run(base, [a.text for a in args])
+            if j is not None and j < len(args):
+                return args[j:]
+            return words
         if base in ("sudo", "doas"):
             i = 0
             while i < len(args) and args[i].text.startswith("-"):

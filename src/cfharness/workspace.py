@@ -309,7 +309,7 @@ def _ensure_ignored(wt: Path, name: str) -> bool:
     return True
 
 
-def link_deps(wt_path: str | Path, repo_path: str | Path, mode: str = "link") -> dict[str, Any]:
+def link_deps(wt_path: str | Path, repo_path: str | Path, mode: str = "link", *, cache: Path | None = None) -> dict[str, Any]:
     """Phụ thuộc node của worktree mới (`workspace.deps`): `link` (mặc định) — `package.json` + lockfile giống hệt repo chính và repo
     chính đã có `node_modules` → liên kết `node_modules` sang đó (junction Windows / symlink POSIX); khác → `needs_install=true` (agent
     chạy `npm ci`). `install` → luôn `needs_install`. `none` → không làm gì. Không phải dự án node (không có package.json) → `node=false`.
@@ -333,6 +333,17 @@ def link_deps(wt_path: str | Path, repo_path: str | Path, mode: str = "link") ->
     if why is None and not main_nm.is_dir():
         why = "repo chính chưa có node_modules"
     if why is not None:
+        hit = _cache_hit(wt, cache)
+        if hit is not None:  # lockfile khác repo chính nhưng cache dùng chung đã có bản cài khớp (deps_cache.py) → liên kết, không cài
+            try:
+                _make_dir_link(hit, nm)
+            except OSError as e:
+                out.update(needs_install=True, reason=f"không tạo được liên kết node_modules: {e}"[:200])
+                return out
+            out.update(linked=True, target=str(hit), cache=True)
+            if _ensure_ignored(wt, "node_modules"):
+                out["excluded"] = True
+            return out
         out.update(needs_install=True, reason=why)
         return out
     target = Path(os.path.realpath(main_nm))
@@ -345,6 +356,32 @@ def link_deps(wt_path: str | Path, repo_path: str | Path, mode: str = "link") ->
     if _ensure_ignored(wt, "node_modules"):
         out["excluded"] = True
     return out
+
+
+def _cache_hit(wt: Path, cache: Path | None) -> Path | None:
+    """`node_modules` trong cache dùng chung khớp lockfile của `wt` (deps_cache.py) hoặc None. Không bao giờ cài."""
+    if cache is None:
+        return None
+    from . import deps_cache
+
+    try:
+        lf = deps_cache.lockfile_of(wt)
+        if lf is None or deps_cache.uncacheable(wt, lf) or not deps_cache._same_volume(wt, cache):
+            return None
+        key = deps_cache.deps_key(wt, lf)
+        return (cache / key / "node_modules") if deps_cache._ready(cache, key) else None
+    except OSError:
+        return None
+
+
+def _deps_cache_dir(hub: Any) -> Path | None:
+    from . import deps_cache
+
+    cfg = getattr(hub, "config", None)
+    try:
+        return deps_cache.cache_dir(cfg) if cfg is not None else None
+    except Exception:  # best-effort: cấu hình hỏng không được làm hỏng việc tạo worktree
+        return None
 
 
 def deps_status(wt_path: str | Path, repo_path: str | Path, mode: str = "link") -> dict[str, Any]:
@@ -518,7 +555,7 @@ def ensure_worktree_meta(hub: Any, repo: str, branch: str, base: str | None = No
     meta["owned"] = True
     register_worktree(getattr(hub, "store", None), meta)
     try:
-        meta["deps"] = link_deps(wp, root, mode)
+        meta["deps"] = link_deps(wp, root, mode, cache=_deps_cache_dir(hub))
     except OSError as e:  # không để lỗi liên kết làm hỏng việc tạo task — agent tự cài
         log.warning("worktree: link_deps lỗi cho %s", wp, exc_info=True)
         meta["deps"] = {"mode": mode, "node": True, "linked": False, "needs_install": True, "reason": str(e)[:200]}

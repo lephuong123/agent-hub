@@ -233,7 +233,7 @@ def test_task_stores_worktree_metadata(hub, repo):
 def test_task_needs_install_warning(hub, repo):
     hub.config.set("workspace.deps", "install")
     t = hub.tasks.create({"title": "C", "body": "x", "assignee": "c1", "worktree": {"repo": str(repo), "branch": "feat/i"}})
-    assert any("npm ci" in w for w in t["warnings"])
+    assert any("deps ensure" in w for w in t["warnings"])
 
 
 def test_old_path_b_converted_to_hub_worktree(hub, repo):

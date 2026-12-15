@@ -26,7 +26,7 @@ The owner can run these `cfharness` commands in a terminal. You cannot run them 
 """
 
 _SKIP_FLAGS = {"-h", "--help", "--json", "--home"}
-_SKIP_CMDS = {"hook", "realm", "portal", "studio"}  # hook: lệnh nội bộ (claude CLI gọi); realm/portal: chỉ root/user dịch vụ của hệ; studio: chỉ admind gọi qua sudo — chủ hub/điều phối viên không gõ
+_SKIP_CMDS = {"hook", "realm", "portal", "studio", "slot"}  # slot: agent tự bọc lệnh nặng trong Bash, chủ hub không cần gõ; hook: lệnh nội bộ (claude CLI gọi); realm/portal: chỉ root/user dịch vụ của hệ; studio: chỉ admind gọi qua sudo — chủ hub/điều phối viên không gõ
 
 
 def _subparsers(p: argparse.ArgumentParser) -> argparse._SubParsersAction | None:  # type: ignore[name-defined]
@@ -47,7 +47,10 @@ def _args(p: argparse.ArgumentParser, with_flags: bool = True) -> str:
             continue
         if not a.option_strings:
             name = f"<{a.dest}>"
-            out.append(f"[{name}...]" if a.nargs in ("*", "?", argparse.REMAINDER) else (f"{name}..." if a.nargs == "+" else name))
+            if a.nargs == "?":
+                out.append(f"[{name}]")
+            else:
+                out.append(f"[{name}...]" if a.nargs in ("*", argparse.REMAINDER) else (f"{name}..." if a.nargs == "+" else name))
             continue
         flag = max(a.option_strings, key=len)
         if flag in _SKIP_FLAGS:

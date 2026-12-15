@@ -1085,6 +1085,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_hub_transfer_parsers(sub, common)
 
+    # node_modules dùng chung theo lockfile + slot lệnh nặng: cfharness deps …, cfharness slot … (deps_cli.py) — chạy cục bộ, không cần daemon
+    from .deps_cli import add_parsers as _add_deps_parsers
+
+    _add_deps_parsers(sub, common)
+
     # worktree của task do hub tạo: cfharness worktree list|clean [--dry-run] (worktree_cli.py, housekeeping.py) — chỉ người
     from .worktree_cli import add_parsers as _add_worktree_parsers
 

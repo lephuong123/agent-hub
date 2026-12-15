@@ -252,6 +252,21 @@ và kết quả spike: `docs/dev-notes/chrome.md`.
   phải duyệt, metadata đám mây bị cấm); click/gõ/form = ghi nhật ký (profile `strict`: hỏi bạn); `javascript_tool`, tải file/ảnh lên
   trang = **luôn hỏi bạn**. Ghi đè: `cfharness mcp annotate claude-in-chrome '<tool>' --not-destructive|--read-only|--destructive|--clear`.
 
+## Lệnh nặng và node_modules dùng chung
+
+Nhiều agent chạy song song trên một máy hay cùng `npm ci`/build một lúc. Hub điều phối việc này:
+
+```bash
+cfharness deps ensure .          # node_modules khớp lockfile: nối tới bản cài trong cache, chưa có thì cài một lần rồi cache
+cfharness deps status --all      # các bản cài trong cache (~/.cache/cfharness-deps, đổi: workspace.deps_cache.dir — cùng ổ với worktree)
+cfharness deps gc                # xoá bản cài không còn worktree dùng và lâu không dùng (mặc định 14 ngày)
+cfharness slot run -- npm run build   # chờ slot trống rồi chạy (tối đa workspace.heavy.slots lệnh nặng cùng lúc, mặc định 2)
+cfharness slot status
+```
+
+Guard từ chối lệnh nặng (cài phụ thuộc, build, test có coverage) không đi qua `slot run`, và `npm install/ci/…` trong thư mục có
+`node_modules` dùng chung (đổi phụ thuộc: `npm install <gói> --package-lock-only` rồi `deps ensure` lại). Tắt: `workspace.heavy.enforce false`.
+
 ## Bố cục `HUB_HOME`
 
 ```
@@ -260,6 +275,7 @@ agents/<id>/{config.yaml, SOUL.md, MEMORY.md, USER.md, skills/, .archive/, runti
 runs/<run_id>.jsonl.gz (stdout thô)  runs/<run_id>.stderr.log
 trash/agents/<id>__<ts>/   (xoá mềm, giữ 30 ngày)
 logs/hub.log (JSON lines, xoay vòng)
+slots/heavy/slot-<i>.{lock,json}   (slot lệnh nặng: khoá hệ điều hành + người đang giữ)
 ```
 
 ## Kiểm thử

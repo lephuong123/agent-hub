@@ -10,6 +10,16 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ## Chưa phát hành
 
+### Task chạy nhanh hơn: cài phụ thuộc một lần, giới hạn lệnh nặng chạy cùng lúc
+Đo trên máy thật (tuần 07–14/12): run dài chủ yếu đứng chờ `npm ci` (6–30 phút mỗi lần, lặp lại ở mỗi worktree và mỗi lần chạy lại), build, test có coverage, và vòng `sleep` chờ log; có lúc 12 run cùng cài/build một lúc.
+- **`cfharness deps ensure .`** — `node_modules` dùng chung theo lockfile: lockfile đã từng cài thì chỉ nối liên kết (vài giây); lockfile mới thì cài một lần rồi đưa vào cache cho các worktree sau. Cache ở `~/.cache/cfharness-deps` (`workspace.deps_cache.dir`, phải cùng ổ đĩa với worktree). Xem/dọn: `cfharness deps status [--all]`, `cfharness deps gc`. Worktree do hub tạo tự nối vào cache khi đã có bản cài khớp.
+- **`cfharness slot run -- <lệnh>`** — tối đa `workspace.heavy.slots` (mặc định 2) lệnh nặng chạy cùng lúc trên máy, lệnh sau chờ; `cfharness slot status` xem ai đang giữ.
+- **Guard chặn cứng** (kể cả agent trust full; tắt: `workspace.heavy.enforce: false`): lệnh nặng (cài phụ thuộc, build, test có coverage) không bọc `slot run`, và `npm install/ci/…` trong thư mục có `node_modules` dùng chung của cache (cho phép `--package-lock-only`). Lệnh bên trong `slot run --` được guard phân loại như chính nó.
+- System prompt của agent thêm mục "Long and heavy commands": chạy lệnh dài bằng `run_in_background` thay vì vòng `sleep`, dùng `deps ensure` thay `npm ci`.
+- Khối "CLI reference" của điều phối viên: bỏ `slot` (chỉ agent dùng), tham số vị trí tùy chọn hiển thị `[<x>]` thay vì `[<x>...]` (đúng hơn và ngắn hơn, giữ prompt trong ngân sách).
+
+**Lưu ý khi cập nhật:** agent đang có thói quen `npm ci`/`npm run build` trực tiếp sẽ bị từ chối một lần kèm hướng dẫn rồi tự bọc lại. Cache có thể lớn (mỗi lockfile của lighthousewebapp ~1 GB): chạy `cfharness deps gc` định kỳ.
+
 ---
 
 ## v0.2.52 — 2026-12-14

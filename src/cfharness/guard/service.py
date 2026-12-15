@@ -1215,6 +1215,18 @@ class GuardService:
             log.exception("không phát được sandbox.network_request")
         return {**res, "decision": decision}
 
+    def heavy_check(self, run: dict[str, Any], channel: str, tool_name: str, tool_input: dict[str, Any], ctx: GuardContext) -> dict[str, Any] | None:
+        """Lệnh nặng không qua `cfharness slot run` / npm đổi node_modules dùng chung của cache (guard/heavy.py). None = đi tiếp;
+        dict = deny NGAY (điều phối tài nguyên máy, không mở approval; trust full cũng chịu)."""
+        from . import heavy
+
+        hit = heavy.check(self.hub, run, tool_name, tool_input, str(ctx.cwd))
+        if hit is None:
+            return None
+        v = Verdict("uncertain", hit["rule"], "system", hit["reason"][:500], [hit.get("cwd") or ""])
+        self._record(run, channel, tool_name, tool_input, v, "deny")
+        return {"decision": "deny", "reason": hit["message"], "heavy_denied": hit["rule"]}
+
     async def check(self, p: dict[str, Any]) -> dict[str, Any]:
         run_id = str(p.get("run_id") or "")
         channel = str(p.get("channel") or "hook")
@@ -1233,6 +1245,9 @@ class GuardService:
         lease = self.lease_check(run, channel, tool_name, tool_input, ctx)  # điều phối file chung — TRƯỚC lối tắt trust (như khoá Chrome)
         if lease is not None:
             return lease
+        heavy = self.heavy_check(run, channel, tool_name, tool_input, ctx)  # slot lệnh nặng / node_modules dùng chung — cũng TRƯỚC trust
+        if heavy is not None:
+            return heavy
         trust = self.run_trusted(run)
         if trust is not None:
             return self._allow_trusted(run, channel, tool_name, tool_input, ctx, trust)
