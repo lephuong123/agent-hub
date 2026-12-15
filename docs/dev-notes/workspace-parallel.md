@@ -194,9 +194,9 @@ thuộc vùng luồng D. `commits_made` của diff phản ánh mọi commit trê
   nó không vào nhánh tích hợp); lý do `conflict` → như cũ (comment + chờ khoá). `ensure_integration` chạy `git worktree prune` trước khi
   dựng lại worktree tích hợp bị xoá tay.
 - **Nhập hub**: `_adjust_db` xoá bảng `file_leases` (trạng thái tạm của máy cũ, như `repo_locks_shared`), báo `file_leases_cleared`.
-- **Lease trên vòng lặp sự kiện**: `leases.HASH_MAX_BYTES` hạ 20 MB → 2 MB (file lớn hơn dùng chữ ký size+mtime). TODO: `GuardService.check`
-  vẫn băm file (≤ 2 MB) và chạy `git diff --cached` (timeout 10 s, chỉ với `git commit` không đường dẫn) ĐỒNG BỘ — nên chuyển sang
-  `asyncio.to_thread` khi tách phần đọc DB khỏi phần I/O.
+- **Lease trên vòng lặp sự kiện**: `leases.HASH_MAX_BYTES` hạ 20 MB → 2 MB (file lớn hơn dùng chữ ký size+mtime). `GuardService.check`
+  băm file (≤ 2 MB) và chạy `git diff --cached` trong thread (`leases.io_needed` → `run_io`, 2026-12 — `perf-monitor.md` "Dọn event loop");
+  `hook.observe` → `after_write` vẫn băm đồng bộ.
 - Test: `tests/test_workspace_parallel_worktree.py` (metadata giả, -D, nhánh legacy, khoá chia sẻ), `…_integrate.py` (khoá độc quyền,
   fast-forward bị khoá, git treo, ghép tay dở, cô lập thất bại, prune), `…_leases.py` (nhập hub, ngưỡng băm).
 

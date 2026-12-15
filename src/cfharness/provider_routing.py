@@ -309,10 +309,11 @@ class ProviderRouting:
                 return True
         return False
 
-    def p01_waiting(self) -> bool:
-        """P0/P1 đang chờ Ollama: run ollama không-P2 trong hàng đợi, hoặc task chờ slot (`provider_busy|external_busy`)."""
+    def p01_waiting(self, queue: list[str] | None = None) -> bool:
+        """P0/P1 đang chờ Ollama: run ollama không-P2 trong hàng đợi, hoặc task chờ slot (`provider_busy|external_busy`).
+        `queue` = ảnh chụp hàng đợi (RunManager.tick chụp trước vòng lặp, tính lười); None = hàng đợi hiện tại."""
         rm = self.hub.runs
-        for rid in list(rm.queue):
+        for rid in list(rm.queue if queue is None else queue):
             r = self.hub.store.get_run(rid)
             if r is not None and r["status"] == "queued" and run_provider(r) == "ollama" and not is_p2(r):
                 return True

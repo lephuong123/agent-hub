@@ -173,6 +173,22 @@ class RegressionMonitor:
              f"AND status IN ({','.join('?' for _ in DONE_STATUSES)}) LIMIT 1")
         return self.hub.store.conn.execute(q, (agent_id, after, *WORK_KINDS, *DONE_STATUSES)).fetchone() is not None
 
+    def _watch_state(self, agent_id: str) -> tuple[list[dict[str, Any]], str | None, bool]:
+        """(entry đang theo dõi mới → cũ, lần rollback gần nhất, có run làm việc trong cửa sổ không) — CHỈ đọc (luồng đọc)."""
+        conn = self.hub.store.conn
+        watches = [dict(r) for r in conn.execute(
+            "SELECT * FROM regression_watch WHERE agent_id=? AND status='watching' ORDER BY applied_at DESC", (agent_id,))]
+        last_rb = conn.execute("SELECT MAX(updated_at) FROM regression_watch WHERE agent_id=? AND status='rolled_back'", (agent_id,)).fetchone()[0]
+        has_work = bool(watches) and self._has_work_since(agent_id, max(min(w["applied_at"] for w in watches), last_rb or ""))
+        return watches, last_rb, has_work
+
+    def _window_metrics(self, agent_id: str, applied: str, last_rb: str | None, watch_runs: int, base_days: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Số đo cửa sổ sau entry + mốc trước entry — CHỈ đọc (luồng đọc)."""
+        window_runs = self._runs(agent_id, after=max(applied, last_rb or ""), limit=watch_runs)
+        ad = _parse(applied) or datetime.now(timezone.utc)
+        base_runs = self._runs(agent_id, after=iso(ad - timedelta(days=base_days)), before=applied)
+        return self.metrics(window_runs), self.metrics(base_runs)
+
     async def check_agent(self, agent_id: str) -> list[dict[str, Any]]:
         """Kiểm mọi entry đang theo dõi của agent. Trả danh sách hành động (rollback/passed)."""
         await self.sync_watches(agent_id)
@@ -180,19 +196,15 @@ class RegressionMonitor:
         watch_runs = int(cfg.get("watch_runs", 10))
         base_days = int(cfg.get("baseline_days", 7))
         conn = self.hub.store.conn
-        watches = [dict(r) for r in conn.execute(
-            "SELECT * FROM regression_watch WHERE agent_id=? AND status='watching' ORDER BY applied_at DESC", (agent_id,))]
-        last_rb = conn.execute("SELECT MAX(updated_at) FROM regression_watch WHERE agent_id=? AND status='rolled_back'", (agent_id,)).fetchone()[0]
+        # phần ĐỌC (danh sách theo dõi, run cửa sổ/mốc, signal correction) chạy trên luồng đọc — vòng nền kiểm mọi agent có entry
+        # đang theo dõi; trước đây mọi truy vấn chạy trên event loop (faults.log: `regression._runs`/`metrics`/`check_agent`)
+        watches, last_rb, has_work = await self.hub.store.read(self._watch_state, agent_id)
         actions: list[dict[str, Any]] = []
-        if not watches or not self._has_work_since(agent_id, max(min(w["applied_at"] for w in watches), last_rb or "")):
+        if not watches or not has_work:
             return actions  # cửa sổ mọi entry đều rỗng (vd. điều phối viên: chỉ run `manager`) → không có gì để đo
         for w in watches:
             await asyncio.sleep(0)  # nhường event loop: RPC/chat không phải chờ cả lượt kiểm
-            applied = w["applied_at"]
-            window_runs = self._runs(agent_id, after=max(applied, last_rb or ""), limit=watch_runs)
-            ad = _parse(applied) or datetime.now(timezone.utc)
-            base_runs = self._runs(agent_id, after=iso(ad - timedelta(days=base_days)), before=applied)
-            win, base = self.metrics(window_runs), self.metrics(base_runs)
+            win, base = await self.hub.store.read(self._window_metrics, agent_id, w["applied_at"], last_rb, watch_runs, base_days)
             viol = evaluate(win, base, cfg, unevaluated=bool(w.get("unevaluated")))
             conn.execute("UPDATE regression_watch SET observed=?, baseline=?, updated_at=? WHERE entry_id=?",
                          (json.dumps(win), json.dumps(base), now_iso(), w["entry_id"]))
@@ -262,11 +274,14 @@ class RegressionMonitor:
 
     async def check_all(self) -> list[dict[str, Any]]:
         await self.sync_watches()
-        agents = {r[0] for r in self.hub.store.conn.execute("SELECT DISTINCT agent_id FROM regression_watch WHERE status='watching'")}
+        agents = await self.hub.store.read(self._watching_agents)
         out = []
         for a in sorted(agents):
             out += await self.check_agent(a)
         return out
+
+    def _watching_agents(self) -> set[str]:
+        return {r[0] for r in self.hub.store.conn.execute("SELECT DISTINCT agent_id FROM regression_watch WHERE status='watching'")}
 
     def list(self, agent_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
         where, args = [], []

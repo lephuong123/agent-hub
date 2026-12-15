@@ -583,8 +583,16 @@ class RunManager:
             prov_active["ollama"] = prov_active.get("ollama", 0) + routing.active_local()
         from .provider_routing import is_p2
 
-        # chụp TRƯỚC vòng lặp: run bị bỏ qua trong tick này rời `self.queue` tạm thời (danh sách `skipped`)
-        p01_waiting = bool(routing is not None and self.queue and routing.enabled() and routing.p01_waiting())
+        # chụp TRƯỚC vòng lặp: run bị bỏ qua trong tick này rời `self.queue` tạm thời (danh sách `skipped`). Tính LƯỜI — chỉ khi gặp
+        # run P2 ollama đầu tiên (đa số tick không có): `p01_waiting` gọi `get_run` cho cả hàng đợi + một truy vấn `tasks` trên
+        # event loop ở MỖI tick (faults.log 2026-12-14). Kết quả y như chụp trước vòng lặp: hàng đợi tại lúc chụp được giữ lại.
+        p01_snapshot = list(self.queue) if routing is not None and self.queue else []
+        p01_cache: list[bool] = []
+
+        def p01_waiting() -> bool:
+            if not p01_cache:
+                p01_cache.append(bool(p01_snapshot and routing is not None and routing.enabled() and routing.p01_waiting(p01_snapshot)))
+            return p01_cache[0]
         skipped: list[str] = []
         while self.queue and (limit is None or len(self.active) < limit):
             rid = self.queue.popleft()
@@ -600,7 +608,7 @@ class RunManager:
                 continue
             if prov == "ollama" and routing is not None and is_p2(run):
                 # PR4 (§4.2): việc nền (P2) chỉ lấy slot khi không có P0/P1 nào đang chờ Ollama
-                if p01_waiting:
+                if p01_waiting():
                     self.queue_wait[rid] = "provider_busy"
                     skipped.append(rid)
                     continue

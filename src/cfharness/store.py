@@ -1592,6 +1592,14 @@ class Store:
         args.append(limit)
         return [self._row("runs", r) for r in self.conn.execute(sql, args)]  # type: ignore[misc]
 
+    def last_activity_at(self) -> str | None:
+        """Mốc hoạt động run gần nhất = `MAX(COALESCE(ended_at, queued_at))` trên `runs`, tính bằng hai câu dùng index (`runs_ended`):
+        biểu thức COALESCE không có index nên câu gốc quét cả bảng `runs` (~1,3 s trên hub 100 MB) — đứng loop ở mỗi lượt curation."""
+        ended = self.conn.execute("SELECT MAX(ended_at) FROM runs").fetchone()[0]
+        queued = self.conn.execute("SELECT MAX(queued_at) FROM runs WHERE ended_at IS NULL").fetchone()[0]
+        vals = [v for v in (ended, queued) if v is not None]
+        return max(vals) if vals else None
+
     def cost_since(self, since: datetime, agent_id: str | None = None) -> float:
         """Tổng chi phí run kết thúc từ `since`. Dùng index `runs_ended` / `runs_agent_ended` (v32) — không quét bảng."""
         if agent_id:

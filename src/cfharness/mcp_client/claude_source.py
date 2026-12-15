@@ -231,7 +231,9 @@ def account_config_dir(hub: Any, account_id: str | None = None) -> tuple[str | N
     if not aid or aid in (MACHINE, CUSTOM):
         return aid, None
     if acc is not None:
-        acc.get(aid)  # NotFound nếu không có tài khoản này
+        # NotFound nếu không có tài khoản này — chỉ tra dòng (KHÔNG `acc.get`: dựng cả Account kèm chi phí hôm nay = 2 truy vấn `runs`,
+        # chạy ở mọi guard.check qua `hub_mcp_servers`)
+        acc._require_row(aid)
         return aid, acc.config_dir(aid)
     return aid, None  # pragma: no cover
 
