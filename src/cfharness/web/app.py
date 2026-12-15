@@ -1668,7 +1668,11 @@ async def _tab_accounts(request: Request) -> dict[str, Any]:
     status = await rpc(request, "hub.status")
     # khối "Tài khoản Claude" (web/account_pages.py) + công tắc connector (main #235) + thẻ ChatGPT (Codex)/Grok vẽ NGAY từ cache
     groups = _settings.view(await rpc(request, "config.get") or {})["groups"]
-    return {"status": status, **await _account_pages.accounts_ctx(request, status), **await _rt_account_pages.ctx(request),
+    acct = await _account_pages.accounts_ctx(request, status)
+    rt = await _rt_account_pages.ctx(request)
+    # lưới thẻ + popup (web/accounts_popup.py, plan-parallel-perf-mcp-accounts §D.4): thẻ mỗi loại, gợi ý đổi tài khoản, popup mở sẵn
+    grid = await _accounts_popup.grid_ctx(request, status, acct, rt)
+    return {"status": status, **acct, **rt, **grid,
             "conn_group": next((g for g in groups if g["id"] == "connectors"), None),
             "groups": [g for g in groups if g["id"] == "runtimes"], "cfg_local": _local(request)}
 
@@ -2687,6 +2691,7 @@ def create_app(paths: HubPaths, *, auth: WebAuth | None = None, host: str = "127
         Route("/audit", audit_page),
         *_debug_routes(),  # /logs "Nhật ký hệ thống" + /trace/{id} — chỉ đọc (web/debug_pages.py, L6)
         Route("/settings", settings_index),
+        *_accounts_popup.routes(),  # /settings/accounts/m/<popup> — popup tài khoản AI (lưới thẻ, PR-D3) + URL cũ (TRƯỚC /settings/{tab})
         Route("/settings/{tab}", settings_tab),
         Route("/do/{name}", do_action, methods=["POST"]),
         Route("/sse/run/{id}", sse_run),
@@ -2753,6 +2758,8 @@ _account_pages.register_actions(ACTIONS, Action, _req)
 from . import runtime_account_pages as _rt_account_pages  # noqa: E402
 
 _rt_account_pages.register_actions(ACTIONS, Action, _req)
+# Lưới thẻ + popup Tài khoản AI (PR-D3): chỉ GET + RPC đọc; ghi vẫn qua các ACTIONS ở trên
+from . import accounts_popup as _accounts_popup  # noqa: E402
 
 # Nút "Cập nhật hệ thống" (updater.py): update_start + thẻ ở đầu Cài đặt, trang /update
 from . import update_pages as _update_pages  # noqa: E402

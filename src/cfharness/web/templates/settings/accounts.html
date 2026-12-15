@@ -1,8 +1,42 @@
 {% extends "settings/_layout.html" %}
+{% import "_macros.html" as m with context %}
 {% block title %}Tài khoản AI · Cài đặt{% endblock %}
 {% block h1 %}Tài khoản AI{% endblock %}
 {% block sub %}Tài khoản agent dùng để chạy: Claude (connector claude.ai theo từng tài khoản), ChatGPT (Codex), Grok, model local (Ollama).{% endblock %}
-{% block body %}{% include "_accounts.html" %}
+{% block body %}
+{#- Lưới thẻ + popup (web/accounts_popup.py, PR-D3). Popup = <dialog id="modal-dlg"> của base.html; nội dung = /settings/accounts/m/<view>. -#}
+{% if acct_autoopen %}<div hidden data-modal-autoopen="{{ acct_autoopen }}"></div>{% endif %}
+{% for s in acct_suggest %}
+<div class="banner warn acct-suggest" id="acct-suggest-{{ s.kind }}">{{ m.icon('alert') }}
+  <span>Tài khoản {{ s.label }} «{{ s.current.label }}» hết hạn mức{% if s.until %} tới {{ s.until }}{% endif %} — tài khoản <b>«{{ s.target.label }}»</b> còn hạn mức.
+    Hub không tự đổi; bấm nếu muốn chuyển.</span>
+  <a class="btn sm primary" data-modal href="{{ murl('use', kind=s.kind, id=s.target.id) }}">{{ m.icon('refresh') }}<span>Dùng «{{ s.target.label }}»</span></a>
+</div>
+{% endfor %}
+<div class="acct-grid" id="acct-grid">
+  {% for c in acct_cards %}
+  <section class="card acct-card {{ 'attention' if c.gate or c.tone == 'danger' }}" id="acct-card-{{ c.kind }}">
+    <div class="card-head"><h2>{{ m.icon('bot') }} {{ c.label }}</h2><span class="pill {{ c.tone }}">{{ c.status }}</span></div>
+    <p class="small acct-card-active">{% if c.local %}Model: {% else %}Đang dùng: {% endif %}<b>{{ c.active.label if c.active else '—' }}</b>
+      {% if c.accounts|length > 1 %}<span class="muted">· {{ c.accounts|length }} tài khoản</span>{% endif %}</p>
+    {% if c.windows %}<div class="acct-quota">{% for w in c.windows %}
+      <label class="small">{{ w.label }} <span class="muted">{{ w.pct }}%{% if w.resets %} · đặt lại {{ w.resets }}{% endif %}</span>
+        <meter min="0" max="100" low="70" high="90" optimum="0" value="{{ w.pct }}">{{ w.pct }}%</meter></label>{% endfor %}</div>
+    {% else %}<p class="muted small acct-quota-none">{% if c.local %}Không giới hạn hạn mức (chạy trên máy).{% else %}Hạn mức: chưa biết (hiện sau run đầu tiên).{% endif %}</p>{% endif %}
+    <p class="small">Hôm nay: <b>{{ c.runs_today }}</b> run · {% if c.local %}0 USD (local){% elif c.cost_today %}{{ c.cost_today|cost }}{% elif c.runs_today %}gói thuê bao{% else %}—{% endif %}</p>
+    <div class="row gap wrap-row acct-card-actions">
+      <a class="btn sm" data-modal href="{{ murl('manage', kind=c.kind) }}">{{ m.icon('settings') }}<span>Quản lý</span></a>
+      <a class="btn sm ghost" data-modal href="{{ murl('usage', key=c.active_key, label=(c.active.label if c.active else c.label)) }}">{{ m.icon('graph') }}<span>Chi tiết sử dụng</span></a>
+      {% if c.can_add %}<a class="btn sm ghost" data-modal href="{{ murl('add', kind=c.kind) }}">{{ m.icon('plus') }}<span>Thêm</span></a>{% endif %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
+<div class="row end gap acct-grid-foot"><a class="btn primary" data-modal href="{{ murl('add') }}">{{ m.icon('plus') }}<span>Thêm tài khoản</span></a></div>
+
+<details class="acct-manage" id="acct-manage" {{ 'open' if acct_manage_open }}>
+  <summary><b>Quản lý chi tiết &amp; cấu hình</b> <span class="muted small">— bảng đầy đủ từng loại, connector claude.ai, đường dẫn CLI, model local</span></summary>
+{% include "_accounts.html" %}
 {% include "_runtime_accounts.html" %}
 <div id="local-model" hx-get="/partials/provider" hx-trigger="load" hx-swap="outerHTML"></div>
 {% import "settings/_cfg.html" as C with context %}
@@ -10,4 +44,5 @@
   <p class="muted small">Sandbox, chế độ hỏi duyệt, cô lập — khoá bảo vệ: {% if cfg_local %}đổi cần xác nhận 2 lần.{% else %}chỉ xem qua link public.{% endif %}
     Đường dẫn CLI, model, effort mặc định: mục <b>Cấu hình</b> trong từng thẻ ở trên.</p>
   {% for g in groups %}{{ C.group(g, "/settings/accounts", open=False) }}{% endfor %}
-</section>{% endblock %}
+</section>
+</details>{% endblock %}
