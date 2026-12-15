@@ -423,6 +423,44 @@ NESTED_LOCAL_ONLY_REASON = ("run local_only không được chạy `claude` lồ
                             "(dữ liệu riêng tư rời máy)")
 
 
+_SED_SHORT_FLAGS = set("nErsuz")
+_SED_LONG_FLAGS = {"--quiet", "--silent", "--regexp-extended", "--posix", "--separate", "--unbuffered", "--null-data", "--debug"}
+_SED_PRINT_SCRIPT = re.compile(r"[0-9$,;!pdnq\s]+")
+
+
+def _sed_print_only(args: list[shell.Word]) -> bool:
+    """`sed` KHÔNG sửa tại chỗ và script chỉ gồm địa chỉ dòng + p/d/n/q (vd `-n 1,400p`, `-n '10,20p;30q'`) = chỉ đọc.
+    Mọi thứ khác (`-i`, `-f`, `w`/`W`/`e`/`r`, `s///w`, địa chỉ regex, script động, cờ lạ) → False → kiểm như lệnh chung.
+    Lý do: claude ghi output tool dài ra `~/.claude/projects/…/tool-results/*.txt` và agent đọc lại bằng `sed -n` —
+    trước đây bị coi là chạm tài nguyên bảo vệ `claude-config` → hỏi người (run eval treo → eval rollback nhầm)."""
+    scripts: list[str] = []  # đối số còn lại sau script = file cần đọc
+    expect_script = False
+    for a in args:
+        if a.dynamic:
+            return False
+        t = a.text
+        if expect_script:
+            scripts.append(t)
+            expect_script = False
+        elif t == "-e" or t == "--expression":
+            expect_script = True
+        elif t.startswith("--expression="):
+            scripts.append(t.split("=", 1)[1])
+        elif t.startswith("-e") and len(t) > 2:
+            scripts.append(t[2:])
+        elif t.startswith("--"):
+            if t not in _SED_LONG_FLAGS:
+                return False
+        elif t.startswith("-") and len(t) > 1:
+            if not set(t[1:]) <= _SED_SHORT_FLAGS:
+                return False
+        elif not scripts:
+            scripts.append(t)
+    if expect_script or not scripts:
+        return False
+    return all(_SED_PRINT_SCRIPT.fullmatch(x) for x in scripts)
+
+
 def classify(tool_name: str, tool_input: dict[str, Any] | None, ctx: GuardContext) -> Verdict:
     v = _classify(tool_name, tool_input, ctx)
     if ctx.local_only and v.rule == "nested_claude":  # PR5 §5.3 — trust full không gỡ (TRUST_NEVER_RULES/STICKY_FORBIDDEN_RULES)
@@ -2203,6 +2241,8 @@ class BashAnalyzer:
         if base in READ_ONLY_CMDS or base in ("gawk", "nawk", "mawk"):
             self.readonly_flags(base, args)
             return
+        if base in ("sed", "gsed") and _sed_print_only(args):
+            return  # `sed -n 1,400p <file>` chỉ đọc (như head/cat) — không rơi vào `generic` → protected_touch giả
         # lệnh chung: kiểm đối số đường dẫn chạm tài nguyên được bảo vệ
         self.generic(base, args, unknown_targets)
 

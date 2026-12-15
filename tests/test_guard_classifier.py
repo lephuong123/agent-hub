@@ -1067,3 +1067,20 @@ def test_powershell_benign_not_held(env, cmd):
 def test_powershell_delete_of_run_created_file_is_free(env):
     assert not held(bash(env, "Remove-Item -Recurse -Force build"))  # thư mục run TỰ tạo — như `rm -rf build`
     assert not held(bash(env, "Remove-Item tmp-run.log"))
+
+
+def test_sed_print_only_reads_protected_path(env):
+    """Run eval treo (le_fbe8e9e280a2 bị eval rollback nhầm): agent đọc output tool dài claude ghi ra
+    `~/.claude/projects/…/tool-results/*.txt` bằng `sed -n` → trước đây `protected_touch` (destructive) → hỏi người."""
+    h = str(env["home"])
+    f = f"{h}/.claude/projects/-x/s1/tool-results/b19.txt"
+    for cmd in (f"sed -n 1,400p {f}", f"sed -n 1,400p {f} | sed -n 1,10p >/dev/null; grep -n def src/app.py",
+                f"sed -n -e '10,20p;30q' {f}", f"gsed -nE '$p' {f}", f"sed 5q {f}"):
+        v = bash(env, cmd)
+        assert v.verdict == "safe" and not v.forbidden, (cmd, v)
+    # vẫn giữ: sửa tại chỗ, script ghi/chạy lệnh, script từ file, script động
+    for cmd in (f"sed -i 's/a/b/' {f}", f"sed -n '1w /tmp/x' {f}", f"sed 's/a/b/w {h}/.claude/x' {f}",
+                f"sed -f s.sed {f}", f"sed -n \"$X\" {f}", f"sed -n 1e {f}", f"sed -n /x/p {f}"):
+        v = bash(env, cmd)
+        assert held(v) or v.verdict == "write", (cmd, v)
+        assert v.verdict != "safe", (cmd, v)
