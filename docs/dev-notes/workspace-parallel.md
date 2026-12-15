@@ -296,7 +296,54 @@ còn thiếu là run cùng repo chiếm chỗ của agent trong lúc thử lại
 
 **Giới hạn / chưa làm**: phát hiện ghi của Bash là heuristic (script ghi vào repo khác qua biến/đường dẫn tính toán không thấy được — điều phối
 giữa agent hợp tác, không phải an ninh); file nằm thẳng trong thư mục cha khoá đúng thư mục đó; khoá lười đã nhả lúc chờ duyệt không kiểm
-`resume_conflicts` (workspace đa repo không có checkpoint); B2 (worktree tự động cho repo bận) chưa làm.
+`resume_conflicts` (workspace đa repo không có checkpoint); B2 (worktree tự động cho repo bận): xem §G.
+
+## G — Worktree cho mọi việc ghi vào repo đang bận (PR-B2, 2026-12)
+Module `busy_worktree.py` (git thuần, chạy trong thread) + `Integrator` (`dispatch/integrate.py`) + `RunManager.isolator`. Công tắc
+`workspace.isolate_busy` (mặc định **true**; false = chờ khoá như cũ); `workspace.isolate: never` (hub hoặc `policies.isolate` của team) cũng tắt.
+Không migration (trạng thái ở `tasks.workspace.isolation` / `runs.run_opts.isolation`).
+
+- **Task đứng một mình** (không thuộc task gốc tách việc), chưa từng chạy, agent không chỉ đọc, workspace `dir` là repo git (không phải thư
+  mục cha "đa repo"), task không `workspace.isolate=false`: lúc dispatch mà khoá repo đang bị session khác giữ / có run ghi cùng repo đang
+  xếp hàng (`_lock_block` — cùng hàm khoá với run) → lý do `busy`: worktree `cfh/<task id>` tách từ nhánh hiện tại của repo
+  (vướng ref → `cfh/<id>-wt`, `cfharness-wt/<id>`). `workspace.isolation = {root: null, standalone: true, reason: busy, repo, branch,
+  base, origin_path, at}`, event `task.isolated{standalone: true}`. Task chỉ "có task mở khác cùng khoá" (chưa ai giữ khoá) KHÔNG tách —
+  task đầu tiên chạy thẳng trên checkout chính, task sau mới tách (tránh N worktree + N task Merge khi chỉ xếp hàng).
+- **Task đó `done`** → (thread) auto-commit thay đổi chưa commit TRONG worktree + đếm commit so với base → có việc: hub giao task
+  `Merge: <tiêu đề>` (cùng assignee, workspace = checkout chính, `isolate=false`, `merge_for`) — agent merge `--no-ff`, không stash/reset;
+  checkout bẩn / sai nhánh → `task_block`. Không có việc → gỡ worktree. Event `task.branch_ready{branch, base, path, ahead, merge_task_id}`.
+  Task Merge xong + nhánh nằm trong base → gỡ worktree (nhánh hub tạo đã merge → xoá); chưa → ghi chú (không chặn gì).
+- **Run ad-hoc / lịch** (`kind adhoc|schedule`, không task, không resume/run cha, cwd trong repo git, không `worktree`/filehub/chỉ đọc):
+  `RunManager.tick` không lấy được khoá CHÍNH (khoá cwd) → `RunIsolator.maybe_start`: worktree `cfh/<run id>` trong thread, run chờ
+  `queue_wait=isolating`; xong → `cwd` của run = thư mục tương ứng trong worktree, `extra_write_roots` nằm trong repo đổi sang worktree,
+  `run_opts.isolation`, event `run.isolated`, rồi `tick` lại (khoá lấy ĐỒNG BỘ trong tick như mọi run — H-21 giữ nguyên). Run kết thúc
+  (`completed|blocked`) → auto-commit trong worktree (thread), `run_opts.isolation.result {commit, ahead}`, payload `run.completed.isolation`
+  + dòng `[cfharness] … nhánh cfh/<run>` nối vào tóm tắt run (web/Telegram/điều phối viên đều thấy). Run nối tiếp (continue/resume/khôi
+  phục) chạy cùng cwd worktree, mang theo `isolation`, không tách lại. Hub KHÔNG BAO GIỜ commit/stash/merge trên checkout chính.
+- **Git ngoài event loop**: `worktree add` + `link_deps` (+ nhánh tích hợp của task con luồng D, đổi cùng lúc) chạy trong
+  `asyncio.to_thread`; kế hoạch (đọc DB, kiểm `validate_workspace`) và ghi kết quả (sổ worktree, task/run, event) trên loop. Task chờ lý do
+  `isolating`, dispatcher `kick` khi xong. Task con của cùng task gốc: một lần tách mỗi repo cùng lúc (nhánh tích hợp dùng chung); task đứng
+  riêng / run: ≤ 4 lần tách song song mỗi repo. Không có event loop (script) → làm đồng bộ như trước. Tách lỗi: lý do `busy|conflict` → ghi
+  chú + `workspace.isolate=false` (không thử lại mỗi tick) + chờ khoá; `requested|integration|always` → task bị chặn như trước.
+- **Khoá lười** (B1): run trên worktree có cwd = repo (worktree) → không có gốc lười từ cwd; khoá lúc vào hàng và khoá lười đều tính theo gốc
+  WORKTREE (`git rev-parse --show-toplevel`), `extra_write_roots` trong repo đã đổi sang worktree → không bao giờ lấy khoá repo chính
+  (`tests/test_auto_worktree.py::test_isolated_run_does_not_take_main_repo_lock`).
+- **Hoãn**: task gốc nhiều repo (mỗi repo một nhánh tích hợp) — trạng thái `integration` là MỘT dict và gate/finalize/reconcile/fast-forward
+  đều giả định một repo; đổi sang `integrations{repo: …}` cần sửa cả 4 đường + migration dữ liệu task cũ → PR riêng. Hiện tại: task con
+  trên repo thứ hai (tự cô lập vì xung đột) chờ khoá như cũ thay vì lỗi; yêu cầu cô lập tường minh (`isolate: true`/`always`) trên repo thứ hai
+  vẫn bị chặn kèm lý do. Thư mục cha "đa repo": repo con bận chỉ được báo qua khoá lười (agent làm việc khác), chưa tách worktree giữa run.
+
+Bench (`python -m cfharness.dispatch.bench_parallel`, FakeRuntime, máy đang bận, 4 agent, `max_in_progress` 2):
+
+| kịch bản | `--work-s` | knob tắt (tỉ lệ / tường) | knob bật (tỉ lệ / tường) | task tách |
+|---|---|---|---|---|
+| `--scenario same-repo` 12 task / 1 repo (lý thuyết không ràng buộc repo = 6,0) | 0,4 | 0,13 / 6,1 s | 0,27 / 3,0 s | 10 |
+| như trên | 2 | 0,16 / 25,5 s | 0,66 / 6,1 s | 10 |
+| `--workspace repo` 20 task / 6 repo (lý thuyết mỗi repo một người ghi = 5,0) | 0,4 | 0,49 / 3,3 s | 0,44 / 3,7 s | 10 |
+| như trên | 2 | 0,83 / 9,7 s | 0,92 / 8,8 s | 10 |
+
+Với lượt rất ngắn (0,4 s) chi phí tách worktree (~0,15–0,3 s mỗi lần trên máy bận) + task Merge (chạy lần lượt trên checkout chính, chiếm
+chỗ của agent) ăn hết phần lợi ở kịch bản 6 repo; lượt dài hơn (việc thật: phút) thì lợi rõ. `workspace_locked` về 0 ở mọi kịch bản bật knob.
 
 ## Kiểm thử
 `uv run pytest -q` (không gọi claude thật). Mỗi luồng thêm test riêng (`tests/test_workspace_parallel_*.py`). Thêm dòng vào

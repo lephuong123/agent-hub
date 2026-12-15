@@ -58,6 +58,7 @@ GROUPS: tuple[tuple[str, str, tuple[Setting, ...]], ...] = (
         _s("recovery.auto_resume_enabled", "Tự resume run ad-hoc dừng vì lỗi tạm thời (crash, quá giờ, rate limit, mạng)", "bool"),
         _s("recovery.auto_resume_max_attempts", "Số lần tự resume tối đa liên tiếp (gồm sau restart)", "int", "vd 3", min=0),
         _s("workspace.checkpoint", "Checkpoint + diff cho run ghi vào workspace", "bool"),
+        _s("workspace.isolate_busy", "Repo git đang bận → tự tách worktree riêng (nhánh cfh/…) thay vì chờ", "bool"),
     )),
     ("approval", "Phê duyệt & câu hỏi", (
         _s("approval.timeout_s", "Giữ chờ duyệt trước khi chuyển 'chờ người' (giây)", "int", "vd 300 — không bao giờ tự từ chối", min=1),

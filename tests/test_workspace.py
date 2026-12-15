@@ -179,6 +179,7 @@ async def test_task_run_checkpoint_diff_and_rpc_revert(make_hub, repo):
 
 async def test_two_tasks_same_repo_serialized_and_readonly_not_locked(make_hub, repo):
     hub, rt = make_hub(lambda spec: {"hold": True})
+    hub.config.set("workspace.isolate_busy", False)  # test cơ chế khoá: tắt PR-B2 (repo bận → worktree riêng thay vì chờ)
     hub.agents.create({"id": "c1", "name": "C1"})
     hub.agents.create({"id": "c2", "name": "C2"})
     hub.agents.create({"id": "ro", "name": "RO", "tool_policy": {"permission_mode": "plan"}})
@@ -204,6 +205,7 @@ async def test_two_tasks_same_repo_serialized_and_readonly_not_locked(make_hub, 
 async def test_lock_held_through_waiting_human(make_hub, repo):
     """Q-21: run waiting_human giữ khoá repo — task khác cùng repo phải chờ."""
     hub, rt = make_hub(lambda spec: {"hold": True})
+    hub.config.set("workspace.isolate_busy", False)  # test cơ chế khoá: tắt PR-B2 (repo bận → worktree riêng thay vì chờ)
     hub.agents.create({"id": "c1", "name": "C1"})
     hub.agents.create({"id": "c2", "name": "C2"})
     t1 = hub.tasks.create({"assignee": "c1", "title": "a", "body": "a", "workspace": str(repo)})

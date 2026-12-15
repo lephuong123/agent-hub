@@ -1,6 +1,7 @@
 """Bench song song nhiều repo (B4 nghiệm thu "khoá theo repo, lười" — docs/dev-notes/workspace-parallel.md).
 
     uv run python -m cfharness.dispatch.bench_parallel [--tasks 20 --repos 6 --agents 4 --work-s 0.4 --workspace parent|repo|mix]
+    uv run python -m cfharness.dispatch.bench_parallel --scenario same-repo [--tasks 12 --agents 4]
 
 Hub in-process trong thư mục tạm + FakeRuntime (không gọi `claude`, không tốn tiền) + repo git tạm. Mỗi task GHI vào đúng một repo
 (lượt `Write` qua `GuardService.check` như hook thật; bị từ chối "repo bận" → thử lại sau 50 ms, như agent "làm việc khác rồi quay lại"),
@@ -9,6 +10,11 @@ rồi làm `--work-s` giây. Chạy hai chế độ:
 - `after`  = khoá lười theo repo + `teams.default_max_in_progress` 2.
 In JSON: song song thực tế (tổng thời gian làm / thời gian tường), song song lý thuyết (mô phỏng xếp lịch lý tưởng: mỗi repo một người ghi,
 mỗi agent ≤ max_in_progress task), tỉ lệ, tổng `workspace_locked` (số quãng chờ + giây) và số lần guard từ chối "repo bận".
+`before` còn tắt `workspace.isolate_busy` (PR-B2), `after` dùng mặc định (bật).
+
+`--scenario same-repo` (PR-B2): MỌI task ghi vào CÙNG một repo (workspace = repo). `before` = `workspace.isolate_busy: false` (task chờ khoá
+lần lượt), `after` = bật (task thứ hai trở đi sang worktree riêng `cfh/<task>`). Cả hai: khoá lười + `max_in_progress` 2. Song song lý thuyết
+tính KHÔNG có ràng buộc repo (mục tiêu của PR-B2: một repo không còn là nút thắt). Task Merge hub giao sau đó không tính vào thời gian làm.
 """
 
 from __future__ import annotations
@@ -41,11 +47,13 @@ def _make_repos(ws: Path, n: int) -> list[str]:
         r.mkdir(parents=True)
         _git(r, "init", "-q", "-b", "main")
         (r / "README.md").write_text(name + "\n", encoding="utf-8")
+        _git(r, "add", "-A")  # có commit đầu → worktree tách được (PR-B2)
+        _git(r, "-c", "user.name=bench", "-c", "user.email=bench@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "init")
     return names
 
 
-def ideal_makespan(plan: list[tuple[str, str]], work_s: float, mip: int) -> float:
-    """Xếp lịch tham lam theo thứ tự task (như dispatcher FIFO): task bắt đầu khi agent còn chỗ (< mip) và repo rảnh."""
+def ideal_makespan(plan: list[tuple[str, str]], work_s: float, mip: int, *, repo_exclusive: bool = True) -> float:
+    """Xếp lịch tham lam theo thứ tự task (như dispatcher FIFO): task bắt đầu khi agent còn chỗ (< mip) và repo rảnh (`repo_exclusive`)."""
     t = 0.0
     running: list[tuple[float, str, str]] = []  # (kết thúc, agent, repo)
     pending = list(plan)
@@ -55,7 +63,7 @@ def ideal_makespan(plan: list[tuple[str, str]], work_s: float, mip: int) -> floa
             started = False
             for i, (agent, repo) in enumerate(pending):
                 busy_agent = sum(1 for _e, a, _r in running if a == agent)
-                if busy_agent < mip and all(r != repo for _e, _a, r in running):
+                if busy_agent < mip and (not repo_exclusive or all(r != repo for _e, _a, r in running)):
                     running.append((t + work_s, agent, repo))
                     pending.pop(i)
                     started = True
@@ -76,7 +84,11 @@ def _wait_stats(hub: Any, ids: list[str]) -> tuple[Any, int]:
     return waits, int(run_waits)
 
 
-async def _run_mode(mode: str, *, tasks: int, repos: int, agents: int, work_s: float, workspace: str) -> dict[str, Any]:
+async def _run_mode(mode: str, *, tasks: int, repos: int, agents: int, work_s: float, workspace: str, scenario: str = "default",
+                    isolate_busy: bool = True) -> dict[str, Any]:
+    same = scenario == "same-repo"
+    if same:
+        repos, workspace = 1, "repo"
     base = Path(tempfile.mkdtemp(prefix=f"cfh-bench-{mode}-")).resolve()
     os.environ["CFHARNESS_HOME"] = str(base / "hub")
     for k, v in (("CFHARNESS_GRAPH_VECTOR", "off"), ("CFHARNESS_PROVIDER_PROBE", "off"), ("CFHARNESS_AUDIT_WATCH", "off"),
@@ -98,13 +110,20 @@ async def _run_mode(mode: str, *, tasks: int, repos: int, agents: int, work_s: f
         async def start(self, spec):  # type: ignore[no-untyped-def]
             h = await super().start(spec)
             m = REPO_RE.search(spec.prompt or "")
-            asyncio.get_running_loop().create_task(self._work(spec.run_id, m.group(1) if m else names[0]))
+            asyncio.get_running_loop().create_task(self._work(spec.run_id, m.group(1) if m else None, spec.cwd))
             return h
 
-        async def _work(self, run_id: str, repo: str) -> None:
+        async def _work(self, run_id: str, repo: str | None, cwd: str | None) -> None:
             while (hub.store.get_run(run_id) or {}).get("status") != "running":
                 await asyncio.sleep(0.01)
-            target = ws / repo / f"out-{run_id}.txt"
+            if repo is None:  # task Merge hub giao (PR-B2) — không phải việc của bench: xong ngay, không tính thời gian làm
+                while run_id not in self.gates:
+                    await asyncio.sleep(0.01)
+                self.gates[run_id].set()
+                return
+            # cwd trong repo (checkout chính hoặc worktree hub tách) → ghi ở đó; thư mục cha → ghi vào repo của task
+            in_repo = bool(cwd) and os.path.exists(os.path.join(str(cwd), ".git"))
+            target = (Path(str(cwd)) if in_repo else ws / repo) / f"out-{run_id}.txt"
             while True:
                 res = await hub.guard.check({"run_id": run_id, "channel": "hook", "tool_name": "Write", "cwd": str(ws),
                                              "tool_input": {"file_path": str(target), "content": "x\n"}})
@@ -124,10 +143,13 @@ async def _run_mode(mode: str, *, tasks: int, repos: int, agents: int, work_s: f
     hub.config.set("workspace.allowed_roots", [str(base)])
     hub.config.set("tasks.tick_s", 0.05)
     hub.config.set("hub.max_concurrent_runs", 64)
-    mip = 1 if mode == "before" else 2
+    mip = 1 if mode == "before" and not same else 2
     hub.config.set("teams.default_max_in_progress", mip)
+    if mode == "before" or not isolate_busy:
+        hub.config.set("workspace.isolate_busy", False)  # PR-B2 tắt: repo bận → chờ khoá
     if mode == "before":
-        hub.config.set("guard.enabled", False)  # không có hook → khoá lúc vào hàng như trước PR (thư mục cha = khoá cả cây)
+        if not same:
+            hub.config.set("guard.enabled", False)  # không có hook → khoá lúc vào hàng như trước PR (thư mục cha = khoá cả cây)
     hub.start()
     agent_ids = [f"w{i}" for i in range(agents)]
     for a in agent_ids:
@@ -154,12 +176,14 @@ async def _run_mode(mode: str, *, tasks: int, repos: int, agents: int, work_s: f
     rows = [hub.tasks.row(t) for t in ids]
     waits, run_waits = _wait_stats(hub, ids)  # đồng bộ: hub đã xong việc, chỉ đọc số đếm
     total_work = sum(work.values())
-    ideal = ideal_makespan(plan, work_s, mip)
+    ideal = ideal_makespan(plan, work_s, mip, repo_exclusive=not same)
     actual_par = total_work / wall if wall else 0.0
     theo_par = (tasks * work_s) / ideal if ideal else 0.0
     hub.runs.shutting_down = True
     hub.store.close()
-    return {"mode": mode, "workspace": workspace, "tasks": tasks, "repos": repos, "agents": agents, "max_in_progress": mip,
+    isolated = sum(1 for r in rows if isinstance((r.get("workspace") or {}).get("isolation"), dict))
+    return {"mode": mode, "scenario": scenario, "isolate_busy": bool(isolate_busy and mode != "before"), "isolated_tasks": isolated,
+            "workspace": workspace, "tasks": tasks, "repos": repos, "agents": agents, "max_in_progress": mip,
             "done": sum(1 for r in rows if r["status"] == "done"), "wall_s": round(wall, 2), "ideal_s": round(ideal, 2),
             "parallelism_actual": round(actual_par, 2), "parallelism_theoretical": round(theo_par, 2),
             "ratio": round(actual_par / theo_par, 2) if theo_par else None,
@@ -175,10 +199,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--work-s", type=float, default=0.4)
     ap.add_argument("--workspace", choices=("parent", "repo", "mix"), default="parent")
     ap.add_argument("--mode", choices=("before", "after", "both"), default="both")
+    ap.add_argument("--scenario", choices=("default", "same-repo"), default="default")
+    ap.add_argument("--no-isolate-busy", action="store_true", help="`after` với workspace.isolate_busy=false (so riêng tác dụng của PR-B2)")
     a = ap.parse_args(argv)
     out = []
     for mode in (("before", "after") if a.mode == "both" else (a.mode,)):
-        out.append(asyncio.run(_run_mode(mode, tasks=a.tasks, repos=a.repos, agents=a.agents, work_s=a.work_s, workspace=a.workspace)))
+        out.append(asyncio.run(_run_mode(mode, tasks=a.tasks, repos=a.repos, agents=a.agents, work_s=a.work_s, workspace=a.workspace,
+                                         scenario=a.scenario, isolate_busy=not a.no_isolate_busy)))
     json.dump(out if len(out) > 1 else out[0], sys.stdout, ensure_ascii=False, indent=2)
     sys.stdout.write("\n")
     return 0
