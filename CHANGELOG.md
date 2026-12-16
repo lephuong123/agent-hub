@@ -8,6 +8,13 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## v0.2.56 — 2026-12-16
+
+Bản sửa lỗi nhỏ: đổi tài khoản Claude bằng cách đăng nhập lại CLI của máy không còn bị hub chặn nhầm tới lúc reset hạn mức của tài khoản cũ.
+
+### Tài khoản & hạn mức
+- **Đăng nhập lại `claude` trên máy bằng tài khoản khác không còn bị chặn nhầm:** trong hub, đăng nhập của máy luôn mang tên `machine`. Vì vậy khi bạn `claude /login` sang tài khoản khác ngoài hub, hub không biết tài khoản đã đổi và giữ chặn của tài khoản cũ tới lúc reset hạn mức (có thể vài ngày với hạn mức tuần): task đứng chờ dù tài khoản mới còn hạn mức. Giờ hub mở chặn ngay khi có một trong hai dấu hiệu: (1) Claude cho qua một lượt của chính tài khoản đang bị chặn; (2) email đăng nhập của máy khác lần trước (hub kiểm khi mở trang Tài khoản hoặc chạy `cfharness account list`). Task và lượt tự chạy lại đang chờ hạn mức sẽ chạy luôn. Hub vẫn không tự đổi tài khoản. (#314)
+
 ## v0.2.55 — 2026-12-16
 
 Bản sửa lỗi nhỏ: guard không còn hỏi duyệt nhầm khi agent đọc output tool dài.
