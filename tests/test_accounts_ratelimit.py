@@ -377,3 +377,82 @@ async def test_switch_to_same_or_gated_account_keeps_rate_limit_resume(make_hub)
     await asyncio.sleep(0.2)
     assert hub.store.state_get("auto_resume_pending")[r1["id"]] == due
     assert not hub.store.get_run(r1["id"]).get("continued_in_run_id")
+
+
+# ============================================================================ cổng đóng nhưng tài khoản thật đã hết bị chặn
+def _close(hub, key, secs=3600):
+    until = datetime.now(timezone.utc) + timedelta(seconds=secs)
+    hub.dispatcher._close_gate(until, source="event", account=key)
+    assert hub.dispatcher.gate_peek(key) is not None
+
+
+async def test_allowed_event_opens_stale_gate_and_wakes_waiters(make_hub):
+    """Đăng nhập lại CLI của máy bằng tài khoản khác: khoá vẫn `machine`, cổng cũ đóng tới lúc reset. Một lượt API được `allowed`
+    của chính khoá đó là bằng chứng cổng đã cũ → mở ngay, task chờ reset chạy lại."""
+    hub, _ = make_hub(lambda spec: {"text": "ok"}, active="machine")
+    mk_team(hub)
+    hub.agents.create({"id": "solo", "name": "solo"})
+    r = hub.runs.submit("solo", "adhoc")
+    await hub.runs.wait(r["id"], 5)
+    _close(hub, "machine")
+    far = iso(datetime.now(timezone.utc) + timedelta(hours=1))
+    t = hub.tasks.create({"team": "docs", "assignee": "writer", "title": "x", "body": "x"})
+    hub.tasks.update(t["id"], {"status": "ready", "wait_reason": "rate_limit_reset", "not_before": far, "rate_limit_hits": 1})
+
+    rl_update(hub, r["id"], {"status": "allowed_warning", "utilization": 0.87, "rateLimitType": "seven_day"})
+    assert hub.dispatcher.gate_peek("machine") is None
+    assert "machine" not in (hub.store.state_get("rate_limit_gates") or {})
+    assert hub.store.state_get(RL_GATE_KEY) is None
+    ev = [e.payload for e in hub.store.query_events() if e.type == "ratelimit.gate"][-1]
+    assert ev["open"] is True and ev["early"] is True and ev["source"] == "allowed" and ev["account"] == "machine"
+    await settle(lambda: hub.tasks.row(t["id"])["status"] == "done")
+
+
+async def test_allowed_event_of_other_account_keeps_active_gate(make_hub):
+    hub, _ = make_hub(lambda spec: {"text": "ok"}, active="a_two")
+    hub.agents.create({"id": "solo", "name": "solo"})
+    r = hub.runs.submit("solo", "adhoc")
+    await hub.runs.wait(r["id"], 5)
+    hub.store.update_run(r["id"], {"account_id": "a_one"})
+    _close(hub, "a_two")
+    rl_update(hub, r["id"], {"status": "allowed"})
+    assert hub.dispatcher.gate_peek("a_two") is not None
+
+
+async def test_machine_relogin_with_other_email_opens_gate_and_pulls_resumes(make_hub):
+    reset = int(time.time()) + 3600
+
+    def script(spec):
+        if spec.prompt == "rl":
+            return {**RL_ERR, "rate_limit": {"status": "rejected", "resetsAt": reset}}
+        return {"text": "ok"}
+
+    hub, _ = make_hub(script, active="machine", **{"recovery.auto_resume_backoff_s": 300, "recovery.auto_resume_backoff_max_s": 600})
+    hub.agents.create({"id": "a", "name": "A"})
+    acc = hub.accounts
+    acc._cai_cache_set("machine", True, "old@example.com")  # lần đầu: chỉ ghi nhớ
+    r1 = hub.runs.submit("a", "rl")
+    await hub.runs.wait(r1["id"], 5)
+    await settle(lambda: r1["id"] in (hub.store.state_get("auto_resume_pending", {}) or {}))
+    assert hub.dispatcher.gate_peek("machine") is not None
+
+    acc._cai_cache_set("machine", True, "OLD@example.com")  # cùng email (khác hoa thường) → không gì đổi
+    assert hub.dispatcher.gate_peek("machine") is not None
+    acc._cai_cache_set("machine", False, None)  # đăng xuất giữa chừng không làm mất email đã nhớ
+    acc._cai_cache_set("machine", True, "new@example.com")
+    assert hub.dispatcher.gate_peek("machine") is None
+    sw = [e.payload for e in hub.store.query_events() if e.type == "account.switched"][-1]
+    assert sw["relogin"] is True and sw["from"] == sw["to"] == "machine"
+    assert "example.com" not in str(sw)
+    await settle(lambda: hub.store.get_run(r1["id"]).get("continued_in_run_id"))
+
+
+async def test_machine_relogin_while_token_account_active_only_opens_machine_gate(make_hub, monkeypatch):
+    hub, _ = make_hub(lambda spec: {"text": "ok"}, active="machine")
+    acc = hub.accounts
+    monkeypatch.setattr(acc, "_current_token", lambda: "tok")
+    acc._cai_cache_set("machine", True, "old@example.com")
+    _close(hub, "machine")
+    acc._cai_cache_set("machine", True, "new@example.com")
+    assert hub.dispatcher.gate_peek("machine") is None
+    assert not [e for e in hub.store.query_events() if e.type == "account.switched"]

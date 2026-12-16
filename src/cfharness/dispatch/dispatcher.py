@@ -28,6 +28,8 @@ Kết quả run (listener bus → `call_soon`, idempotent vì chỉ xử lý khi
   `"_default"` khi chưa cấu hình). Dispatcher chỉ xét cổng của tài khoản ĐANG dùng; khoá cũ `rate_limit` / `rate_limit_gate`
   luôn là bản của tài khoản đang dùng. KHÔNG tự đổi tài khoản: chỉ phản ứng khi NGƯỜI đổi (event `account.switched`) —
   task chờ hạn mức reset chạy lại ngay, task `blocked` vì "claude chưa đăng nhập" về `ready`.
+  Cổng mở SỚM (`open_gate_early`, event `ratelimit.gate{early}`) khi API trả `allowed` cho run của chính khoá đó, hoặc khi
+  người đăng nhập lại CLI của máy bằng tài khoản khác (email đổi — AccountService phát `account.switched{relogin}`).
 - `budget_exceeded` / lỗi auth → `blocked` ngay.
 - Model local (plan-local-models PR3, provider_fallback.py): run Ollama hỏng vì provider (`fail_code` provider_unavailable, hoặc
   model_not_found khi fallback được) → KHÔNG tính lỗi/`attempts`, task chờ `provider_down`; lượt sau: chưa có tool_use → session cloud MỚI
@@ -388,6 +390,10 @@ class TaskDispatcher:
         reset = reset_from_info(info)
         if reset is not None:
             self._close_gate(reset, source="event", run_id=ev.run_id, account=key)
+        elif info.get("status") in ("allowed", "allowed_warning") and self.gate_peek(key) is not None:
+            # API vừa cho qua một lượt của chính tài khoản này → cổng đóng là cũ (vd người đăng nhập lại CLI của máy bằng
+            # tài khoản khác: khoá vẫn là `machine`, hub không thấy `account.switched`) → mở ngay thay vì chờ tới lúc reset
+            self.open_gate_early(key, source="allowed", run_id=ev.run_id)
 
     # ------------------------------------------------------------------ cổng rate limit theo tài khoản
     def _adopt_legacy_gate(self, gates: dict[str, Any], key: str) -> dict[str, Any]:
@@ -450,6 +456,39 @@ class TaskDispatcher:
             self.store.state_set(RL_GATE_KEY, {**state, "account": key})
         self.hub.publish(make_event("ratelimit.gate", None, {"open": False, **state, "account": key}, run_id=run_id))
 
+    def open_gate_early(self, key: str, *, source: str, run_id: str | None = None) -> bool:
+        """Mở cổng của tài khoản `key` TRƯỚC lúc reset đã biết khi có bằng chứng hạn mức không còn chặn: API trả `allowed` cho
+        run của tài khoản đó (`source="allowed"`) hoặc người đăng nhập lại CLI của máy bằng tài khoản khác (`source="relogin"`,
+        AccountService gọi). Việc đang chờ hạn mức của tài khoản đang dùng chạy lại ngay. Không có cổng còn đóng → False."""
+        if self.gate_peek(key) is None:
+            return False
+        gates = self._gates()
+        g = gates.pop(key, None) or {}
+        self.store.state_set(RL_GATES_KEY, gates)
+        woke = 0
+        if key == self.active_account():
+            self.store.state_set(RL_GATE_KEY, None)
+            woke = self._wake_rate_limit_waiters(include_backoff=True)
+        log.info("mở sớm cổng hạn mức của %s (%s, đáng lẽ tới %s): %d task chạy lại", key, source, g.get("until"), woke)
+        self.hub.publish(make_event("ratelimit.gate", None, {"open": True, "early": True, "until": g.get("until"), "source": source,
+                                                             "account": key}, run_id=run_id))
+        self.kick()
+        return True
+
+    def _wake_rate_limit_waiters(self, *, include_backoff: bool) -> int:
+        """Task chờ hạn mức reset → chạy lại ngay (giữ `rate_limit_hits`). `include_backoff`: cả task chờ `backoff` vì hạn mức
+        (không rõ giờ reset — `rate_limit_hits` > 0, run gần nhất `rate_limited`)."""
+        now = _iso(_now())
+        woke = 0
+        backoff = " OR (wait_reason='backoff' AND COALESCE(rate_limit_hits, 0) > 0)" if include_backoff else ""
+        for t in self._rows("SELECT * FROM tasks WHERE (wait_reason='rate_limit_reset'" + backoff + ") AND status IN ('ready','triage','review') "
+                            "AND current_run_id IS NULL AND deleted_at IS NULL"):
+            if t.get("wait_reason") == "backoff" and not self._last_run_rate_limited(t["id"]):
+                continue  # backoff vì crash/lỗi (dù từng gặp hạn mức trước đó) — đổi tài khoản không liên quan, giữ lịch
+            self.tasks.update(t["id"], {"not_before": now})
+            woke += 1
+        return woke
+
     # ------------------------------------------------------------------ người đổi tài khoản
     def _safe_switched(self, ev: HubEvent) -> None:
         try:
@@ -470,18 +509,11 @@ class TaskDispatcher:
             legacy = self.store.state_get(RL_STATE_KEY)
             self.store.state_set(RL_BY_ACCOUNT_KEY, {prev: legacy} if legacy else {})
         self._sync_legacy()
-        now = _iso(_now())
-        woke = 0
         # plan-reply-ux D7: cả task chờ `backoff` vì hạn mức (không rõ giờ reset — `rate_limit_hits` > 0) cũng chạy lại ngay; chọn lại ĐÚNG
-        # tài khoản đang dùng (from == to) thì backoff giữ nguyên (hạn mức vẫn là của tài khoản đó)
-        switched = payload.get("to") is None or payload.get("from") != payload.get("to")
-        backoff = " OR (wait_reason='backoff' AND COALESCE(rate_limit_hits, 0) > 0)" if switched else ""
-        for t in self._rows("SELECT * FROM tasks WHERE (wait_reason='rate_limit_reset'" + backoff + ") AND status IN ('ready','triage','review') "
-                            "AND current_run_id IS NULL AND deleted_at IS NULL"):
-            if t.get("wait_reason") == "backoff" and not self._last_run_rate_limited(t["id"]):
-                continue  # backoff vì crash/lỗi (dù từng gặp hạn mức trước đó) — đổi tài khoản không liên quan, giữ lịch
-            self.tasks.update(t["id"], {"not_before": now})
-            woke += 1
+        # tài khoản đang dùng (from == to) thì backoff giữ nguyên (hạn mức vẫn là của tài khoản đó) — trừ khi người vừa đăng nhập
+        # lại CLI của máy bằng tài khoản khác (`relogin`: khoá vẫn `machine` nhưng tài khoản thật đã đổi)
+        switched = payload.get("to") is None or payload.get("from") != payload.get("to") or bool(payload.get("relogin"))
+        woke = self._wake_rate_limit_waiters(include_backoff=switched)
         unblocked = 0
         for t in self._rows("SELECT * FROM tasks WHERE status='blocked' AND block_reason LIKE ? AND current_run_id IS NULL AND deleted_at IS NULL",
                             (f"%{AUTH_BLOCK_REASON}%",)):
