@@ -42,6 +42,7 @@ CLAUDEAI_KEY = "accounts.claudeai"  # cache phiên claude.ai theo tài khoản: 
 GATES_KEY = "rate_limit_gates"  # luồng rate-limit ghi: {<account_key>: {until, source, run_id, set_at}}
 RL_BY_ACCOUNT_KEY = "rate_limit_by_account"  # luồng rate-limit ghi: {<account_key>: <state rate_limit>}
 DEFAULT_GATE_KEY = "_default"  # khoá cổng của dispatcher khi chưa cấu hình tài khoản
+MACHINE_EMAIL_KEY = "claude_machine_email"  # email gần nhất của đăng nhập CLI của máy — đổi = người đã đăng nhập tài khoản khác
 OAUTH_SECRET = "CLAUDE_CODE_OAUTH_TOKEN"
 MACHINE = "machine"
 CUSTOM = "custom"
@@ -494,6 +495,35 @@ class AccountService:
         c = self._cai_cache()
         c[account_id] = {"logged_in": logged_in, "email": email, "checked_at": iso(), "ts": time.time()}
         self.store.state_set(CLAUDEAI_KEY, c)
+        if account_id == MACHINE and email:
+            self._note_machine_email(email)
+
+    def _note_machine_email(self, email: str) -> None:
+        """Người đăng nhập lại CLI của máy bằng tài khoản KHÁC (`claude /login` ngoài hub): id trong hub vẫn là `machine` nên
+        không có `account.switched` và cổng hạn mức của tài khoản cũ cứ đóng tới lúc reset. Email đổi → mở cổng của khoá máy
+        (`machine`, hoặc `_default` khi chưa cấu hình) và, nếu đăng nhập máy đang được dùng, phát `account.switched {relogin}`
+        để việc đang chờ hạn mức chạy lại. Không đổi tài khoản nào — chỉ ghi nhận việc người đã làm."""
+        prev = self.store.state_get(MACHINE_EMAIL_KEY)
+        self.store.state_set(MACHINE_EMAIL_KEY, email)
+        if not prev or str(prev).strip().lower() == email.strip().lower():
+            return
+        ptr = self.store.state_get(ACTIVE_KEY)
+        keys = [MACHINE] if ptr is not None else [DEFAULT_GATE_KEY]
+        disp = getattr(self.hub, "dispatcher", None)
+        if disp is not None:
+            for k in keys:
+                try:
+                    disp.open_gate_early(k, source="relogin")
+                except Exception:  # pragma: no cover - không được làm hỏng đường kiểm phiên
+                    log.exception("mở cổng hạn mức sau khi đăng nhập lại máy lỗi")
+        if self._current_token() is not None:
+            return  # run đang dùng token của tài khoản khác — đăng nhập máy không ảnh hưởng
+        from ..runtime import claude_cli
+
+        claude_cli.clear_auth_caches()
+        self.hub.runs.clear_auth_block(by="machine_relogin")
+        log.info("đăng nhập CLI của máy đã đổi sang tài khoản khác — coi như đổi tài khoản")
+        self._publish("account.switched", {"from": ptr, "to": ptr, "by": "relogin", "relogin": True})
 
     def _cai_bg_cancel(self, account_id: str) -> None:
         """Huỷ probe nền đang chạy (đăng nhập/đăng xuất/xoá): kết quả cũ của nó không được ghi đè trạng thái vừa đổi."""

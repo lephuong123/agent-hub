@@ -166,10 +166,18 @@ class AutoResumer:
     def _on_bus(self, ev: HubEvent) -> None:
         if ev.type == "account.switched":
             p = ev.payload or {}
+            relogin = bool(p.get("relogin"))
             try:
-                asyncio.get_running_loop().call_soon(self.on_account_switched, p.get("from"), p.get("to"))
+                asyncio.get_running_loop().call_soon(lambda: self.on_account_switched(p.get("from"), p.get("to"), relogin=relogin))
             except RuntimeError:
-                self.on_account_switched(p.get("from"), p.get("to"))
+                self.on_account_switched(p.get("from"), p.get("to"), relogin=relogin)
+            return
+        if ev.type == "ratelimit.gate" and (ev.payload or {}).get("early"):
+            # cổng của tài khoản đang dùng vừa mở sớm (API trả `allowed`) → lượt hẹn vì rate_limit không cần chờ tới lúc reset cũ
+            try:
+                asyncio.get_running_loop().call_soon(self.pull_rate_limit_resumes, "cổng hạn mức mở sớm")
+            except RuntimeError:
+                self.pull_rate_limit_resumes("cổng hạn mức mở sớm")
             return
         if ev.type != "run.failed" or not ev.run_id or ev.source != "hub":
             return
@@ -234,13 +242,18 @@ class AutoResumer:
         except RuntimeError:
             pass
 
-    def on_account_switched(self, from_: Any = None, to: Any = None) -> list[str]:
+    def on_account_switched(self, from_: Any = None, to: Any = None, *, relogin: bool = False) -> list[str]:
         """NGƯỜI vừa đổi tài khoản Claude (event `account.switched`): lượt tự resume đang hẹn vì `rate_limit` chạy NGAY
         (tài khoản mới không bị hạn mức của tài khoản cũ). Các nguyên nhân khác giữ lịch cũ. KHÔNG tự đổi tài khoản.
         Không kéo sớm khi chọn lại đúng tài khoản đang dùng (from == to) hoặc cổng hạn mức của tài khoản mới còn đóng — chạy
-        vào hạn mức đã biết chỉ đốt lượt tự resume."""
-        if to is not None and from_ == to:
+        vào hạn mức đã biết chỉ đốt lượt tự resume. `relogin`: khoá như cũ (`machine`) nhưng người vừa đăng nhập lại CLI của
+        máy bằng tài khoản khác → coi như đã đổi."""
+        if to is not None and from_ == to and not relogin:
             return []
+        return self.pull_rate_limit_resumes("đổi tài khoản Claude")
+
+    def pull_rate_limit_resumes(self, why: str) -> list[str]:
+        """Lượt tự resume đang hẹn vì `rate_limit` chạy NGAY — chỉ khi cổng hạn mức của tài khoản đang dùng đang mở."""
         if self.hub.dispatcher.gate_peek() is not None:
             return []
         now = time.time()
@@ -255,7 +268,7 @@ class AutoResumer:
             self._arm(rid, 0)
             moved.append(rid)
         if moved:
-            log.info("đổi tài khoản Claude: %d lượt tự resume (rate_limit) chạy sớm", len(moved))
+            log.info("%s: %d lượt tự resume (rate_limit) chạy sớm", why, len(moved))
         return moved
 
     def start(self) -> None:
