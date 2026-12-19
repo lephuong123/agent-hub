@@ -143,7 +143,10 @@ async def login_view(request: Request) -> Response:
     state = str(st.get("state") or "gone")
     poll = request.query_params.get("poll") == "1" and request.headers.get("hx-request")
     since = str(request.query_params.get("s") or "")
-    ctx = {"view": "status", "lg": st, "state": state, "lid": lid, "host": link_host(st.get("url")), "error": error,
+    host = link_host(st.get("url"))
+    if st.get("account") == "shared" and str(st.get("url") or "").startswith("http://127.0.0.1:"):
+        host = "127.0.0.1"
+    ctx = {"view": "status", "lg": st, "state": state, "lid": lid, "host": host, "error": error,
            "done_to": "/mcp#mcp-hub"}
     if poll and state == since and state in OPEN_STATES:
         return ws(request).templates.TemplateResponse(request, "_mcp_login_poll.html", ctx)
@@ -198,9 +201,11 @@ def hub_params(f: Any) -> dict[str, Any]:
     if auth_secret:  # chọn secret theo TÊN → header Authorization: Bearer ${TÊN}
         headers["Authorization"] = f"Bearer ${{{auth_secret}}}"
     agents = [x.strip() for x in str(f.get("agents") or "").split(",") if x.strip()]
+    if f.get("mode") == "oauth" and not any(x in RUNTIMES for x in f.getlist("runtimes")):
+        raise ValueError("Chọn ít nhất một runtime được dùng OAuth.")
     p: dict[str, Any] = {"name": name, "transport": tr, "scope": "agents" if agents else "all", "agents": agents,
                          "runtimes": [str(x) for x in f.getlist("runtimes") if str(x) in RUNTIMES] or list(RUNTIMES),
-                         "mode": "accounts" if f.get("mode") == "accounts" else "run", "local_ok": f.get("local_ok") == "on",
+                         "mode": str(f.get("mode") or "run"), "local_ok": f.get("local_ok") == "on",
                          "require_approval": f.get("require_approval") == "on", "enabled": f.get("enabled") == "on",
                          "description": str(f.get("description") or "").strip() or None}
     if tr == "stdio":
@@ -232,6 +237,15 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
                                        confirm=lambda f: f"Bật MCP «{f.get('name')}»? Run mới của các agent trong phạm vi sẽ nạp server này.")
     actions["hub_mcp_disable"] = Action("mcp.hub_enable", lambda f: {"name": _req(f, "name", "tên"), "enabled": False},
                                         lambda r, f: f"Đã tắt MCP {f.get('name')}")
+    actions["hub_mcp_probe"] = Action("mcp.probe", lambda f: {"name": _req(f, "name", "tên")},
+                                     lambda r, f: f"Đã kiểm tra {f.get('name')} · {len(r.get('tools', []))} tool"
+                                     if r.get("status") == "connected" else "Chưa kết nối được. Xem trạng thái server trong bảng MCP.",
+                                     goto=lambda r, f: "/mcp#mcp-hub")
+    actions["hub_mcp_disconnect"] = Action("mcp.disconnect", lambda f: {"name": _req(f, "name", "tên")},
+                                          lambda r, f: "Đã ngắt kết nối và gửi yêu cầu thu hồi token." if r.get("revoked")
+                                          else "Đã ngắt tại hub. Kiểm tra quyền đã cấp bên nhà cung cấp nếu cần thu hồi hoàn toàn.",
+                                          confirm=lambda f: f"Ngắt kết nối {f.get('name')} cho mọi agent, kể cả run đang chạy?",
+                                          danger=True, goto=lambda r, f: "/mcp#mcp-hub")
     actions["hub_mcp_sync"] = Action("mcp.sync_accounts", lambda f: {"name": _req(f, "name", "tên")}, _sync_ok,
                                      confirm=lambda f: f"Phát tán MCP «{f.get('name')}» sang cấu hình claude của MỌI tài khoản còn thiếu "
                                                        "(claude mcp add --scope user)? Sau đó đăng nhập OAuth một lần trên mỗi tài khoản.")
@@ -242,7 +256,7 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
                                             "Đã mở lượt đăng nhập — mở trang đăng nhập rồi dán URL chuyển hướng vào popup",
                                             goto=_login_goto)
     actions["hub_mcp_login_code"] = Action("mcp.login_code", lambda f: {"login_id": _login_id(f), "code": _code(f)},
-                                           "Đã gửi URL chuyển hướng cho claude — đang kiểm", goto=_login_goto, secret_fields=("code",))
+                                           "Đã nhận URL chuyển hướng", goto=_login_goto, secret_fields=("code",))
     actions["hub_mcp_login_cancel"] = Action("mcp.login_cancel", lambda f: {"login_id": _login_id(f)}, "Đã huỷ lượt đăng nhập MCP",
                                              goto=lambda r, f: "/mcp#mcp-hub")
 

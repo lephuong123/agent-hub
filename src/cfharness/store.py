@@ -1079,6 +1079,7 @@ MIGRATIONS: list[str] = [
     # mcp.json của run (claude/codex/grok) sau `secrets.resolve`. env/headers CHỈ giữ `${SECRET}` hoặc chữ thường không bí mật — không bao
     # giờ token OAuth (server OAuth phát tán sang cấu hình claude của từng tài khoản, `mode=accounts`). Python để chạy lại an toàn.
     "store.migrate_v46_hub_mcp",
+    "store.migrate_v47_shared_oauth",
 ]
 
 
@@ -1222,6 +1223,21 @@ def migrate_v46_hub_mcp(conn: sqlite3.Connection) -> None:
         "mode TEXT NOT NULL DEFAULT 'run' CHECK (mode IN ('run','accounts')), local_ok INTEGER NOT NULL DEFAULT 0, "
         "require_approval INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, description TEXT, created_by TEXT, "
         "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+
+
+def migrate_v47_shared_oauth(conn: sqlite3.Connection) -> None:
+    """Mở rộng CHECK của mode. Giữ nguyên cấu hình, id và thời điểm của từng server."""
+    conn.execute(
+        "CREATE TABLE hub_mcp_new (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, "
+        "transport TEXT NOT NULL CHECK (transport IN ('stdio','http','sse')), command TEXT, args TEXT NOT NULL DEFAULT '[]', url TEXT, "
+        "env TEXT NOT NULL DEFAULT '{}', headers TEXT NOT NULL DEFAULT '{}', scope TEXT NOT NULL DEFAULT 'all' CHECK (scope IN ('all','agents')), "
+        "agents TEXT NOT NULL DEFAULT '[]', runtimes TEXT NOT NULL DEFAULT '[\"claude\",\"codex\",\"grok\",\"gemini\"]', "
+        "mode TEXT NOT NULL DEFAULT 'run' CHECK (mode IN ('run','accounts','oauth')), local_ok INTEGER NOT NULL DEFAULT 0, "
+        "require_approval INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, description TEXT, created_by TEXT, "
+        "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO hub_mcp_new SELECT * FROM hub_mcp")
+    conn.execute("DROP TABLE hub_mcp")
+    conn.execute("ALTER TABLE hub_mcp_new RENAME TO hub_mcp")
 
 
 # Migration bằng Python: phần tử MIGRATIONS là "module.hàm" trong gói cfharness (không khoảng trắng) với một trong các tiền tố này.

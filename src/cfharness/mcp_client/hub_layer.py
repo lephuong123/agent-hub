@@ -6,7 +6,7 @@ NGUYÊN; tầng 2 là bảng `hub_mcp` (migration v46), hub thêm vào `mcp.json
 
 Quy tắc:
 - env/headers/args/url CHỈ chứa `${SECRET}` hoặc chữ thường không bí mật — giá trị trông như secret (heuristic `secret_values`) bị TỪ CHỐI.
-  Hub không bao giờ giữ token OAuth: server OAuth dùng `mode=accounts` → phát tán `claude mcp add --scope user` sang cấu hình claude
+  OAuth dùng chung (mode=oauth) qua proxy theo run. OAuth riêng dùng `mode=accounts` → phát tán `claude mcp add --scope user` sang cấu hình claude
   của từng tài khoản (`sync_accounts`), mỗi tài khoản đăng nhập một lần; server `mode=accounts` KHÔNG nạp vào mcp.json.
 - Server trỏ về CHÍNH hub (H-18: `cfharness mcp serve`, loopback cổng MCP/web của hub, tên dành riêng) bị từ chối khi thêm/sửa.
 - Thiếu secret lúc spawn → bỏ server đó + event `mcp.hub_unavailable` (chỉ tên server + tên secret), run vẫn chạy.
@@ -38,7 +38,7 @@ log = logging.getLogger("cfharness.mcp_client.hub_layer")
 
 RUNTIMES = ("claude", "codex", "grok", "gemini")
 TRANSPORTS = ("stdio", "http", "sse")
-MODES = ("run", "accounts")
+MODES = ("run", "accounts", "oauth")
 SCOPES = ("all", "agents")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -196,7 +196,7 @@ class HubMcpService:
         refs = sorted(refs_in(entry_of(row)))
         secrets = getattr(self.hub, "secrets", None)
         missing = [n for n in refs if secrets is None or secrets.lookup(n) is None]
-        return {**row, "secrets": refs, "missing_secrets": missing,
+        return {**row, "connection": self.hub.shared_oauth.view(row), "secrets": refs, "missing_secrets": missing,
                 "command_found": command_found(row.get("command")) if row["transport"] == "stdio" else None}
 
     # ------------------------------------------------------------------ kiểm hợp lệ
@@ -287,7 +287,13 @@ class HubMcpService:
             raise HubError(f"runtimes ⊂ {{{','.join(RUNTIMES)}}}", code=-32602)
         mode = str(spec.get("mode") or "run")
         if mode not in MODES:
-            raise HubError("mode phải là run|accounts", code=-32602)
+            raise HubError("mode phải là run|accounts|oauth", code=-32602)
+        if mode == "oauth":
+            from .oauth_http import endpoint
+
+            if tr != "http" or not url or headers or refs_in(url):
+                raise HubError("OAuth dùng chung cần URL Streamable HTTP cố định, không kèm header hay secret.", code=-32602)
+            endpoint(url, url)
         local_ok = _bool(spec.get("local_ok", False), "local_ok")
         if local_ok and tr != "stdio":
             raise HubError("local_ok chỉ dành cho server stdio chạy trên máy (run local_only không gửi dữ liệu ra ngoài)", code=-32602)
@@ -355,6 +361,7 @@ class HubMcpService:
                 if k not in patch:
                     spec[k] = None
         row, warnings = self.validate(spec)
+        self.hub.shared_oauth.invalidate(name, forget=cur["mode"] != row["mode"] or cur["url"] != row["url"])
         self._write(row, insert=False)
         return {"name": name, "server": self.view(self.get(name)), "warnings": warnings}
 
@@ -363,6 +370,7 @@ class HubMcpService:
 
         require_human("xoá MCP tầng hub")
         self.get(name)
+        self.hub.shared_oauth.invalidate(name, forget=True)
         self.conn.execute("DELETE FROM hub_mcp WHERE name=?", (str(name),))
         self._approval_cache = None
         from .hub_login import forget
@@ -375,17 +383,18 @@ class HubMcpService:
 
         require_human("bật/tắt MCP tầng hub")
         self.get(name)
+        self.hub.shared_oauth.invalidate(name, forget=False)
         self.conn.execute("UPDATE hub_mcp SET enabled=?, updated_at=? WHERE name=?", (int(bool(on)), _now(), str(name)))
         self._approval_cache = None
         return {"name": name, "enabled": bool(on)}
 
     # ------------------------------------------------------------------ nạp cho run
     def rows_for_run(self, agent: dict[str, Any], *, local: bool) -> list[dict[str, Any]]:
-        """Server `mode=run` đang bật, áp cho agent (scope) + runtime của agent; run local → chỉ stdio `local_ok`."""
+        """Server `mode=run|oauth` đang bật, áp cho agent (scope) + runtime của agent; run local → chỉ stdio `local_ok`."""
         rt = str(agent.get("runtime") or "claude")
         out = []
         for row in self.list():
-            if not row["enabled"] or row["mode"] != "run" or rt not in row["runtimes"]:
+            if not row["enabled"] or row["mode"] not in ("run", "oauth") or rt not in row["runtimes"]:
                 continue
             if row["scope"] == "agents" and agent.get("id") not in row["agents"]:
                 continue
@@ -394,7 +403,7 @@ class HubMcpService:
             out.append(row)
         return out
 
-    def for_run(self, agent: dict[str, Any], *, local: bool, account_names: set[str] | frozenset[str] = frozenset()) -> RunTier2:
+    def for_run(self, agent: dict[str, Any], *, local: bool, run_id: str | None = None, account_names: set[str] | frozenset[str] = frozenset()) -> RunTier2:
         """Mục tầng 2 cho mcp.json của run: thay `${SECRET}` (thiếu → bỏ server + ghi vào `unavailable`), trùng tên server tài khoản
         (`account_names`, chỉ run claude) → nạp dưới tên `<tên>-cfh` + server tài khoản vào `shadowed`."""
         from ..secrets import SecretMissing
@@ -406,7 +415,16 @@ class HubMcpService:
         for row in self.rows_for_run(agent, local=local):
             entry = entry_of(row)
             try:
-                resolved = secrets.resolve(entry) if secrets is not None else entry
+                if row["mode"] == "oauth":
+                    oauth = self.hub.shared_oauth
+                    state = oauth.view(row)
+                    if (not run_id or not oauth.proxy.base or not state["linked"]
+                            or state["status"] == "expired" and not state.get("refreshable")):
+                        res.unavailable.append({"server": row["name"], "reason": "oauth_unavailable", "missing": []})
+                        continue
+                    resolved = oauth.proxy.register(run_id, row)
+                else:
+                    resolved = secrets.resolve(entry) if secrets is not None else entry
             except SecretMissing:
                 res.unavailable.append({"server": row["name"], "missing": secrets.missing(entry) if secrets is not None else []})
                 continue

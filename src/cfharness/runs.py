@@ -828,7 +828,7 @@ class RunManager:
         tier2 = self._hub_mcp_for_run(run, agent, local=bool(pspec.local or local_only),
                                       account_names=set(account_mcp) - set(mcp_deny) if (agent.get("runtime") or "claude") == "claude" else set())
         for miss in tier2.unavailable:
-            self.hub.publish(make_event("mcp.hub_unavailable", agent["id"], {"server": miss["server"], "reason": "secret_missing",
+            self.hub.publish(make_event("mcp.hub_unavailable", agent["id"], {"server": miss["server"], "reason": miss.get("reason", "secret_missing"),
                                                                             "missing": list(miss["missing"])[:10]}, run_id=run_id))
         # trust full (người đặt theo agent — guard/service.trust_set): bypassPermissions, không sandbox OS, không mẫu chặn tĩnh của hub
         # — TRỪ phần giam trong W khi workspace.confine bật (P2, Q4: docs/dev-notes/confine.md)
@@ -1159,7 +1159,7 @@ class RunManager:
         if svc is None or run.get("kind") in NON_WORK_KINDS or opts.get("learning_review") or opts.get("eval_overlay") or not mcp_allowed(self.hub):
             return RunTier2()
         try:
-            return svc.for_run(agent, local=local, account_names=account_names)
+            return svc.for_run(agent, local=local, run_id=run.get("id"), account_names=account_names)
         except Exception:  # best-effort: bảng hỏng/thiếu → run chạy không có tầng 2 (không làm hỏng run vì MCP)
             log.warning("run %s: không nạp được MCP tầng hub", run.get("id"), exc_info=True)
             return RunTier2()
@@ -1358,6 +1358,11 @@ class RunManager:
             self._refresh_claude_redact(acct[1])
             auto_conn = await self._auto_connectors(runtime, run, agent, ar, acct) if claude_rt else False
             mcp_dir = self._account_mcp_dir(run, acct)
+            try:
+                if any(r["mode"] == "oauth" for r in hub.hub_mcp.rows_for_run(agent, local=local_provider)):
+                    await hub.shared_oauth.proxy.start()
+            except Exception:  # best-effort: bỏ riêng các server OAuth, vẫn cho phép run
+                rlog.warning("Không mở được proxy OAuth MCP cho run %s", run_id)
             spec = self._prepare_spec(run, agent, recall=recall, auto_connectors=auto_conn, connector_dir=acct[1], account=acct[0],
                                       mcp_dir=mcp_dir)
             spec.control_handler = functools.partial(self._control_request, ar)  # CLI 2.1.303+: control_request can_use_tool → guard
@@ -1445,6 +1450,7 @@ class RunManager:
             rlog.exception("run %s lỗi", run_id)
             self._finalize_error(ar, "failed", f"lỗi nội bộ: {e!r}")
         finally:
+            hub.shared_oauth.proxy.revoke(run=run_id)
             if ar.timer:
                 ar.timer.cancel()
             if spec is not None:
