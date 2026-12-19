@@ -8,9 +8,18 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.57 — 2026-12-19
 
-- **MCP HTTP dùng chung qua OAuth** — chọn “OAuth dùng chung” trên trang MCP, lưu và kết nối một lần cho các agent Claude, Codex, Grok và Gemini được chọn. Hub tự làm mới token khi dùng. Nút “Kiểm tra tool” liệt kê tool qua kết nối thật. Cấu hình cũ giữ nguyên khi nâng cấp DB lên v47.
+### MCP HTTP dùng chung qua OAuth
+
+- **Đăng nhập một lần cho Claude, Codex, Grok và Gemini (#316).** Trên trang MCP, chọn **OAuth dùng chung**, chọn agent và runtime được phép sử dụng, lưu rồi bấm **Kết nối**. Nếu để trống danh sách agent, mọi agent thuộc các runtime đã chọn đều được dùng kết nối.
+- Hub giữ token trên máy và tự làm mới khi có refresh token. Mỗi lượt chạy nhận một khóa tạm. **Ngắt kết nối** chặn cả các lượt đang dùng kết nối đó. Bạn cũng có thể **Đăng nhập lại** ngay trên trang MCP.
+- **Kiểm tra tool** hiển thị trạng thái kết nối và danh sách tool mà server HTTP trả về. Trên CLI, dùng `cfharness mcp add <tên> --url <URL> --mode oauth`, sau đó `cfharness mcp login <tên>`, `cfharness mcp probe <tên>` hoặc `cfharness mcp disconnect <tên>`.
+
+### Lưu ý khi cập nhật
+
+- Hub tự nâng cơ sở dữ liệu lên v47 và giữ nguyên cấu hình hiện có. Để chuyển một server HTTP sang OAuth dùng chung, chọn **Sửa**, bỏ header xác thực và secret tĩnh, chọn **OAuth dùng chung**, lưu rồi kết nối. Các server trong cấu hình riêng của Claude vẫn hoạt động độc lập.
+- Chế độ mới hỗ trợ Streamable HTTP qua HTTPS công khai hoặc HTTP trên `127.0.0.1`. Máy chủ cấp quyền cần hỗ trợ đăng ký ứng dụng động (DCR) và PKCE S256. Token dùng chung không đi theo gói xuất, nên cần đăng nhập lại khi chuyển máy.
 
 ## v0.2.56 — 2026-12-16
 
