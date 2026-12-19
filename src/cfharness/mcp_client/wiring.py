@@ -39,6 +39,9 @@ def attach(hub: "Hub") -> None:
     from .hub_login import attach as _attach_hub_mcp_logins  # đăng nhập OAuth MCP tầng hub theo tài khoản (`hub.hub_mcp_logins`, §C.2)
 
     _attach_hub_mcp_logins(hub)
+    from .shared_oauth import SharedOAuth
+
+    hub.shared_oauth = SharedOAuth(hub)
     # H-12: bộ che theo GIÁ TRỊ — nạp mọi secret đã lưu
     try:
         secrets.preload()

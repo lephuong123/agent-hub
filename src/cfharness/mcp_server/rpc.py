@@ -38,7 +38,7 @@ MUTATING = frozenset(
         "estop.set", "config.set", "auth.reset", "hub.shutdown",
         "mcp.run", "mcp.agent_create",
         # MCP tầng hub (mcp_client/hub_rpc.py) — chỉ người; handler gỡ giá trị env/headers khỏi params trước khi audit
-        "mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts",
+        "mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts", "mcp.probe", "mcp.disconnect",
         # đăng nhập OAuth MCP tầng hub theo tài khoản (mcp_client/hub_login.py) — handler gỡ `code` trước audit; status là đọc
         "mcp.login_start", "mcp.login_code", "mcp.login_cancel",
         "secret.set", "secret.rm",

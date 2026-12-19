@@ -70,7 +70,7 @@ HUMAN_ONLY: frozenset[str] = frozenset(
         "agent.create_from_template", "mcp.agent_create",
         # MCP tầng hub (mcp_client/hub_layer.py, §C): server được nạp vào MỌI run (chạy ngoài sandbox OS) + phát tán sang cấu hình claude
         # của tài khoản — chỉ người (không MANAGER_ALLOWED: điều phối viên chỉ đọc `mcp.hub_list`)
-        "mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts",
+        "mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts", "mcp.probe", "mcp.disconnect",
         # đăng nhập OAuth của server đó trên từng tài khoản (PTY `claude mcp login`, mcp_client/hub_login.py): link authorize + URL chuyển hướng
         # (code dùng một lần) — chỉ người; status cũng chỉ người (trả link authorize)
         "mcp.login_start", "mcp.login_code", "mcp.login_status", "mcp.login_cancel",

@@ -311,7 +311,10 @@ class RpcRuntime(AgentRuntime):
             env.update(account_env(self.cfg["hub_home"], self.kind))
         if spec.path_extra:
             env["PATH"] = os.pathsep.join([env.get("PATH", ""), *spec.path_extra])
-        return env
+        # Khoá MCP tạm theo run chỉ được gửi tới proxy loopback của hub.
+        from .claude_cli import with_loopback_no_proxy
+
+        return with_loopback_no_proxy(env)
 
     @abc.abstractmethod
     async def _drive(self, h: RunHandle) -> None:

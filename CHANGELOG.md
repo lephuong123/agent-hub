@@ -8,6 +8,10 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+- **MCP HTTP dùng chung qua OAuth** — chọn “OAuth dùng chung” trên trang MCP, lưu và kết nối một lần cho các agent Claude, Codex, Grok và Gemini được chọn. Hub tự làm mới token khi dùng. Nút “Kiểm tra tool” liệt kê tool qua kết nối thật. Cấu hình cũ giữ nguyên khi nâng cấp DB lên v47.
+
 ## v0.2.56 — 2026-12-16
 
 Bản sửa lỗi nhỏ: đổi tài khoản Claude bằng cách đăng nhập lại CLI của máy không còn bị hub chặn nhầm tới lúc reset hạn mức của tài khoản cũ.

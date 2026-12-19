@@ -138,6 +138,7 @@ version = "0.2.56"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
+    { name = "httpx2" },
     { name = "jinja2" },
     { name = "linkify-it-py" },
     { name = "markdown-it-py" },
@@ -173,10 +174,11 @@ dev = [
 requires-dist = [
     { name = "cryptography", specifier = ">=42" },
     { name = "fastembed", marker = "extra == 'vector'", specifier = ">=0.7" },
+    { name = "httpx2", specifier = ">=2.13,<3" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "linkify-it-py", specifier = ">=2.0" },
     { name = "markdown-it-py", specifier = ">=3.0" },
-    { name = "mcp", specifier = ">=1.9" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "mdit-py-plugins", specifier = ">=0.4" },
     { name = "prompt-toolkit", specifier = ">=3.0.40" },
     { name = "pydantic", specifier = ">=2.7" },

@@ -1080,7 +1080,14 @@ html.mgr-info-closed .mgr-side { display: none; }
   .udiff .dl { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 
-/* MCP (web/mcp_pages.py): danh sách chỉ đọc theo tài khoản claude */
+/* MCP dùng chung và theo tài khoản Claude */
+.mcp-entry { border-top: 1px solid var(--line); padding: 16px; display: grid; gap: 8px; overflow-wrap: anywhere; }
+.mcp-head, .mcp-actions, .mcp-tools div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mcp-head b { margin-right: 6px; }
+.mcp-actions { margin-top: 4px; }
+.mcp-actions form { margin: 0; }
+.mcp-tools summary { cursor: pointer; color: var(--accent-text); font-weight: 550; }
+.mcp-tools div { max-height: 14rem; overflow-y: auto; padding: 8px 0; }
 .mcp-help > summary { cursor: pointer; }
 .mcp-target code { overflow-wrap: anywhere; }
 /* Slack 2 chiều (Cài đặt): mã ghép nối + khung cài app */

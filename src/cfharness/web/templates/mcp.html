@@ -7,34 +7,57 @@
 {% if login_autoopen %}<div hidden data-modal-autoopen="{{ login_autoopen }}"></div>{% endif %}
 <section class="card" id="mcp-hub">
   <h2 class="pad">{{ m.icon('plug') }} MCP của cfharness</h2>
-  <p class="muted small pad">cfharness nạp các server này vào run của agent (Claude, Codex, Grok) — không phụ thuộc tài khoản Claude đang dùng.
-    Trùng tên server của tài khoản thì server ở đây thắng. Giá trị bí mật chỉ là <code>${TÊN}</code> chọn từ
-    <a href="/settings/secrets">Secret</a>; thiếu secret thì run bỏ server đó (vẫn chạy).</p>
+  <p class="muted small pad">Chọn agent và runtime được dùng từng server. Nếu trùng tên, hub ưu tiên cấu hình tại đây.
+    Với token tĩnh, dùng <a href="/settings/secrets">Secret</a> dạng <code>${TÊN}</code>.</p>
   {% if hub_error %}<div class="flash error" role="alert">Không đọc được MCP của cfharness: {{ hub_error }}</div>{% endif %}
   {% if hub.servers %}
-  <table class="tbl stack"><thead><tr><th>Tên</th><th>Kiểu</th><th>Đích</th><th>Phạm vi</th><th>Trạng thái</th><th></th></tr></thead><tbody>
-  {% for s in hub.servers %}<tr>
-    <td data-label="Tên"><b>{{ s.name }}</b>{% if s.description %}<div class="muted small">{{ s.description }}</div>{% endif %}</td>
-    <td data-label="Kiểu"><span class="pill outline">{{ s.transport }}</span>{% if s.mode == 'accounts' %} <span class="pill muted">phát tán tài khoản</span>{% endif %}</td>
-    <td data-label="Đích" class="mcp-target"><code>{% if s.transport == 'stdio' %}{{ s.command }} {{ (s.args or [])|join(' ') }}{% else %}{{ s.url }}{% endif %}</code></td>
-    <td data-label="Phạm vi">{% if s.scope == 'all' %}mọi agent{% else %}{{ (s.agents or [])|join(', ') }}{% endif %}
-      <div class="muted small">{{ (s.runtimes or [])|join(', ') }}{% if s.local_ok %} · local_ok{% endif %}{% if s.require_approval %} · cần duyệt{% endif %}</div></td>
-    <td data-label="Trạng thái">{% if s.enabled %}<span class="pill ok">bật</span>{% else %}<span class="pill muted">tắt</span>{% endif %}
-      {% if s.missing_secrets %}<div class="small warn">thiếu secret: {{ s.missing_secrets|join(', ') }}</div>{% endif %}
-      {% if s.command_found == false %}<div class="small warn">lệnh không có trên máy này</div>{% endif %}</td>
-    <td class="actions">
+  {% set states = {'connected':'Đã kết nối', 'unchecked':'Chưa kiểm tra', 'needs-auth':'Cần đăng nhập', 'expired':'Hết hạn', 'failed':'Kết nối lỗi'} %}
+  {% for s in hub.servers %}
+  {% set check = s.connection or {} %}
+  {% set busy = open_logins.get(s.name ~ '|shared') %}
+  <article class="mcp-entry">
+    <header class="mcp-head">
+      <b>{{ s.name }}</b>
+      <span class="pill outline">{{ s.transport|upper }}</span>
+      {% if s.mode == 'accounts' %}<span class="pill muted">Theo tài khoản</span>{% elif s.mode == "oauth" %}<span class="pill outline">OAuth chung</span>{% endif %}
+      {% if not s.enabled %}<span class="pill muted">Đã tắt</span>
+      {% elif s.transport == 'http' and s.mode != 'accounts' %}
+        <span class="pill {{ 'ok' if check.status == 'connected' else 'muted' if check.status == 'unchecked' else 'warn' }}">{{ states.get(check.status, 'Chưa kiểm tra') }}</span>
+        {% if check.checked_at %}<span class="small muted">{{ check.checked_at|ts }}</span>{% endif %}
+      {% else %}<span class="pill ok">Đã bật</span>{% endif %}
+    </header>
+    {% if s.description %}<div class="small">{{ s.description }}</div>{% endif %}
+    <div class="mcp-target"><code>{% if s.transport == 'stdio' %}{{ s.command }} {{ (s.args or [])|join(' ') }}{% else %}{{ s.url }}{% endif %}</code></div>
+    <div class="small muted">{{ 'Mọi agent' if s.scope == 'all' else (s.agents or [])|join(', ') }} · {{ (s.runtimes or [])|join(', ') }}
+      {% if s.local_ok %} · local_ok{% endif %}{% if s.require_approval %} · cần duyệt{% endif %}</div>
+    {% if check.refreshable %}<div class="small muted">Tự làm mới khi dùng</div>{% endif %}
+    {% if check.tools is defined %}<details class="mcp-tools"><summary>{{ check.tools|length }} tool</summary>
+      <div>{% for tool in check.tools %}<code>{{ tool }}</code>{% endfor %}</div></details>{% endif %}
+    {% if s.missing_secrets %}<div class="small warn">Thiếu secret {{ s.missing_secrets|join(', ') }}</div>{% endif %}
+    {% if s.command_found == false %}<div class="small warn">Lệnh không có trên máy này</div>{% endif %}
+    <div class="mcp-actions">
+      {% if s.mode == 'oauth' %}
+        {% if s.enabled %}
+          {% if busy %}<a class="btn sm" data-modal href="/mcp/login/{{ busy }}">Tiếp tục đăng nhập</a>
+          {% else %}<a class="btn sm {{ 'ghost' if check.status == 'connected' else 'primary' }}" data-modal href="{{ login_url(s.name, 'shared') }}">{{ 'Đăng nhập lại' if check.linked else 'Kết nối' }}</a>{% endif %}
+        {% endif %}
+        {% if check.linked %}{{ m.act("hub_mcp_disconnect", "Ngắt kết nối", {"name": s.name}, "btn sm ghost danger", confirm="Ngắt kết nối cho mọi agent đang dùng " ~ s.name ~ "?") }}{% endif %}
+      {% endif %}
+      {% if s.enabled and s.transport == 'http' and (s.mode == 'run' or check.linked) %}
+        {{ m.act("hub_mcp_probe", "Kiểm tra tool", {"name": s.name}, "btn sm ghost") }}
+      {% endif %}
       <a class="btn sm ghost" href="/mcp?edit={{ s.name|urlencode }}#mcp-hub-form">Sửa</a>
       {% if s.enabled %}{{ m.act("hub_mcp_disable", "Tắt", {"name": s.name}, "btn sm ghost", confirm="Tắt MCP " ~ s.name ~ "? Run mới không nạp server này.") }}
       {% else %}{{ m.act("hub_mcp_enable", "Bật", {"name": s.name}, "btn sm ghost", confirm="Bật MCP " ~ s.name ~ "?") }}{% endif %}
       {% if s.mode == 'accounts' and s.enabled %}{{ m.act("hub_mcp_sync", "Phát tán", {"name": s.name}, "btn sm ghost", confirm="Phát tán MCP " ~ s.name ~ " sang cấu hình claude của mọi tài khoản còn thiếu?") }}{% endif %}
       {{ m.act("hub_mcp_rm", "Xoá", {"name": s.name}, "btn sm ghost danger", confirm="Xoá MCP " ~ s.name ~ " khỏi tầng hub?") }}
-    </td>
-  </tr>{% endfor %}
-  </tbody></table>
+    </div>
+  </article>
+  {% endfor %}
   {% elif not hub_error %}{{ m.empty("Chưa có MCP nào của cfharness. Thêm bằng form bên dưới hoặc cfharness mcp add.", ic="plug") }}{% endif %}
   {% if hub.matrix and hub.matrix.servers %}
   <h3 class="pad">Phát tán sang tài khoản (server × tài khoản)</h3>
-  <p class="muted small pad">Server OAuth (Notion, Atlassian…) không lưu token trong hub: cfharness thêm server vào cấu hình claude của từng tài khoản,
+  <p class="muted small pad">Với chế độ phát tán, Claude giữ token của từng tài khoản. cfharness thêm server vào cấu hình claude của từng tài khoản,
     rồi đăng nhập một lần trên mỗi tài khoản — bấm <b>Đăng nhập</b> ở ô tương ứng (hoặc <code>claude mcp login &lt;tên&gt;</code> trong terminal).</p>
   <table class="tbl stack"><thead><tr><th>Server</th>{% for a in hub.matrix.accounts %}<th>{{ a.label or a.id }}</th>{% endfor %}</tr></thead><tbody>
   {% for r in hub.matrix.servers %}<tr><td data-label="Server"><b>{{ r.server }}</b></td>
@@ -65,7 +88,9 @@
         <label>Chỉ cho agent (phân cách dấu phẩy, trống = mọi agent) <input name="agents" value="{{ ef.agents }}"></label>
         <fieldset class="span2"><legend>Runtime</legend>{% for r in runtimes %}<label class="check"><input type="checkbox" name="runtimes" value="{{ r }}"{% if r in ef.runtimes %} checked{% endif %}> {{ r }}</label>{% endfor %}</fieldset>
         <label>Cách dùng <select name="mode"><option value="run"{% if ef.mode == 'run' %} selected{% endif %}>cfharness nạp vào mỗi run</option>
+          <option value="oauth"{% if ef.mode == 'oauth' %} selected{% endif %}>OAuth dùng chung · một lần đăng nhập cho các runtime</option>
           <option value="accounts"{% if ef.mode == 'accounts' %} selected{% endif %}>phát tán sang tài khoản Claude (server OAuth)</option></select></label>
+        <p class="span2 small muted">OAuth dùng chung cần Streamable HTTP và máy chủ hỗ trợ đăng ký ứng dụng động (DCR). Để trống Header và Secret, lưu rồi bấm Kết nối. Chỉ chọn những agent được dùng quyền của tài khoản đăng nhập.</p>
         <label>Mô tả <input name="description" value="{{ ef.description }}" maxlength="300"></label>
         <label class="check"><input type="checkbox" name="enabled"{% if ef.enabled %} checked{% endif %}> Bật</label>
         <label class="check"><input type="checkbox" name="require_approval"{% if ef.require_approval %} checked{% endif %}> Mỗi lần gọi tool phải chờ người duyệt</label>

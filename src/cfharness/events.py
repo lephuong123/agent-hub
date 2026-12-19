@@ -98,7 +98,7 @@ EVENT_LEVELS: dict[str, str] = {
     # M1 luồng A — tích hợp
     "tool.write": "summary",  # (≤ v0.2.32) tool MCP không readOnlyHint — không còn phát (PR7), giữ cho event cũ trong DB
     "mcp.changed": "summary",  # (≤ v0.2.32) registry MCP — không còn phát (PR7), giữ cho event cũ trong DB
-    "mcp.hub_unavailable": "summary",  # MCP tầng hub bị bỏ khỏi run vì thiếu secret — chỉ {server, reason, missing: [tên secret]}
+    "mcp.hub_unavailable": "summary",  # MCP tầng hub bị bỏ khỏi run vì thiếu secret hoặc OAuth chưa sẵn sàng — chỉ {server, reason, missing: [tên secret]}
     "learning.signal": "summary",  # hub_feedback ghi Signal (FR-LN-01)
     # M1 luồng B — an toàn & vòng đời
     "approval.open": "summary",

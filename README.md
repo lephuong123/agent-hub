@@ -156,7 +156,7 @@ uv run cfharness web --open        # khởi động web (http://cfharness.localh
 - **Agent → + Tạo agent**: chọn mẫu (researcher/coder/reviewer/ops), đặt ngân sách (mọi agent dùng mọi MCP của tài khoản Claude — không cần gán) → *Tạo agent*.
   Trang agent có ô **Giao việc**, lịch sử cấu hình (quay về bản cũ), tạm dừng, xoá mềm (khôi phục ở *Thùng rác*).
 - Các trang khác: *Công việc* (kanban + phụ thuộc), *Team*, *Tự học* (thay đổi đã áp dụng, diff, rollback, golden task),
-  *MCP* (danh sách chỉ đọc theo tài khoản Claude — thêm server bằng `claude mcp add`), *Chi phí*, *Nhật ký* (audit), *Cài đặt* (ESTOP, cấu hình thường dùng, secret).
+  *MCP* (server của hub và danh sách theo tài khoản Claude), *Chi phí*, *Nhật ký* (audit), *Cài đặt* (ESTOP, cấu hình thường dùng, secret).
 
 Dùng được trên điện thoại/màn nhỏ; sáng/tối theo hệ thống. Ảnh màn: `docs/screenshots/web/`.
 
@@ -167,6 +167,29 @@ hoặc mở trình duyệt khác → chạy lại `cfharness web --open` (nếu 
 chỉ in link. Web **chỉ** nghe trên loopback (`--host` khác 127.0.0.1/::1/localhost bị từ chối) — xem từ máy khác thì dùng
 `ssh -L 8765:127.0.0.1:8765 <máy>`. Mọi thao tác ghi có chống CSRF, ghi nhật ký kênh `web`; agent trong run không truy cập được web.
 Đổi cổng: `cfharness web --port 8800`. Dừng: Ctrl+C ở terminal chạy web.
+
+## Dùng chung MCP HTTP qua OAuth
+
+Ở **MCP → Thêm MCP của cfharness**, chọn **http**, nhập URL và chọn **OAuth dùng chung**. Để trống Header và Secret.
+Chọn agent và runtime được dùng quyền của tài khoản sẽ đăng nhập. Nếu để trống danh sách agent, mọi agent trong phạm vi runtime đều được dùng.
+Bấm **Thêm → Kết nối**, mở link và đồng ý cấp quyền. Trên máy chạy hub, trình duyệt tự chuyển về địa chỉ loopback.
+Nếu mở từ máy khác, dán nguyên URL chuyển hướng vào hộp đăng nhập. Bấm **Kiểm tra tool** để xem danh sách tool mà server trả về.
+Với server HTTP đã có, bấm **Sửa** để đổi cách dùng. Cấu hình riêng trong Claude vẫn độc lập.
+
+```bash
+cfharness mcp add van-ban --url https://mcp.example.org/mcp --mode oauth --agents thu-ky,kiem-tra
+cfharness mcp login van-ban
+cfharness mcp probe van-ban
+cfharness mcp hub-list
+cfharness mcp disconnect van-ban
+```
+
+- Chế độ này hỗ trợ Streamable HTTP qua HTTPS công khai hoặc HTTP trên 127.0.0.1, đăng ký ứng dụng động (DCR) và PKCE S256.
+  Server chỉ cấp token tĩnh thì dùng chế độ `run` với Secret. Chế độ `accounts` giữ đăng nhập riêng cho từng cấu hình Claude.
+- Hub giữ token tại `HUB_HOME/secrets/mcp-oauth/`, không chuyển token trong gói xuất. Mỗi run nhận khoá proxy tạm. Khi cần, hub
+  làm mới token bằng refresh token. Nếu nhà cung cấp không cấp quyền làm mới hoặc đã thu hồi quyền, chọn **Đăng nhập lại**.
+- Trạng thái phản ánh lần kết nối hoặc kiểm tra gần nhất trong phiên daemon. **Ngắt kết nối** chặn cả các run đang chạy và xoá token tại hub.
+  Hub yêu cầu thu hồi ở nhà cung cấp nếu có endpoint thu hồi. Các run kỹ thuật và `local_only` không dùng kết nối này.
 
 ## Dùng qua Telegram
 

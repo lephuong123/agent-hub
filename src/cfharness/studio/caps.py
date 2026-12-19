@@ -102,7 +102,7 @@ METHOD_CAPS: Mapping[str, C] = {
     "mcp.hub_add": C.MANAGE_POLICY, "mcp.hub_update": C.MANAGE_POLICY, "mcp.hub_rm": C.MANAGE_POLICY, "mcp.hub_enable": C.MANAGE_POLICY,
     "mcp.sync_accounts": C.MANAGE_POLICY,
     "mcp.login_start": C.MANAGE_POLICY, "mcp.login_code": C.MANAGE_POLICY, "mcp.login_status": C.MANAGE_POLICY,
-    "mcp.login_cancel": C.MANAGE_POLICY,
+    "mcp.login_cancel": C.MANAGE_POLICY, "mcp.probe": C.MANAGE_POLICY, "mcp.disconnect": C.MANAGE_POLICY,
     # --- manage_secrets
     "secret.rm": C.MANAGE_SECRETS, "secret.set": C.MANAGE_SECRETS,
     # --- manage_ai_provider

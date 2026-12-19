@@ -1,2 +1,2 @@
 {#- Ô trạng thái nhỏ trong popup đăng nhập MCP: poll 3 s (web/mcp_pages.login_view ?poll=1). Trạng thái đổi → server trả cả popup (HX-Retarget). -#}
-<p class="small muted" hx-get="/mcp/login/{{ lid }}?poll=1&amp;s={{ state }}" hx-trigger="every 3s" hx-swap="outerHTML">{% if state == 'verifying' %}Đang chờ claude lưu đăng nhập…{% else %}Đang chờ bạn đăng nhập… popup tự cập nhật.{% endif %}</p>
+<p class="small muted" hx-get="/mcp/login/{{ lid }}?poll=1&amp;s={{ state }}" hx-trigger="every 3s" hx-swap="outerHTML">{% if state == 'verifying' %}Đang xác nhận đăng nhập…{% else %}Đang chờ bạn đăng nhập… popup tự cập nhật.{% endif %}</p>

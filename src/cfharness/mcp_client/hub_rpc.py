@@ -9,6 +9,8 @@
   `mcp.login_code {login_id, code}` (URL chuyển hướng hoặc code; xử lý ở nền → `state: verifying`) · `mcp.login_status {login_id}` ·
   `mcp.login_cancel {login_id}`. Cả bốn ∈ HUMAN_ONLY; start/code/cancel ∈ MUTATING (handler gỡ `code` khỏi params trước khi audit đọc;
   kết quả audit chỉ `name`/`status`, không bao giờ link); status là đọc (popup poll 3 s — không ghi audit mỗi lần).
+- `mode=oauth`: cùng RPC login, hub dùng PKCE và proxy riêng cho từng run. `mcp.probe` kiểm tra HTTP qua tools/list.
+  `mcp.disconnect` ngắt các run đang dùng kết nối và xoá token.
 Ghi ∈ `auth.HUMAN_ONLY` (không MANAGER_ALLOWED), ∈ `mcp_server.rpc.MUTATING` (bọc audit). Handler thay `env`/`headers` trong params bằng
 danh sách KHOÁ trước khi audit đọc (audit append-only không giữ giá trị cấu hình).
 """
@@ -23,7 +25,7 @@ from ..errors import HubError
 if TYPE_CHECKING:
     from ..daemon import Daemon
 
-MUTATING_HUB_MCP = ("mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts")
+MUTATING_HUB_MCP = ("mcp.hub_add", "mcp.hub_update", "mcp.hub_rm", "mcp.hub_enable", "mcp.sync_accounts", "mcp.probe", "mcp.disconnect")
 MUTATING_LOGIN = ("mcp.login_start", "mcp.login_code", "mcp.login_cancel")
 HUMAN_ONLY_LOGIN = (*MUTATING_LOGIN, "mcp.login_status")
 SPEC_KEYS = ("transport", "command", "args", "url", "env", "headers", "scope", "agents", "runtimes", "mode", "local_ok", "require_approval",
@@ -55,8 +57,10 @@ def _principal() -> str | None:
 def register(daemon: "Daemon") -> None:
     s = daemon.hub.hub_mcp  # type: ignore[attr-defined]
 
+    shared = daemon.hub.shared_oauth
+
     def _list(p: dict[str, Any]) -> dict[str, Any]:
-        return {"servers": [s.view(r) for r in s.list()], "matrix": s.matrix(), "logins": daemon.hub.hub_mcp_logins.list_open()}  # type: ignore[attr-defined]
+        return {"servers": [s.view(r) for r in s.list()], "matrix": s.matrix(), "logins": daemon.hub.hub_mcp_logins.list_open() + shared.opened()}  # type: ignore[attr-defined]
 
     def _add(p: dict[str, Any]) -> dict[str, Any]:
         spec = _take_spec(p)
@@ -90,18 +94,34 @@ def register(daemon: "Daemon") -> None:
         return v.strip()
 
     async def _login_start(p: dict[str, Any]) -> dict[str, Any]:
+        if s.get(_name(p))["mode"] == "oauth":
+            return await shared.start(_name(p))
         return await lg.start(_name(p), p.get("account"))
 
     async def _login_code(p: dict[str, Any]) -> dict[str, Any]:
         code = p.pop("code", None)  # URL chuyển hướng chứa code dùng một lần — gỡ khỏi params TRƯỚC khi audit đọc
         p.pop("redirect_url", None)
+        if _login_id(p) in shared.logins:
+            return await shared.callback(code, _login_id(p))
         return await lg.submit(_login_id(p), code)
 
     def _login_status(p: dict[str, Any]) -> dict[str, Any]:
+        if _login_id(p) in shared.logins:
+            return shared.status(_login_id(p))
         return lg.status(_login_id(p))
 
     async def _login_cancel(p: dict[str, Any]) -> dict[str, Any]:
+        if _login_id(p) in shared.logins:
+            return shared.cancel(_login_id(p))
         return await lg.cancel(_login_id(p))
+
+    async def _probe(p: dict[str, Any]) -> dict[str, Any]:
+        return await shared.probe(_name(p))
+
+    async def _disconnect(p: dict[str, Any]) -> dict[str, Any]:
+        return await shared.disconnect(_name(p))
+
+    daemon.methods.update({"mcp.probe": _probe, "mcp.disconnect": _disconnect})
 
     daemon.methods.update({"mcp.login_start": _login_start, "mcp.login_code": _login_code, "mcp.login_status": _login_status,
                            "mcp.login_cancel": _login_cancel})
