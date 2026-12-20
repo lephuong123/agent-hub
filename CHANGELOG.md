@@ -8,15 +8,18 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.59 — 2026-12-20
+
+Hub không còn dùng "Đăng nhập của máy": mọi run cloud chạy bằng tài khoản thêm trong hub. **Hub đang dùng đăng nhập của máy phải thêm tài khoản sau khi cập nhật** (xem Lưu ý).
 
 ### Tài khoản AI
 
-- **Bỏ "Đăng nhập của máy".** Hub không còn dùng đăng nhập sẵn của máy (`claude auth login`, `~/.codex`, `~/.grok`, `~/.gemini`, hay token/khoá API đặt trong biến môi trường) cho Claude, Codex, Grok và Gemini. Mọi run cloud chạy bằng tài khoản bạn thêm ở **Cài đặt › Tài khoản AI** và bấm **Dùng**. Chưa có tài khoản: run và task đứng chờ (không mất), việc nền tạm nghỉ; web hiện banner "Cần đăng nhập tài khoản Claude", Telegram/Slack nhận thông báo kèm nút. Hub không tự chọn tài khoản cho bạn. Run bằng model local (Ollama) không cần tài khoản.
+- **Bỏ "Đăng nhập của máy".** Hub không còn dùng đăng nhập sẵn của máy (`claude auth login`, `~/.codex`, `~/.grok`, `~/.gemini`, hay token/khoá API đặt trong biến môi trường) cho Claude, Codex, Grok và Gemini. Mọi run cloud chạy bằng tài khoản bạn thêm ở **Cài đặt › Tài khoản AI** và bấm **Dùng**. Chưa có tài khoản: run và task đứng chờ (không mất), việc nền tạm nghỉ; web hiện banner "Cần đăng nhập tài khoản Claude", Telegram/Slack nhận thông báo kèm nút. Hub không tự chọn tài khoản cho bạn. Run bằng model local (Ollama) không cần tài khoản. (#320)
 
 ### Lưu ý khi cập nhật
 
 - **Hub đang chạy bằng "Đăng nhập của máy" sẽ bị đăng xuất ngay sau khi cập nhật:** run cloud đang chạy bằng đăng nhập đó bị dừng, việc đang chờ giữ nguyên. Vào **Cài đặt › Tài khoản AI**, thêm tài khoản (đăng nhập hoặc dán token `claude setup-token`) rồi bấm **Dùng** — việc đang chờ chạy tiếp. Codex/Grok/Gemini cũng phải thêm tài khoản riêng trong hub. Hub không đụng tới đăng nhập trên máy của bạn (`~/.claude`… giữ nguyên).
+- Cập nhật hàng loạt từ Super Admin Console (`hub.update`): hub chưa có tài khoản sẽ báo lỗi ở bước "Chẩn đoán sau cập nhật" (`cfharness doctor`: chưa có tài khoản Claude đang dùng) — bản mới VẪN đã cài và khởi động lại; thêm tài khoản cho hub đó là hết lỗi.
 
 ## v0.2.58 — 2026-12-20
 
