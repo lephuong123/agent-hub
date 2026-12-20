@@ -18,6 +18,12 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 - **Hub đang chạy bằng "Đăng nhập của máy" sẽ bị đăng xuất ngay sau khi cập nhật:** run cloud đang chạy bằng đăng nhập đó bị dừng, việc đang chờ giữ nguyên. Vào **Cài đặt › Tài khoản AI**, thêm tài khoản (đăng nhập hoặc dán token `claude setup-token`) rồi bấm **Dùng** — việc đang chờ chạy tiếp. Codex/Grok/Gemini cũng phải thêm tài khoản riêng trong hub. Hub không đụng tới đăng nhập trên máy của bạn (`~/.claude`… giữ nguyên).
 
+## Chưa phát hành
+
+### MCP
+
+- **Kết nối OAuth dùng chung qua link public bị lỗi sau khi bấm Cho phép.** Hub luôn bảo nhà cung cấp quay về `http://127.0.0.1:<cổng>/callback`, địa chỉ chỉ đúng khi trình duyệt chạy trên chính máy hub — người mở web qua `https://<tên>.…` (tunnel) bị chuyển về máy của họ và lỗi. Giờ bấm **Kết nối** qua link public thì nhà cung cấp quay về `https://<link public>/mcp/oauth/callback` và trang MCP tự cập nhật; vào từ chính máy hub vẫn như cũ (lỗi đã sửa ở #137 cho OAuth kiểu cũ, quay lại ở OAuth dùng chung #316). Server dùng `client_id` nhập tay cần khai thêm địa chỉ này ở phía nhà cung cấp; server đăng ký tự động (DCR) không cần làm gì.
+
 ## v0.2.58 — 2026-12-20
 
 ### MCP

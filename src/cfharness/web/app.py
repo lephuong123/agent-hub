@@ -230,10 +230,12 @@ class GzipMiddleware:
 class GuardMiddleware:
     """ASGI thuần (không đệm response → SSE chạy được): kiểm Host, gắn phiên, chặn khi chưa đăng nhập, thêm header bảo mật."""
 
-    # well-known: app desktop nhận diện hub (chỉ {kind, schema, app_api}) — callback OAuth MCP của hub đã gỡ (v0.2.28)
+    # well-known: app desktop nhận diện hub (chỉ {kind, schema, app_api})
+    # /mcp/oauth/callback: OAuth MCP dùng chung qua link public — cookie Strict không theo chuyển hướng khác site; `state` là lớp bảo vệ,
+    # route tự từ chối host không phải public (web/mcp_pages.oauth_callback)
     # directory: công khai nhưng có token (C5, hub admin — web/desktop.directory: sai → 404, giới hạn tốc độ)
     PUBLIC = ("/login", "/enroll", "/favicon.ico", "/.well-known/cfharness.json",
-              "/.well-known/cfharness-directory")
+              "/.well-known/cfharness-directory", "/mcp/oauth/callback")
     # JSON do trang gọi bằng fetch (polling): chưa đăng nhập → 401 (không chuyển hướng), không gia hạn phiên — như /sse/, /partials/
     # `/app/` = API cho app desktop (web/desktop.py: /app/badge) — 401 dạng JSON
     # `/api/manager/` = hợp đồng v2 trang Điều phối (manager_feed.py) — island đọc JSON, hết phiên → 401 rồi tự tải lại trang

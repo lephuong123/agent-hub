@@ -95,12 +95,14 @@ def register(daemon: "Daemon") -> None:
 
     async def _login_start(p: dict[str, Any]) -> dict[str, Any]:
         if s.get(_name(p))["mode"] == "oauth":
-            return await shared.start(_name(p))
+            return await shared.start(_name(p), public=p.get("public") is True)
         return await lg.start(_name(p), p.get("account"))
 
     async def _login_code(p: dict[str, Any]) -> dict[str, Any]:
         code = p.pop("code", None)  # URL chuyển hướng chứa code dùng một lần — gỡ khỏi params TRƯỚC khi audit đọc
         p.pop("redirect_url", None)
+        if p.get("login_id") is None:  # callback công khai của web: lượt tìm theo `state` trong URL (chỉ OAuth dùng chung)
+            return await shared.callback(code)
         if _login_id(p) in shared.logins:
             return await shared.callback(code, _login_id(p))
         return await lg.submit(_login_id(p), code)

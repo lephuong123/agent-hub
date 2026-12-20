@@ -28,7 +28,7 @@
   {% if host %}<p><a class="btn primary" href="{{ lg.url }}" target="_blank" rel="noopener noreferrer">{{ m.icon('external') }}<span>Mở trang đăng nhập · {{ host }}</span></a></p>
   {% else %}<p class="banner warn small">Link đăng nhập không hợp lệ — huỷ rồi thử lại.</p>{% endif %}
   {% if lg.account == 'shared' %}
-  <p><b>2.</b> Trên máy chạy hub, trang tự cập nhật sau khi cấp quyền. Nếu mở trên máy khác, hãy dán nguyên URL chuyển hướng về <code>127.0.0.1</code> ở dưới.</p>
+  <p><b>2.</b> Sau khi cấp quyền, trang này tự cập nhật. Nếu không, dán nguyên URL trên thanh địa chỉ của tab đăng nhập (sau khi cấp quyền) vào ô dưới.</p>
   {% else %}
   <p><b>2.</b> Trình duyệt chuyển tới một địa chỉ <code>localhost:…/callback?code=…</code> (có thể báo không mở được trang — bình thường).
     Chép NGUYÊN địa chỉ trên thanh trình duyệt rồi dán vào đây.</p>
