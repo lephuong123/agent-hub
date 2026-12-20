@@ -43,7 +43,7 @@ async def test_add_token_list_never_contains_token(d):
     blob = json.dumps(lst)
     assert TOK_A not in blob and "token_hash" not in blob and token_hash(TOK_A) not in blob
     ids = [a["id"] for a in lst["accounts"]]
-    assert ids == [acc["id"], "machine"] and lst["active"] is None
+    assert ids == [acc["id"]] and lst["active"] is None  # không còn "Đăng nhập của máy"
     assert _events(d, "account.added") == [{"id": acc["id"], "label": "Công việc"}]
     # audit không giữ token
     rows = [r[0] for r in d.hub.store.conn.execute("SELECT data FROM audit_log WHERE kind='account.add_token'")]
@@ -74,7 +74,7 @@ async def test_use_copies_secret_clears_auth_block_and_publishes(d):
     st = await rpc(d, "hub.status", {})
     assert st["account"] == {"id": b, "label": "B"}
     lst = await rpc(d, "account.list", {})
-    assert lst["active"] == b and [x["active"] for x in lst["accounts"]] == [False, True, False]
+    assert lst["active"] == b and [x["active"] for x in lst["accounts"]] == [False, True]
     assert (await rpc(d, "account.list", {}))["accounts"][1]["last_used_at"]
     # tài khoản đang dùng lúc có cờ chặn → status auth_error
     d.hub.store.state_set("auth_block", {"message": "Invalid API key", "at": "x"})
@@ -82,13 +82,15 @@ async def test_use_copies_secret_clears_auth_block_and_publishes(d):
     assert acc["status"] == "auth_error" and "Invalid" in acc["last_error"]
 
 
-async def test_use_machine_deletes_secret(d):
+async def test_use_machine_rejected(d):
+    """Đã bỏ "Đăng nhập của máy": `account.use machine` bị từ chối, token đang dùng giữ nguyên (không bao giờ quay về Keychain)."""
     a = (await rpc(d, "account.add_token", {"label": "A", "token": TOK_A}))["account"]["id"]
     await rpc(d, "account.use", {"id": a})
-    r = await rpc(d, "account.use", {"id": "machine"})
-    assert r == {"active": "machine", "previous": a}
-    assert d.hub.secrets.get("CLAUDE_CODE_OAUTH_TOKEN") is None
-    assert (await rpc(d, "hub.status", {}))["account"] == {"id": "machine", "label": "Đăng nhập của máy"}
+    with pytest.raises(HubError) as e:
+        await rpc(d, "account.use", {"id": "machine"})
+    assert e.value.code == -32602 and (e.value.data or {}).get("account_required")
+    assert d.hub.secrets.get("CLAUDE_CODE_OAUTH_TOKEN") == TOK_A
+    assert (await rpc(d, "hub.status", {}))["account"] == {"id": a, "label": "A"}
     with pytest.raises(HubError):
         await rpc(d, "account.use", {"id": "custom"})
     with pytest.raises(HubError) as e:
@@ -110,7 +112,7 @@ async def test_rm_rename(d):
     assert await rpc(d, "account.rm", {"id": b}) == {"ok": True}
     assert d.hub.secrets.get(secret_name(b)) is None
     assert _events(d, "account.removed") == [{"id": b}]
-    assert [x["id"] for x in (await rpc(d, "account.list", {}))["accounts"]] == [a, "machine"]
+    assert [x["id"] for x in (await rpc(d, "account.list", {}))["accounts"]] == [a]
 
 
 async def test_custom_detection(d):
@@ -119,7 +121,7 @@ async def test_custom_detection(d):
     d.hub.secrets.set("CLAUDE_CODE_OAUTH_TOKEN", TOK_X)  # người đặt tay `cfharness secret set` ngoài danh sách
     lst = await rpc(d, "account.list", {})
     assert lst["active"] == "custom"
-    assert [(x["id"], x["kind"], x["active"]) for x in lst["accounts"]] == [(a, "token", False), ("custom", "custom", True), ("machine", "machine", False)]
+    assert [(x["id"], x["kind"], x["active"]) for x in lst["accounts"]] == [(a, "token", False), ("custom", "custom", True)]
     assert TOK_X not in json.dumps(lst)
     assert (await rpc(d, "hub.status", {}))["account"]["id"] == "custom"
     # thêm token đó vào danh sách → nhận diện theo hash, hết `custom`
@@ -159,7 +161,7 @@ def test_no_legacy_token_no_account(hub_home):
 
     h = Hub(hub_home, runtime=FakeRuntime())
     try:
-        assert h.accounts.list() == {"active": None, "accounts": [h.accounts.get("machine")]}
+        assert h.accounts.list() == {"active": None, "accounts": []}
         assert h.status()["account"] is None
     finally:
         h.store.close()
@@ -198,9 +200,8 @@ async def test_check_updates_status(d, monkeypatch):
     assert acc["status"] == "ok" and acc["last_error"] is None
     assert seen[-1]["CLAUDE_CODE_OAUTH_TOKEN"] == TOK_A
     assert "CLAUDECODE" not in seen[-1]  # env_strip áp dụng
-    m = (await rpc(d, "account.check", {"id": "machine"}))["account"]
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen[-1]
-    assert m["status"] == "auth_error" and m["last_error"]
+    with pytest.raises(HubError):  # không còn kiểm "Đăng nhập của máy"
+        await rpc(d, "account.check", {"id": "machine"})
     assert TOK_A not in json.dumps(acc)
 
 
@@ -322,13 +323,14 @@ async def test_run_records_account_id(d):
 
 
 async def test_use_from_custom_saves_token_first(d):
-    """Token tự đặt (`custom`) đang dùng: đổi đi (sang tài khoản khác hoặc machine) không được làm mất nó — lưu vào danh sách."""
+    """Token tự đặt (`custom`) đang dùng: đổi sang tài khoản khác không được làm mất nó — lưu vào danh sách."""
     a = (await rpc(d, "account.add_token", {"label": "A", "token": TOK_A}))["account"]["id"]
+    b = (await rpc(d, "account.add_token", {"label": "B", "token": TOK_B}))["account"]["id"]
     await rpc(d, "account.use", {"id": a})
     d.hub.secrets.set("CLAUDE_CODE_OAUTH_TOKEN", TOK_X)  # `cfharness secret set` tay
     assert (await rpc(d, "account.list", {}))["active"] == "custom"
-    r = await rpc(d, "account.use", {"id": "machine"})
-    assert r["active"] == "machine" and r["previous"] == "custom"
+    r = await rpc(d, "account.use", {"id": b})
+    assert r["active"] == b and r["previous"] == "custom"
     saved = r["saved_custom"]
     assert saved["id"].startswith("a_") and "Token tự đặt" in saved["label"] and TOK_X not in json.dumps(r)
     assert d.hub.secrets.get(secret_name(saved["id"])) == TOK_X
@@ -346,31 +348,23 @@ async def test_use_from_unsavable_custom_refuses(d):
     assert d.hub.secrets.get("CLAUDE_CODE_OAUTH_TOKEN") == "ngan"
 
 
-async def test_use_machine_drops_daemon_env_token(d, monkeypatch):
-    """Daemon khởi động từ shell có export CLAUDE_CODE_OAUTH_TOKEN: chọn machine → run mới không còn token đó trong env."""
+def test_attach_always_drops_env_token(hub_home, monkeypatch):
+    """Daemon khởi động từ shell có export CLAUDE_CODE_OAUTH_TOKEN (thông tin đăng nhập của MÁY): luôn bỏ khỏi env của daemon, và
+    tiến trình claude không bao giờ nhận nó qua env kế thừa."""
+    from cfharness.hub import Hub
     from cfharness.runtime.claude_cli import child_env
 
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", TOK_B)
-    a = (await rpc(d, "account.add_token", {"label": "A", "token": TOK_A}))["account"]["id"]
-    await rpc(d, "account.use", {"id": a})
-    await rpc(d, "account.use", {"id": "machine"})
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in child_env({}, oauth_token=None)
-
-
-def test_attach_drops_env_token_when_machine_selected(hub_home, monkeypatch):
-    from cfharness.hub import Hub
-
-    h = Hub(hub_home)
-    h.store.state_set("claude_account_active", "machine")
-    h.store.close()
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", TOK_B)
     h = Hub(hub_home)
     try:
         import os
 
         assert "CLAUDE_CODE_OAUTH_TOKEN" not in os.environ
+        assert h.accounts.list()["accounts"] == []  # token env KHÔNG thành tài khoản "Mặc định"
     finally:
         h.store.close()
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", TOK_B)
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in child_env({}, oauth_token=None)
 
 
 def test_cli_add_takes_no_token_in_argv():

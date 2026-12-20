@@ -1,7 +1,8 @@
 """Tài khoản runtime codex / grok / gemini — NHIỀU tài khoản mỗi runtime, giống "Tài khoản Claude" (Cài đặt → Tài khoản AI).
 
 Hub KHÔNG giữ token: mỗi tài khoản là một THƯ MỤC PHIÊN của chính CLI.
-- `machine` (luôn có) = đăng nhập sẵn của CLI trên máy: `~/.codex` / `~/.grok`.
+- KHÔNG còn "Đăng nhập của máy" (`machine` = `~/.codex` / `~/.grok` / `~/.gemini`, bỏ 2026-12-20 — docs/dev-notes/retire-machine-login.md):
+  chưa có tài khoản Đang dùng → run của runtime đó bị chặn (`RuntimeAccountRequired`), không bao giờ rơi về đăng nhập sẵn của CLI.
 - Tài khoản thêm từ hub: `<HUB_HOME>/runtime-accounts/<kind>/<id>/` — Codex dùng làm `CODEX_HOME` (auth.json, phiên, thread của tài
   khoản đó; KHÔNG nạp `~/.codex/config.toml`/`AGENTS.md` của người dùng → còn cô lập hơn), Grok dùng làm `GROK_HOME` khi đăng nhập và
   `GROK_AUTH_PATH=<dir>/auth.json` khi chạy (GROK_HOME khi chạy vẫn là home riêng của hub — runtime/acp.py).
@@ -39,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..errors import HubError
 from ..oscompat import IS_WINDOWS, exec_argv, no_window_kwargs
+from .base import RuntimeError_
 from .rpcbase import RpcError, RpcProc, STREAM_LIMIT, binary_version
 
 if TYPE_CHECKING:
@@ -51,14 +53,28 @@ LABELS = {"codex": "ChatGPT (Codex)", "grok": "Grok", "gemini": "Gemini"}
 GEMINI_SECRET_PREFIX = "GEMINI_ACCT_"
 GEMINI_CRED_FILES = ("oauth_creds.json", "google_accounts.json", "gemini-credentials.json")
 _PROJECT_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")  # project ID Google Cloud (chuỗi, không phải số project)
-MACHINE = "machine"
+MACHINE = "machine"  # id cũ của "Đăng nhập của máy" — đã bỏ; chỉ để nhận diện bản ghi cũ (accounts/retire.py) và từ chối
+NO_ACCOUNT = "_none"  # phần id của `run_account_key` khi runtime chưa có tài khoản (run bị chặn trước khi spawn)
 STATUS_TTL_S = 600.0  # bản cache cũ hơn → kiểm lại NGẦM lần mở trang kế tiếp (vẫn hiện bản cũ ngay)
 LOGIN_TTL_S = 900.0
 LABEL_MAX = 60
 _CODE_RE = re.compile(r"\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b")
 _URL_RE = re.compile(r"https://\S+")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_ID_RE = re.compile(r"^(machine|a_[0-9a-f]{8})$")
+_ID_RE = re.compile(r"^a_[0-9a-f]{8}$")
+# Thông tin đăng nhập của MÁY trong env kế thừa (shell khởi động daemon) — gỡ khỏi env của run (trừ khi người đặt rõ ở runtime.<kind>.env)
+MACHINE_CRED_ENV = {"codex": ("OPENAI_API_KEY", "CODEX_API_KEY"), "grok": ("XAI_API_KEY", "GROK_API_KEY", "GROK_AUTH_PATH"), "gemini": ()}
+
+
+class RuntimeAccountRequired(RuntimeError_):
+    """Runtime codex/grok/gemini chưa có tài khoản Đang dùng → không spawn (run failed `account_required`)."""
+
+    data = {"fail_code": "account_required"}
+
+
+def account_required_text(kind: str) -> str:
+    return (f"{LABELS.get(kind, kind)} chưa có tài khoản — hub không dùng đăng nhập sẵn của máy nữa. Đăng nhập tài khoản ở "
+            "Cài đặt › Tài khoản AI rồi bấm Dùng")
 
 
 def _kind(kind: Any) -> str:
@@ -73,10 +89,8 @@ def _root(hub_home: Path | str) -> Path:
 
 
 def account_home(hub_home: Path | str, kind: str, acct_id: str) -> Path | None:
-    """Thư mục phiên của tài khoản; None = `machine` (thư mục mặc định của CLI)."""
-    if acct_id == MACHINE:
-        return None
-    if not _ID_RE.match(acct_id):
+    """Thư mục phiên của tài khoản (`a_xxxxxxxx`). Không còn tài khoản `machine` (thư mục mặc định của CLI)."""
+    if not _ID_RE.match(str(acct_id or "")):
         raise HubError(f"id tài khoản không hợp lệ: {acct_id}", code=-32602)
     return _root(hub_home) / kind / acct_id
 
@@ -90,7 +104,7 @@ def _read_store(hub_home: Path | str) -> dict[str, Any]:
 
 
 def account_entry(hub_home: Path | str, kind: str, acct_id: str) -> dict[str, Any] | None:
-    """Bản ghi tài khoản (nhãn, `auth`, `project`…) trong accounts.json; None = `machine` / không có."""
+    """Bản ghi tài khoản (nhãn, `auth`, `project`…) trong accounts.json; None = không có."""
     for a in (_read_store(hub_home).get(kind) or {}).get("accounts") or []:
         if isinstance(a, dict) and a.get("id") == acct_id:
             return a
@@ -111,17 +125,18 @@ def valid_project(project: Any) -> str | None:
     return p
 
 
-def active_account(hub_home: Path | str, kind: str) -> str:
+def active_account(hub_home: Path | str, kind: str) -> str | None:
+    """Tài khoản Đang dùng của runtime; None = chưa có (con trỏ cũ `machine` / trỏ vào tài khoản đã xoá cũng là None)."""
     ent = _read_store(hub_home).get(kind) or {}
-    a = str(ent.get("active") or MACHINE)
+    a = str(ent.get("active") or "")
     known = {x.get("id") for x in ent.get("accounts") or [] if isinstance(x, dict)}
-    return a if a == MACHINE or a in known else MACHINE
+    return a if a in known and _ID_RE.match(a) else None
 
 
 def run_account_key(hub_home: Path | str, kind: str) -> str:
     """Khoá tài khoản của run codex/grok trong `runs.account_key` + cổng/trạng thái hạn mức của dispatcher: `<kind>:<id tài khoản
-    Đang dùng>` (vd `codex:machine`). Có dấu `:` → không bao giờ trùng id tài khoản Claude (`machine`, `a_xxxxxxxx`, `custom`)."""
-    return f"{kind}:{active_account(hub_home, kind)}"
+    Đang dùng>` (vd `codex:a_1b2c3d4e`; chưa có tài khoản → `codex:_none`). Có dấu `:` → không bao giờ trùng id tài khoản Claude."""
+    return f"{kind}:{active_account(hub_home, kind) or NO_ACCOUNT}"
 
 
 CLAUDE_KEY_PREFIX = "claude:"
@@ -153,14 +168,20 @@ def key_kind(key: Any) -> str | None:
 
 
 def account_env(hub_home: Path | str | None, kind: str, acct_id: str | None = None, *, login: bool = False) -> dict[str, str]:
-    """Biến môi trường để CLI dùng đúng tài khoản. Run: tài khoản Đang dùng. `login=True` (Grok): GROK_HOME = thư mục tài khoản để
-    `grok login` ghi auth.json vào đó."""
+    """Biến môi trường để CLI dùng đúng tài khoản. Run: tài khoản Đang dùng — chưa có → `RuntimeAccountRequired` (không bao giờ để CLI
+    rơi về đăng nhập sẵn của máy). `login=True` (Grok): GROK_HOME = thư mục tài khoản để `grok login` ghi auth.json vào đó."""
     if not hub_home:
         return {}
     aid = acct_id or active_account(hub_home, kind)
+    if not aid:
+        from .claude_cli import test_machine_login
+
+        if test_machine_login():  # CHỈ bộ test: CLI GIẢ chạy không cần tài khoản (tests/conftest.py)
+            return {}
+        raise RuntimeAccountRequired(account_required_text(kind))
     home = account_home(hub_home, kind, aid)
-    if home is None:
-        return {}
+    if home is None:  # pragma: no cover — account_home chỉ trả Path hoặc ném lỗi
+        raise RuntimeAccountRequired(account_required_text(kind))
     home.mkdir(parents=True, exist_ok=True)  # CODEX_HOME phải tồn tại trước
     if kind == "codex":
         return {"CODEX_HOME": str(home)}
@@ -231,7 +252,9 @@ class RuntimeAccounts:
 
     def _entry(self, kind: str) -> dict[str, Any]:
         e = self._store().get(kind) or {}
-        return {"active": e.get("active") or MACHINE, "accounts": [a for a in e.get("accounts") or [] if isinstance(a, dict)]}
+        accts = [a for a in e.get("accounts") or [] if isinstance(a, dict)]
+        act = e.get("active")
+        return {"active": act if act in {a.get("id") for a in accts} else None, "accounts": accts}
 
     def _save_entry(self, kind: str, entry: dict[str, Any]) -> None:
         st = self._store()
@@ -240,12 +263,15 @@ class RuntimeAccounts:
 
     def _accounts(self, kind: str) -> list[dict[str, Any]]:
         e = self._entry(kind)
-        return [{"id": MACHINE, "label": "Đăng nhập của máy", "machine": True}] + [
+        return [
             {"id": a["id"], "label": a.get("label") or a["id"], "machine": False, "created_at": a.get("created_at"),
              **({"auth": a["auth"]} if a.get("auth") else {}), **({"project": a["project"]} if a.get("project") else {})}
             for a in e["accounts"]]
 
     def _find(self, kind: str, acct_id: str) -> dict[str, Any]:
+        if acct_id == MACHINE:
+            raise HubError(f"hub không dùng \"Đăng nhập của máy\" của {LABELS[kind]} nữa — đăng nhập tài khoản riêng ở Cài đặt › "
+                           "Tài khoản AI", code=-32602, data={"account_required": kind})
         for a in self._accounts(kind):
             if a["id"] == acct_id:
                 return a
@@ -280,9 +306,10 @@ class RuntimeAccounts:
         return env
 
     def _gemini_home(self, acct_id: str) -> Path:
-        """`GEMINI_CLI_HOME` của tài khoản: thư mục riêng; `machine` = home thật của người dùng (đăng nhập sẵn ở `~/.gemini`)."""
+        """`GEMINI_CLI_HOME` của tài khoản: thư mục riêng (không còn home thật của người dùng `~/.gemini`)."""
         h = account_home(self.home, "gemini", acct_id)
-        return h if h is not None else Path.home()
+        assert h is not None
+        return h
 
     # ------------------------------------------------------------------ danh sách + kiểm ngầm
     def list(self, kind: Any = None) -> dict[str, Any]:
@@ -446,8 +473,6 @@ class RuntimeAccounts:
     def rm(self, kind: Any, acct_id: Any) -> dict[str, Any]:
         k = _kind(kind)
         a = self._find(k, str(acct_id or ""))
-        if a["machine"]:
-            raise HubError("không xoá được 'Đăng nhập của máy' — dùng Đăng xuất", code=-32602)
         if k == "gemini" and a.get("auth") == "api_key":
             sec = getattr(self.hub, "secrets", None)
             if sec is not None:
@@ -455,7 +480,7 @@ class RuntimeAccounts:
         e = self._entry(k)
         e["accounts"] = [x for x in e["accounts"] if x.get("id") != a["id"]]
         if e["active"] == a["id"]:
-            e["active"] = MACHINE
+            e["active"] = None
         self._save_entry(k, e)
         home = account_home(self.home, k, a["id"])
         if home is not None and home.exists():
@@ -491,7 +516,9 @@ class RuntimeAccounts:
                 raise HubError("cần tên tài khoản", code=-32602)
             aid = f"a_{uuid.uuid4().hex[:8]}"
         else:
-            a = self._find(k, str(acct_id or MACHINE))
+            if not acct_id:
+                raise HubError("cần id tài khoản (đăng nhập lại) hoặc tên (thêm tài khoản mới)", code=-32602)
+            a = self._find(k, str(acct_id))
             aid, lab = a["id"], a["label"]
             if a.get("auth") == "api_key":
                 raise HubError("tài khoản dùng khoá API — không đăng nhập Google; xoá rồi thêm lại nếu cần đổi", code=-32602)
@@ -723,7 +750,9 @@ class RuntimeAccounts:
 
     async def logout(self, kind: Any, acct_id: Any = None) -> dict[str, Any]:
         k = _kind(kind)
-        a = self._find(k, str(acct_id or MACHINE))
+        if not acct_id:
+            raise HubError("cần id tài khoản để đăng xuất", code=-32602)
+        a = self._find(k, str(acct_id))
         if k == "gemini":
             return await self._gemini_logout(a)
         b = self.binary(k)
@@ -736,11 +765,7 @@ class RuntimeAccounts:
         return self.list(k)
 
     async def _gemini_logout(self, a: dict[str, Any]) -> dict[str, Any]:
-        """Xoá file phiên trong thư mục của tài khoản (Gemini không có lệnh logout headless). `machine` = phiên trên máy của người
-        dùng (`~/.gemini`) — hub không xoá; tài khoản khoá API — xoá khoá."""
-        if a["machine"]:
-            raise HubError("phiên Gemini của máy (~/.gemini) do người dùng quản lý — đăng xuất bằng `/auth` trong `gemini` trên máy",
-                           code=-32602)
+        """Xoá file phiên trong thư mục của tài khoản (Gemini không có lệnh logout headless); tài khoản khoá API — xoá khoá."""
         if a.get("auth") == "api_key":
             sec = getattr(self.hub, "secrets", None)
             if sec is not None:

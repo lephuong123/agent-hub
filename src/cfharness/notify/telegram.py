@@ -424,7 +424,7 @@ class TelegramNotifier(QueuedNotifier):
         if aid:
             return {"approval_id": aid, "kind": ev.type, "payload": dict(p), "done": set()}
         if ev.type == "auth.blocked" and hasattr(self.bot, "send_auth_blocked"):  # F1: chữ hub + nút Đăng nhập lại / Đổi tài khoản
-            return {"auth_blocked": True, "approval_id": None, "done": set()}
+            return {"auth_blocked": True, "account_required": p.get("account_required") is True, "approval_id": None, "done": set()}
         text = format_event(ev, heavy=heavy)
         if not text:
             return None
@@ -484,7 +484,7 @@ class TelegramNotifier(QueuedNotifier):
                 raise _Resolved("resolved")
             await self.bot.send_approval(api, chat, row, kind=msg["kind"], payload=msg.get("payload"))
         elif msg.get("auth_blocked"):
-            await self.bot.send_auth_blocked(api, chat)
+            await self.bot.send_auth_blocked(api, chat, account_required=bool(msg.get("account_required")))
         else:
             res = await api.call("sendMessage", {"chat_id": chat, "text": msg["text"], "disable_web_page_preview": True})
             if msg.get("lane_root"):

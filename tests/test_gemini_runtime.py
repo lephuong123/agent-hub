@@ -20,7 +20,7 @@ import pytest
 from cfharness.config import DEFAULTS
 from cfharness.errors import HubError
 from cfharness.runtime import GeminiRuntime, RuntimeError_, make_runtime
-from cfharness.runtime.gemini import NO_MCP_SENTINEL, map_tool, prepare_machine_home
+from cfharness.runtime.gemini import NO_MCP_SENTINEL, map_tool
 from test_runtime_rpc import Guard, _log, _run, _spec, _types
 
 HERE = Path(__file__).parent
@@ -85,11 +85,10 @@ async def test_argv_env_settings_and_allow_flow(tmp_path, monkeypatch, ghome):
     assert env["GOOGLE_GENAI_USE_GCA"] == "true" and env["NO_BROWSER"] == "true"
     for leaked in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_FORCE_ENCRYPTED_FILE_STORAGE", "GOOGLE_GENAI_USE_VERTEXAI"):
         assert leaked not in env, leaked
-    # tài khoản machine: home RIÊNG của hub, phiên trỏ symlink về ~/.gemini (không settings/GEMINI.md của người dùng)
-    mh = tmp_path / "hub" / "runtime-homes" / "gemini"
-    assert Path(env["GEMINI_CLI_HOME"]) == mh
-    link = mh / ".gemini" / "oauth_creds.json"
-    assert link.is_symlink() and Path(link.resolve()) == (ghome / ".gemini" / "oauth_creds.json").resolve()
+    # chưa có tài khoản Gemini (bộ test: cờ CFHARNESS_TEST_MACHINE_LOGIN): hub KHÔNG mượn phiên ~/.gemini của máy (đã bỏ "Đăng
+    # nhập của máy") — không GEMINI_CLI_HOME, không liên kết oauth_creds.json nào được dựng
+    assert "GEMINI_CLI_HOME" not in env
+    assert not (tmp_path / "hub" / "runtime-homes" / "gemini" / ".gemini" / "oauth_creds.json").exists()
     new = next(e for e in entries if e["kind"] == "request" and e["method"] == "session/new")
     assert [m["name"] for m in new["params"]["mcpServers"]] == ["hub-self"]
     assert "<hub_instructions>" in next(e for e in entries if e["kind"] == "prompt")["text"]
@@ -291,7 +290,7 @@ async def test_add_key_and_login_code_never_audited(tmp_path, ghome):
     daemon = SimpleNamespace(hub=hub, methods={})
     acc_mod.register_rpc(daemon)
     res = await daemon.methods["runtime_account.add_key"]({"kind": "gemini", "label": "Dự phòng", "api_key": KEY, "project": "acme-prj-01"})
-    aid = next(a["id"] for a in res["gemini"]["accounts"] if not a["machine"])
+    aid = next(a["id"] for a in res["gemini"]["accounts"] if not a.get("machine"))
     assert sec.get(acc_mod.api_key_secret(aid)) == KEY
     with pytest.raises(HubError):  # chưa có lượt đăng nhập
         await daemon.methods["runtime_account.login_code"]({"kind": "gemini", "code": "4/0ABCDEF-secret-code"})
@@ -311,25 +310,15 @@ async def test_gemini_status_reads_files_without_tokens(tmp_path, ghome):
     hub_dir = tmp_path / "hub"
     hub = SimpleNamespace(config=SimpleNamespace(get=lambda k, d=None: {"binary": "gemini"} if k == "runtime.gemini" else d),
                           paths=SimpleNamespace(home=hub_dir), secrets=None)
-    (ghome / ".gemini" / "oauth_creds.json").write_text(json.dumps({"refresh_token": "TOPSECRET", "access_token": "AT"}))
-    (ghome / ".gemini" / "google_accounts.json").write_text(json.dumps({"active": "dev@acme.example", "old": []}))
-    st = await RuntimeAccounts(hub)._gemini_status("machine")
+    cfg = hub_dir / "runtime-accounts" / "gemini" / "a_00000002" / ".gemini"
+    cfg.mkdir(parents=True)
+    (cfg / "oauth_creds.json").write_text(json.dumps({"refresh_token": "TOPSECRET", "access_token": "AT"}))
+    (cfg / "google_accounts.json").write_text(json.dumps({"active": "dev@acme.example", "old": []}))
+    st = await RuntimeAccounts(hub)._gemini_status("a_00000002")
     assert st["logged_in"] is True and st["email"] == "dev@acme.example"
     assert "TOPSECRET" not in json.dumps(st)
     st2 = await RuntimeAccounts(hub)._gemini_status("a_00000001")
     assert st2["logged_in"] is False
-
-
-def test_machine_home_relinks_but_keeps_newer_refresh(tmp_path, ghome):
-    src = ghome / ".gemini" / "oauth_creds.json"
-    src.write_text("{}")
-    home = prepare_machine_home(tmp_path / "hub")
-    link = home / ".gemini" / "oauth_creds.json"
-    assert link.is_symlink()
-    link.unlink()
-    link.write_text('{"refreshed": true}')  # Gemini làm mới token bằng rename → symlink thành file
-    prepare_machine_home(tmp_path / "hub")
-    assert not link.is_symlink() and "refreshed" in link.read_text()
 
 
 # ------------------------------------------------------------------ hạn mức → khoá tài khoản gemini (không phải Claude)
@@ -349,7 +338,7 @@ async def test_rate_limit_event_and_outcome_on_gemini_account_key(hub_home, tmp_
         ok = h.runs.submit("gm", "say hi")
         final_ok = await h.runs.wait(ok["id"], 60)
         assert final_ok["outcome"] == "completed", final_ok
-        assert final_ok["runtime"] == "gemini" and final_ok["account_key"] == "gemini:machine"
+        assert final_ok["runtime"] == "gemini" and final_ok["account_key"] == "gemini:_none"
         decided = [e.payload.get("action") for e in h.store.query_events(run_id=ok["id"]) if e.type == "guard.decision"]
         assert decided and set(decided) == {"allow"}
         assert "0.73.0" in str(final_ok["cli_version"])
@@ -360,9 +349,9 @@ async def test_rate_limit_event_and_outcome_on_gemini_account_key(hub_home, tmp_
         types = [e.type for e in h.store.query_events(run_id=run["id"])]
         assert "ratelimit.update" in types
         await asyncio.sleep(0.2)
-        assert h.dispatcher.account_of_run(run["id"]) == "gemini:machine"
+        assert h.dispatcher.account_of_run(run["id"]) == "gemini:_none"
         by_acct = h.store.state_get("rate_limit_by_account") or {}
-        assert "gemini:machine" in by_acct and by_acct["gemini:machine"]["throttled"] is True
+        assert "gemini:_none" in by_acct and by_acct["gemini:_none"]["throttled"] is True
         assert not any(k for k in by_acct if ":" not in k)  # không khoá nào của tài khoản Claude bị chạm
     finally:
         await h.stop() if asyncio.iscoroutinefunction(getattr(h, "stop", None)) else None

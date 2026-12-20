@@ -486,6 +486,7 @@ async def _nav_badge_core(request: Request) -> dict[str, Any]:
             "need": P.need_count(pend, qs),  # = approvals + questions (định nghĩa chung với 3D `hub.need`, present.need_count)
             "estop": bool((es or {}).get("on")), "admin_estop": bool((es or {}).get("admin")), "questions": len(qs),
             "auth_block": bool((es or {}).get("auth_block")),  # plan-reply-ux D2: banner "Mất đăng nhập Claude" (base.html)
+            "account_required": bool((es or {}).get("account_required")),  # chưa có tài khoản Claude → banner "Cần đăng nhập tài khoản"
             # F5: kênh mà cảnh báo an ninh không tới chat nào (chỉ tên kênh đã biết) → banner base.html
             "alerts_lost": [c for c in (es or {}).get("alerts_undeliverable") or [] if c in ("telegram", "slack")],
             "migrated_to": migrated}

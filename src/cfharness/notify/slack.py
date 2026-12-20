@@ -121,6 +121,9 @@ def format_message(ev: HubEvent) -> str | None:
                     f"{_clip(p.get('error'), 200)}")
         return f"❌ *{agent}* lỗi {p.get('count')} lần liên tiếp: {_clip(p.get('error'), 200)}"
     if ev.type == "auth.blocked":  # plan-reply-ux D2: chữ CỐ ĐỊNH — không đưa thông điệp lỗi/đường dẫn từ payload ra kênh ngoài
+        if p.get("account_required") is True:  # chưa có tài khoản nào (đã bỏ "Đăng nhập của máy")
+            return ("🔑 Cần đăng nhập tài khoản Claude — hub không dùng đăng nhập sẵn của máy nữa; run cloud và việc nền đang tạm dừng. "
+                    "Thêm tài khoản: web → Cài đặt → Tài khoản AI, hoặc `cfharness account login <tên>` rồi `cfharness account use <id>`.")
         return ("🔑 Mất đăng nhập Claude — run cloud và việc nền đã tạm dừng. Đăng nhập lại: web → Cài đặt → Tài khoản Claude, "
                 "hoặc `cfharness account login` trên máy chạy hub; đổi sang tài khoản khác cũng tự mở khoá (lệnh taikhoan).")
     # cost-guardrails: cảnh báo/vượt ngân sách ngày — phát một lần/ngày/scope (runs._budget_warn, cost_guard.flag_once)

@@ -200,8 +200,17 @@ def test_sandbox_blocked_disables_auto():
         assert caps["connectors_auto"] is False
 
 
+async def _use_account(d) -> str:
+    """Tài khoản Claude đang dùng đã gắn connector (thư mục cấu hình riêng) — không còn phiên `/login` của máy."""
+    aid = (await rpc(d, "account.add_token", {"label": "A", "token": "sk-ant-oat01-" + "M" * 40}))["account"]["id"]
+    await rpc(d, "account.use", {"id": aid})
+    d.hub.accounts.ensure_config_dir(aid)
+    return aid
+
+
 async def _auto_manager(d, monkeypatch, connectors, login=True):
     monkeypatch.delenv("CFHARNESS_CONNECTORS_AUTO", raising=False)
+    await _use_account(d)
 
     async def login_available(self, config_dir=None):
         return login
@@ -262,6 +271,7 @@ async def test_agent_connectors_none_is_hard_off(d, user_home, monkeypatch):
     async def login_available(self, config_dir=None):
         return True
     monkeypatch.setattr(type(d.hub.runs.runtime()), "login_available", login_available, raising=False)
+    await _use_account(d)
     specs = {}
     for aid, conns in (("off", []), ("auto", None)):
         d.hub.agents.create({"id": aid, "name": aid, "tool_policy": {"connectors": conns}})

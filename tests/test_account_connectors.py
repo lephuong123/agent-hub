@@ -198,11 +198,11 @@ async def test_two_accounts_login_separately(d, tmp_path):
     lst = {x["id"]: x for x in (await rpc(d, "account.list", {}))["accounts"]}
     assert lst[a]["claudeai"] == {"logged_in": True, "email": f"{a}@example.com"}
     assert lst[b]["claudeai"]["logged_in"] is True
-    assert lst["machine"]["claudeai"] == {"logged_in": False, "email": None}  # status không id ở trên đã kiểm phiên của máy
-    st = await rpc(d, "account.claudeai_status", {})  # không id = machine + cache mọi tài khoản
-    assert st["id"] == "machine" and st["logged_in"] is False and st["accounts"][a]["logged_in"] is True
+    assert "machine" not in lst  # không còn "Đăng nhập của máy"
+    st = await rpc(d, "account.claudeai_status", {})  # không id + chưa dùng tài khoản nào = cần tài khoản (không kiểm phiên của máy)
+    assert st["id"] is None and st["logged_in"] is False and st["account_required"] is True and st["accounts"][a]["logged_in"] is True
     log_lines = (tmp_path / "auth.log").read_text().splitlines()
-    assert f"auth status {home / 'claude-config' / a}" in log_lines and "auth status -" in log_lines
+    assert f"auth status {home / 'claude-config' / a}" in log_lines and "auth status -" not in log_lines  # cấu hình mặc định không bao giờ
 
     # đăng xuất A không đụng B
     st = await rpc(d, "account.claudeai_logout", {"id": a})
@@ -296,18 +296,14 @@ async def test_run_uses_active_account_session(d, monkeypatch):
     assert env[OAUTH_TOKEN_SECRET] == TOK_B and "CLAUDE_CONFIG_DIR" not in env
 
 
-async def test_machine_active_uses_default_login(d, monkeypatch):
+async def test_machine_rejected_and_no_account_never_uses_default_login(d, monkeypatch):
     _two(d)
-    _patch_login(d, monkeypatch, machine=True)
-    d.hub.accounts.use("machine")
+    _patch_login(d, monkeypatch, machine=True)  # máy CÓ phiên claude.ai — hub vẫn không dùng
+    with pytest.raises(HubError):
+        d.hub.accounts.use("machine")
     spec, fb = await _run(d, ["Google Drive"])
-    assert spec.auth_mode == "login" and spec.claude_config_dir is None and not fb
-
-
-async def test_machine_without_login_falls_back(d, monkeypatch):
-    _patch_login(d, monkeypatch, machine=False)
-    spec, fb = await _run(d, ["Google Drive"])
-    assert spec.auth_mode == "token" and [e.payload["reason"] for e in fb] == ["no_claude_ai_login"]
+    assert spec.auth_mode == "token" and spec.claude_config_dir is None
+    assert [e.payload["reason"] for e in fb] == ["no_account"]
 
 
 async def test_run_without_connectors_untouched(d, monkeypatch):
@@ -369,14 +365,6 @@ async def test_rm_and_logout_refused_while_run_uses_session(d, monkeypatch):
         await asyncio.sleep(0.05)
     await rpc(d, "account.rm", {"id": a})
     assert not (home / "claude-config" / a).exists()
-
-
-async def test_machine_session_logout_refused_while_in_use(d, monkeypatch):
-    _patch_login(d, monkeypatch, machine=True)
-    spec, _ = await _run(d, ["Google Drive"])
-    assert d.hub.runs.active[spec.run_id].claude_session == "machine"
-    with pytest.raises(HubError, match="đang chạy bằng connector"):
-        await rpc(d, "account.claudeai_logout", {})
 
 
 async def test_unshared_config_dir_falls_back(d, monkeypatch):
@@ -524,4 +512,5 @@ def test_doctor_counts_auto_and_probes_active_account(tmp_path, monkeypatch):
     r = check()
     assert r["ok"] is False and "không dùng chung session" in r["detail"]
     c.execute("UPDATE hub_state SET value=? WHERE key='claude_account_active'", (json.dumps("machine"),))
-    assert check()["ok"] is True  # máy: phiên mặc định
+    r = check()  # con trỏ cũ `machine` = chưa có tài khoản → không bao giờ "ok" nhờ phiên mặc định của máy
+    assert r["ok"] is False and "chưa có tài khoản" in r["detail"]

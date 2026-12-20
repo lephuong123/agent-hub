@@ -429,7 +429,11 @@ async def d(hub_home, monkeypatch):
         return {"loggedIn": False}, ""
 
     monkeypatch.setattr(dm.hub.accounts, "_auth_info", fake_auth_info)
-    dm.probes, dm.cai_state = probes, state  # type: ignore[attr-defined]
+    # tài khoản đang dùng có thư mục cấu hình riêng (không còn phiên claude.ai "của máy")
+    aid = dm.hub.accounts.add_token("Đang dùng", "sk-ant-oat01-" + "Uu1_" * 20)["id"]
+    dm.hub.accounts.use(aid)
+    dm.hub.accounts.ensure_config_dir(aid)
+    dm.probes, dm.cai_state, dm.aid = probes, state, aid  # type: ignore[attr-defined]
     yield dm
     await dm.hub.accounts.close_all_logins()
     await close(dm)
@@ -448,7 +452,7 @@ async def test_claudeai_status_cached_no_probe_when_fresh(d):
     for _ in range(3):
         st = await rpc(d, "account.claudeai_status", {"cached": True})
     assert st["cached"] is True and st["logged_in"] is True and st["email"] == "u@example.com" and len(d.probes) == 1
-    assert "machine" in st["accounts"]
+    assert d.aid in st["accounts"] and "machine" not in st["accounts"]
     await rpc(d, "account.claudeai_status", {})  # không cached (CLI) → probe như cũ
     assert len(d.probes) == 2
 

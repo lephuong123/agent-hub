@@ -150,29 +150,20 @@ def _claude(ck: _Checks, cfg: dict[str, Any], secrets: set[str], c: sqlite3.Conn
     tok = "CLAUDE_CODE_OAUTH_TOKEN" in secrets
     accts = sorted(n for n in secrets if n.startswith("CLAUDE_ACCT_"))
     blocked = _state(c, "auth_block")
+    # hub KHÔNG BAO GIỜ dùng đăng nhập sẵn của máy (bỏ 2026-12-20, docs/dev-notes/retire-machine-login.md) → không chạy
+    # `claude auth status` với cấu hình mặc định: chỉ token của tài khoản Đang dùng (secret CLAUDE_CODE_OAUTH_TOKEN) mới tính
+    add_fix = "web hub › Cài đặt › Tài khoản AI › Thêm tài khoản (hoặc `cfharness account login <tên>`) rồi bấm Dùng"
     if blocked:
-        ck.add("claude_login", "đăng nhập claude", False, "hub đang chặn spawn vì claude chưa đăng nhập",
-               fix="claude auth login (hoặc cfharness account use <id>) rồi cfharness doctor")
-    elif tok or accts:
-        ck.add("claude_login", "đăng nhập claude", True, "token trong secret store" + (f" + {len(accts)} tài khoản" if accts else ""))
-    elif probe and path:
-        try:
-            from .oscompat import exec_argv, no_window_kwargs
-            from .runtime.claude_cli import child_env
-
-            r = subprocess.run(exec_argv([path, "auth", "status"]), capture_output=True, encoding="utf-8", errors="replace", timeout=30,
-                               env=child_env(ccfg), **no_window_kwargs())
-            try:
-                logged = bool(json.loads(r.stdout).get("loggedIn", r.returncode == 0))
-            except (ValueError, AttributeError):
-                logged = r.returncode == 0
-            ck.add("claude_login", "đăng nhập claude", logged, "claude auth status: " + ("đã đăng nhập" if logged else "CHƯA đăng nhập"),
-                   fix="claude auth login")
-        except (OSError, subprocess.TimeoutExpired) as e:
-            ck.add("claude_login", "đăng nhập claude", False, str(e)[:200], "warning", fix="claude auth login")
+        ck.add("claude_login", "đăng nhập claude", False, "hub đang chặn spawn vì tài khoản Claude đang dùng mất đăng nhập",
+               fix="cfharness account login <tên> / cfharness account use <id> rồi cfharness doctor")
+    elif tok:
+        ck.add("claude_login", "đăng nhập claude", True, "token của tài khoản đang dùng trong secret store" + (f" ({len(accts)} tài khoản)" if accts else ""))
+    elif accts:
+        ck.add("claude_login", "đăng nhập claude", False, f"có {len(accts)} tài khoản nhưng chưa tài khoản nào đang dùng — run cloud bị chặn",
+               fix="cfharness account list rồi cfharness account use <id>")
     else:
-        ck.add("claude_login", "đăng nhập claude", False, "chưa xác nhận (không có token trong secret store)", "warning",
-               fix="claude auth login (hoặc cfharness hub doctor --probe để kiểm `claude auth status`)")
+        ck.add("claude_login", "đăng nhập claude", False, "chưa có tài khoản Claude — hub không dùng đăng nhập sẵn của máy, run cloud bị chặn",
+               fix=add_fix)
     _connectors(ck, cfg, c, probe=probe, path=path, tok=bool(tok or accts), home=home)
 
 
@@ -196,18 +187,19 @@ def _connector_users(cfg: dict[str, Any], c: sqlite3.Connection | None) -> list[
 
 def _connector_account(c: sqlite3.Connection | None, home: Path | None) -> tuple[str, Path | None]:
     """(nhãn tài khoản đang dùng, thư mục cấu hình claude riêng | None) theo con trỏ `claude_account_active` (doctor không đọc giá
-    trị secret nên không so token): tài khoản token → `HUB_HOME/claude-config/<id>/`; machine/chưa cấu hình → cấu hình mặc định."""
+    trị secret nên không so token): tài khoản token → `HUB_HOME/claude-config/<id>/`; chưa có tài khoản → (nhãn "chưa có tài khoản",
+    None) — hub không dùng phiên claude.ai của máy (bỏ "Đăng nhập của máy" 2026-12-20)."""
     from .accounts import claude_config
 
     aid = _state(c, "claude_account_active")
     d = claude_config.account_dir(home, str(aid)) if (home is not None and isinstance(aid, str)) else None
-    return (str(aid) if d is not None else "đăng nhập của máy"), d
+    return (str(aid) if d is not None else "chưa có tài khoản"), d
 
 
 def _connectors(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, *, probe: bool, path: str | None, tok: bool,
                 home: Path | None = None) -> None:
     """Token `setup-token` không nạp connector claude.ai → run có connector cần phiên claude.ai của TÀI KHOẢN ĐANG DÙNG (tài khoản
-    token: thư mục cấu hình riêng; machine: phiên `/login` mặc định của user OS) — docs/dev-notes/manager-connectors.md,
+    token: thư mục cấu hình riêng; chưa có tài khoản → không có connector) — docs/dev-notes/manager-connectors.md,
     `runtime.claude.connectors_auth`. `connectors.auto` tính là "đang dùng connector"."""
     users = _connector_users(cfg, c)
     if not users:
@@ -216,10 +208,14 @@ def _connectors(ck: _Checks, cfg: dict[str, Any], c: sqlite3.Connection | None, 
     mode = str(((cfg.get("runtime") or {}).get("claude") or {}).get("connectors_auth") or "auto")
     acct, cdir = _connector_account(c, home)
     fix = ("web hub › Cài đặt › Tài khoản Claude › «Gắn connector» ở tài khoản đang dùng (hoặc `cfharness account connector "
-           f"{acct if cdir is not None else 'machine'} login`), rồi kết nối connector trên claude.ai → Settings → Connectors")
+           f"{acct if cdir is not None else '<id>'} login`), rồi kết nối connector trên claude.ai → Settings → Connectors")
     if mode == "token":
         ck.add("claude_connectors", "connector claude.ai", False, f"{who}: runtime.claude.connectors_auth=token — token setup-token không nạp connector",
                "warning", fix="cfharness config set runtime.claude.connectors_auth auto")
+        return
+    if cdir is None:  # chưa có tài khoản Đang dùng → không có phiên claude.ai nào (không dùng phiên của máy)
+        ck.add("claude_connectors", "connector claude.ai", False, f"{who}: chưa có tài khoản Claude đang dùng — connector không nạp",
+               "warning", fix=fix)
         return
     if not (probe and path):
         if tok:

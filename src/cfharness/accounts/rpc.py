@@ -4,13 +4,15 @@
 - `account.login_start {label}` → `{login_id, url, expires_at}` · `account.login_finish {login_id, code}` → `{account}` ·
   `account.login_cancel {login_id}` → `{ok}`
 - `account.claudeai_status {id?, cached?}` → `{id, logged_in, email, org, plan, connectors_auto, connectors_auth, login}` (đọc, HUMAN_ONLY;
-  không id = `machine` + `accounts: {<id>: {logged_in, email}}` từ cache; `cached` = không chạy claude khi cache còn mới — trang Cài đặt) · `account.claudeai_login_start {id?}` →
+  không id = tài khoản token đang dùng + `accounts: {<id>: {logged_in, email}}` từ cache — chưa có tài khoản → `{id: null, account_required: true}`;
+  `cached` = không chạy claude khi cache còn mới — trang Cài đặt) · `account.claudeai_login_start {id?}` →
   `{login_id, url, expires_at, account_id, account_label}` · `account.claudeai_login_finish {login_id, code}` → status ·
-  `account.claudeai_logout {id?}` → status — phiên `claude auth login --claudeai` RIÊNG của từng tài khoản (connector claude.ai;
-  tài khoản token: `HUB_HOME/claude-config/<id>/`, `machine` = cấu hình mặc định — id mặc định `machine`), không tạo tài khoản token
+  `account.claudeai_logout {id?}` → status — phiên `claude auth login --claudeai` RIÊNG của từng tài khoản token (connector claude.ai;
+  `HUB_HOME/claude-config/<id>/`), không tạo tài khoản token
 - `account.add_token {label, token}` → `{account}` · `account.use {id}` → `{active, previous}` · `account.rename {id, label}` → `{account}` ·
-  `account.rm {id}` → `{ok}` (đang dùng → Conflict; `machine` không xoá được) · `account.check {id}` → `{account}`
-Account = `{id, label, kind: token|machine|custom, active, created_at, expires_at, last_used_at, status: ok|auth_error|rate_limited|expiring|unknown,
+  `account.rm {id}` → `{ok}` (đang dùng → Conflict) · `account.check {id}` → `{account}`
+- KHÔNG còn "Đăng nhập của máy" (`machine`, bỏ 2026-12-20): mọi thao tác với id `machine` → lỗi -32602 `data.account_required`.
+Account = `{id, label, kind: token|custom, active, created_at, expires_at, last_used_at, status: ok|auth_error|rate_limited|expiring|unknown,
 last_error, rate_limit: {until, utilization}|null, cost_today_usd, claudeai: {logged_in: bool|null, email}|null}` — KHÔNG BAO GIỜ có token.
 Ghi ∈ HUMAN_ONLY (không ở MANAGER_ALLOWED: đổi tài khoản chỉ do NGƯỜI). Tự bọc audit (`MUTATING_ACCOUNTS`); `token`/`code` bị gỡ khỏi
 params TRƯỚC khi audit đọc.

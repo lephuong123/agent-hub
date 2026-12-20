@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -157,12 +156,11 @@ class AcpRuntime(RpcRuntime):
                 if k not in own:  # người đặt rõ trong runtime.grok.env thắng
                     env[k] = v
             if "GROK_HOME" not in own and self.cfg.get("hub_home"):
-                # GROK_HOME của hub (config.toml do hub viết: không [mcp_servers]/rules/plugin của người dùng) + MƯỢN phiên
-                # `grok login` qua GROK_AUTH_PATH (đo K-09g: cached_token xác thực được, auth.json không đổi)
-                user_home = Path(os.environ.get("GROK_HOME") or (Path.home() / ".grok"))
+                # GROK_HOME của hub (config.toml do hub viết: không [mcp_servers]/rules/plugin của người dùng) + phiên `grok login`
+                # của TÀI KHOẢN Đang dùng qua GROK_AUTH_PATH (rpcbase — account_env; đo K-09g: cached_token xác thực được). Không còn
+                # mượn `~/.grok/auth.json` của máy (đã bỏ "Đăng nhập của máy").
                 env["GROK_HOME"] = str(prepare_grok_home(Path(self.cfg["hub_home"]) / "runtime-homes" / "grok",
                                                          list(self.cfg.get("disabled_plugins") or [])))
-                env.setdefault("GROK_AUTH_PATH", str(user_home / "auth.json"))  # tài khoản thêm từ hub đã đặt GROK_AUTH_PATH (rpcbase)
         return env
 
     async def _drive(self, h: RunHandle) -> None:

@@ -36,6 +36,18 @@ class ArgvError(RuntimeError_):
     pass
 
 
+class AccountRequired(ArgvError):
+    """Run/lượt `claude` cloud KHÔNG có thông tin đăng nhập nào do hub cấp (token tài khoản, phiên claude.ai của tài khoản token,
+    khoá BYOK của Studio) → không spawn. Hub không bao giờ để `claude` rơi về đăng nhập sẵn của máy (Keychain `~/.claude`,
+    biến môi trường của daemon) — đã bỏ "Đăng nhập của máy" (docs/dev-notes/retire-machine-login.md)."""
+
+    data = {"fail_code": "account_required"}
+
+
+ACCOUNT_REQUIRED_TEXT = ("hub chưa có tài khoản Claude — hub không dùng đăng nhập sẵn của máy nữa. Thêm tài khoản ở Cài đặt › "
+                         "Tài khoản AI (hoặc `cfharness account login <tên>`) rồi bấm Dùng")
+
+
 # Cờ nhận MỘT giá trị (giá trị không bị coi là cờ khi kiểm ma trận). Cờ variadic (--tools/--allowedTools/--disallowedTools)
 # luôn đứng cuối argv; giá trị của chúng không bắt đầu bằng '-'.
 _FLAGS_WITH_VALUE = frozenset({
@@ -349,6 +361,31 @@ def oauth_token(secrets: Any) -> str | None:
 
 
 BYOK_SECRET = "ANTHROPIC_API_KEY"  # plan-studio-portal Q10: khoá API chủ Studio tự đặt (chỉ dùng khi RunSpec.byok)
+# Biến môi trường mang thông tin đăng nhập Claude của MÁY (shell khởi động daemon): `child_env` luôn gỡ khỏi env kế thừa — đăng nhập
+# của run chỉ đến từ hub (secret store / thư mục cấu hình của tài khoản token). KHÔNG gỡ CLAUDE_CONFIG_DIR kế thừa: đó là claude home
+# (projects/session) của người dùng, không phải nguồn đăng nhập khi đã có token.
+MACHINE_CRED_ENV = (OAUTH_TOKEN_SECRET, BYOK_SECRET, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                    "CLAUDE_CODE_USE_FOUNDRY")
+TEST_MACHINE_LOGIN_ENV = "CFHARNESS_TEST_MACHINE_LOGIN"
+
+
+def test_machine_login() -> bool:
+    """CHỈ bộ test (`CFHARNESS_TESTING=1` + `CFHARNESS_TEST_MACHINE_LOGIN=1`, tests/conftest.py): claude GIẢ chạy không cần tài khoản.
+    Hub thật không bao giờ bỏ qua cổng tài khoản."""
+    return os.environ.get("CFHARNESS_TESTING") == "1" and os.environ.get(TEST_MACHINE_LOGIN_ENV) == "1"
+
+
+def has_hub_credential(secrets: Any, *, byok: bool = False) -> bool:
+    """Hub có thông tin đăng nhập Claude cho run cloud không: token `CLAUDE_CODE_OAUTH_TOKEN` trong secret store, hoặc (Studio có
+    addon ai.byok) khoá `ANTHROPIC_API_KEY` của chủ Studio. Chỉ `stat` file (rẻ — gọi trên mỗi lượt đọc `auth_block`)."""
+    if test_machine_login():
+        return True
+    if secrets is None:
+        return False
+    try:
+        return bool(secrets.exists(OAUTH_TOKEN_SECRET) or (byok and secrets.exists(BYOK_SECRET)))
+    except Exception:  # noqa: BLE001 — fail-closed: secret store hỏng → coi như chưa có tài khoản
+        return False
 
 
 def byok_key(secrets: Any) -> str | None:
@@ -390,6 +427,8 @@ def child_env(claude_cfg: dict[str, Any], base: dict[str, str] | None = None, *,
     ANTHROPIC_* kế thừa rồi đặt ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN (bắt buộc) + model + biến tắt lưu lượng phụ; thắng env_extra."""
     env = dict(os.environ if base is None else base)
     for k in claude_cfg.get("env_strip") or []:
+        env.pop(k, None)
+    for k in MACHINE_CRED_ENV:  # thông tin đăng nhập kế thừa từ shell của daemon = "đăng nhập của máy" — hub không dùng (chỉ secret store)
         env.pop(k, None)
     for k, v in (claude_cfg.get("env_extra") or {}).items():
         env[str(k)] = str(v)
@@ -591,21 +630,31 @@ class ClaudeCliRuntime(AgentRuntime):
                 append_path(env, list(spec.path_extra))
             return env
         env = {**child_env(self.cfg), **(spec.env_extra or {})}
+        for k in MACHINE_CRED_ENV:  # env_extra của run cũng không đưa được thông tin đăng nhập ngoài hub (Bedrock/Vertex/token tay)
+            env.pop(k, None)
         if getattr(spec, "auth_mode", "token") == "login":
             # run có connector claude.ai: token `setup-token` không nạp connector → dùng phiên `claude /login` của user OS;
             # gỡ MỌI nguồn token (env daemon, env_extra) để CLI không ưu tiên token
             env.pop(OAUTH_TOKEN_SECRET, None)
+            env.pop(BYOK_SECRET, None)
             cdir = getattr(spec, "claude_config_dir", None)
             if cdir:  # tài khoản token đang dùng: phiên claude.ai RIÊNG của nó (accounts/claude_config.py) — thắng env_extra
                 env["CLAUDE_CONFIG_DIR"] = str(cdir)
+            elif not test_machine_login():  # không bao giờ phiên `/login` mặc định của máy (Keychain ~/.claude)
+                raise AccountRequired(ACCOUNT_REQUIRED_TEXT)
             return with_loopback_no_proxy(env)
         tok = oauth_token(self.secrets)
+        env.pop(BYOK_SECRET, None)  # khoá API chỉ khi run byok (dưới) — env_extra của run không đặt được
         if tok:  # token của hub thắng mọi giá trị cùng tên (env_extra của run không ghi đè được)
             env[OAUTH_TOKEN_SECRET] = tok
-        elif getattr(spec, "byok", False):  # Studio có addon ai.byok, chưa gán tài khoản Claude: khoá API của chủ Studio (secret store)
-            key = byok_key(self.secrets)
-            if key:
+        else:
+            env.pop(OAUTH_TOKEN_SECRET, None)
+            key = byok_key(self.secrets) if getattr(spec, "byok", False) else None
+            if key:  # Studio có addon ai.byok, chưa gán tài khoản Claude: khoá API của chủ Studio (secret store)
                 env[BYOK_SECRET] = key
+            elif not test_machine_login():
+                # không token, không khoá: `claude` sẽ rơi về đăng nhập sẵn của máy (Keychain) — từ chối, run failed account_required
+                raise AccountRequired(ACCOUNT_REQUIRED_TEXT)
         if getattr(spec, "path_extra", None):  # vd poppler (`tools.poppler_path`): thêm CUỐI PATH — không che lệnh sẵn có
             from ..pdf_support import append_path
 
@@ -643,6 +692,8 @@ class ClaudeCliRuntime(AgentRuntime):
         """`claude auth status` (JSON `loggedIn`) với cùng env của tiến trình con. None khi không chạy được/không đọc được.
         Gộp lời gọi: kết quả dùng lại trong `AUTH_STATUS_COALESCE_S` (5 s), lời gọi đồng thời chờ chung một tiến trình (singleflight)."""
         env = self.env()
+        if not env.get(OAUTH_TOKEN_SECRET) and not test_machine_login():
+            return False  # chưa có tài khoản: không hỏi `claude` (nó sẽ báo đăng nhập Keychain của máy — hub không dùng)
         key = f"{self.cfg.get('binary') or 'claude'}\0{'token' if env.get(OAUTH_TOKEN_SECRET) else 'login'}"
         hit = _auth_status_cache.get(key)
         if hit is not None and time.monotonic() - hit[0] < AUTH_STATUS_COALESCE_S:
@@ -686,6 +737,8 @@ class ClaudeCliRuntime(AgentRuntime):
         Cache `version_cache_s` (mặc định 600 s) theo (binary, thư mục); không chạy được/không đọc được → None, cache ngắn
         `AUTH_NONE_CACHE_S` (45 s) để N run song song không mỗi run spawn một lần. Lời gọi đồng thời cùng khoá chờ chung MỘT tiến trình
         (singleflight). Đăng nhập/đăng xuất → `clear_auth_caches()`."""
+        if not config_dir and not test_machine_login():
+            return False  # phiên claude.ai mặc định của máy (~/.claude) — hub không dùng; chỉ phiên của tài khoản token
         binary = self.cfg.get("binary") or "claude"
         key = _login_key(binary, config_dir)
         hit = _login_cache.get(key)
@@ -750,6 +803,8 @@ class ClaudeCliRuntime(AgentRuntime):
             proc = None
             try:
                 env = (provider_child_env(self.cfg, req.provider_env, secrets=self.secrets) if getattr(req, "provider", "cloud") == "ollama" else self.env())
+                if getattr(req, "provider", "cloud") != "ollama" and not env.get(OAUTH_TOKEN_SECRET) and not test_machine_login():
+                    raise AccountRequired(ACCOUNT_REQUIRED_TEXT)  # lượt một lần cloud không bao giờ dùng đăng nhập của máy
                 proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                                                             stderr=asyncio.subprocess.PIPE, cwd=td, env=env, **no_window_kwargs())
                 out_b, err_b = await asyncio.wait_for(proc.communicate(req.prompt.encode("utf-8")), req.timeout_s)

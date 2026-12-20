@@ -419,40 +419,5 @@ async def test_allowed_event_of_other_account_keeps_active_gate(make_hub):
     assert hub.dispatcher.gate_peek("a_two") is not None
 
 
-async def test_machine_relogin_with_other_email_opens_gate_and_pulls_resumes(make_hub):
-    reset = int(time.time()) + 3600
-
-    def script(spec):
-        if spec.prompt == "rl":
-            return {**RL_ERR, "rate_limit": {"status": "rejected", "resetsAt": reset}}
-        return {"text": "ok"}
-
-    hub, _ = make_hub(script, active="machine", **{"recovery.auto_resume_backoff_s": 300, "recovery.auto_resume_backoff_max_s": 600})
-    hub.agents.create({"id": "a", "name": "A"})
-    acc = hub.accounts
-    acc._cai_cache_set("machine", True, "old@example.com")  # lần đầu: chỉ ghi nhớ
-    r1 = hub.runs.submit("a", "rl")
-    await hub.runs.wait(r1["id"], 5)
-    await settle(lambda: r1["id"] in (hub.store.state_get("auto_resume_pending", {}) or {}))
-    assert hub.dispatcher.gate_peek("machine") is not None
-
-    acc._cai_cache_set("machine", True, "OLD@example.com")  # cùng email (khác hoa thường) → không gì đổi
-    assert hub.dispatcher.gate_peek("machine") is not None
-    acc._cai_cache_set("machine", False, None)  # đăng xuất giữa chừng không làm mất email đã nhớ
-    acc._cai_cache_set("machine", True, "new@example.com")
-    assert hub.dispatcher.gate_peek("machine") is None
-    sw = [e.payload for e in hub.store.query_events() if e.type == "account.switched"][-1]
-    assert sw["relogin"] is True and sw["from"] == sw["to"] == "machine"
-    assert "example.com" not in str(sw)
-    await settle(lambda: hub.store.get_run(r1["id"]).get("continued_in_run_id"))
-
-
-async def test_machine_relogin_while_token_account_active_only_opens_machine_gate(make_hub, monkeypatch):
-    hub, _ = make_hub(lambda spec: {"text": "ok"}, active="machine")
-    acc = hub.accounts
-    monkeypatch.setattr(acc, "_current_token", lambda: "tok")
-    acc._cai_cache_set("machine", True, "old@example.com")
-    _close(hub, "machine")
-    acc._cai_cache_set("machine", True, "new@example.com")
-    assert hub.dispatcher.gate_peek("machine") is None
-    assert not [e for e in hub.store.query_events() if e.type == "account.switched"]
+# (đã gỡ 2026-12-20) "Đăng nhập của máy" đăng nhập lại bằng email khác → mở cổng hạn mức: hub không còn dùng đăng nhập của máy
+# (docs/dev-notes/retire-machine-login.md) — tài khoản mới = tài khoản token mới + người bấm Dùng (account.switched by=user).

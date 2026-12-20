@@ -316,6 +316,10 @@ def _daemon_logs(ctx: Ctx) -> int:
 
 
 # ============================================================================ doctor
+class _NoAccount(Exception):
+    """`doctor`: hub chưa có tài khoản Claude đang dùng (không kiểm đăng nhập của máy)."""
+
+
 def cmd_doctor(ctx: Ctx) -> int:
     if ctx.args.agent == "multi":  # `cfharness doctor multi` — kiểm đa instance (chỉ đọc, không cần daemon); "multi" ∈ RESERVED_IDS
         from .doctor_multi import cmd_doctor_multi
@@ -345,6 +349,8 @@ def cmd_doctor(ctx: Ctx) -> int:
 
             # cùng env với tiến trình claude của daemon (env_strip + CLAUDE_CODE_OAUTH_TOKEN từ secret store nếu có)
             tok = oauth_token(SecretStore(ctx.paths.home / "secrets", env_fallback=False))
+            if not tok:  # hub không dùng đăng nhập sẵn của máy (bỏ 2026-12-20) → không hỏi `claude auth status` của cấu hình mặc định
+                raise _NoAccount
             r = subprocess.run(exec_argv([binary, "auth", "status"]), capture_output=True, encoding="utf-8", errors="replace", timeout=30,
                                env=child_env(ccfg, oauth_token=tok), **no_window_kwargs())
             try:
@@ -356,6 +362,10 @@ def cmd_doctor(ctx: Ctx) -> int:
                 detail = (r.stdout or r.stderr).strip()[:200] or f"exit {r.returncode}"
             add("đăng nhập claude", logged, detail)
             auth_ok = logged
+        except _NoAccount:
+            add("đăng nhập claude", False, "chưa có tài khoản Claude đang dùng — hub không dùng đăng nhập sẵn của máy; thêm tài khoản: "
+                "`cfharness account login <tên>` rồi `cfharness account use <id>`")
+            auth_ok = False
         except (OSError, subprocess.TimeoutExpired) as e:
             add("đăng nhập claude", False, str(e))
             auth_ok = False

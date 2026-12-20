@@ -1243,7 +1243,14 @@ class TaskDispatcher:
                 self.tasks.set_status(t["id"], "blocked", reason=f"run {run['id']} bị huỷ", current_run_id=None)
                 self._refresh_root(t)
             return
-        if self.hub.runs.auth_block:
+        ab = self.hub.runs.auth_block
+        if run.get("fail_code") == "account_required" or (isinstance(ab, dict) and ab.get("account_required")):
+            # chưa có tài khoản AI đang dùng (hub không dùng đăng nhập của máy — bỏ 2026-12-20): không phải lỗi của việc → CHỜ, không
+            # tính lỗi; người thêm + bấm Dùng tài khoản thì dispatcher chạy lại (submit hết bị chặn)
+            self.tasks.set_status(t["id"], "ready", reason="chờ đăng nhập tài khoản AI — sẽ chạy lại", current_run_id=None,
+                                  wait_reason="account_required")
+            return
+        if ab:
             self.tasks.set_status(t["id"], "blocked", reason="lỗi không thể retry: claude chưa đăng nhập", current_run_id=None)
             self._refresh_root(t)
             return

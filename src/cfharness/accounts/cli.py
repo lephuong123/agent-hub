@@ -23,7 +23,7 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ad.add_argument("--token-stdin", action="store_true", help="đọc token sk-ant-oat01-… từ stdin (không hỏi)")
     lg = ss.add_parser("login", help="thêm tài khoản bằng cách đăng nhập: mở link, đăng nhập, dán code", parents=[common])
     lg.add_argument("label")
-    us = ss.add_parser("use", help="dùng tài khoản này cho run mới (`machine` = đăng nhập sẵn của máy)", parents=[common])
+    us = ss.add_parser("use", help="dùng tài khoản này cho run mới", parents=[common])
     us.add_argument("id")
     rn = ss.add_parser("rename", help="đổi tên tài khoản", parents=[common])
     rn.add_argument("id")
@@ -34,7 +34,7 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     ck.add_argument("id")
     cn = ss.add_parser("connector", help="phiên claude.ai (connector Google Drive…) RIÊNG của tài khoản: login | logout | status",
                        parents=[common])
-    cn.add_argument("id", help="id tài khoản (a_xxxxxxxx) hoặc `machine` (đăng nhập của máy)")
+    cn.add_argument("id", help="id tài khoản (a_xxxxxxxx)")
     cn.add_argument("op", choices=("login", "logout", "status"), nargs="?", default="status")
     s.set_defaults(fn=cmd_account)
 
@@ -109,7 +109,8 @@ def cmd_account(ctx: Any) -> int:
         for acc in r["accounts"]:
             print(_line(acc))
         if r.get("active") is None:
-            print("Chưa chọn tài khoản — claude dùng đăng nhập sẵn của máy. Thêm: `cfharness account login <tên>`.")
+            print("Chưa có tài khoản Claude đang dùng — run cloud bị chặn (hub không dùng đăng nhập sẵn của máy). "
+                  "Thêm: `cfharness account login <tên>` rồi `cfharness account use <id>`.")
         return 0
     if act == "add":
         token = sys.stdin.readline().strip() if a.token_stdin else getpass.getpass("Token (sk-ant-oat01-…, không hiện khi gõ): ")

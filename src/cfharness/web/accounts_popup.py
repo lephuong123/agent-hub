@@ -37,7 +37,7 @@ from .app import gather_ordered, render, rpc, session_of, ws
 BASE = "/settings/accounts"
 VIEWS = ("manage", "add", "login", "rename", "rm", "use", "usage")
 CLAUDE, OLLAMA = "claude", "ollama"
-ID_RE = re.compile(r"^(machine|custom|_default|a_[0-9a-f]{8})$")
+ID_RE = re.compile(r"^(machine|custom|_default|_none|a_[0-9a-f]{8})$")
 KEY_RE = re.compile(r"^[a-z][a-z0-9]{0,15}:[A-Za-z0-9_\-]{1,40}$")
 SUGGEST_AFTER_S = 3600.0  # cổng của tài khoản đang dùng đóng (đã/còn) hơn 1 giờ → gợi ý tài khoản khác còn hạn mức
 WINDOW_VI = {"five_hour": "5 giờ", "seven_day": "7 ngày", "seven_day_opus": "7 ngày · Opus", "seven_day_sonnet": "7 ngày · Sonnet"}
@@ -142,14 +142,17 @@ def claude_card(rows: list[dict[str, Any]] | None, status: dict[str, Any] | None
     gk = act["id"] if act else "_default"
     windows = claude_windows(((summary or {}).get("windows") or {}).get(gk))
     gate = _gate_of(summary, gk)
-    if status and status.get("auth_block"):
+    ab = (status or {}).get("auth_block")
+    if isinstance(ab, dict) and ab.get("account_required"):  # chưa có tài khoản đang dùng (không còn đăng nhập của máy)
+        st, tone = "cần đăng nhập tài khoản", "danger"
+    elif ab:
         st, tone = "lỗi đăng nhập", "danger"
     elif gate or (act and act.get("tone") == "warn" and str(act.get("chip") or "").startswith("hết hạn mức")):
         st, tone = "hết hạn mức" + (f" tới {_hhmm(gate['until'])}" if gate else ""), "warn"
     elif rows is None:
         st, tone = "chưa hỗ trợ", "muted"
     else:
-        st, tone = (act["chip"], act["tone"]) if act else ("đăng nhập của máy", "muted")
+        st, tone = (act["chip"], act["tone"]) if act else ("chưa có tài khoản", "warn")
     return {"kind": CLAUDE, "label": "Claude", "status": st, "tone": tone, "active": act, "accounts": accts, "windows": windows,
             "cost_today": cost, "runs_today": runs, "gate": gate, "active_key": act["key"] if act else "claude:_default", "can_add": rows is not None}
 
@@ -183,7 +186,7 @@ def runtime_card(kind: str, c: dict[str, Any] | None, summary: dict[str, Any]) -
         st, tone = (act["chip"], act["tone"]) if act else ("chưa có tài khoản", "muted")
     return {"kind": kind, "label": kind_label(kind), "status": st, "tone": tone, "active": act, "accounts": accts,
             "windows": (act or {}).get("windows") or [], "cost_today": cost, "runs_today": runs, "gate": gate,
-            "active_key": act["key"] if act else f"{kind}:{rt_accounts.MACHINE}", "can_add": bool(c.get("binary")), "login": lg}
+            "active_key": act["key"] if act else f"{kind}:{rt_accounts.NO_ACCOUNT}", "can_add": bool(c.get("binary")), "login": lg}
 
 
 def ollama_card(prov: dict[str, Any] | None, summary: dict[str, Any]) -> dict[str, Any]:

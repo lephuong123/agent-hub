@@ -25,7 +25,7 @@ if os.environ.get("FAKE_AUTH_LOG"):
     with open(os.environ["FAKE_AUTH_LOG"], "a", encoding="utf-8") as f:
         f.write(f"{' '.join(args[:2])} {cdir or '-'}\n")
 if args[:2] == ["auth", "status"]:
-    ok = os.path.exists(state)
+    ok = os.path.exists(state) and not os.environ.get("FAKE_AUTH_STATUS_FALSE")  # FAKE_AUTH_STATUS_FALSE: máy không lưu được phiên
     print(json.dumps({"loggedIn": ok, **({"authMethod": "claude.ai", "email": email, "orgName": "Org",
                                           "subscriptionType": "team"} if ok else {})}))
 elif args[:2] == ["auth", "logout"]:

@@ -3,9 +3,12 @@
 Cơ chế:
 - Token mỗi tài khoản ở secret store `CLAUDE_ACCT_<ID>`; bảng `claude_accounts` chỉ giữ nhãn + sha256 token + kết quả kiểm gần nhất.
 - "Đổi tài khoản" = chép token vào secret `CLAUDE_CODE_OAUTH_TOKEN` (runtime/claude_cli.py đọc lại mỗi lần spawn) → run mới,
-  takeover, doctor tự theo; run đang chạy giữ tài khoản cũ. Tài khoản đặc biệt `machine` (đăng nhập sẵn của máy) = XOÁ secret đó.
-- Con trỏ `hub_state.claude_account_active` = `a_xxxxxxxx | machine | None` (None = chưa cấu hình, hành vi như cũ). Token đang
-  dùng không khớp tài khoản nào → hiển thị tài khoản ảo `custom`.
+  takeover, doctor tự theo; run đang chạy giữ tài khoản cũ.
+- KHÔNG còn "Đăng nhập của máy" (`machine`, bỏ 2026-12-20 — docs/dev-notes/retire-machine-login.md): hub không bao giờ dùng đăng
+  nhập sẵn của `claude` trên máy (Keychain `~/.claude`, token trong env của daemon). Chưa có token → chưa có tài khoản → run cloud bị
+  chặn (`RunManager.auth_block` có `account_required`) tới khi người thêm + chọn tài khoản.
+- Con trỏ `hub_state.claude_account_active` = `a_xxxxxxxx | custom | None`. Token đang dùng không khớp tài khoản nào → hiển thị tài
+  khoản ảo `custom` (token tự đặt trong secret store).
 - Chỉ NGƯỜI đổi tài khoản (RPC ∈ HUMAN_ONLY). KHÔNG có đường tự đổi nào trong hub — cố ý (điều khoản Anthropic).
 
 Không bao giờ trả/ghi token: kết quả, event, audit, log chỉ có id/nhãn.
@@ -36,15 +39,15 @@ if TYPE_CHECKING:
 log = logging.getLogger("cfharness.accounts")
 
 ACTIVE_KEY = "claude_account_active"
-CHECKS_KEY = "claude_account_checks"  # kết quả kiểm của tài khoản ảo machine/custom: {id: {status, last_error, checked_at}}
+CHECKS_KEY = "claude_account_checks"  # kết quả kiểm của tài khoản ảo custom: {id: {status, last_error, checked_at}}
 MIGRATED_KEY = "claude_accounts_migrated"
 CLAUDEAI_KEY = "accounts.claudeai"  # cache phiên claude.ai theo tài khoản: {id: {logged_in, email, checked_at}} (không chạy claude khi list)
 GATES_KEY = "rate_limit_gates"  # luồng rate-limit ghi: {<account_key>: {until, source, run_id, set_at}}
 RL_BY_ACCOUNT_KEY = "rate_limit_by_account"  # luồng rate-limit ghi: {<account_key>: <state rate_limit>}
 DEFAULT_GATE_KEY = "_default"  # khoá cổng của dispatcher khi chưa cấu hình tài khoản
-MACHINE_EMAIL_KEY = "claude_machine_email"  # email gần nhất của đăng nhập CLI của máy — đổi = người đã đăng nhập tài khoản khác
+MACHINE_EMAIL_KEY = "claude_machine_email"  # (cũ) email đăng nhập CLI của máy — xoá khi bỏ đăng nhập của máy (accounts/retire.py)
 OAUTH_SECRET = "CLAUDE_CODE_OAUTH_TOKEN"
-MACHINE = "machine"
+MACHINE = "machine"  # id cũ của "Đăng nhập của máy" — đã bỏ; chỉ còn để nhận diện + từ chối (accounts/retire.py)
 CUSTOM = "custom"
 DEFAULT_LABEL = "Mặc định"
 MACHINE_LABEL = "Đăng nhập của máy"
@@ -94,6 +97,13 @@ def _clean_token(token: Any) -> str:
     return t
 
 
+def _reject_machine(account_id: Any) -> None:
+    """"Đăng nhập của máy" đã bỏ (2026-12-20): mọi thao tác trên id `machine` → lỗi có hướng dẫn."""
+    if str(account_id or "").strip() == MACHINE:
+        raise HubError("hub không dùng \"Đăng nhập của máy\" nữa — thêm tài khoản Claude riêng ở Cài đặt › Tài khoản AI "
+                       "(`cfharness account login <tên>`) rồi chọn dùng", code=-32602, data={"account_required": True})
+
+
 CLAUDEAI_LABEL = "\x00claudeai"  # nhãn nội bộ của lượt `claude auth login` (không bao giờ thành tên tài khoản)
 
 
@@ -101,7 +111,7 @@ class _Login:
     def __init__(self, handle: Any, label: str, ttl_s: float, *, account_id: str | None = None) -> None:
         self.handle = handle
         self.label = label
-        self.account_id = account_id  # lượt claude.ai (CLAUDEAI_LABEL): tài khoản được gắn connector (`machine` | a_xxxxxxxx)
+        self.account_id = account_id  # lượt claude.ai (CLAUDEAI_LABEL): tài khoản token được gắn connector (a_xxxxxxxx)
         self.deadline = time.monotonic() + ttl_s
         self.expires_at = iso(datetime.now(timezone.utc) + timedelta(seconds=ttl_s))
         self.timer: asyncio.TimerHandle | None = None
@@ -163,20 +173,18 @@ class AccountService:
     # ------------------------------------------------------------------ tài khoản đang dùng
     def active_id(self) -> str | None:
         """Tài khoản THỰC SỰ đang dùng: theo token trong `CLAUDE_CODE_OAUTH_TOKEN` (khớp hash → id, không khớp → `custom`);
-        không có token → `machine` nếu người đã chọn đăng nhập của máy, ngược lại None (chưa cấu hình)."""
+        không có token → None (chưa có tài khoản — hub không dùng đăng nhập sẵn của máy)."""
         tok = self._current_token()
         if tok:
             r = self.store.conn.execute("SELECT id FROM claude_accounts WHERE token_hash=?", (token_hash(tok),)).fetchone()
             return r[0] if r else CUSTOM
-        return MACHINE if self.store.state_get(ACTIVE_KEY) is not None else None
+        return None
 
     def active_brief(self) -> dict[str, Any] | None:
         """`hub.status.account` = `{id, label}` | None."""
         aid = self.active_id()
         if aid is None:
             return None
-        if aid == MACHINE:
-            return {"id": MACHINE, "label": MACHINE_LABEL}
         if aid == CUSTOM:
             return {"id": CUSTOM, "label": CUSTOM_LABEL}
         r = self._row(aid)
@@ -232,13 +240,14 @@ class AccountService:
 
     def _virtual(self, aid: str, active: str | None) -> dict[str, Any]:
         chk = (self.store.state_get(CHECKS_KEY) or {}).get(aid) or {}
-        return self._account(aid=aid, label=MACHINE_LABEL if aid == MACHINE else CUSTOM_LABEL, kind=aid, active=active, created_at=None,
+        return self._account(aid=aid, label=CUSTOM_LABEL, kind=aid, active=active, created_at=None,
                              expires_at=None, last_used_at=None, status=chk.get("status"), last_error=chk.get("last_error"))
 
     def get(self, account_id: str) -> dict[str, Any]:
         active = self.active_id()
-        if account_id == MACHINE or (account_id == CUSTOM and active == CUSTOM):
+        if account_id == CUSTOM and active == CUSTOM:
             return self._virtual(account_id, active)
+        _reject_machine(account_id)
         return self._from_row(self._require_row(account_id), active)
 
     def list(self) -> dict[str, Any]:
@@ -246,7 +255,6 @@ class AccountService:
         out = [self._from_row(r, active) for r in self._rows()]
         if active == CUSTOM:
             out.append(self._virtual(CUSTOM, active))
-        out.append(self._virtual(MACHINE, active))
         return {"active": active, "accounts": out}
 
     # ------------------------------------------------------------------ ghi
@@ -272,26 +280,21 @@ class AccountService:
         return self.get(aid)
 
     def use(self, account_id: str) -> dict[str, Any]:
-        """NGƯỜI chọn tài khoản: chép token vào `CLAUDE_CODE_OAUTH_TOKEN` (machine → xoá), gỡ cờ chặn đăng nhập, phát
-        `account.switched`, xếp lại hàng đợi. Run đang chạy giữ tài khoản cũ."""
+        """NGƯỜI chọn tài khoản: chép token vào `CLAUDE_CODE_OAUTH_TOKEN`, gỡ cờ chặn đăng nhập, phát `account.switched`, xếp lại
+        hàng đợi. Run đang chạy giữ tài khoản cũ. Không còn "Đăng nhập của máy" (`machine` bị từ chối)."""
         account_id = str(account_id or "").strip()
         previous = self.active_id()
         if account_id == CUSTOM:
             raise HubError("'custom' là token đặt tay ngoài danh sách — thêm nó bằng `cfharness account add` rồi chọn tài khoản đó")
-        tok: str | None = None
-        if account_id != MACHINE:
-            self._require_row(account_id)
-            tok = (self.secrets.get(secret_name(account_id)) or "").strip()
-            if not tok:
-                raise HubError(f"thiếu token của tài khoản '{account_id}' trong secret store — xoá rồi thêm lại tài khoản",
-                               data={"secret": secret_name(account_id)})
+        _reject_machine(account_id)
+        self._require_row(account_id)
+        tok = (self.secrets.get(secret_name(account_id)) or "").strip()
+        if not tok:
+            raise HubError(f"thiếu token của tài khoản '{account_id}' trong secret store — xoá rồi thêm lại tài khoản",
+                           data={"secret": secret_name(account_id)})
         saved = self._save_custom() if previous == CUSTOM else None  # token tự đặt sắp bị ghi đè/xoá → lưu vào danh sách trước
-        if tok is None:
-            self.secrets.delete(OAUTH_SECRET)
-            self.drop_env_token()
-        else:
-            self.secrets.set(OAUTH_SECRET, tok)
-            self.store.conn.execute("UPDATE claude_accounts SET last_used_at=? WHERE id=?", (iso(), account_id))
+        self.secrets.set(OAUTH_SECRET, tok)
+        self.store.conn.execute("UPDATE claude_accounts SET last_used_at=? WHERE id=?", (iso(), account_id))
         self.store.state_set(ACTIVE_KEY, account_id)
         from ..runtime import claude_cli
 
@@ -323,12 +326,13 @@ class AccountService:
 
     @staticmethod
     def drop_env_token() -> None:
-        """Đăng nhập của máy = KHÔNG có `CLAUDE_CODE_OAUTH_TOKEN`: bỏ cả biến cùng tên trong env của daemon (daemon khởi động từ
-        shell có export) — nếu không, `child_env` chép os.environ và run vẫn dùng token đó."""
+        """Token Claude trong env của daemon (shell khởi động daemon có export) = thông tin đăng nhập của MÁY — hub không dùng: bỏ khỏi
+        env của daemon (phòng hờ; `child_env` cũng gỡ `MACHINE_CRED_ENV` khỏi env kế thừa)."""
         os.environ.pop(OAUTH_SECRET, None)
 
     def rename(self, account_id: str, label: Any) -> dict[str, Any]:
-        if account_id in (MACHINE, CUSTOM):
+        _reject_machine(account_id)
+        if account_id == CUSTOM:
             raise HubError(f"không đổi tên được tài khoản '{account_id}'")
         self._require_row(account_id)
         label = _clean_label(label)
@@ -337,7 +341,8 @@ class AccountService:
         return self.get(account_id)
 
     def remove(self, account_id: str) -> dict[str, Any]:
-        if account_id in (MACHINE, CUSTOM):
+        _reject_machine(account_id)
+        if account_id == CUSTOM:
             raise HubError(f"không xoá được tài khoản '{account_id}'")
         self._require_row(account_id)
         if self.active_id() == account_id:
@@ -353,7 +358,7 @@ class AccountService:
         except (HubError, OSError) as e:  # tài khoản đã xoá khỏi DB — thư mục sót không chặn thao tác của người
             log.warning("không xoá được thư mục cấu hình claude của %s: %s", account_id, type(e).__name__)
         if self.store.state_get(ACTIVE_KEY) == account_id:  # con trỏ cũ (token đã bị đặt tay khác) — không trỏ vào tài khoản đã xoá
-            self.store.state_set(ACTIVE_KEY, MACHINE if self._current_token() is None else None)
+            self.store.state_set(ACTIVE_KEY, None)
         self._publish("account.removed", {"id": account_id})
         return {"ok": True}
 
@@ -361,7 +366,8 @@ class AccountService:
         """RPC `account.rm`: như `remove`, nhưng trước đó đăng xuất claude.ai (best-effort) trong thư mục cấu hình riêng của
         tài khoản — không để sót phiên/Keychain của thư mục sắp xoá."""
         account_id = str(account_id or "").strip()
-        if account_id in (MACHINE, CUSTOM):
+        _reject_machine(account_id)
+        if account_id == CUSTOM:
             raise HubError(f"không xoá được tài khoản '{account_id}'")
         self._require_row(account_id)
         if self.active_id() == account_id:
@@ -397,7 +403,8 @@ class AccountService:
 
     # ------------------------------------------------------------------ kiểm `claude auth status`
     def _env(self, token: str | None) -> dict[str, str]:
-        """Env cho `claude` (env_strip áp dụng). token None → đăng nhập của máy (bỏ CLAUDE_CODE_OAUTH_TOKEN của env daemon)."""
+        """Env cho `claude` (env_strip + gỡ thông tin đăng nhập kế thừa áp dụng). token None → không token (chỉ dùng cho lệnh chạy với
+        CLAUDE_CODE_OAUTH_TOKEN bỏ hẳn, vd kiểm phiên claude.ai trong thư mục cấu hình riêng của tài khoản)."""
         from ..runtime.claude_cli import child_env
 
         env = child_env(self._claude_cfg(), oauth_token=token)
@@ -434,9 +441,9 @@ class AccountService:
 
     # ------------------------------------------------------------------ phiên claude.ai cho connector (`claude auth login`)
     # Mỗi tài khoản một phiên riêng (docs/dev-notes/manager-connectors.md — "Mỗi tài khoản một connector riêng"): tài khoản token
-    # dùng `HUB_HOME/claude-config/<id>/` (claude_config.py) làm CLAUDE_CONFIG_DIR; `machine` = cấu hình mặc định của user OS.
+    # dùng `HUB_HOME/claude-config/<id>/` (claude_config.py) làm CLAUDE_CONFIG_DIR. Không còn phiên claude.ai của máy.
     def config_dir(self, account_id: str) -> "Path | None":
-        """Thư mục cấu hình claude riêng của tài khoản token (có thể chưa tồn tại); machine/custom → None."""
+        """Thư mục cấu hình claude riêng của tài khoản token (có thể chưa tồn tại); custom/id lạ → None."""
         from . import claude_config
 
         return claude_config.account_dir(self.hub.paths.home, account_id)
@@ -447,10 +454,16 @@ class AccountService:
         return claude_config.ensure(self.hub.paths.home, account_id)
 
     def _cai_id(self, account_id: Any) -> str:
-        """id cho thao tác phiên claude.ai: trống → `machine` (tương thích bản cũ); `custom` không có phiên riêng."""
-        aid = str(account_id or "").strip() or MACHINE
-        if aid == MACHINE:
-            return aid
+        """id cho thao tác phiên claude.ai: trống → tài khoản token ĐANG DÙNG (không còn phiên claude.ai của máy); `custom` không có
+        phiên riêng."""
+        aid = str(account_id or "").strip()
+        if not aid:
+            act = self.active_id()
+            if act is None or act == CUSTOM:
+                raise HubError("chưa có tài khoản Claude để gắn connector — thêm tài khoản ở Cài đặt › Tài khoản AI trước",
+                               data={"account_required": True})
+            aid = act
+        _reject_machine(aid)
         if aid == CUSTOM:
             raise HubError("'custom' (token tự đặt) không có connector riêng — thêm token đó vào danh sách tài khoản trước")
         self._require_row(aid)
@@ -460,8 +473,6 @@ class AccountService:
         """Env cho `claude auth *` của phiên claude.ai: KHÔNG BAO GIỜ có CLAUDE_CODE_OAUTH_TOKEN; tài khoản token →
         CLAUDE_CONFIG_DIR = thư mục riêng. Thư mục chưa có và `create=False` → None (chắc chắn chưa có phiên)."""
         env = self._env(None)
-        if account_id == MACHINE:
-            return env
         from . import claude_config
 
         if create:
@@ -495,35 +506,6 @@ class AccountService:
         c = self._cai_cache()
         c[account_id] = {"logged_in": logged_in, "email": email, "checked_at": iso(), "ts": time.time()}
         self.store.state_set(CLAUDEAI_KEY, c)
-        if account_id == MACHINE and email:
-            self._note_machine_email(email)
-
-    def _note_machine_email(self, email: str) -> None:
-        """Người đăng nhập lại CLI của máy bằng tài khoản KHÁC (`claude /login` ngoài hub): id trong hub vẫn là `machine` nên
-        không có `account.switched` và cổng hạn mức của tài khoản cũ cứ đóng tới lúc reset. Email đổi → mở cổng của khoá máy
-        (`machine`, hoặc `_default` khi chưa cấu hình) và, nếu đăng nhập máy đang được dùng, phát `account.switched {relogin}`
-        để việc đang chờ hạn mức chạy lại. Không đổi tài khoản nào — chỉ ghi nhận việc người đã làm."""
-        prev = self.store.state_get(MACHINE_EMAIL_KEY)
-        self.store.state_set(MACHINE_EMAIL_KEY, email)
-        if not prev or str(prev).strip().lower() == email.strip().lower():
-            return
-        ptr = self.store.state_get(ACTIVE_KEY)
-        keys = [MACHINE] if ptr is not None else [DEFAULT_GATE_KEY]
-        disp = getattr(self.hub, "dispatcher", None)
-        if disp is not None:
-            for k in keys:
-                try:
-                    disp.open_gate_early(k, source="relogin")
-                except Exception:  # pragma: no cover - không được làm hỏng đường kiểm phiên
-                    log.exception("mở cổng hạn mức sau khi đăng nhập lại máy lỗi")
-        if self._current_token() is not None:
-            return  # run đang dùng token của tài khoản khác — đăng nhập máy không ảnh hưởng
-        from ..runtime import claude_cli
-
-        claude_cli.clear_auth_caches()
-        self.hub.runs.clear_auth_block(by="machine_relogin")
-        log.info("đăng nhập CLI của máy đã đổi sang tài khoản khác — coi như đổi tài khoản")
-        self._publish("account.switched", {"from": ptr, "to": ptr, "by": "relogin", "relogin": True})
 
     def _cai_bg_cancel(self, account_id: str) -> None:
         """Huỷ probe nền đang chạy (đăng nhập/đăng xuất/xoá): kết quả cũ của nó không được ghi đè trạng thái vừa đổi."""
@@ -582,8 +564,8 @@ class AccountService:
         return None
 
     def _label_of(self, account_id: str | None) -> str:
-        if account_id in (None, MACHINE):
-            return MACHINE_LABEL
+        if not account_id:
+            return ""
         r = self._row(account_id)
         return r["label"] if r else account_id
 
@@ -596,18 +578,27 @@ class AccountService:
             err = ""
         else:
             info, err = await self._auth_info(env, "status", "--json")
-        if info is not None and (account_id == MACHINE or self._row(account_id) is not None):  # tài khoản vừa bị xoá → không ghi lại
+        if info is not None and self._row(account_id) is not None:  # tài khoản vừa bị xoá → không ghi lại
             ok = bool(info.get("loggedIn") and info.get("authMethod") == "claude.ai")
             self._cai_cache_set(account_id, ok, (str(info.get("email") or "")[:200] or None) if ok else None)
         return info, err
 
     async def claudeai_status(self, account_id: Any = None, *, cached: bool = False) -> dict[str, Any]:
         """Phiên `claude auth login --claudeai` của một tài khoản — connector claude.ai (Google Drive…) chỉ nạp với phiên này,
-        không với token setup-token. Không có id → `machine` (cấu hình mặc định của user OS) + `accounts` (cache mọi tài khoản).
+        không với token setup-token. Không có id → tài khoản token ĐANG DÙNG + `accounts` (cache mọi tài khoản).
         Trả `{id, logged_in, email, org, plan, connectors_auto, connectors_auth, login}` (KHÔNG token).
         `cached` (trang Cài đặt): trả bản trong cache, KHÔNG chạy `claude auth status` (~1-3 s); cache cũ hơn `claudeai_ttl_s` →
         probe lại ở nền (lần tải sau thấy kết quả mới); chưa có cache → probe ngay như thường. Có thêm `cached: true` và `org`/`plan`
-        = None (cache không giữ). Đăng nhập/đăng xuất/«Kiểm tra» luôn probe thật (ghi lại cache)."""
+        = None (cache không giữ). Đăng nhập/đăng xuất/«Kiểm tra» luôn probe thật (ghi lại cache).
+        Không id + chưa có tài khoản token đang dùng → `{id: None, logged_in: False, account_required: True}` (không chạy claude)."""
+        if account_id in (None, "") and self.active_id() in (None, CUSTOM):
+            cfg = self.hub.config
+            return {"id": None, "logged_in": False, "error": None, "account_required": True,
+                    "connectors_auto": bool(cfg.get("connectors.auto")),
+                    "connectors_auth": str(cfg.get("runtime.claude.connectors_auth") or "auto"),
+                    "login": self._pending_cai(None),  # lượt gắn connector đang mở (cho tài khoản vừa thêm) vẫn hiện ở web
+                    "accounts": {k: {"logged_in": v.get("logged_in"), "email": v.get("email")}
+                                 for k, v in self._cai_cache().items() if isinstance(v, dict) and k != MACHINE}}
         aid = self._cai_id(account_id)
         entry = self._cai_cache().get(aid) if cached else None
         if isinstance(entry, dict) and "logged_in" in entry:
@@ -633,7 +624,7 @@ class AccountService:
             out["cached"] = True
         if account_id in (None, ""):
             out["accounts"] = {k: {"logged_in": v.get("logged_in"), "email": v.get("email")}
-                               for k, v in self._cai_cache().items() if isinstance(v, dict)}
+                               for k, v in self._cai_cache().items() if isinstance(v, dict) and k != MACHINE}
         return out
 
     async def claudeai_login_start(self, account_id: Any = None) -> dict[str, Any]:
@@ -669,7 +660,7 @@ class AccountService:
             s = None
         if s is None:
             raise NotFound("phiên đăng nhập không tồn tại hoặc đã hết hạn (10 phút) — bấm đăng nhập lại")
-        aid = s.account_id or MACHINE
+        aid = str(s.account_id or "")
         self._cai_bg_cancel(aid)
         try:
             await s.handle.submit_signin(code)
@@ -734,9 +725,8 @@ class AccountService:
 
     async def check(self, account_id: str) -> dict[str, Any]:
         account_id = str(account_id or "").strip()
-        if account_id == MACHINE:
-            token = None
-        elif account_id == CUSTOM:
+        _reject_machine(account_id)
+        if account_id == CUSTOM:
             token = self._current_token()
             if token is None or self.active_id() != CUSTOM:
                 raise NotFound("không có token tự đặt nào đang dùng")
@@ -754,7 +744,7 @@ class AccountService:
             status, last_error = "unknown", f"không kiểm được: {err}"[:500]
         if account_id != CUSTOM:  # kiểm luôn phiên claude.ai (connector) của tài khoản → cache cho account.list
             await self._cai_probe(account_id)
-        if account_id in (MACHINE, CUSTOM):
+        if account_id == CUSTOM:
             checks = dict(self.store.state_get(CHECKS_KEY) or {})
             checks[account_id] = {"status": status, "last_error": last_error, "checked_at": iso()}
             self.store.state_set(CHECKS_KEY, checks)

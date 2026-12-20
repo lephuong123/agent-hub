@@ -204,7 +204,8 @@ class SlackChatNotifier(QueuedNotifier):
                 log.debug("không đọc được approval trước khi gửi Slack", exc_info=True)
             return {"approval_id": aid, "kind": ev.type, "payload": dict(p), "done": set()}
         if ev.type == "auth.blocked":  # F1: tin hệ thống chữ hub + nút Đăng nhập lại / Đổi tài khoản (ChatBot.auth_blocked_message)
-            return {"auth_blocked": True, "approval_id": None, "done": set()}
+            return {"auth_blocked": True, "account_required": (ev.payload or {}).get("account_required") is True, "approval_id": None,
+                    "done": set()}
         text = _slack_format(ev)
         if not text:
             return None
@@ -262,7 +263,7 @@ class SlackChatNotifier(QueuedNotifier):
                 return True
             await self.bot.send_approval(api, chat, row, kind=msg["kind"], payload=msg.get("payload"))
         elif msg.get("auth_blocked"):
-            await self.bot.send_auth_blocked(api, chat)
+            await self.bot.send_auth_blocked(api, chat, account_required=bool(msg.get("account_required")))
         else:
             res = await self.bot._send(api, chat, msg["text"])  # chữ thuần → escape (giữ *đậm*/`mã` của định dạng cũ)
             if msg.get("lane_root"):

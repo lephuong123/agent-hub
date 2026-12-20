@@ -252,8 +252,14 @@ class Hub:
         except Exception:  # pragma: no cover
             log.exception("không kiểm được môi trường Python")
         self.publish(make_event("hub.started", None, {"epoch": self.bus.epoch, "version": __version__, "reconciled_runs": n}))
+        try:  # bỏ "Đăng nhập của máy" (2026-12-20): báo người MỘT lần (audit + event + tin chat) nếu hub còn phụ thuộc nó
+            from .accounts.retire import retire_notify
+
+            retire_notify(self)
+        except Exception:  # pragma: no cover — báo lỗi không chặn hub khởi động (chặn run tính trực tiếp, không qua bước này)
+            log.exception("không báo được việc bỏ đăng nhập của máy")
         self.dispatcher.start()  # M3: vòng tick dispatcher (cần event loop đang chạy)
-        if self.runs.auth_block:
+        if self.runs.store.state_get("auth_block"):
             self.runs.start_auth_watch()  # cờ chặn đăng nhập còn từ lần chạy trước → kiểm lại định kỳ, tự gỡ khi đã đăng nhập
         self.auto_resume.start()  # hẹn lại lượt tự resume đã lên lịch trước khi daemon dừng
         self.manager.start()  # M7: vòng nhịp điều phối viên (chỉ tick khi có việc)

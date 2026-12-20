@@ -1532,9 +1532,14 @@ class TopApp(App):
             t.append("\n\nKhi xong: cfharness takeover " + info["run_id"] + " --record", style=th.MUTED)
             self.push_screen(InfoScreen(t))
             return
+        from ..errors import HubError as _HubError
         from .takeover import takeover_env
 
-        env = takeover_env(info)  # tui/takeover.py: + CLAUDE_CODE_OAUTH_TOKEN của hub nếu có
+        try:
+            env = takeover_env(info)  # tui/takeover.py: + CLAUDE_CODE_OAUTH_TOKEN của tài khoản đang dùng; chưa có → HubError
+        except _HubError as e:
+            self.notify(_err(e), severity="error", timeout=8)
+            return
         started = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
         with self.suspend():
             print(f"\n[cfharness] takeover run {info['run_id']} — {info['command']}\n", flush=True)

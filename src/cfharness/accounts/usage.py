@@ -33,7 +33,7 @@ RL_BY_ACCOUNT_KEY = "rate_limit_by_account"
 def check_key(key: Any) -> str:
     k = str(key or "")
     if k != OLLAMA_KEY and not KEY_RE.match(k):
-        raise HubError("account_key phải dạng <loại>:<id> (vd claude:a_1234abcd, codex:machine) hoặc 'ollama'", code=-32602)
+        raise HubError("account_key phải dạng <loại>:<id> (vd claude:a_1234abcd, codex:a_1234abcd) hoặc 'ollama'", code=-32602)
     return k
 
 

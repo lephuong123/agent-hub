@@ -19,7 +19,6 @@
   <table class="tbl stack acct"><thead><tr><th>Tài khoản</th><th>Trạng thái</th><th>Kiểm lần cuối</th><th></th></tr></thead><tbody>
   {% for a in c.accounts %}<tr id="rt-{{ c.kind }}-{{ a.id }}">
     <td data-label="Tài khoản"><b>{{ a.label }}</b>{% if a.active %} <span class="pill ok strong">{{ m.icon('check') }}Đang dùng</span>{% endif %}
-      {% if a.machine %}<div class="muted small">đăng nhập sẵn của <code>{{ c.kind }}</code> trên máy ({{ '~/.codex' if c.kind == 'codex' else '~/.gemini' if c.kind == 'gemini' else '~/.grok' }})</div>{% endif %}
       {% if a.email %}<div class="small">{{ a.email }}</div>{% endif %}
       {% if a.workspace %}<div class="muted small">workspace: {{ a.workspace }}</div>{% endif %}</td>
     <td data-label="Trạng thái"><span class="pill {{ a.tone }}">{{ a.chip }}</span>{% if a.plan_label %} <span class="pill accent">{{ a.plan_label }}</span>{% endif %}
@@ -32,13 +31,14 @@
       {% if not a.active %}{{ m.act("rtacct_use", "Dùng", {"kind": c.kind, "id": a.id, "name": a.label}, "btn sm primary",
           confirm="Dùng tài khoản «" ~ a.label ~ "» cho mọi agent chạy " ~ c.label ~ "? Run mới dùng tài khoản này; run đang chạy giữ tài khoản cũ.", next=nx) }}{% endif %}
       {{ m.act("rtacct_refresh", "Kiểm tra", {"kind": c.kind, "id": a.id}, "btn sm", next=nx) }}
-      {% if c.binary and lg.state != 'pending' and (a.logged_in is sameas false or a.machine) and a.auth != 'api_key' %}
+      {% if c.binary and lg.state != 'pending' and a.logged_in is sameas false and a.auth != 'api_key' %}
         {{ m.act("rtacct_login", "Đăng nhập" if not a.logged_in else "Đăng nhập lại", {"kind": c.kind, "id": a.id, "via": "device"}, "btn sm" ~ (" primary" if a.logged_in is sameas false else ""), next=nx) }}{% endif %}
-      {% if a.logged_in and not (c.kind == 'gemini' and a.machine) %}{{ m.act("rtacct_logout", "Đăng xuất", {"kind": c.kind, "id": a.id, "name": a.label}, "btn sm ghost",
+      {% if a.logged_in %}{{ m.act("rtacct_logout", "Đăng xuất", {"kind": c.kind, "id": a.id, "name": a.label}, "btn sm ghost",
           confirm="Đăng xuất tài khoản " ~ c.label ~ " «" ~ a.label ~ "»? Agent dùng tài khoản này sẽ không chạy được tới khi đăng nhập lại.", next=nx) }}{% endif %}
-      {% if not a.machine %}{{ m.act("rtacct_rm", "Xoá", {"kind": c.kind, "id": a.id, "name": a.label}, "btn sm ghost",
-          confirm="Xoá tài khoản " ~ c.label ~ " «" ~ a.label ~ "» khỏi hub? Phiên đăng nhập bị xoá; muốn dùng lại phải đăng nhập lần nữa.", next=nx) }}{% endif %}
+      {{ m.act("rtacct_rm", "Xoá", {"kind": c.kind, "id": a.id, "name": a.label}, "btn sm ghost",
+          confirm="Xoá tài khoản " ~ c.label ~ " «" ~ a.label ~ "» khỏi hub? Phiên đăng nhập bị xoá; muốn dùng lại phải đăng nhập lần nữa.", next=nx) }}
     </div></td></tr>
+  {% else %}<tr><td class="muted" colspan="4">Chưa có tài khoản {{ c.label }} — hub không dùng đăng nhập sẵn của <code>{{ c.kind }}</code> trên máy, agent chạy runtime này đang bị chặn. Thêm tài khoản bên dưới.</td></tr>
   {% endfor %}
   </tbody></table>
 

@@ -205,11 +205,14 @@ def record(hub: "Hub", ref: str, *, exit_code: int | None = None, started_at: st
 
 
 def takeover_env(info: dict[str, Any], paths: Any = None) -> dict[str, str]:
-    """Env cho `claude --resume` tương tác (chạy trong tiến trình của NGƯỜI): bỏ `env_strip`; hub có `CLAUDE_CODE_OAUTH_TOKEN` trong
-    secret store → đặt vào env (người cùng user OS đọc file secret trực tiếp — token KHÔNG đi qua RPC)."""
+    """Env cho `claude --resume` tương tác (chạy trong tiến trình của NGƯỜI): bỏ `env_strip`; token của tài khoản Claude ĐANG DÙNG
+    (`CLAUDE_CODE_OAUTH_TOKEN` trong secret store) → đặt vào env (người cùng user OS đọc file secret trực tiếp — token KHÔNG đi qua RPC).
+    Chưa có tài khoản → `HubError` (session của hub không bao giờ chạy tiếp bằng đăng nhập sẵn của máy — bỏ 2026-12-20); thông tin
+    đăng nhập kế thừa từ shell (`MACHINE_CRED_ENV`) bị bỏ như run headless."""
     import os
 
-    from ..runtime.claude_cli import OAUTH_TOKEN_SECRET, oauth_token, provider_child_env
+    from ..runtime.claude_cli import (ACCOUNT_REQUIRED_TEXT, MACHINE_CRED_ENV, OAUTH_TOKEN_SECRET, oauth_token, provider_child_env,
+                                      test_machine_login)
 
     from ..paths import HubPaths
     from ..secrets import SecretStore
@@ -219,8 +222,11 @@ def takeover_env(info: dict[str, Any], paths: Any = None) -> dict[str, str]:
     if info.get("provider") == "ollama":
         return provider_child_env({"env_strip": list(info.get("env_strip") or [])},
                                   dict(info.get("provider_env") or {}), secrets=secrets)
-    env = {k: v for k, v in os.environ.items() if k not in set(info.get("env_strip") or [])}
+    drop = set(info.get("env_strip") or []) | set(MACHINE_CRED_ENV)
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     tok = oauth_token(secrets)
     if tok:
         env[OAUTH_TOKEN_SECRET] = tok
+    elif not test_machine_login():
+        raise HubError(ACCOUNT_REQUIRED_TEXT, code=-32602, data={"account_required": "claude"})
     return env

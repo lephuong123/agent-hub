@@ -553,7 +553,9 @@ async def test_auth_blocked_relogin_url_and_switch_button(make, sk):
     from cfharness.events import make_event
 
     d = await make(sl_cfg={"events": ["approval.open"]}, cfg={"web": {"public_origin": "https://an.example.com"}})
-    d.hub.accounts.add_token("Công việc", "sk-ant-oat01-" + "A" * 40)
+    a = d.hub.accounts.add_token("Công việc", "sk-ant-oat01-" + "A" * 40)["id"]
+    d.hub.accounts.add_token("Cá nhân", "sk-ant-oat01-" + "B" * 40)
+    d.hub.accounts.use(a)  # có tài khoản KHÁC để đổi sang
     d.hub.publish(make_event("auth.blocked", None, {"message": "Failed to authenticate /Users/an/.claude/.credentials.json"}))
     m = await until(lambda: next((x for x in sk.sent(DM_BOSS) if "Mất đăng nhập Claude" in sk.text_of(x)), None))
     assert ".credentials" not in str(m)

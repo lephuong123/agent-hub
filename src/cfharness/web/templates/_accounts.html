@@ -10,14 +10,14 @@
   {% else %}
   {% if acct_blocked %}
   <div class="banner {{ 'danger' if acct_auth_block else 'warn' }}" id="acct-switch">{{ m.icon('alert') }}
-    <span>{% if acct_auth_block %}<code>claude</code> lỗi đăng nhập — run đang bị chặn.{% else %}Tài khoản đang dùng hết hạn mức{% if acct_gate_until %} tới {{ acct_gate_until }}{% endif %} — việc mới đang chờ.{% endif %}</span>
+    <span>{% if acct_required %}Chưa có tài khoản Claude đang dùng — hub không dùng đăng nhập sẵn của máy nữa, run cloud đang chờ. Thêm tài khoản bên dưới rồi bấm <b>Dùng</b>.{% elif acct_auth_block %}<code>claude</code> lỗi đăng nhập — run đang bị chặn.{% else %}Tài khoản đang dùng hết hạn mức{% if acct_gate_until %} tới {{ acct_gate_until }}{% endif %} — việc mới đang chờ.{% endif %}</span>
     {% if acct_switch %}
     <form method="post" action="/do/account_use" class="row gap wrap-row" data-confirm="Chuyển sang tài khoản đã chọn? Run mới dùng tài khoản này; run đang chạy giữ tài khoản cũ.">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/settings/accounts">
       <select name="id" aria-label="Tài khoản Claude">{% for a in acct_switch %}<option value="{{ a.id }}">{{ a.label or a.id }} ({{ a.chip }})</option>{% endfor %}</select>
       <button class="btn sm primary" type="submit">{{ m.icon('refresh') }}<span>Đổi sang tài khoản…</span></button>
     </form>
-    {% else %}<span>Chưa có tài khoản khác — <a href="#acct-add">thêm tài khoản</a> rồi bấm Dùng.</span>{% endif %}
+    {% else %}<span>{% if acct_required %}<a href="#acct-add">Thêm tài khoản</a> rồi bấm Dùng.{% else %}Chưa có tài khoản khác — <a href="#acct-add">thêm tài khoản</a> rồi bấm Dùng.{% endif %}</span>{% endif %}
   </div>
   {% endif %}
   <table class="tbl stack acct"><thead><tr><th>Tài khoản</th><th>Trạng thái</th><th>Dùng lần cuối</th><th>Chi phí hôm nay</th><th></th></tr></thead><tbody>
@@ -39,14 +39,14 @@
             <input name="label" value="{{ a.label }}" required maxlength="60" aria-label="Tên mới">
             <button class="btn sm" type="submit">Lưu</button></form></details>{% endif %}
       </div></td></tr>
-    {% else %}<tr><td class="muted" colspan="5">Chưa có tài khoản nào — hub dùng đăng nhập sẵn có của máy. Thêm tài khoản bên dưới.</td></tr>{% endfor %}
+    {% else %}<tr><td class="muted" colspan="5">Chưa có tài khoản nào — hub không dùng đăng nhập sẵn của máy, run cloud đang chờ. Thêm tài khoản bên dưới rồi bấm Dùng.</td></tr>{% endfor %}
   </tbody></table>
   {% if accounts|selectattr('kind', 'equalto', 'custom')|list %}<p class="muted small">Token đang dùng không khớp tài khoản nào trong danh sách (đặt bằng tay ở secret <code>CLAUDE_CODE_OAUTH_TOKEN</code>).</p>{% endif %}
 
   {% if claudeai %}
   {% if claudeai.login %}
   <div class="acct-login" id="claudeai">
-    <p class="small"><b>Gắn connector cho tài khoản «{{ claudeai.login.account_label or claudeai.login.account_id or "Đăng nhập của máy" }}»:</b> mở trang đăng nhập (tab mới), đăng nhập CÙNG tài khoản claude.ai, bấm <b>Authorize</b>,
+    <p class="small"><b>Gắn connector cho tài khoản «{{ claudeai.login.account_label or claudeai.login.account_id }}»:</b> mở trang đăng nhập (tab mới), đăng nhập CÙNG tài khoản claude.ai, bấm <b>Authorize</b>,
       copy code rồi dán vào đây. Khi tài khoản này đang dùng, agent dùng mọi connector đã Connect trên claude.ai của nó (Google Drive, Gmail…).</p>
     <p><a class="btn primary" href="{{ claudeai.login.url }}" target="_blank" rel="noopener noreferrer">{{ m.icon('external') }}<span>Mở trang đăng nhập</span></a></p>
     <form method="post" action="/do/claudeai_login_finish" class="form" autocomplete="off">

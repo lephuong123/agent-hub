@@ -30,7 +30,7 @@ CODEX_ACCT = "a_0c0dec01"
 def hub(hub_home):
     h = Hub(hub_home, runtime=ScriptedRuntime(lambda spec: {}))
     h.store.state_set("claude_account_active", "a_one")
-    # codex: tài khoản Đang dùng ≠ machine (accounts.json của runtime/accounts.py)
+    # codex: tài khoản Đang dùng (accounts.json của runtime/accounts.py)
     root = h.paths.home / "runtime-accounts"
     root.mkdir(parents=True, exist_ok=True)
     (root / "accounts.json").write_text(json.dumps({"codex": {"active": CODEX_ACCT, "accounts": [{"id": CODEX_ACCT, "label": "Công ty"}]}}),
@@ -56,7 +56,7 @@ async def test_runs_record_runtime_and_account_key(hub):
     rg = await hub.runs.wait(hub.runs.submit("gk", "hi")["id"], 30)
     rl = await hub.runs.wait(hub.runs.submit("cl", "hi")["id"], 30)
     assert (rc["runtime"], rc["account_key"], rc["account_id"]) == ("codex", f"codex:{CODEX_ACCT}", None)
-    assert (rg["runtime"], rg["account_key"], rg["account_id"]) == ("grok", "grok:machine", None)
+    assert (rg["runtime"], rg["account_key"], rg["account_id"]) == ("grok", "grok:_none", None)
     assert (rl["runtime"], rl["account_key"], rl["account_id"]) == ("claude", "claude:a_one", "a_one")
     hub.store.state_set("claude_account_active", None)
     r0 = await hub.runs.wait(hub.runs.submit("cl", "hi")["id"], 30)
