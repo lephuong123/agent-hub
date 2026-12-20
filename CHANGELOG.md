@@ -8,6 +8,12 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+### Cập nhật
+
+- **Sau `cfharness update`, daemon có thể vẫn chạy bản cũ dù báo "đã cập nhật".** Trên máy dùng launchd, nếu trước đó có một daemon khác đang giữ hub, bản do launchd bật đứng chờ với mã đã nạp; khi cập nhật, nó tiếp quản ngay và chạy mã CŨ (gặp thật khi lên v0.2.60: daemon vẫn 0.2.59, sửa OAuth MCP chưa có hiệu lực). Giờ daemon đã phải chờ sẽ tự chạy lại để nạp bản mới, và bộ cập nhật kiểm phiên bản daemon ĐANG chạy — lệch thì báo lỗi kèm cách chạy lại thay vì báo "xong".
+
 ## v0.2.60 — 2026-12-20
 
 Kết nối OAuth MCP dùng chung hoạt động khi mở web qua link public.
