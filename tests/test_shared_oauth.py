@@ -233,6 +233,24 @@ async def test_bad_issuer_and_missing_dcr(d, issuer):
         await rpc(d, "mcp.login_start", {"name": "docs"})
 
 
+async def test_server_down_message(d, issuer):
+    """Server MCP sập (5xx) hoặc không kết nối được → báo đúng là server lỗi, không đổ cho cấu hình OAuth."""
+    from oauth_fake import free_port
+    from starlette.responses import Response
+    from starlette.routing import Route
+
+    async def down(request):
+        return Response("error code: 502", status_code=502)
+
+    issuer.app.router.routes[0] = Route("/mcp", down, methods=["POST", "GET", "DELETE"])
+    await rpc(d, "mcp.hub_add", {"name": "docs", "url": issuer.mcp_url, "mode": "oauth"})
+    with pytest.raises(HubError, match="HTTP 502"):
+        await rpc(d, "mcp.login_start", {"name": "docs", "account": "shared"})
+    await rpc(d, "mcp.hub_add", {"name": "gone", "url": f"http://127.0.0.1:{free_port()}/mcp", "mode": "oauth"})
+    with pytest.raises(HubError, match="Không kết nối được"):
+        await rpc(d, "mcp.login_start", {"name": "gone", "account": "shared"})
+
+
 def test_runtime_skips_external_proxy(monkeypatch):
     from types import SimpleNamespace
     from cfharness.runtime import CodexRuntime
