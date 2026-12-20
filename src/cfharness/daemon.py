@@ -133,7 +133,9 @@ class Daemon:
             "run.logs": self._run_logs,
             "estop.set": lambda p: self.hub.runs.set_estop(bool(_req(p, "on")), reason=p.get("reason"), stop_running=bool(p.get("stop_running"))),
             # + `auth_block` (chỉ bool): banner "Mất đăng nhập Claude" trên mọi trang web đi cùng lời gọi số menu sẵn có (plan-reply-ux D2)
-            "estop.get": lambda p: {**self.hub.runs.estop, "auth_block": bool(self.hub.runs.auth_block),
+            "estop.get": lambda p: {**self.hub.runs.estop, "auth_block": bool(ab := self.hub.runs.auth_block),
+                                    # chưa có tài khoản Claude (đã bỏ "Đăng nhập của máy") — banner nói "cần đăng nhập", không "mất đăng nhập"
+                                    "account_required": bool(ab and ab.get("account_required")),
                                     "alerts_undeliverable": self._alerts_undeliverable()},
             "config.get": self._config_get,
             "config.set": self._config_set,

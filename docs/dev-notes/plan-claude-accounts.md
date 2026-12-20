@@ -11,7 +11,8 @@ Anthropic. Mọi lần đổi do NGƯỜI bấm.
 - Token mỗi tài khoản: secret store, tên `CLAUDE_ACCT_<ID>` (ID dạng `a_<8 hex>`, viết hoa trong tên secret theo `normalize_name`).
 - "Đổi tài khoản" = chép token của tài khoản được chọn vào secret `CLAUDE_CODE_OAUTH_TOKEN` (chỗ cũ, `runtime/claude_cli.py`
   đọc lại mỗi lần spawn) → run mới, takeover, doctor tự theo. Run đang chạy giữ tài khoản cũ.
-- Tài khoản đặc biệt `machine` = "Đăng nhập của máy" (`claude auth login` sẵn có): dùng nó = XOÁ secret `CLAUDE_CODE_OAUTH_TOKEN`.
+- ~~Tài khoản đặc biệt `machine` = "Đăng nhập của máy"~~ — ĐÃ BỎ 2026-12-20: hub không dùng đăng nhập sẵn của máy nữa, chưa có
+  tài khoản đang dùng = run cloud chờ (`docs/dev-notes/retire-machine-login.md`).
 - Con trỏ đang dùng: `store.state_get("claude_account_active")` → `"a_xxxxxxxx" | "machine" | None` (None = chưa cấu hình,
   hành vi như hiện nay). Nếu hash của `CLAUDE_CODE_OAUTH_TOKEN` không khớp tài khoản nào → hiển thị `kind="custom"`.
 - Migrate lần đầu: đã có `CLAUDE_CODE_OAUTH_TOKEN` mà chưa có tài khoản nào → tạo tài khoản "Mặc định" từ nó và đặt active.

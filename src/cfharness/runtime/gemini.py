@@ -13,9 +13,8 @@ Lớp chặn (fail-closed):
   "luôn cho phép", tắt subagent, auto memory, skill, extension, telemetry, tự cập nhật; chọn kiểu đăng nhập.
 - MCP: server của hub qua `session/new.mcpServers`; `--allowed-mcp-server-names` = đúng tên server của hub (MCP khai trong
   `.gemini/settings.json` của repo bị lọc bỏ). Không có server nào → tên giả `cfharness-none` (danh sách rỗng = cho mọi server).
-Cô lập tài khoản: `GEMINI_CLI_HOME` = thư mục phiên của tài khoản Đang dùng (`runtime/accounts.py`); tài khoản `machine` = home riêng
-của hub (`HUB_HOME/runtime-homes/gemini`) với `oauth_creds.json`/`google_accounts.json` trỏ symlink về `~/.gemini` (không nạp
-settings/GEMINI.md/extension của người dùng). Tài khoản khoá API: secret `GEMINI_ACCT_<ID>` → `GEMINI_API_KEY` CHỈ trong env tiến
+Cô lập tài khoản: `GEMINI_CLI_HOME` = thư mục phiên của tài khoản Đang dùng (`runtime/accounts.py`); chưa có tài khoản → không spawn
+(không còn "Đăng nhập của máy" — home `HUB_HOME/runtime-homes/gemini` mượn `~/.gemini` đã bỏ 2026-12-20). Tài khoản khoá API: secret `GEMINI_ACCT_<ID>` → `GEMINI_API_KEY` CHỈ trong env tiến
 trình con (đã che theo giá trị ở mọi đầu ra — SecretStore đăng ký giá trị).
 """
 
@@ -43,7 +42,7 @@ STRIP_ENV = (
     "GEMINI_SYSTEM_MD", "GEMINI_WRITE_SYSTEM_MD", "GEMINI_CLI_TRUST_WORKSPACE", "GEMINI_SANDBOX", "SEATBELT_PROFILE",
     "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT_ID", "GOOGLE_CLOUD_LOCATION",
 )
-MACHINE_CRED_FILES = ("oauth_creds.json", "google_accounts.json")
+MACHINE_CRED_FILES = ("oauth_creds.json", "google_accounts.json")  # (cũ) liên kết phiên `~/.gemini` — accounts/retire.py gỡ khỏi HUB_HOME
 RATE_LIMIT_CODES = (429, "429")
 # cờ do hub đặt / nới quyền — `runtime.gemini.extra_args` không được ghi đè (kể cả người: dùng đúng khoá cấu hình thay vì cờ thô)
 FORBIDDEN_EXTRA = ("--yolo", "-y", "--approval-mode", "--admin-policy", "--policy", "--allowed-tools", "--allowed-mcp-server-names",
@@ -91,31 +90,6 @@ def system_settings(*, auth_type: str, mcp_allowed: list[str]) -> dict[str, Any]
         "privacy": {"usageStatisticsEnabled": False},
         "telemetry": {"enabled": False},
     }
-
-
-def prepare_machine_home(hub_home: Path | str, user_home: Path | None = None) -> Path:
-    """Home riêng của hub cho tài khoản `machine`: `.gemini/` chỉ có symlink tới file đăng nhập của `~/.gemini` (không settings,
-    GEMINI.md, extension, phiên của người dùng). Gemini ghi file phiên bằng rename nguyên tử → symlink có thể thành bản chép
-    (vẫn trong vùng agent bị chặn đọc); bản ở `~/.gemini` mới hơn thì trỏ lại."""
-    src = (user_home or Path.home()) / ".gemini"
-    home = Path(hub_home) / "runtime-homes" / "gemini"
-    cfg = home / ".gemini"
-    cfg.mkdir(parents=True, exist_ok=True)
-    for name in MACHINE_CRED_FILES:
-        target, link = src / name, cfg / name
-        try:
-            if not target.exists():
-                continue
-            if link.is_symlink() and os.readlink(link) == str(target):
-                continue
-            if link.exists() and not link.is_symlink() and link.stat().st_mtime >= target.stat().st_mtime:
-                continue  # bản Gemini vừa làm mới token (rename) — còn mới hơn bản của máy
-            if link.exists() or link.is_symlink():
-                link.unlink()
-            link.symlink_to(target)
-        except OSError as e:
-            log.warning("không dựng được liên kết phiên gemini %s: %s", name, type(e).__name__)
-    return home
 
 
 def map_tool(tool_call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -205,14 +179,14 @@ class GeminiRuntime(AcpRuntime):
             raise RuntimeError_(f"runtime.gemini.extra_args có cờ hub tự quản (không ghi đè được): {', '.join(bad)}")
         return [*argv, *extra]
 
-    def _account(self) -> tuple[str, dict[str, Any]]:
+    def _account(self) -> tuple[str | None, dict[str, Any]]:
         from .accounts import account_entry, active_account
 
         hub_home = self.cfg.get("hub_home")
         if not hub_home:
-            return "machine", {}
+            return None, {}
         aid = active_account(hub_home, self.kind)
-        return aid, account_entry(hub_home, self.kind, aid) or {}
+        return aid, (account_entry(hub_home, self.kind, aid) or {}) if aid else {}
 
     def _env(self, spec: RunSpec) -> dict[str, str]:
         env = super()._env(spec)  # os.environ + runtime.gemini.env + env_extra (+ GEMINI_CLI_HOME của tài khoản — account_env)
@@ -223,12 +197,19 @@ class GeminiRuntime(AcpRuntime):
         aid, entry = self._account()
         hub_home = self.cfg.get("hub_home")
         if hub_home and "GEMINI_CLI_HOME" not in own:
-            from .accounts import MACHINE, account_home
+            from .accounts import RuntimeAccountRequired, account_home, account_required_text
 
-            home = account_home(hub_home, self.kind, aid) if aid != MACHINE else None
-            if home is not None:
+            from .claude_cli import test_machine_login
+
+            if not aid and not test_machine_login():  # không còn home của máy (`~/.gemini`) — chưa có tài khoản Đang dùng → không spawn
+                raise RuntimeAccountRequired(account_required_text(self.kind))
+            if aid:
+                home = account_home(hub_home, self.kind, aid)
+                assert home is not None
                 home.mkdir(parents=True, exist_ok=True)
-            env["GEMINI_CLI_HOME"] = str(home if home is not None else prepare_machine_home(hub_home))
+                env["GEMINI_CLI_HOME"] = str(home)
+            else:  # CHỈ bộ test (CLI giả, HOME giả)
+                env.pop("GEMINI_CLI_HOME", None)
         elif "GEMINI_CLI_HOME" not in own:
             env.pop("GEMINI_CLI_HOME", None)
         if entry.get("auth") == "api_key":

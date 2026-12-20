@@ -780,7 +780,7 @@ async def test_accounts_command_lists_and_switches_by_button(make, tg):
     assert "Tài khoản Claude" in msg["text"] and "Công việc" in msg["text"] and "Cá nhân &lt;x&gt;" in msg["text"]
     assert tok_a not in msg["text"] and tok_b not in msg["text"] and "đang dùng" in msg["text"]
     btns = FakeTelegram.buttons(msg)
-    assert [x["text"] for x in btns] == ["Dùng 2", "Dùng 3"]  # tài khoản đang dùng không có nút; 3 = đăng nhập của máy
+    assert [x["text"] for x in btns] == ["Dùng 2"]  # tài khoản đang dùng không có nút; không còn "Đăng nhập của máy"
     await press(tg, BOSS, btns[0]["callback_data"])
     assert d.hub.accounts.active_id() == b and d.hub.secrets.get("CLAUDE_CODE_OAUTH_TOKEN") == tok_b
     au = d.hub.audit.query(kind="account.use")
@@ -798,7 +798,9 @@ async def test_auth_blocked_relogin_url_and_switch_button(make, tg):
     danh sách tài khoản của lệnh taikhoan, đổi vẫn qua nút «Dùng n»). Q3: hub tự đặt `events` KHÔNG có auth.blocked vẫn nhận."""
     tok_a = "sk-ant-oat01-" + "A" * 40
     d = await make(tg_cfg={"events": ["approval.open"]}, cfg={"web": {"public_origin": "https://an.example.com"}})
-    d.hub.accounts.add_token("Công việc", tok_a)
+    a = d.hub.accounts.add_token("Công việc", tok_a)["id"]
+    d.hub.accounts.add_token("Cá nhân", "sk-ant-oat01-" + "B" * 40)
+    d.hub.accounts.use(a)  # có tài khoản KHÁC để đổi sang
     await until(lambda: tg.calls_of("getUpdates"))
     d.hub.publish(make_event("auth.blocked", None, {"message": "Failed to authenticate /Users/an/.claude/.credentials.json", "run_id": "r_1"}))
     msg = await until(lambda: next((m for m in tg.sent(BOSS) if "Mất đăng nhập Claude" in m["text"]), None))
@@ -814,6 +816,21 @@ async def test_auth_blocked_relogin_url_and_switch_button(make, tg):
     n = len(tg.sent(BOSS))
     await press(tg, BOSS, btns[1]["callback_data"])
     assert len(tg.sent(BOSS)) == n
+    await stop(d)
+
+
+async def test_auth_blocked_account_required_says_login_needed(make, tg, monkeypatch):
+    """Bỏ "Đăng nhập của máy" (retire-machine-login): hub chưa có tài khoản Claude → tin "Cần đăng nhập tài khoản Claude" (chữ hub),
+    có tài khoản đã thêm mà chưa chọn → nút «Đổi tài khoản» để chọn (không tự chọn)."""
+    monkeypatch.delenv("CFHARNESS_TEST_MACHINE_LOGIN", raising=False)
+    d = await make(cfg={"web": {"public_origin": "https://an.example.com"}})
+    d.hub.accounts.add_token("Công việc", "sk-ant-oat01-" + "A" * 40)  # thêm nhưng CHƯA dùng
+    await until(lambda: tg.calls_of("getUpdates"))
+    d.hub.publish(make_event("auth.blocked", None, {"message": "<b>x</b> /Users/an/.claude", "account_required": True}))
+    msg = await until(lambda: next((m for m in tg.sent(BOSS) if "Cần đăng nhập tài khoản Claude" in m["text"]), None))
+    assert "/Users/an" not in msg["text"] and "Mất đăng nhập" not in msg["text"]
+    btns = FakeTelegram.buttons(msg)
+    assert btns[0]["url"] == "https://an.example.com/settings/accounts" and btns[1]["text"] == "Đổi tài khoản"
     await stop(d)
 
 

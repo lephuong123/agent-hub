@@ -33,6 +33,8 @@ WAIT_TEXT = {
     "backoff": "waiting to retry at {not_before} after an unsuccessful attempt",
     "workspace_locked": "queued: its workspace (folder/repo) is held by another run — starts when that run ends",
     "isolating": "the repository is busy with another session — the hub is creating a separate git worktree for it; starts right after",
+    "account_required": "waiting for the owner to sign in an AI account (Settings › AI accounts) — the hub no longer uses the machine's own "
+                        "sign-in; starts after an account is added and selected",
     "agent_busy": "queued: the assigned agent is at its concurrent-run limit — starts when it frees up",
     "agent_paused": "the assigned agent is paused by the owner",
     "member_limit": "queued: the assignee already has its maximum tasks in progress in this team",

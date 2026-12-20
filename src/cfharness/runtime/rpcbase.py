@@ -303,10 +303,15 @@ class RpcRuntime(AgentRuntime):
 
     def _env(self, spec: RunSpec) -> dict[str, str]:
         env = dict(os.environ)
+        if self.cfg.get("hub_home"):  # thông tin đăng nhập của MÁY kế thừa từ shell daemon — hub không dùng (đã bỏ "Đăng nhập của máy")
+            from .accounts import MACHINE_CRED_ENV
+
+            for k in MACHINE_CRED_ENV.get(self.kind, ()):
+                env.pop(k, None)
         env.update({str(k): str(v) for k, v in (self.cfg.get("env") or {}).items()})
         env.update(spec.env_extra or {})
         if self.cfg.get("hub_home"):  # tài khoản Đang dùng của runtime (Cài đặt → Tài khoản AI): CODEX_HOME / GROK_AUTH_PATH riêng
-            from .accounts import account_env
+            from .accounts import account_env  # chưa có tài khoản → RuntimeAccountRequired (không spawn)
 
             env.update(account_env(self.cfg["hub_home"], self.kind))
         if spec.path_extra:

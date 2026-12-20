@@ -68,11 +68,11 @@
         <a class="btn sm" data-modal href="{{ murl('usage', key=a.key, label=a.label) }}">{{ m.icon('graph') }}<span>Chi tiết sử dụng</span></a>
         {% if card.kind == 'claude' %}{% if a.id != 'custom' %}{{ m.act("account_check", "Kiểm tra", {"id": a.id, "name": a.label}, "btn sm", next=next) }}{% endif %}
         {% else %}{{ m.act("rtacct_refresh", "Kiểm tra", {"kind": card.kind, "id": a.id}, "btn sm", next=next) }}
-          {% if card.can_add and (card.login or {}).state != 'pending' and (a.logged_in is sameas false or a.machine) %}{{ m.act("rtacct_login", "Đăng nhập" if not a.logged_in else "Đăng nhập lại", {"kind": card.kind, "id": a.id, "via": "device"}, "btn sm", next="/settings/accounts?m=login&kind=" ~ card.kind) }}{% endif %}{% endif %}
+          {% if card.can_add and (card.login or {}).state != 'pending' and a.logged_in is sameas false %}{{ m.act("rtacct_login", "Đăng nhập" if not a.logged_in else "Đăng nhập lại", {"kind": card.kind, "id": a.id, "via": "device"}, "btn sm", next="/settings/accounts?m=login&kind=" ~ card.kind) }}{% endif %}{% endif %}
         {% if a.can_rename %}<a class="btn sm ghost" data-modal href="{{ murl('rename', kind=card.kind, id=a.id) }}">{{ m.icon('edit') }}<span>Đổi tên</span></a>{% endif %}
         {% if a.can_rm %}<a class="btn sm ghost" data-modal href="{{ murl('rm', kind=card.kind, id=a.id) }}">{{ m.icon('trash') }}<span>Xoá</span></a>{% endif %}
       </div></li>
-  {% else %}<li class="muted small">Chưa có tài khoản nào.</li>{% endfor %}
+  {% else %}<li class="muted small">Chưa có tài khoản nào — hub không dùng đăng nhập sẵn của máy; agent chạy {{ card.label }} bị chặn tới khi thêm và dùng một tài khoản.</li>{% endfor %}
   </ul>
   <div class="row gap wrap-row">
     {% if card.can_add %}<a class="btn sm primary" data-modal href="{{ murl('add', kind=card.kind) }}">{{ m.icon('plus') }}<span>Thêm tài khoản {{ card.label }}</span></a>{% endif %}

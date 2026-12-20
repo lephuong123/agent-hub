@@ -29,9 +29,9 @@ LOGIN_KEY = "claude_login"
 NEXT = "/settings/accounts"
 LOGIN_TTL_S = 600.0
 LABEL_MAX = 60
-KIND_LABEL = {"machine": "Đăng nhập của máy", "custom": "Token tự đặt"}
+KIND_LABEL = {"custom": "Token tự đặt"}  # không còn "Đăng nhập của máy" (bỏ 2026-12-20 — hub chỉ dùng tài khoản riêng)
 # dòng phụ khi nhãn đã trùng loại: nói rõ tài khoản ảo này là gì thay vì lặp tên
-KIND_HINT = {"machine": "đăng nhập sẵn của claude trên máy chạy hub", "custom": "đặt tay ở secret CLAUDE_CODE_OAUTH_TOKEN"}
+KIND_HINT = {"custom": "đặt tay ở secret CLAUDE_CODE_OAUTH_TOKEN"}
 
 
 # ============================================================================ trình bày
@@ -68,13 +68,13 @@ def _view(a: dict[str, Any]) -> dict[str, Any]:
     label, tone = status_chip(a)
     kind = a.get("kind") or "token"
     kl = KIND_LABEL.get(kind, "")
-    if kl and kl == (a.get("label") or ""):  # tài khoản ảo có nhãn trùng loại ("Đăng nhập của máy") → không hiện hai lần
+    if kl and kl == (a.get("label") or ""):  # tài khoản ảo có nhãn trùng loại ("Token tự đặt") → không hiện hai lần
         kl = KIND_HINT.get(kind, "")
     cai = a.get("claudeai") if isinstance(a.get("claudeai"), dict) else None
-    return {**a, "chip": label, "tone": tone, "kind_label": kl, "can_use": kind in ("token", "machine") and not a.get("active"),
-            "can_rm": kind == "token" and not a.get("active"), "can_rename": kind == "token",  # core từ chối đổi tên machine/custom
+    return {**a, "chip": label, "tone": tone, "kind_label": kl, "can_use": kind == "token" and not a.get("active"),
+            "can_rm": kind == "token" and not a.get("active"), "can_rename": kind == "token",  # core từ chối đổi tên custom
             # phiên claude.ai (connector) RIÊNG của tài khoản — từ cache của account.list (không chạy claude mỗi dòng); custom: không có
-            "cai": cai if kind in ("token", "machine") else None}
+            "cai": cai if kind == "token" else None}
 
 
 def gate_closed(status: dict[str, Any] | None, now: float | None = None) -> str | None:
@@ -102,7 +102,7 @@ def _login(request: Request) -> dict[str, Any] | None:
 
 async def accounts_ctx(request: Request, status: dict[str, Any] | None) -> dict[str, Any]:
     """Ngữ cảnh khối "Tài khoản Claude" cho settings.html. Daemon chưa có `account.*` → `accounts=None` (khối hiện hướng dẫn)."""
-    cai = await claudeai_ctx(request)  # TRƯỚC account.list: chưa có cache của `machine` → daemon kiểm ngay cho dòng "Đăng nhập của máy"
+    cai = await claudeai_ctx(request)  # TRƯỚC account.list: chưa có cache của tài khoản đang dùng → daemon kiểm ngay
     try:
         res = await rpc(request, "account.list", {}) or {}
     except (RpcError, DaemonUnavailable, OSError):
@@ -112,8 +112,11 @@ async def accounts_ctx(request: Request, status: dict[str, Any] | None) -> dict[
     blocked = bool((status or {}).get("auth_block")) or until is not None
     others = [a for a in rows or [] if a["can_use"] and a.get("status") != "auth_error"]
     cur = (status or {}).get("account") or next(({"id": a["id"], "label": a.get("label")} for a in rows or [] if a.get("active")), None)
+    ab = (status or {}).get("auth_block")
     return {"accounts": rows, "acct_active": (res or {}).get("active"), "acct_current": cur, "acct_login": _login(request),
-            "acct_blocked": blocked, "acct_gate_until": _hhmm(until) if until else "", "acct_auth_block": bool((status or {}).get("auth_block")),
+            "acct_blocked": blocked, "acct_gate_until": _hhmm(until) if until else "", "acct_auth_block": bool(ab),
+            # chưa có tài khoản Claude nào đang dùng (hub không dùng đăng nhập của máy) — khối hiện lời nhắc đăng nhập thay vì "mất đăng nhập"
+            "acct_required": bool(isinstance(ab, dict) and ab.get("account_required")),
             "acct_switch": others, "claudeai": cai}
 
 
@@ -131,7 +134,7 @@ async def _chain_claudeai(request: Request, r: Any) -> bool:
 
 
 async def claudeai_ctx(request: Request) -> dict[str, Any] | None:
-    """Khối "Connector claude.ai" (Google Drive…): phiên `claude auth login` của user OS chạy hub. Daemon cũ → None (ẩn khối).
+    """Khối "Connector claude.ai" (Google Drive…): phiên `claude auth login` của tài khoản đang dùng. Daemon cũ → None (ẩn khối).
     `cached`: không chạy `claude auth status` mỗi lần tải trang — daemon trả cache, cũ thì tự kiểm lại ở nền; nút «Kiểm tra»
     (`account.check`) và đăng nhập/đăng xuất luôn kiểm thật."""
     try:
@@ -248,7 +251,7 @@ def _use_confirm(f: FormData) -> str:
 
 
 async def _cai_start(request: Request, p: dict[str, Any]) -> dict[str, Any]:
-    r = await rpc(request, "account.claudeai_login_start", {"id": str(p.get("id") or "machine")}, audit=True) or {}
+    r = await rpc(request, "account.claudeai_login_start", {"id": str(p.get("id") or "")}, audit=True) or {}
     if not str(r.get("url") or "").startswith("https://"):
         try:
             await rpc(request, "account.login_cancel", {"login_id": r.get("login_id")}, audit=True)
@@ -272,8 +275,8 @@ def _cai_ok(r: Any, f: FormData) -> str:
 
 
 def _cai_id(f: FormData) -> str:
-    v = str(f.get("id") or "").strip() or "machine"
-    if v != "machine" and not v.startswith("a_"):
+    v = str(f.get("id") or "").strip()
+    if not v.startswith("a_"):  # chỉ tài khoản token (không còn phiên claude.ai của máy)
         raise ValueError("tài khoản không hợp lệ")
     return v
 
@@ -300,7 +303,7 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
                                              _added_ok, call=_login_finish, secret_fields=("code",))
     actions["account_login_cancel"] = Action("account.login_cancel", lambda f: {"login_id": _req(f, "login_id", "lượt đăng nhập")},
                                              "Đã huỷ lượt đăng nhập", call=_login_cancel)
-    # phiên claude.ai cho connector (`claude auth login` của user OS chạy hub) — người dùng TỰ đăng nhập trên web hub của mình
+    # phiên claude.ai cho connector (`claude auth login` RIÊNG của tài khoản token) — người dùng TỰ đăng nhập trên web hub của mình
     actions["claudeai_login_start"] = Action("account.claudeai_login_start", lambda f: {"id": _cai_id(f)},
                                              "Gắn connector — bấm «Mở trang đăng nhập», đăng nhập tài khoản claude.ai, rồi dán code vào ô bên dưới",
                                              call=_cai_start)

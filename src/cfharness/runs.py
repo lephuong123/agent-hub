@@ -152,7 +152,52 @@ class RunManager:
 
     @property
     def auth_block(self) -> dict[str, Any] | None:
-        return self.store.state_get("auth_block")
+        """Cờ "claude chưa đăng nhập" (chặn run cloud + việc nền). Ngoài cờ lưu (`note_auth_failure`), hub CHƯA CÓ tài khoản Claude
+        nào (không token, không khoá BYOK) cũng là chặn — tính trực tiếp, không lưu: thêm + chọn tài khoản là tự hết chặn. Hub không
+        bao giờ rơi về đăng nhập sẵn của máy (docs/dev-notes/retire-machine-login.md)."""
+        ab = self.store.state_get("auth_block")
+        if ab:
+            return ab
+        if self.claude_account_missing():
+            from .runtime.claude_cli import ACCOUNT_REQUIRED_TEXT
+
+            return {"message": ACCOUNT_REQUIRED_TEXT, "account_required": True, "run_id": None, "at": None}
+        return None
+
+    def claude_account_missing(self) -> bool:
+        """Run claude cloud của hub này KHÔNG có thông tin đăng nhập do hub cấp (token tài khoản / khoá BYOK của Studio)?
+        Runtime giả (`runtime.kind: fake`, runtime tiêm vào khác ClaudeCliRuntime — test/demo) không cần tài khoản."""
+        from .runtime.claude_cli import ClaudeCliRuntime, has_hub_credential
+
+        rt = self._runtime
+        if rt is not None:
+            if not isinstance(rt, ClaudeCliRuntime):
+                return False
+        elif str((self.hub.config.data.get("runtime") or {}).get("kind") or "claude") == "fake":
+            return False
+        secrets = getattr(self.hub, "secrets", None)
+        if has_hub_credential(secrets):
+            return False
+        try:
+            from .studio.entitlements import byok_on
+
+            byok = byok_on(self.hub)
+        except Exception:  # fail-closed: không đọc được entitlements → không tính BYOK
+            log.debug("không đọc được addon ai.byok", exc_info=True)
+            byok = False
+        return not (byok and has_hub_credential(secrets, byok=True))
+
+    def runtime_account_missing(self, kind: str | None) -> bool:
+        """Runtime codex/grok/gemini chưa có tài khoản Đang dùng (hub không dùng đăng nhập sẵn của máy — `~/.codex`, `~/.grok`,
+        `~/.gemini`). Runtime tiêm vào (test/demo) → không áp."""
+        if kind not in RUNTIME_ACCOUNT_KINDS or self._runtime is not None:
+            return False
+        if str((self.hub.config.data.get("runtime") or {}).get("kind") or "claude") == "fake":
+            return False
+        from .runtime.accounts import active_account
+        from .runtime.claude_cli import test_machine_login
+
+        return active_account(self.hub.paths.home, kind) is None and not test_machine_login()
 
     def runtime(self, kind: str | None = None) -> AgentRuntime:
         """Runtime cho một agent (`agents.runtime`: claude|codex|grok; None = claude). Runtime tiêm vào (test) thắng mọi agent."""
@@ -396,8 +441,19 @@ class RunManager:
         es = self.estop
         if es.get("on"):
             raise Blocked(f"ESTOP đang bật — không khởi chạy run mới. Lý do: {es.get('reason') or '(không ghi)'}", data={"estop": es})
+        rt_kind_sub = agent.get("runtime") if agent.get("runtime") in RUNTIME_ACCOUNT_KINDS else None
+        if prov == "cloud" and self.runtime_account_missing(rt_kind_sub):
+            from .runtime.accounts import LABELS as _RT_LABELS
+
+            raise Blocked(f"{_RT_LABELS.get(rt_kind_sub, rt_kind_sub)} chưa có tài khoản — hub không dùng đăng nhập sẵn của máy nữa. "
+                          "Đăng nhập tài khoản ở Cài đặt › Tài khoản AI rồi bấm Dùng",
+                          data={"account_required": rt_kind_sub, "wait_reason": "account_required"})
         ab = self.auth_block
-        if ab and prov == "cloud":  # plan-local-models PR2: "chưa đăng nhập Claude" chỉ chặn run cloud — run model local không cần tài khoản
+        if ab and ab.get("account_required"):
+            # chưa có tài khoản CLAUDE: chỉ chặn run claude cloud — agent codex/grok/gemini đã có tài khoản riêng của runtime đó vẫn chạy
+            if prov == "cloud" and rt_kind_sub is None:
+                raise Blocked(ab["message"], data={"auth_block": ab, "account_required": "claude", "wait_reason": "account_required"})
+        elif ab and prov == "cloud":  # plan-local-models PR2: "chưa đăng nhập Claude" chỉ chặn run cloud — run model local không cần tài khoản
             raise Blocked(
                 "claude chưa đăng nhập — chạy `claude auth login`, rồi `cfharness doctor` để mở khoá; hoặc đổi sang tài khoản Claude khác "
                 "(`cfharness account use <id>`, web: Cài đặt → Tài khoản Claude, chat: lệnh taikhoan) — đổi tài khoản tự mở khoá. "
@@ -634,6 +690,12 @@ class RunManager:
             if agent is None or agent.get("archived_at"):
                 self._finish_without_start(rid, run["agent_id"], "cancelled", "agent không còn tồn tại")
                 continue
+            if prov == "cloud":  # chưa có tài khoản (Claude hoặc runtime của agent): GIỮ trong hàng đợi — đăng nhập + chọn tài khoản là chạy
+                rtk = agent.get("runtime") if agent.get("runtime") in RUNTIME_ACCOUNT_KINDS else None
+                if self.runtime_account_missing(rtk) if rtk else self.claude_account_missing():
+                    self.queue_wait[rid] = "account_required"
+                    skipped.append(rid)
+                    continue
             # plan-local-models PR5: tính LẠI nhãn lúc spawn (agent/team/task có thể vừa bị nâng mức) — run cloud có nhãn → chặn, không spawn
             from .privacy import spawn_block as _spawn_block
 
@@ -1377,9 +1439,7 @@ class RunManager:
             if spec.connectors:
                 spec.auth_mode, spec.claude_config_dir = await self._connector_auth(runtime, agent_id, run_id, acct)
                 if spec.auth_mode == "login":
-                    from .accounts.service import MACHINE
-
-                    ar.claude_session = acct[0] if spec.claude_config_dir is not None else MACHINE
+                    ar.claude_session = acct[0]
             if claude_rt and not spec.connectors:
                 # run KHÔNG dùng connector (agent/điều phối viên tắt — `[]` —, connectors.auto tắt hoặc không có phiên claude.ai): CLI vẫn
                 # nạp connector claude.ai từ phiên /login của máy khi nguồn `user` bật + không strict (đo 2.1.336: tài khoản `machine`,
@@ -1444,7 +1504,7 @@ class RunManager:
             if spec is not None and spec.system_prompt and ar.handle is None:
                 # spawn hỏng (vd WinError 206 vì prompt quá dài) → vẫn ghi hash để `doctor`/điều tra thấy đúng prompt đã dùng
                 hub.store.update_run(run_id, {"system_prompt_hash": prompt_hash(spec.system_prompt)})
-            fc = (e.data or {}).get("fail_code") if isinstance(e, HubError) and isinstance(getattr(e, "data", None), dict) else None
+            fc = (getattr(e, "data", None) or {}).get("fail_code") if isinstance(getattr(e, "data", None), dict) else None
             self._finalize_error(ar, "failed", str(e), fail_code=fc)
         except Exception as e:  # pragma: no cover - lỗi không lường trước
             rlog.exception("run %s lỗi", run_id)
@@ -1881,10 +1941,8 @@ class RunManager:
         from .accounts.service import CUSTOM
 
         aid, cdir = acct
-        if aid == CUSTOM:
-            return False
-        if cdir is None:  # machine / chưa cấu hình → phiên `/login` mặc định của user OS (như trước)
-            return await runtime.login_available()
+        if aid == CUSTOM or not aid or cdir is None:
+            return False  # chưa có tài khoản / token tự đặt: không bao giờ phiên `/login` mặc định của máy
         from .accounts import claude_config
 
         if not claude_config.exists(self.hub.paths.home, aid or ""):
@@ -1945,11 +2003,12 @@ class RunManager:
                               acct: tuple[str | None, Path | None] = (None, None)) -> tuple[str, Path | None]:
         """Run có connector claude.ai: token `setup-token` (secret CLAUDE_CODE_OAUTH_TOKEN) KHÔNG nạp connector nào (đã kiểm 2.1.325)
         → dùng phiên claude.ai của TÀI KHOẢN ĐANG DÙNG (`acct`, đọc một lần mỗi lượt khởi động): tài khoản token → thư mục cấu hình
-        riêng (CLAUDE_CONFIG_DIR); machine/chưa cấu hình → phiên `/login` mặc định; custom → không có phiên riêng.
+        riêng (CLAUDE_CONFIG_DIR); chưa có tài khoản / custom → không có phiên (token + `connector.auth_fallback`) — không bao giờ
+        phiên `/login` mặc định của máy (bỏ 2026-12-20).
         `runtime.claude.connectors_auth`: auto (mặc định — login khi có, không thì token + event `connector.auth_fallback{reason}`),
         login (luôn, trừ khi tài khoản không có/không dựng được thư mục riêng), token (không bao giờ). Trả (auth_mode, thư mục | None).
         docs/dev-notes/manager-connectors.md"""
-        from .accounts.service import CUSTOM, MACHINE
+        from .accounts.service import CUSTOM
 
         mode = str(self.hub.config.get("runtime.claude.connectors_auth") or "auto")
         if mode == "token":
@@ -1957,18 +2016,16 @@ class RunManager:
         aid, cdir = acct
         if aid == CUSTOM:  # token tự đặt: không mượn phiên của máy/tài khoản khác
             return self._fallback(agent_id, run_id, "account_no_claudeai", aid)
+        if not aid or cdir is None:  # chưa có tài khoản: không bao giờ phiên `/login` mặc định của máy
+            return self._fallback(agent_id, run_id, "no_account")
         if mode != "login":
             try:
                 ok = await self._account_login(runtime, acct)
             except Exception:  # best-effort: không kiểm được → giữ token (hành vi cũ)
                 log.debug("không kiểm được phiên claude.ai cho connector", exc_info=True)
                 ok = None
-            if not ok:
-                own = aid not in (None, MACHINE)  # tài khoản token: thiếu phiên CỦA NÓ (không mượn phiên tài khoản khác)
-                reason = "unknown" if ok is None else ("account_no_claudeai" if own else "no_claude_ai_login")
-                return self._fallback(agent_id, run_id, reason, aid if own else None)
-        if cdir is None or not aid:
-            return "login", None
+            if not ok:  # tài khoản token: thiếu phiên CỦA NÓ (không mượn phiên tài khoản khác)
+                return self._fallback(agent_id, run_id, "unknown" if ok is None else "account_no_claudeai", aid)
         d, why = self._shared_config_dir(aid)
         if d is None:
             return self._fallback(agent_id, run_id, why or "config_dir_error", aid)
@@ -2006,7 +2063,7 @@ class RunManager:
         return True
 
     def clear_auth_block(self, *, by: str = "human") -> None:
-        had = self.auth_block
+        had = self.store.state_get("auth_block")  # chỉ cờ lưu — "chưa có tài khoản" tự hết khi có tài khoản
         self.store.state_set("auth_block", None)
         if had:
             self.hub.publish(make_event("auth.cleared", None, {"by": by, "run_id": had.get("run_id"), "blocked_at": had.get("at")}))

@@ -279,13 +279,20 @@ class ChatBot:
             return 0
         return sum(1 for a in accs if isinstance(a, dict) and (a.get("kind") != "custom" or a.get("active")))
 
-    def auth_blocked_message(self, cid: Any) -> tuple[str, dict[str, Any] | None]:
+    def auth_blocked_message(self, cid: Any, *, account_required: bool = False) -> tuple[str, dict[str, Any] | None]:
         """Tin HỆ THỐNG khi mất đăng nhập Claude — CHỈ chữ hub (không lỗi/đường dẫn từ payload) nên được kèm nút: «Đăng nhập lại» (URL
         `<public_origin>/settings/accounts`, chỉ khi có public_origin) + «Đổi tài khoản» (callback → danh sách tài khoản của lệnh taikhoan,
         đổi vẫn qua nút `Dùng n` → `account.use`) khi có hơn một tài khoản. Không có public_origin → chữ giữ lệnh `cfharness account login`."""
         origin = self.public_origin()
-        many = self._switchable_accounts() > 1
-        lines = ["🔑 <b>Mất đăng nhập Claude</b> — run cloud và việc nền đã tạm dừng; việc đang chờ tự chạy tiếp khi đăng nhập lại."]
+        runs = getattr(self.hub, "runs", None)
+        # chưa có tài khoản Claude đang dùng (đã bỏ đăng nhập của máy): theo event (`auth.blocked{account_required}`) hoặc tính lại
+        missing = account_required or bool(runs is not None and runs.claude_account_missing())
+        many = self._switchable_accounts() > (0 if missing else 1)
+        if missing:
+            lines = ["🔑 <b>Cần đăng nhập tài khoản Claude</b> — hub không dùng đăng nhập sẵn của máy nữa; run cloud và việc nền đang "
+                     "tạm dừng tới khi thêm + chọn tài khoản. Việc đang chờ tự chạy tiếp sau đó."]
+        else:
+            lines = ["🔑 <b>Mất đăng nhập Claude</b> — run cloud và việc nền đã tạm dừng; việc đang chờ tự chạy tiếp khi đăng nhập lại."]
         if origin:
             lines.append("Bấm «Đăng nhập lại» để mở trang Tài khoản Claude trên web" + (", hoặc «Đổi tài khoản» để dùng tài khoản khác." if many else "."))
         else:
@@ -299,8 +306,8 @@ class ChatBot:
             rows += markup.get("inline_keyboard") or []
         return "\n".join(lines), ({"inline_keyboard": rows} if rows else None)
 
-    async def send_auth_blocked(self, api: Any, chat: Any) -> None:
-        text, markup = self.auth_blocked_message(chat)
+    async def send_auth_blocked(self, api: Any, chat: Any, *, account_required: bool = False) -> None:
+        text, markup = self.auth_blocked_message(chat, account_required=account_required)
         await self._send(api, chat, text, markup, html=True)
 
     async def send_lane_delete_buttons(self, api: Any, chat: Any, root: str, *, reply_to: Any = None) -> None:
@@ -943,14 +950,14 @@ class ChatBot:
                     st += " tới " + datetime.fromisoformat(str(rl["until"]).replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M")
                 except ValueError:
                     pass
-            name = "Đăng nhập của máy" if a.get("kind") == "machine" else str(a.get("label") or a.get("id"))
+            name = str(a.get("label") or a.get("id"))
             lines.append(f"{i}. {'▶️ ' if a.get('active') else ''}<b>{esc(name)}</b> — {esc(st)}"
                          + (f" · hôm nay ${float(a.get('cost_today_usd') or 0):.4f}" if a.get("cost_today_usd") else "")
                          + (" · <i>đang dùng</i>" if a.get("active") else ""))
             if not a.get("active") and a.get("kind") != "custom":
                 btns.append(("acu", str(a["id"]), f"Dùng {i}"))
         if res.get("active") is None:
-            lines.append("Chưa chọn tài khoản — hub dùng đăng nhập sẵn có của máy.")
+            lines.append("Chưa có tài khoản đang dùng — run cloud đang tạm dừng (hub không dùng đăng nhập sẵn của máy).")
         if btns:
             lines.append("Dùng n = chuyển sang tài khoản số n; việc đang chờ hạn mức chạy tiếp ngay (lượt đang chạy giữ tài khoản cũ).")
         lines.append("Thêm/xoá tài khoản: web (Cài đặt → Tài khoản Claude) hoặc `cfharness account`.")
@@ -1275,7 +1282,7 @@ class ChatBot:
                 r = await self.call(cid, "account.use", {"id": ref}) or {}
                 lst = await self.call(cid, "account.list") or {}
                 acc = next((x for x in lst.get("accounts") or [] if x.get("id") == r.get("active")), {})
-                name = "Đăng nhập của máy" if acc.get("kind") == "machine" else str(acc.get("label") or ref)
+                name = str(acc.get("label") or ref)
                 text = f"Đã chuyển sang tài khoản {clip(name, 60)}."
                 edit = (f"🔑 <b>Đã chuyển sang tài khoản {esc(name)}</b> — bởi {esc(who_label(_UID.get()))} qua {esc(self.LABEL)}. "
                         "Việc đang chờ chạy tiếp bằng tài khoản này.")

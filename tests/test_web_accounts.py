@@ -45,8 +45,7 @@ class FakeAccounts:
                                      cost=1.25),
             "a_22222222": self._acct("a_22222222", "Cá nhân", status="ok", cost=0.5),
             "a_33333333": self._acct("a_33333333", "Hỏng", status="auth_error", last_error="token bị thu hồi"),
-            "machine": self._acct("machine", "Đăng nhập của máy", kind="machine", status="unknown"),
-        }
+        }  # không còn "Đăng nhập của máy" (retire-machine-login)
         self.tokens: dict[str, str] = {}
         self.cai: dict[str, dict] = {}  # phiên claude.ai (connector) theo tài khoản — `claudeai` của account.list
         self.logins: dict[str, str] = {}
@@ -201,8 +200,8 @@ async def test_list_renders_without_token(env):
     r = await get(env, "/settings/accounts")
     assert r.status_code == 200
     s = section(r.text)
-    assert "Tài khoản Claude" in s and "Công ty" in s and "Cá nhân" in s and "Đăng nhập của máy" in s
-    assert "đăng nhập sẵn của claude trên máy chạy hub" in s  # dòng phụ của machine không lặp lại tên
+    assert "Tài khoản Claude" in s and "Công ty" in s and "Cá nhân" in s
+    assert "Đăng nhập của máy" not in s and 'id="acct-machine"' not in s
     row = re.search(r'<tr id="acct-a_11111111">.*?</tr>', s, re.S).group(0)
     assert "Đang dùng" in row and "hết hạn mức tới" in row and "1.25" in row
     assert 'action="/do/account_use"' not in row and 'action="/do/account_rm"' not in row  # đang dùng: không Dùng/Xoá
@@ -212,9 +211,6 @@ async def test_list_renders_without_token(env):
         assert f'action="/do/{a}"' in other
     bad = re.search(r'<tr id="acct-a_33333333">.*?</tr>', s, re.S).group(0)
     assert "lỗi đăng nhập" in bad and "token bị thu hồi" in bad
-    mach = re.search(r'<tr id="acct-machine">.*?</tr>', s, re.S).group(0)
-    assert 'action="/do/account_rm"' not in mach and 'action="/do/account_use"' in mach
-    assert 'action="/do/account_rename"' not in mach  # core không đổi tên được machine
     # form thêm: 2 tab, ô token password không value
     assert 'action="/do/account_login_start"' in s and 'action="/do/account_add_token"' in s and "Dán token" in s
     tag = re.search(r'<input name="token"[^>]*>', s).group(0)
@@ -359,9 +355,19 @@ async def test_banner_on_auth_block(env):
     assert 'id="acct-switch"' in s and "lỗi đăng nhập" in s and "Đổi sang tài khoản…" in s
     form = re.search(r'<form method="post" action="/do/account_use"[^>]*>.*?</form>', s.split('id="acct-switch"', 1)[1], re.S).group(0)
     opts = re.findall(r'<option value="([^"]+)"', form)
-    assert opts == ["a_22222222", "machine"]  # không gồm tài khoản đang dùng / lỗi đăng nhập
-    r = await post(env, "/do/account_use", {"id": "machine", "confirm": "yes", "next": "/settings/accounts"})
-    assert r.status_code == 303 and env.acc.active == "machine"
+    assert opts == ["a_22222222"]  # không gồm tài khoản đang dùng / lỗi đăng nhập / "Đăng nhập của máy"
+    r = await post(env, "/do/account_use", {"id": "a_22222222", "confirm": "yes", "next": "/settings/accounts"})
+    assert r.status_code == 303 and env.acc.active == "a_22222222"
+
+
+async def test_banner_account_required(env):
+    """Chưa có tài khoản đang dùng (bỏ "Đăng nhập của máy"): banner nói CẦN đăng nhập tài khoản, không phải "mất đăng nhập"."""
+    env.acc.active = None
+    env.status_extra = {"auth_block": {"account_required": True, "message": "x"}}
+    s = section((await get(env, "/settings/accounts")).text)
+    assert 'id="acct-switch"' in s and "Chưa có tài khoản Claude đang dùng" in s and "lỗi đăng nhập —" not in s
+    form = re.search(r'<form method="post" action="/do/account_use"[^>]*>.*?</form>', s.split('id="acct-switch"', 1)[1], re.S).group(0)
+    assert re.findall(r'<option value="([^"]+)"', form) == ["a_11111111", "a_22222222"]  # chọn tài khoản đã thêm (người bấm)
 
 
 async def test_banner_on_closed_gate(env):
@@ -374,8 +380,7 @@ async def test_banner_on_closed_gate(env):
     assert 'id="acct-switch"' not in section((await get(env, "/settings/accounts")).text)
     # không còn tài khoản khác dùng được → gợi ý thêm tài khoản
     env.status_extra = {"rate_limit_gate": {"until": _iso(now + timedelta(hours=1))}}
-    for i in ("a_22222222", "machine"):
-        env.acc.rows.pop(i)
+    env.acc.rows.pop("a_22222222")
     s = section((await get(env, "/settings/accounts")).text)
     assert 'id="acct-switch"' in s and "Chưa có tài khoản khác" in s
 
@@ -394,7 +399,7 @@ CAI_URL = "https://claude.example/cai/oauth/authorize?code=true&state=S1"
 def _cai(env, *, logged_in=False):
     st = {"logged_in": logged_in, "email": "u@example.com" if logged_in else None, "org": None, "plan": None, "error": None,
           "connectors_auto": True, "connectors_auth": "auto", "login": None}
-    env.acc.cai["machine"] = st  # phiên của "Đăng nhập của máy"; tài khoản token: env.acc.cai[<id>]
+    env.acc.cai["a_11111111"] = st  # phiên claude.ai của tài khoản đang dùng (không còn phiên "của máy")
     calls: list[tuple[str, dict]] = []
 
     def rec(name, fn):
@@ -405,7 +410,7 @@ def _cai(env, *, logged_in=False):
         env.d.methods[name] = w
 
     def start(p):
-        aid = p.get("id") or "machine"
+        aid = p.get("id") or "a_11111111"
         label = env.acc.rows[aid]["label"] if aid in env.acc.rows else aid
         st["login"] = {"login_id": "LC", "url": CAI_URL, "expires_at": "2099-01-01T00:00:00Z", "account_id": aid, "account_label": label}
         return st["login"]
@@ -413,8 +418,8 @@ def _cai(env, *, logged_in=False):
     def finish(p):
         if p.get("code") != CODE:
             raise HubError("Claude không nhận code")
-        aid = (st.get("login") or {}).get("account_id") or "machine"
-        env.acc.cai.setdefault(aid, {}).update(logged_in=True, email=f"{aid}@example.com" if aid != "machine" else "u@example.com")
+        aid = (st.get("login") or {}).get("account_id") or "a_11111111"
+        env.acc.cai.setdefault(aid, {}).update(logged_in=True, email=f"{aid}@example.com")
         st["login"] = None
         return {**env.acc.cai[aid], "id": aid}
 
@@ -425,7 +430,7 @@ def _cai(env, *, logged_in=False):
         return env.acc.login_cancel(p)
 
     def logout(p):
-        aid = p.get("id") or "machine"
+        aid = p.get("id") or "a_11111111"
         env.acc.cai.setdefault(aid, {}).update(logged_in=False, email=None)
         return {**env.acc.cai[aid], "id": aid}
 
@@ -437,36 +442,34 @@ def _cai(env, *, logged_in=False):
     return st, calls
 
 
-def machine_row(html: str) -> str:
-    m = re.search(r'<tr id="acct-machine">.*?</tr>', html, re.S)
-    assert m, "thiếu hàng Đăng nhập của máy"
-    return m.group(0)
-
-
-async def test_connector_on_machine_row_and_flow(env):
+async def test_connector_flow_on_active_account_row(env):
     st, calls = _cai(env)
     html = (await get(env, "/settings/accounts")).text
-    row = machine_row(html)
+    row = acct_row(html, "a_11111111")
     assert "connector chưa gắn" in row and "/do/claudeai_login_start" in row and "Gắn connector" in row
     assert "connectors_auto_on" not in html and "connectors_auto_off" not in html  # mặc định bật, không có công tắc
-    r = await post(env, "/do/claudeai_login_start", {"next": "/settings/accounts"})
-    assert r.status_code == 303 and calls[-1][1]["_audit"]["channel"] == "web" and calls[-1][1]["id"] == "machine"
+    # không id (= "Đăng nhập của máy" cũ) → web từ chối, không gọi daemon
+    await post(env, "/do/claudeai_login_start", {"next": "/settings/accounts"})
+    await post(env, "/do/claudeai_login_start", {"id": "machine", "next": "/settings/accounts"})
+    assert not [c for c in calls if c[0] == "account.claudeai_login_start"]
+    r = await post(env, "/do/claudeai_login_start", {"id": "a_11111111", "name": "Công ty", "next": "/settings/accounts"})
+    assert r.status_code == 303 and calls[-1][1]["_audit"]["channel"] == "web" and calls[-1][1]["id"] == "a_11111111"
     s = section((await get(env, "/settings/accounts")).text)
     link = re.search(r'<a class="btn primary" href="([^"]+)" target="_blank" rel="noopener noreferrer">', s)
     assert link and link.group(1).replace("&amp;", "&") == CAI_URL and 'name="login_id" value="LC"' in s
     tag = re.search(r'<input name="code"[^>]*>', s).group(0)
     assert 'type="password"' in tag and "value=" not in tag
     await post(env, "/do/claudeai_login_finish", {"login_id": "LC", "code": "WRONG", "next": "/settings/accounts"})
-    assert not st["logged_in"]
+    assert not env.acc.cai["a_11111111"].get("logged_in")
     await post(env, "/do/claudeai_login_finish", {"login_id": "LC", "code": CODE, "next": "/settings/accounts"})
     page = (await get(env, "/settings/accounts")).text
-    assert "Đã gắn connector: claude.ai u@example.com" in page and "hạn mức/chi phí" in page
-    row = machine_row(page)
-    assert "u@example.com" in row and "Đổi tài khoản connector" in row and "Gỡ connector" in row
-    await post(env, "/do/claudeai_logout", {"next": "/settings/accounts"})
-    assert st["logged_in"]  # cần xác nhận
-    await post(env, "/do/claudeai_logout", {"confirm": "yes", "next": "/settings/accounts"})
-    assert not st["logged_in"]
+    assert "Đã gắn connector: claude.ai a_11111111@example.com" in page and "hạn mức/chi phí" in page
+    row = acct_row(page, "a_11111111")
+    assert "a_11111111@example.com" in row and "Đổi tài khoản connector" in row and "Gỡ connector" in row
+    await post(env, "/do/claudeai_logout", {"id": "a_11111111", "next": "/settings/accounts"})
+    assert env.acc.cai["a_11111111"]["logged_in"]  # cần xác nhận
+    await post(env, "/do/claudeai_logout", {"id": "a_11111111", "confirm": "yes", "next": "/settings/accounts"})
+    assert not env.acc.cai["a_11111111"]["logged_in"]
     no_leak(env)
 
 
@@ -497,28 +500,27 @@ def acct_row(html: str, aid: str) -> str:
 
 
 async def test_connector_per_token_account_row(env):
-    """Mỗi tài khoản một connector riêng: mọi hàng (token + máy) có trạng thái + nút mang đúng id."""
+    """Mỗi tài khoản một connector riêng: mọi hàng tài khoản token có trạng thái + nút mang đúng id."""
     st, calls = _cai(env)
     env.acc.cai["a_22222222"] = {"logged_in": True, "email": "canhan@example.com"}
     html = (await get(env, "/settings/accounts")).text
     r1, r2 = acct_row(html, "a_11111111"), acct_row(html, "a_22222222")
     assert "connector chưa gắn" in r1 and "Gắn connector" in r1 and 'name="id" value="a_11111111"' in r1
     assert "canhan@example.com" in r2 and "Đổi tài khoản connector" in r2 and "Gỡ connector" in r2
-    assert "connector chưa gắn" in machine_row(html)
     await post(env, "/do/claudeai_login_start", {"id": "a_11111111", "name": "Công ty", "next": "/settings/accounts"})
     assert calls[-1][0] == "account.claudeai_login_start" and calls[-1][1]["id"] == "a_11111111"
     s = section((await get(env, "/settings/accounts")).text)
     assert "Gắn connector cho tài khoản «Công ty»" in s
     await post(env, "/do/claudeai_login_finish", {"login_id": "LC", "code": CODE, "next": "/settings/accounts"})
     page = (await get(env, "/settings/accounts")).text
-    assert "a_11111111@example.com" in acct_row(page, "a_11111111") and "connector chưa gắn" in machine_row(page)
+    assert "a_11111111@example.com" in acct_row(page, "a_11111111")
     # gỡ connector của MỘT tài khoản: cần xác nhận, tài khoản khác giữ nguyên
     await post(env, "/do/claudeai_logout", {"id": "a_22222222", "name": "Cá nhân", "next": "/settings/accounts"})
     assert env.acc.cai["a_22222222"]["logged_in"]
     await post(env, "/do/claudeai_logout", {"id": "a_22222222", "name": "Cá nhân", "confirm": "yes", "next": "/settings/accounts"})
     assert not env.acc.cai["a_22222222"]["logged_in"] and env.acc.cai["a_11111111"]["logged_in"]
     assert [c[1]["id"] for c in calls if c[0] == "account.claudeai_logout"] == ["a_22222222"]
-    r = await post(env, "/do/claudeai_login_start", {"id": "javascript:x", "next": "/settings/accounts"})
+    await post(env, "/do/claudeai_login_start", {"id": "javascript:x", "next": "/settings/accounts"})
     assert [c[1]["id"] for c in calls if c[0] == "account.claudeai_login_start"] == ["a_11111111"]  # id lạ bị từ chối ở web
     no_leak(env)
 
@@ -526,7 +528,7 @@ async def test_connector_per_token_account_row(env):
 async def test_claudeai_bad_url_never_rendered(env):
     st, calls = _cai(env)
     env.d.methods["account.claudeai_login_start"] = lambda p: {"login_id": "LX", "url": "javascript:alert(1)"}
-    await post(env, "/do/claudeai_login_start", {"next": "/settings/accounts"})
+    await post(env, "/do/claudeai_login_start", {"id": "a_11111111", "next": "/settings/accounts"})
     page = (await get(env, "/settings/accounts")).text
     assert "javascript:alert" not in page and "flash error" in page
     assert [c[1]["login_id"] for c in calls if c[0] == "account.login_cancel"] == ["LX"]

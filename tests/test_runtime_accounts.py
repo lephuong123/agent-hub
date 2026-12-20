@@ -67,15 +67,27 @@ def _grok(tmp_path: Path, monkeypatch) -> RuntimeAccounts:
     return RuntimeAccounts(_hub(tmp_path, {"runtime.grok": {"binary": _bin(tmp_path, script, "grok")}}))
 
 
+async def _add_codex(acc: RuntimeAccounts, monkeypatch, label: str = "Công ty") -> str:
+    """Thêm một tài khoản codex qua luồng đăng nhập GIẢ (không còn tài khoản `machine` sẵn có)."""
+    monkeypatch.setenv("FAKE_CODEX_LOGIN_OK", "1")
+    await acc.login_start("codex", "device", label=label)
+    await _until(lambda: acc.logins["codex"]["state"] != "pending")
+    assert acc.logins["codex"]["state"] == "done"
+    return acc.list("codex")["codex"]["accounts"][-1]["id"]
+
+
 @pytest.mark.asyncio
 async def test_list_returns_cache_immediately_and_checks_in_background(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CODEX_LOG", str(tmp_path / "c.log"))
     acc = _codex(tmp_path)
     first = acc.list("codex")["codex"]
-    a = first["accounts"][0]
-    assert a["id"] == MACHINE and a["active"] and a["checking"] and a["logged_in"] is None  # chưa có cache: hiện ngay, kiểm ngầm
+    assert first["accounts"] == [] and first.get("active") in (None, "")  # không còn "Đăng nhập của máy"
+    aid = await _add_codex(acc, monkeypatch)
+    acc.use("codex", aid)
+    acc.refresh("codex")
     await acc.wait_idle()
     a = acc.list("codex")["codex"]["accounts"][0]
+    assert a["id"] == aid and a["active"]
     assert a["logged_in"] is True and a["email"] == "dev@example.com" and a["plan"] == "team" and a["workspace"] == "Acme"
     assert a["rate_limits"]["primary"]["used_percent"] == 12 and not a["checking"]
     # cache xuống đĩa: daemon mới đọc lại ngay, không phải kiểm
@@ -95,18 +107,20 @@ async def test_add_codex_account_uses_own_codex_home_and_use(tmp_path, monkeypat
     await _until(lambda: acc.logins["codex"]["state"] != "pending")
     assert acc.logins["codex"]["state"] == "done"
     ids = [a["id"] for a in acc.list("codex")["codex"]["accounts"]]
-    assert ids[0] == MACHINE and len(ids) == 2 and ids[1].startswith("a_")
-    new_id = ids[1]
+    assert len(ids) == 1 and ids[0].startswith("a_") and MACHINE not in ids
+    new_id = ids[0]
     home = tmp_path / "hub" / "runtime-accounts" / "codex" / new_id
     assert home.is_dir()
-    assert active_account(tmp_path / "hub", "codex") == MACHINE  # hub KHÔNG tự đổi
+    assert active_account(tmp_path / "hub", "codex") is None  # hub KHÔNG tự đổi (kể cả khi chưa có tài khoản nào)
     acc.use("codex", new_id)
     assert active_account(tmp_path / "hub", "codex") == new_id
     assert account_env(tmp_path / "hub", "codex") == {"CODEX_HOME": str(home)}
     acc.rm("codex", new_id)
-    assert not home.exists() and active_account(tmp_path / "hub", "codex") == MACHINE
+    assert not home.exists() and active_account(tmp_path / "hub", "codex") is None
     with pytest.raises(Exception):
         acc.rm("codex", MACHINE)
+    with pytest.raises(Exception):
+        acc.use("codex", MACHINE)
 
 
 @pytest.mark.asyncio
@@ -118,14 +132,16 @@ async def test_cancelled_new_account_leaves_no_dir(tmp_path, monkeypatch):
     home = tmp_path / "hub" / "runtime-accounts" / "codex" / lg["account_id"]
     assert home.is_dir()
     r = await acc.login_cancel("codex")
-    assert r["cancelled"] and not home.exists() and len(acc.list("codex")["codex"]["accounts"]) == 1
+    assert r["cancelled"] and not home.exists() and acc.list("codex")["codex"]["accounts"] == []
     assert any('"account/login/cancel"' in x for x in (tmp_path / "c.log").read_text(encoding="utf-8").splitlines())
 
 
 @pytest.mark.asyncio
 async def test_codex_logged_out(tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_CODEX_LOGGED_OUT", "1")
+    monkeypatch.setenv("FAKE_CODEX_LOG", str(tmp_path / "c.log"))
     acc = _codex(tmp_path)
+    await _add_codex(acc, monkeypatch)
+    monkeypatch.setenv("FAKE_CODEX_LOGGED_OUT", "1")
     acc.refresh("codex")
     await acc.wait_idle()
     a = acc.list("codex")["codex"]["accounts"][0]
@@ -135,20 +151,21 @@ async def test_codex_logged_out(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_grok_add_account_logs_into_own_home(tmp_path, monkeypatch):
     acc = _grok(tmp_path, monkeypatch)
-    acc.refresh("grok")
-    await acc.wait_idle()
-    m = acc.list("grok")["grok"]["accounts"][0]
-    assert m["logged_in"] is True and m["plan"] == "grok.com" and m["models"] == ["grok-4.7"]
+    assert acc.list("grok")["grok"]["accounts"] == []  # không còn "Đăng nhập của máy" (~/.grok)
     lg = await acc.login_start("grok", label="Cá nhân")
     assert lg["code"] == "F65V-2Z9J" and "user_code=F65V-2Z9J" in lg["url"]
     await _until(lambda: acc.logins["grok"]["state"] != "pending")
     assert acc.logins["grok"]["state"] == "done"
-    new_id = acc.list("grok")["grok"]["accounts"][1]["id"]
+    new_id = acc.list("grok")["grok"]["accounts"][0]["id"]
     home = tmp_path / "hub" / "runtime-accounts" / "grok" / new_id
     log = (tmp_path / "g.log").read_text(encoding="utf-8")
     assert f"login --device-auth HOME={home}" in log  # grok login ghi auth.json vào thư mục RIÊNG của tài khoản
     acc.use("grok", new_id)
     assert account_env(tmp_path / "hub", "grok") == {"GROK_AUTH_PATH": str(home / "auth.json")}
+    acc.refresh("grok")
+    await acc.wait_idle()
+    m = acc.list("grok")["grok"]["accounts"][0]
+    assert m["logged_in"] is True and m["plan"] == "grok.com" and m["models"] == ["grok-4.7"]
     with pytest.raises(Exception):
         await acc.login_start("grok", "browser", label="x")  # grok chỉ có mã thiết bị
     await acc.logout("grok", new_id)
@@ -160,15 +177,16 @@ async def test_missing_cli_and_bad_kind(tmp_path, monkeypatch):
     monkeypatch.setattr("cfharness.runtime.accounts.candidates", lambda k: [])
     acc = RuntimeAccounts(_hub(tmp_path, {"runtime.codex": {"binary": str(tmp_path / "nope.exe")}}))
     c = acc.list("codex")["codex"]
-    assert c["binary"] is None and not c["accounts"][0]["checking"]  # không có CLI → không kiểm
+    assert c["binary"] is None and c["accounts"] == []  # không có CLI, không tài khoản → không kiểm
     with pytest.raises(Exception):
         acc.list("antigravity")
     with pytest.raises(Exception):
         await acc.login_start("codex", label="x")
 
 
-def test_runtime_env_uses_active_account(tmp_path):
-    """Run codex dùng CODEX_HOME của tài khoản Đang dùng; `machine` = không đặt (CLI tự dùng ~/.codex)."""
+def test_runtime_env_uses_active_account(tmp_path, monkeypatch):
+    """Run codex dùng CODEX_HOME của tài khoản Đang dùng; con trỏ cũ `machine` = chưa có tài khoản → không spawn (không ~/.codex)."""
+    monkeypatch.delenv("CFHARNESS_TEST_MACHINE_LOGIN", raising=False)
     from cfharness.config import DEFAULTS
     from cfharness.runtime import CodexRuntime, RunSpec
 
@@ -181,7 +199,10 @@ def test_runtime_env_uses_active_account(tmp_path):
                    stderr_log_path=tmp_path / "r.err")
     assert rt._env(spec)["CODEX_HOME"] == str(root / "codex" / "a_12345678")
     (root / "accounts.json").write_text(json.dumps({"codex": {"active": "machine", "accounts": []}}))
-    assert rt._env(spec).get("CODEX_HOME") in (None, __import__("os").environ.get("CODEX_HOME"))
+    from cfharness.runtime.accounts import RuntimeAccountRequired
+
+    with pytest.raises(RuntimeAccountRequired):
+        rt._env(spec)
 
 
 def test_candidates_are_existing_paths():

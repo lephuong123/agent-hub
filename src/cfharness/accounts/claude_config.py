@@ -2,8 +2,8 @@
 
 `HUB_HOME/claude-config/<account_id>/` (0700, thư mục cha 0700) = `CLAUDE_CONFIG_DIR` của `claude auth login --claudeai`,
 `claude auth status|logout` và của run có connector khi tài khoản đó đang dùng. Mỗi thư mục giữ phiên claude.ai RIÊNG
-(Keychain macOS khoá theo thư mục cấu hình / `.credentials.json` trong thư mục). Tài khoản ảo `machine` dùng cấu hình mặc
-định (KHÔNG đặt `CLAUDE_CONFIG_DIR`). docs/dev-notes/manager-connectors.md — "Mỗi tài khoản một connector riêng".
+(Keychain macOS khoá theo thư mục cấu hình / `.credentials.json` trong thư mục). Không còn phiên claude.ai của máy (cấu hình mặc
+định) — đã bỏ "Đăng nhập của máy" 2026-12-20. docs/dev-notes/manager-connectors.md — "Mỗi tài khoản một connector riêng".
 
 Bên trong mỗi thư mục, hub đặt symlink để session và cài đặt của người vẫn DÙNG CHUNG:
 - `projects` → `<claude home mặc định>/projects` (tạo đích nếu thiếu) — session bắt đầu dưới tài khoản này `--resume` được

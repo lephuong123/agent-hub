@@ -35,6 +35,7 @@ phát trong `RunManager._finalize` sau khi ghi DB (event `run.completed` của a
 - SIGINT → `result` `error_during_execution`/`aborted_tools`; SIGTERM → không có `result`. Run có `stop_requested` → `cancelled`.
 - `total_cost_usd` sau `--resume` là LUỸ KẾ theo session → `runs.cost_usd` = chênh lệch so với `sessions.cumulative_cost_usd`.
 - Hook lỗi/timeout là fail-OPEN — hook guard của M1 phải tự fail-closed.
+- Hub KHÔNG BAO GIỜ dùng đăng nhập sẵn của máy (bỏ "Đăng nhập của máy" 2026-12-20, `docs/dev-notes/retire-machine-login.md`): run cloud chỉ chạy bằng token/tài khoản hub (`has_hub_credential` = file secret); env của mọi tiến trình model gỡ `MACHINE_CRED_ENV`; thiếu → `account_required` (chờ, không spawn). Test chung đặt `CFHARNESS_TEST_MACHINE_LOGIN=1` (conftest).
 - Biến môi trường phiên Claude Code bao ngoài (`CLAUDECODE`, `CLAUDE_CODE_*`…) bị loại khỏi tiến trình con (`runtime.claude.env_strip`).
 
 ## Phát hành — viết release note TRƯỚC

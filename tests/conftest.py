@@ -16,6 +16,10 @@ FIXTURES = Path(__file__).parent / "fixtures"
 import os as _os
 
 _os.environ["CFHARNESS_TESTING"] = "1"
+# Bỏ "Đăng nhập của máy" (2026-12-20): hub thật không bao giờ spawn `claude` cloud khi chưa có tài khoản. claude GIẢ của bộ test
+# (tests/fake_claude*.py, ClaudeCliRuntime) chạy không cần token → cờ chỉ-cho-test này (chỉ hiệu lực khi CFHARNESS_TESTING=1).
+# Test cổng tài khoản (tests/test_retire_machine_login.py) tự gỡ cờ bằng monkeypatch.
+_os.environ["CFHARNESS_TEST_MACHINE_LOGIN"] = "1"
 
 # F18: biến môi trường của một lượt chạy agent (khi pytest chạy BÊN TRONG một run cfharness) không được rò vào test —
 # CFHARNESS_HOME trỏ tới hub thật, CFHARNESS_RUN_ID làm auth/hook coi tiến trình test là agent. Xoá ở mức module để daemon/tiến

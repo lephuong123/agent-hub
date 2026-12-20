@@ -33,7 +33,7 @@ JSON_NAME = ".claude.json"
 CRED_NAME = ".credentials.json"
 HUB_DIR = "claude-config"
 RUNTIME_ACCOUNTS_DIR = "runtime-accounts"  # runtime/accounts.py
-GEMINI_MACHINE_DIR = "runtime-homes/gemini/.gemini"  # runtime/gemini.prepare_machine_home
+GEMINI_MACHINE_DIR = "runtime-homes/gemini/.gemini"  # (cũ) home mượn ~/.gemini của "Đăng nhập của máy" — vẫn chặn agent phòng bản sót
 GEMINI_FILES = ("oauth_creds.json", "google_accounts.json", "gemini-credentials.json")
 
 

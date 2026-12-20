@@ -264,6 +264,7 @@ EVENT_LEVELS: dict[str, str] = {
     "account.added": "summary",  # id, label
     "account.removed": "summary",  # id
     "account.renamed": "summary",  # id, label
+    "account.machine_retired": "summary",  # bỏ "Đăng nhập của máy" (2026-12-20): {claude, runtimes, stopped_runs} — hub cần tài khoản riêng
     "account.switched": "summary",  # from, to, by — luồng rate-limit/dispatcher nghe để đưa việc đang chờ chạy lại
     # Model local (plan-local-models PR2, provider_health.py) — chỉ metadata (provider, model, số token), source=hub
     "provider.down": "summary",  # provider, error (lớp lỗi + lý do ngắn), base_url — Ollama không phản hồi probe /api/*

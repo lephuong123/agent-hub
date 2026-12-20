@@ -34,7 +34,7 @@ def test_rate_limit_info_translation():
 
 
 def test_account_keys(tmp_path):
-    assert run_account_key(tmp_path, "codex") == "codex:machine"
+    assert run_account_key(tmp_path, "codex") == "codex:_none"  # chưa có tài khoản (không còn "machine")
     assert key_kind("codex:machine") == "codex" and key_kind("grok:a_12345678") == "grok"
     assert key_kind("machine") is None and key_kind("a_12345678") is None and key_kind(None) is None and key_kind("x:y") is None
 
@@ -62,15 +62,15 @@ async def test_codex_usage_limit_gates_only_codex_account(codex_hub):
     run = h.runs.submit("gpt", "please limit")
     final = await h.runs.wait(run["id"], 60)
     assert final["outcome"] == "rate_limited", final
-    assert final["account_id"] is None and final["account_key"] == "codex:machine" and final["runtime"] == "codex"
+    assert final["account_id"] is None and final["account_key"] == "codex:_none" and final["runtime"] == "codex"
     # trạng thái/cổng Claude KHÔNG đổi (trước đây event của codex ghi `throttled=false` đè lên tài khoản Claude)
     by_acct = h.store.state_get("rate_limit_by_account") or {}
-    assert set(by_acct) <= {"codex:machine"} | set((before[1] or {}))
-    assert by_acct["codex:machine"]["status"] == "rejected" and by_acct["codex:machine"]["throttled"] is True
+    assert set(by_acct) <= {"codex:_none"} | set((before[1] or {}))
+    assert by_acct["codex:_none"]["status"] == "rejected" and by_acct["codex:_none"]["throttled"] is True
     assert h.store.state_get("rate_limit") == before[0] and h.store.state_get("rate_limit_gate") == before[2]
     d = h.dispatcher
     assert d.gate_until() is None  # cổng tài khoản Claude mở
-    g = d.gate_until("codex:machine")
+    g = d.gate_until("codex:_none")
     assert g is not None and g > datetime.now(timezone.utc) + timedelta(minutes=50)
     # cổng codex chặn agent codex, không chặn agent Claude; model local không bị cổng nào
     assert d._runtime_gate("gpt", "cloud", None) == g
@@ -116,6 +116,6 @@ async def test_codex_run_has_no_claude_config_dir(codex_hub, monkeypatch):
 def test_codex_account_switch_keys_follow_runtime(codex_hub):
     """`active_account_for` so cùng runtime: run codex không bị coi là "người đã đổi tài khoản Claude"."""
     d = codex_hub.dispatcher
-    assert d.active_account_for("codex:machine") == "codex:machine"
+    assert d.active_account_for("codex:_none") == "codex:_none"
     assert d.active_account_for("machine") == d.active_account()
     _ = time  # noqa

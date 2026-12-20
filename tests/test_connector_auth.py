@@ -119,10 +119,19 @@ async def d(hub_home):
     await close(dm)
 
 
+async def _use_account(d) -> str:
+    """Tài khoản token đang dùng (phiên claude.ai riêng ở HUB_HOME/claude-config/<id>/) — không còn phiên `/login` của máy."""
+    aid = (await rpc(d, "account.add_token", {"label": "A", "token": "sk-ant-oat01-" + "C" * 40}))["account"]["id"]
+    await rpc(d, "account.use", {"id": aid})
+    d.hub.accounts.ensure_config_dir(aid)  # như đã «Gắn connector» (thư mục cấu hình riêng có sẵn)
+    return aid
+
+
 async def _run(d, connectors, monkeypatch, login):
     async def login_available(self, config_dir=None):
         return login
     monkeypatch.setattr(type(d.hub.runs.runtime()), "login_available", login_available, raising=False)
+    await _use_account(d)
     d.hub.agents.create({"id": "w1", "name": "w1", "model": "haiku", "tool_policy": {"tools": TOOLS, "connectors": connectors}})
     res = await rpc(d, "run.start", {"agent": "w1", "prompt": "hi"})
     run_id = res.get("run_id") or res.get("id")
@@ -140,7 +149,7 @@ async def test_connector_run_uses_login_when_available(d, user_home, monkeypatch
 async def test_connector_run_falls_back_to_token(d, user_home, monkeypatch):
     spec, fb = await _run(d, ["Google Drive"], monkeypatch, False)
     assert spec.auth_mode == "token"
-    assert [e.payload["reason"] for e in fb] == ["no_claude_ai_login"]
+    assert [e.payload["reason"] for e in fb] == ["account_no_claudeai"]
 
 
 async def test_connectors_auth_token_forced(d, user_home, monkeypatch):

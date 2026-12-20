@@ -127,7 +127,8 @@ async def test_grok_allow_flow_events_and_isolation(tmp_path, grok):
     assert argv["argv"][argv["argv"].index("--reasoning-effort") + 1] == "low"
     env = argv["env"]
     assert env["GROK_MEMORY"] == "0" and env["GROK_CLAUDE_MCPS_ENABLED"] == "0" and env["GROK_DISABLE_AUTOUPDATER"] == "1"
-    assert Path(env["GROK_HOME"]) == tmp_path / "hub" / "runtime-homes" / "grok" and env["GROK_AUTH_PATH"].endswith("auth.json")
+    # chưa có tài khoản Grok (bộ test: cờ CFHARNESS_TEST_MACHINE_LOGIN) → không bao giờ trỏ về ~/.grok/auth.json của máy
+    assert Path(env["GROK_HOME"]) == tmp_path / "hub" / "runtime-homes" / "grok" and "GROK_AUTH_PATH" not in env
     assert "[compat.claude]" in (Path(env["GROK_HOME"]) / "config.toml").read_text(encoding="utf-8")
     new = next(e for e in entries if e["kind"] == "request" and e["method"] == "session/new")
     assert [m["name"] for m in new["params"]["mcpServers"]] == ["hub-self"]  # hub-guard bị bỏ

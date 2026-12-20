@@ -157,6 +157,7 @@
   "x-event-types": {
     "account.added": "summary",
     "account.claudeai_login": "summary",
+    "account.machine_retired": "summary",
     "account.removed": "summary",
     "account.renamed": "summary",
     "account.switched": "summary",

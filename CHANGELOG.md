@@ -8,6 +8,16 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+### Tài khoản AI
+
+- **Bỏ "Đăng nhập của máy".** Hub không còn dùng đăng nhập sẵn của máy (`claude auth login`, `~/.codex`, `~/.grok`, `~/.gemini`, hay token/khoá API đặt trong biến môi trường) cho Claude, Codex, Grok và Gemini. Mọi run cloud chạy bằng tài khoản bạn thêm ở **Cài đặt › Tài khoản AI** và bấm **Dùng**. Chưa có tài khoản: run và task đứng chờ (không mất), việc nền tạm nghỉ; web hiện banner "Cần đăng nhập tài khoản Claude", Telegram/Slack nhận thông báo kèm nút. Hub không tự chọn tài khoản cho bạn. Run bằng model local (Ollama) không cần tài khoản.
+
+### Lưu ý khi cập nhật
+
+- **Hub đang chạy bằng "Đăng nhập của máy" sẽ bị đăng xuất ngay sau khi cập nhật:** run cloud đang chạy bằng đăng nhập đó bị dừng, việc đang chờ giữ nguyên. Vào **Cài đặt › Tài khoản AI**, thêm tài khoản (đăng nhập hoặc dán token `claude setup-token`) rồi bấm **Dùng** — việc đang chờ chạy tiếp. Codex/Grok/Gemini cũng phải thêm tài khoản riêng trong hub. Hub không đụng tới đăng nhập trên máy của bạn (`~/.claude`… giữ nguyên).
+
 ## v0.2.58 — 2026-12-20
 
 ### MCP
