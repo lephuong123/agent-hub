@@ -8,12 +8,12 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.58 — 2026-12-20
 
 ### MCP
 
-- **Báo đúng lỗi khi máy chủ MCP sập lúc Kết nối OAuth.** Trước đây máy chủ MCP trả 5xx (ví dụ 502 khi tunnel/dịch vụ dừng) thì trang MCP báo "Không tìm được thông tin máy chủ cấp quyền OAuth", dễ tưởng nhầm là cấu hình OAuth sai. Nay hub báo "Máy chủ MCP đang lỗi (HTTP 502)" hoặc "Không kết nối được tới máy chủ MCP".
-- Trang MCP: bỏ chữ "mặc định của máy" bị lặp ở tiêu đề cấu hình claude mặc định.
+- **Báo đúng lỗi khi máy chủ MCP sập lúc Kết nối OAuth.** Trước đây máy chủ MCP trả 5xx (ví dụ 502 khi tunnel/dịch vụ dừng) thì trang MCP báo "Không tìm được thông tin máy chủ cấp quyền OAuth", dễ tưởng nhầm là cấu hình OAuth sai. Nay hub báo "Máy chủ MCP đang lỗi (HTTP 502)" hoặc "Không kết nối được tới máy chủ MCP" (#318).
+- Trang MCP: bỏ chữ "mặc định của máy" bị lặp ở tiêu đề cấu hình claude mặc định (#318).
 
 ## v0.2.57 — 2026-12-19
 
