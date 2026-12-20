@@ -27,7 +27,7 @@ from urllib.parse import urlencode, urlsplit
 
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from ..rpc import DaemonUnavailable, RpcError
 from .app import err_text, render, rpc, session_of, ws
@@ -254,7 +254,7 @@ def register_actions(actions: dict[str, Any], Action: Any, _req: Any) -> None:
     # đăng nhập OAuth theo tài khoản (popup ma trận): start/code/cancel ∈ HUMAN_ONLY + MUTATING; `code` (URL chuyển hướng) chỉ ở POST cuối
     actions["hub_mcp_login_start"] = Action("mcp.login_start", lambda f: {"name": _req(f, "name", "tên"), "account": _req(f, "account", "tài khoản")},
                                             "Đã mở lượt đăng nhập — mở trang đăng nhập rồi dán URL chuyển hướng vào popup",
-                                            goto=_login_goto)
+                                            goto=_login_goto, call=_login_start)
     actions["hub_mcp_login_code"] = Action("mcp.login_code", lambda f: {"login_id": _login_id(f), "code": _code(f)},
                                            "Đã nhận URL chuyển hướng", goto=_login_goto, secret_fields=("code",))
     actions["hub_mcp_login_cancel"] = Action("mcp.login_cancel", lambda f: {"login_id": _login_id(f)}, "Đã huỷ lượt đăng nhập MCP",
@@ -294,6 +294,40 @@ async def legacy_redirect(request: Request) -> Response:
     return RedirectResponse("/mcp", status_code=303)
 
 
+# ------------------------------------------------------------------ callback OAuth dùng chung qua link public (như #137)
+OAUTH_CALLBACK = "/mcp/oauth/callback"  # = mcp_client.shared_oauth.PUBLIC_CALLBACK_PATH
+_DONE_PAGE = ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+              '<meta http-equiv="refresh" content="2;url=/mcp#mcp-hub"><title>MCP</title></head><body>'
+              '<p>{msg}</p><p><a href="/mcp#mcp-hub">Quay lại trang MCP</a></p></body></html>')
+
+
+async def oauth_callback(request: Request) -> Response:
+    """Nhà cung cấp OAuth quay về đây khi người bấm Kết nối qua link public (127.0.0.1 là máy CỦA HỌ). Công khai vì cookie phiên
+    `SameSite=Strict` không đi theo chuyển hướng khác site; bảo vệ = `state` 256 bit, một lần, ≤ 10 phút do daemon giữ (kẻ không biết
+    state không gắn được tài khoản của họ vào hub). Chỉ nhận trên host public; URL (chứa code) chỉ đi qua RPC — không log, không vẽ lại."""
+    st = ws(request)
+    if not st.public_origin or not st.is_public(request.headers.get("host") or ""):
+        raise HTTPException(404)
+    query = request.scope.get("query_string", b"").decode("ascii", "replace")
+    ok = False
+    if len(query) <= 8000 and "state" in request.query_params:
+        try:
+            await rpc(request, "mcp.login_code", {"code": f"{st.public_origin}{OAUTH_CALLBACK}?{query}"}, audit=True)
+            ok = True
+        except (RpcError, DaemonUnavailable, OSError):  # fail-closed: lỗi chỉ hiện chữ cố định — URL chứa mã một lần nên không ghi log
+            ok = False
+    msg = "Đã kết nối MCP. Đang quay lại trang MCP…" if ok else "Không kết nối được. Hãy quay lại trang MCP và thử lại."
+    return HTMLResponse(_DONE_PAGE.format(msg=msg), status_code=200 if ok else 400,
+                        headers={"cache-control": "no-store", "referrer-policy": "no-referrer"})
+
+
+async def _login_start(request: Request, p: dict[str, Any]) -> Any:
+    """Vào qua link public → daemon dùng callback trên `web.public_origin` thay cho proxy 127.0.0.1 (chỉ đúng trên chính máy hub)."""
+    if ws(request).is_public(request.headers.get("host") or ""):
+        p = {**p, "public": True}
+    return await rpc(request, "mcp.login_start", p, audit=True)
+
+
 def routes() -> list[Any]:
     from starlette.routing import Route
 
@@ -301,5 +335,6 @@ def routes() -> list[Any]:
         Route("/mcp", mcp_page),
         Route("/mcp/login", login_new),  # TRƯỚC /mcp/{rest:path}
         Route("/mcp/login/{login_id}", login_view),
+        Route(OAUTH_CALLBACK, oauth_callback),  # công khai (GuardMiddleware.PUBLIC) — TRƯỚC /mcp/{rest:path}
         Route("/mcp/{rest:path}", legacy_redirect, methods=["GET", "HEAD", "POST"]),
     ]

@@ -251,6 +251,80 @@ async def test_server_down_message(d, issuer):
         await rpc(d, "mcp.login_start", {"name": "gone", "account": "shared"})
 
 
+async def test_public_callback(hub_home, issuer, monkeypatch):
+    """Vào web qua link public: nhà cung cấp quay về https://<public_origin>/mcp/oauth/callback (127.0.0.1 là máy của người dùng)."""
+    from test_web import ISOLATED, _start, _stop
+    from cfharness.runtime import FakeRuntime
+
+    monkeypatch.setenv("CFHARNESS_TEST_CLAUDE_HOME", str(hub_home.home / "claude-home"))
+    e = await _start(hub_home, FakeRuntime(ISOLATED))
+    try:
+        await _public_callback(e.d, issuer)
+    finally:
+        await _stop(e)
+
+
+async def _public_callback(d, issuer):
+    import httpx2 as httpx
+
+    from cfharness.web.app import create_app
+    from cfharness.web.mcp_pages import _login_start
+    from cfharness.web.security import WebAuth
+
+    origin = "https://an.example.com"
+    await rpc(d, "mcp.hub_add", {"name": "docs", "url": issuer.mcp_url, "mode": "oauth"})
+    with pytest.raises(HubError, match="web.public_origin"):
+        await rpc(d, "mcp.login_start", {"name": "docs", "account": "shared", "public": True})
+    d.hub.config.set("web.public_origin", origin)
+    login = await rpc(d, "mcp.login_start", {"name": "docs", "account": "shared", "public": True})
+    assert parse_qs(urlsplit(login["url"]).query)["redirect_uri"] == [origin + "/mcp/oauth/callback"]
+    async with httpx2.AsyncClient(trust_env=False) as client:
+        callback = (await client.get(login["url"])).headers["location"]
+    assert callback.startswith(origin + "/mcp/oauth/callback?")
+    # proxy 127.0.0.1 không nhận state của lượt public
+    async with httpx2.AsyncClient(trust_env=False) as client:
+        local = d.hub.shared_oauth.proxy.base + "/callback?" + urlsplit(callback).query
+        assert (await client.get(local)).status_code == 400
+    app = create_app(d.paths, auth=WebAuth(), port=8765, public_origin=origin)
+    path = "/mcp/oauth/callback?" + urlsplit(callback).query
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://cfharness.localhost:8765") as c:
+        assert (await c.get(path)).status_code == 404  # chỉ host public
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin) as c:
+        r = await c.get(path)  # không cookie phiên: cookie Strict không theo chuyển hướng khác site
+        assert r.status_code == 200 and "Đã kết nối" in r.text and "code=" not in r.text
+        assert r.headers["referrer-policy"] == "no-referrer"
+        assert (await c.get(path)).status_code == 400  # state dùng một lần
+        assert (await c.get("/mcp/oauth/callback?x=1")).status_code == 400
+    assert (await rpc(d, "mcp.login_status", {"login_id": login["login_id"]}))["state"] == "done"
+    assert (await rpc(d, "mcp.probe", {"name": "docs"}))["status"] == "connected"
+    code = parse_qs(urlsplit(callback).query)["code"][0]
+    assert code not in str([tuple(r) for r in d.hub.store.conn.execute("SELECT data FROM audit_log")])
+
+    # web: bấm Kết nối qua host public → gửi public=True; trên chính máy → không
+    seen = []
+
+    async def fake_rpc(request, method, params, audit=False):
+        seen.append(params)
+
+    class Req:
+        def __init__(self, host):
+            self.headers = {"host": host}
+
+    import cfharness.web.mcp_pages as pages
+
+    class St:
+        is_public = staticmethod(lambda h: h == "an.example.com")
+
+    orig_rpc, orig_ws = pages.rpc, pages.ws
+    pages.rpc, pages.ws = fake_rpc, lambda r: St
+    try:
+        await _login_start(Req("an.example.com"), {"name": "docs"})
+        await _login_start(Req("cfharness.localhost:8765"), {"name": "docs"})
+    finally:
+        pages.rpc, pages.ws = orig_rpc, orig_ws
+    assert seen == [{"name": "docs", "public": True}, {"name": "docs"}]
+
+
 def test_runtime_skips_external_proxy(monkeypatch):
     from types import SimpleNamespace
     from cfharness.runtime import CodexRuntime

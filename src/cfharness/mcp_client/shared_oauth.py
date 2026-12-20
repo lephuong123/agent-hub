@@ -26,6 +26,7 @@ class Login:
     name: str
     deadline: float
     state: str = "verifying"
+    redirect: str = ""
     url: str = field(default="", repr=False)
     verifier: str = field(default="", repr=False)
     nonce: str = field(default="", repr=False)
@@ -35,6 +36,11 @@ class Login:
         self.state = state
         self.record = None
         self.verifier = self.nonce = self.url = ""
+
+
+# Người bấm Kết nối qua link public (tunnel): 127.0.0.1 trỏ về máy CỦA HỌ → nhà cung cấp quay về route công khai này của web
+# (`web/mcp_pages.py`, `state` một lần là lớp bảo vệ như #137). Gốc lấy từ `web.public_origin` của daemon, không từ tham số.
+PUBLIC_CALLBACK_PATH = "/mcp/oauth/callback"
 
 
 def _key(name: str) -> str:
@@ -125,7 +131,18 @@ class SharedOAuth:
         return [{"login_id": lid, "name": l.name, "account": "shared", "state": l.state}
                 for lid, l in self.logins.items() if l.state in ("pending", "verifying")]
 
-    async def start(self, name: str) -> dict:
+    def public_redirect(self) -> str:
+        from ..web.public import parse_public_origin
+
+        try:
+            origin = parse_public_origin(self.hub.config.get("web.public_origin"))
+        except ValueError:
+            origin = None
+        if not origin:
+            raise HubError("Chưa cấu hình địa chỉ public của web (web.public_origin) — hãy kết nối từ chính máy chạy hub.")
+        return origin + PUBLIC_CALLBACK_PATH
+
+    async def start(self, name: str, *, public: bool = False) -> dict:
         from mcp.client.auth.oauth2 import PKCEParameters
 
         require_human("kết nối MCP dùng chung")
@@ -140,7 +157,8 @@ class SharedOAuth:
         try:
             async with asyncio.timeout(25):
                 await self.proxy.start()
-                redirect = self.proxy.base + "/callback"
+                redirect = self.public_redirect() if public else self.proxy.base + "/callback"
+                login.redirect = redirect
                 rec = await discover(row["url"], redirect)
             if login.state != "verifying":
                 raise Conflict("Lượt đăng nhập đã huỷ.")
@@ -166,8 +184,7 @@ class SharedOAuth:
 
     async def callback(self, url: str, lid: str | None = None) -> dict:
         self._prune()
-        redirect = self.proxy.base + "/callback"
-        if not isinstance(url, str) or not url.startswith(redirect + "?") or "#" in url or len(url) > 8192:
+        if not isinstance(url, str) or "#" in url or len(url) > 8192:
             raise HubError("Hãy dán nguyên URL chuyển hướng của lượt này.")
         q = parse_qs(urlsplit(url).query)
         matches = [k for k, l in self.logins.items() if l.state == "pending" and q.get("state") == [l.nonce]]
@@ -175,6 +192,9 @@ class SharedOAuth:
             raise HubError("Lượt đăng nhập không khớp hoặc đã kết thúc.")
         lid = matches[0]
         login = self.logins[lid]
+        redirect = login.redirect
+        if not redirect or not url.startswith(redirect + "?"):
+            raise HubError("Hãy dán nguyên URL chuyển hướng của lượt này.")
         rec = login.record
         assert rec is not None
         if (("iss" in q or rec["iss_required"]) and q.get("iss") != [rec["issuer"]]) or "error" in q or len(q.get("code", [])) != 1:

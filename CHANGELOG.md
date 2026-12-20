@@ -8,6 +8,18 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## v0.2.60 — 2026-12-20
+
+Kết nối OAuth MCP dùng chung hoạt động khi mở web qua link public.
+
+### MCP
+
+- **Kết nối OAuth dùng chung qua link public bị lỗi sau khi bấm Cho phép.** Hub luôn bảo nhà cung cấp quay về `http://127.0.0.1:<cổng>/callback`, địa chỉ chỉ đúng khi trình duyệt chạy trên chính máy hub — người mở web qua `https://<tên>.…` (tunnel) bị chuyển về máy của họ và lỗi. Giờ bấm **Kết nối** qua link public thì nhà cung cấp quay về `https://<link public>/mcp/oauth/callback` và trang MCP tự cập nhật; vào từ chính máy hub vẫn như cũ (lỗi đã sửa ở #137 cho OAuth kiểu cũ, quay lại ở OAuth dùng chung #316). (#321) Server dùng `client_id` nhập tay cần khai thêm địa chỉ này ở phía nhà cung cấp; server đăng ký tự động (DCR) không cần làm gì.
+
+### Lưu ý khi cập nhật
+
+- Server MCP của hub dùng `client_id` nhập tay (không đăng ký tự động): thêm `https://<link public>/mcp/oauth/callback` vào danh sách redirect URI ở phía nhà cung cấp trước khi bấm **Kết nối** qua link public.
+
 ## v0.2.59 — 2026-12-20
 
 Hub không còn dùng "Đăng nhập của máy": mọi run cloud chạy bằng tài khoản thêm trong hub. **Hub đang dùng đăng nhập của máy phải thêm tài khoản sau khi cập nhật** (xem Lưu ý).
