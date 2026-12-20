@@ -525,13 +525,37 @@ def test_run_foreground_lock_lost_under_launchd_waits(hub_home, monkeypatch, lab
     def stop(paths):
         raise _StopAfterLock
 
+    released: list[str] = []
     monkeypatch.setattr(D, "acquire_instance_lock", acquire)
-    monkeypatch.setattr(D, "_log_settings", stop)  # bước ngay sau khi giữ khoá: dừng test ở đây
+    monkeypatch.setattr(D, "release_instance_lock", lambda h: released.append(h))
+    monkeypatch.setattr(D, "_log_settings", stop)  # bước ngay sau khi giữ khoá: không được tới đây khi đã phải chờ
     if label:
-        with pytest.raises(_StopAfterLock):
+        # Sự cố v0.2.60: job chờ khoá giữ mã CŨ đã nạp → lấy được khoá thì thả ra + thoát mã chạy lại (launchd nạp mã trên đĩa)
+        with pytest.raises(SystemExit) as ei:
             D.run_foreground(hub_home)
-        assert waits == [3.0, D.LOCK_RETRY_S, D.LOCK_RETRY_S] and D._INSTANCE_LOCK == "handle"
+        assert ei.value.code == D.SUPERVISED_RESTART_CODE
+        assert waits == [3.0, D.LOCK_RETRY_S, D.LOCK_RETRY_S] and released == ["handle"] and D._INSTANCE_LOCK is None
     else:
         with pytest.raises(SystemExit) as ei:
             D.run_foreground(hub_home)
         assert ei.value.code == 1 and waits == [3.0]
+
+
+def test_run_foreground_lock_won_first_try_runs_normally(hub_home, monkeypatch):
+    """Lấy được khoá ngay (không phải chờ) → mã đã nạp là mã hiện tại: chạy tiếp, không thoát chạy lại."""
+    from cfharness import daemon as D
+    from cfharness import oscompat
+
+    monkeypatch.setattr(oscompat, "set_private_umask", lambda: None)
+    monkeypatch.setattr(D, "_INSTANCE_LOCK", None)
+    monkeypatch.setenv("XPC_SERVICE_NAME", "com.cfharness.daemon.x")
+    monkeypatch.setattr(D, "acquire_instance_lock", lambda paths, wait_s=0.0: "handle")
+    monkeypatch.setattr(D, "release_instance_lock", lambda h: pytest.fail("không được thả khoá"))
+
+    def stop(paths):
+        raise _StopAfterLock
+
+    monkeypatch.setattr(D, "_log_settings", stop)
+    with pytest.raises(_StopAfterLock):
+        D.run_foreground(hub_home)
+    assert D._INSTANCE_LOCK == "handle"

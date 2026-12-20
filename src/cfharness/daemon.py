@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from . import __version__
 from . import auth as _auth
 from .studio.permissions import PORTAL_ACTOR as _PORTAL_ACTOR
 from . import trace as _trace
@@ -109,7 +110,7 @@ class Daemon:
         self.stopping = asyncio.Event()
         self.exit_code = 0  # ≠ 0 khi dừng để launchd chạy lại (cập nhật dưới LaunchAgent/LaunchDaemon — `SUPERVISED_RESTART_CODE`)
         self.methods: dict[str, Handler] = {
-            "hub.ping": lambda p: {"pong": True, "pid": os.getpid()},
+            "hub.ping": lambda p: {"pong": True, "pid": os.getpid(), "version": __version__},
             "hub.status": lambda p: self.hub.status(),
             "hub.shutdown": self._shutdown,
             "auth.reset": self._auth_reset,
@@ -1080,6 +1081,13 @@ def run_foreground(paths: HubPaths) -> None:
         print(f"daemon (launchd) chờ khoá {instance_lock_path(paths)} — bản khác đang chạy cho {paths.home}", file=sys.stderr)
         while _INSTANCE_LOCK is None:
             _INSTANCE_LOCK = acquire_instance_lock(paths, wait_s=LOCK_RETRY_S)
+        # Module trong tiến trình này nạp lúc nó BẮT ĐẦU chờ — có thể đã cũ: bản kia thường thoát vì `cfharness update` cài bản mới
+        # (sự cố v0.2.60: job chờ từ lúc lên 0.2.59 tiếp quản ngay khi bản kia thoát → hub chạy 0.2.59, helper báo "xong").
+        # Thả khoá + thoát mã chạy lại → launchd chạy lại bằng mã trên đĩa (lần sau `_hold_while_updating` chờ cài xong).
+        print("daemon (launchd) đã lấy được khoá sau khi chờ — chạy lại để nạp mã hiện tại", file=sys.stderr)
+        release_instance_lock(_INSTANCE_LOCK)
+        _INSTANCE_LOCK = None
+        raise SystemExit(SUPERVISED_RESTART_CODE)
     if _INSTANCE_LOCK is None:
         # Bản khác đang chạy/đang khởi động trên CÙNG HUB_HOME (vd lệnh CLI tự khởi động hai lần cùng lúc):
         # thoát mã ≠ 0, không bao giờ chạy 2 daemon ghi một hub.db.

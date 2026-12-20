@@ -387,7 +387,8 @@ async def test_rpc_update_rollback_human_only(hub_home):
 class FakeDaemonSocket:
     """Unix socket trả lời hub.ping CHỈ khi file cờ tồn tại (= "daemon đã lên")."""
 
-    def __init__(self, flag: Path) -> None:
+    def __init__(self, flag: Path, version: str | None = None) -> None:
+        self.version = version  # `hub.ping.version` của daemon giả (None = daemon cũ không trả)
         self.dir = tempfile.mkdtemp(prefix="cfhb-", dir="/tmp")
         self.path = os.path.join(self.dir, "s.sock")
         self.flag = flag
@@ -409,7 +410,8 @@ class FakeDaemonSocket:
                 try:
                     c.recv(4096)
                     if self.flag.exists():
-                        c.sendall(b'{"jsonrpc":"2.0","id":1,"result":{"pong":true,"pid":1}}\n')
+                        res = {"pong": True, "pid": 1, **({"version": self.version} if self.version else {})}
+                        c.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "result": res}).encode() + b"\n")
                 except OSError:
                     pass
 
@@ -488,6 +490,30 @@ def test_helper_healthy_update_no_rollback_and_db_untouched_when_schema_same(hub
     st = json.loads(state.read_text())
     assert rc == 1 and st["rolled_back"] and not st["rollback"]["db_restored"]
     assert not list(B.backup_dir(hub_home).glob("hub.db.replaced-*"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix socket")
+@pytest.mark.parametrize("running,ok", [("0.0.1", False), ("9.9.9", True), (None, True)])
+def test_helper_flags_daemon_still_running_old_code(hub_home, monkeypatch, running, ok):
+    """Sự cố v0.2.60: daemon trả lời hub.ping nhưng là tiến trình đã nạp mã CŨ (job launchd chờ khoá) → helper không được báo "xong"."""
+    monkeypatch.setattr(helper, "STABLE_S", 0.0)
+    flag = hub_home.home / "daemon_up"
+    flag.write_text("1")
+    fake = FakeDaemonSocket(flag, version=running)
+    try:
+        state, log = hub_home.home / "update" / "state.json", hub_home.logs_dir / "update.log"
+        helper.write_state(state, {"state": "starting", "tag": NEWER, "version_before": __version__})
+        rc = helper.main(["apply", "--state", str(state), "--log", str(log), "--home", str(hub_home.home), "--socket", fake.path,
+                          "--health-timeout", "3", "--install", _py("pass"), "--restart", _py("pass"),
+                          "--verify", _py("print('cfharness 9.9.9')")])
+    finally:
+        fake.close()
+    st = json.loads(state.read_text())
+    if ok:
+        assert rc == 0 and st["state"] == "done", st
+    else:
+        assert rc == 1 and st["state"] == "failed" and "daemon vẫn chạy bản 0.0.1 (đã cài 9.9.9)" in st["error"], st
+        assert not st["rolled_back"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix socket")

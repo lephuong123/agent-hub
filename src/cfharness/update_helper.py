@@ -168,10 +168,10 @@ def _run(argv: list[str], log, timeout: float, env: dict[str, str]) -> tuple[int
     return p.returncode, p.stdout or ""
 
 
-def ping(sock: str, timeout: float = 2.0) -> bool:
-    """`hub.ping` qua Unix socket (JSON-RPC một dòng). Không cần token: method đọc công khai."""
+def _ping_result(sock: str, timeout: float = 2.0) -> dict[str, Any]:
+    """`hub.ping` qua Unix socket (JSON-RPC một dòng). Không cần token: method đọc công khai. Lỗi → {}."""
     if os.name == "nt" or not hasattr(socket, "AF_UNIX"):  # pragma: no cover
-        return False
+        return {}
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(timeout)
@@ -183,9 +183,22 @@ def ping(sock: str, timeout: float = 2.0) -> bool:
                 if not chunk:
                     break
                 buf += chunk
-        return bool((json.loads(buf or b"{}").get("result") or {}).get("pong"))
+        res = json.loads(buf or b"{}").get("result")
+        return res if isinstance(res, dict) else {}
     except (OSError, ValueError, AttributeError):
-        return False
+        return {}
+
+
+def ping(sock: str, timeout: float = 2.0) -> bool:
+    return bool(_ping_result(sock, timeout).get("pong"))
+
+
+def running_version(sock: str | None) -> str | None:
+    """Phiên bản daemon ĐANG chạy (`hub.ping.version`, có từ v0.2.61); None khi không biết (daemon cũ hơn / không trả lời)."""
+    if not sock:
+        return None
+    v = _ping_result(sock).get("version")
+    return v if isinstance(v, str) and v else None
 
 
 def wait_healthy(sock: str | None, timeout: float, restart_rc: int, log) -> bool:
@@ -506,6 +519,12 @@ def apply(a: argparse.Namespace) -> int:
         phase("verifying")
         vrc, vout = _run(json.loads(a.verify), log, 30.0, env) if a.verify else (1, "")
         version_after = (vout.strip().split() or [""])[-1] if vrc == 0 else None
+        running = running_version(a.socket) if healthy else None
+        if running and version_after and running != version_after:
+            # Sự cố v0.2.60: một job launchd đã nạp mã cũ từ trước (chờ khoá) tiếp quản → đĩa là bản mới, daemon vẫn bản cũ
+            log.write(f"daemon đang chạy bản {running}, đã cài {version_after}\n")
+            msg = f"daemon vẫn chạy bản {running} (đã cài {version_after}) — chạy lại daemon: cfharness daemon stop rồi cfharness daemon start"
+            error = f"{error}; {msg}" if error else msg
         if vrc == 0:  # cfharness chạy được (bản mới hoặc bản cũ đã quay về) → bật lại web UI đã dừng
             for w in restarts:
                 start_detached(w, env, log)
