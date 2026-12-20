@@ -72,9 +72,18 @@ async def discover(server: str, redirect: str) -> dict:
 
     probe = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
         "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "cfharness", "version": "1"}}}
-    async with request(server, "POST", server, headers={"accept": "application/json, text/event-stream"}, json=probe) as r:
-        hint = utils.extract_resource_metadata_from_www_auth(r)
-        scope = utils.extract_scope_from_www_auth(r)
+    try:
+        async with request(server, "POST", server, headers={"accept": "application/json, text/event-stream"}, json=probe) as r:
+            hint = utils.extract_resource_metadata_from_www_auth(r)
+            scope = utils.extract_scope_from_www_auth(r)
+            status = r.status_code
+    except HubError:
+        raise
+    except Exception:  # fail-closed: lỗi mạng/TLS — chỉ báo không kết nối được, không lộ chi tiết
+        raise HubError("Không kết nối được tới máy chủ MCP. Kiểm tra URL và dịch vụ MCP rồi thử lại.") from None
+    if status >= 500:
+        # Server sập thì mọi bước sau cũng hỏng — báo đúng chỗ thay vì để rơi xuống "không tìm được máy chủ cấp quyền".
+        raise HubError(f"Máy chủ MCP đang lỗi (HTTP {status}). Kiểm tra dịch vụ MCP rồi thử kết nối lại.")
     resource = server
     origin = urlsplit(server)
     issuer = f"{origin.scheme}://{origin.netloc}"
