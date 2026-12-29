@@ -36,7 +36,7 @@ Mở terminal mới sau khi cài, để lệnh `uv` có trong PATH.
 **3. Cài cfharness:**
 
 ```bash
-uv tool install --python 3.13 git+https://github.com/lephuong123/agent-hub@v0.2.60
+uv tool install --python 3.13 git+https://github.com/lephuong123/agent-hub@v0.2.61
 uv tool update-shell        # đưa lệnh `cfharness` vào PATH (chỉ cần lần đầu), rồi mở terminal mới
 cfharness doctor            # kiểm claude, đăng nhập, sandbox… — không tốn tiền
 ```
@@ -63,7 +63,7 @@ Cập nhật bằng tay = cài đè đúng tag đó:
 
 ```bash
 cfharness daemon stop
-uv tool install --force --python 3.13 git+https://github.com/lephuong123/agent-hub@v0.2.60   # thay bằng tag mới nhất
+uv tool install --force --python 3.13 git+https://github.com/lephuong123/agent-hub@v0.2.61   # thay bằng tag mới nhất
 cfharness --version
 ```
 
@@ -288,7 +288,7 @@ cfharness slot status
 ```
 
 Guard từ chối lệnh nặng (cài phụ thuộc, build, test có coverage) không đi qua `slot run`, và `npm install/ci/…` trong thư mục có
-`node_modules` dùng chung (đổi phụ thuộc: `npm install <gói> --package-lock-only` rồi `deps ensure` lại). Tắt: `workspace.heavy.enforce false`.
+`node_modules` dùng chung. Slot cấp theo thứ tự đến trước, mỗi run giữ tối đa một slot; test vài file không cần bọc slot (đổi phụ thuộc: `npm install <gói> --package-lock-only` rồi `deps ensure` lại). Tắt: `workspace.heavy.enforce false`.
 
 ## Bố cục `HUB_HOME`
 

@@ -8,6 +8,21 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## v0.2.61 — 2026-12-29
+
+Agent không còn chờ slot lệnh nặng hàng chục phút và không chạy full test suite mỗi run. (#324)
+
+### Lệnh nặng và test
+
+- **Slot lệnh nặng cấp theo thứ tự đến trước.** Trước đây ai thử trúng lúc thì được: có lệnh cài phụ thuộc chờ 34 phút trong khi lệnh gửi sau chạy trước. `cfharness slot status` hiện thêm hàng chờ.
+- **Mỗi run giữ tối đa một slot**, nên một run chạy nhiều luồng không chiếm hết máy. Lệnh bạn tự gõ ngoài run không bị giới hạn.
+- **`slot run` lồng nhau không còn tự chờ chính mình** (ví dụ `slot run -- cfharness deps ensure .`).
+- **Agent không chạy full test suite nữa**, kể cả khi skill hay task do agent khác viết yêu cầu; chỉ chạy ESLint và test liên quan tới file đã sửa, báo cáo nói rõ chưa chạy full suite. Bạn vẫn có thể yêu cầu trực tiếp. Jest vài file không phải bọc slot, dùng `--maxWorkers=2`.
+
+### Lưu ý khi cập nhật
+
+- Repo có CI không chạy cho PR vào nhánh epic/release: lỗi ngoài phần test liên quan có thể chỉ lộ ra khi vào nhánh có CI.
+
 ## v0.2.60 — 2026-12-20
 
 Kết nối OAuth MCP dùng chung hoạt động khi mở web qua link public.

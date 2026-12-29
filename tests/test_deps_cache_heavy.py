@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -194,6 +196,99 @@ def test_slot_n2_allows_two(tmp_path):
         assert {i, j} == {0, 1}
 
 
+def _waiter(home, name, got, n=1, run_id=None, hold=None, poll_s=0.02):
+    """Luồng xin slot; ghi tên vào `got` khi có slot, giữ tới khi `hold` được set."""
+    def work():
+        with slots.acquire(home, n, label=name, poll_s=poll_s, timeout_s=15, run_id=run_id):
+            got.append(name)
+            if hold is not None:
+                hold.wait(15)
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    return t
+
+
+def _until(cond, timeout=10):
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "quá hạn chờ điều kiện"
+        time.sleep(0.01)
+
+
+def test_slot_is_first_come_first_served(tmp_path):
+    """Đo thật 29/12/2026: `deps ensure` chờ 34 phút vì lệnh gửi SAU cứ lấy trước (ai thử khoá trúng lúc thì được)."""
+    got: list[str] = []
+    ts = []
+    with slots.acquire(tmp_path, 1, run_id="r0"):
+        # người đến trước dò CHẬM, người sau dò nhanh: không có hàng chờ thì người sau thắng
+        for i, poll in enumerate((0.4, 0.05, 0.01)):
+            ts.append(_waiter(tmp_path, f"w{i}", got, run_id=f"r{i + 1}", poll_s=poll))
+            _until(lambda k=i + 1: len(slots.waiters(tmp_path)) == k)
+    for t in ts:
+        t.join(15)
+    assert got == ["w0", "w1", "w2"]
+    assert slots.waiters(tmp_path) == []
+
+
+def test_slot_one_per_run_leaves_room_for_others(tmp_path):
+    got: list[str] = []
+    hold = threading.Event()
+    with slots.acquire(tmp_path, 2, run_id="rA"):
+        a2 = _waiter(tmp_path, "A2", got, n=2, run_id="rA")  # cùng run, đến trước
+        _until(lambda: len(slots.waiters(tmp_path)) == 1)
+        b = _waiter(tmp_path, "B", got, n=2, run_id="rB", hold=hold)
+        _until(lambda: got == ["B"])  # run khác vượt qua lệnh bị giới hạn của rA
+        time.sleep(0.2)
+        assert got == ["B"]
+    _until(lambda: got == ["B", "A2"])  # rA nhả slot → lệnh thứ hai của rA chạy
+    hold.set()
+    a2.join(15)
+    b.join(15)
+
+
+def test_slot_without_run_id_is_not_capped(tmp_path, monkeypatch):
+    monkeypatch.delenv("CFHARNESS_RUN_ID", raising=False)
+    with slots.acquire(tmp_path, 2) as i, slots.acquire(tmp_path, 2, timeout_s=2) as j:
+        assert {i, j} == {0, 1}
+
+
+def test_slot_dead_waiter_is_skipped(tmp_path):
+    q = slots.slots_dir(tmp_path) / "queue"
+    q.mkdir(parents=True)
+    dead = q / "00000001.999999.rX.lock"  # vé của tiến trình đã chết: file còn, khoá hệ điều hành đã nhả
+    dead.write_bytes(b"")
+    with slots.acquire(tmp_path, 1, poll_s=0.02, timeout_s=3):
+        assert not dead.exists()
+
+
+def test_slot_timeout_leaves_queue(tmp_path):
+    with slots.acquire(tmp_path, 1, run_id="r1"):
+        with pytest.raises(TimeoutError):
+            with slots.acquire(tmp_path, 1, run_id="r2", poll_s=0.02, timeout_s=0.2):
+                pass
+        assert slots.waiters(tmp_path) == []
+
+
+def test_slot_run_nested_reuses_held_slot(tmp_path):
+    """`slot run -- cfharness deps ensure .`: bên trong xin slot lần nữa → dùng lại slot đang giữ, không tự khoá chính mình."""
+    out = tmp_path / "inner.txt"
+    code = ("import sys; from pathlib import Path; from cfharness import slots; "
+            "sys.exit(slots.run(Path(sys.argv[1]), 1, [sys.executable, '-c', "
+            "'import sys; open(sys.argv[1], chr(119)).write(chr(111))', sys.argv[2]]))")
+    done: list[int] = []
+    t = threading.Thread(target=lambda: done.append(slots.run(tmp_path, 1, [sys.executable, "-c", code, str(tmp_path), str(out)],
+                                                              log=lambda s: None)), daemon=True)
+    t.start()
+    t.join(30)
+    assert done == [0] and out.read_text() == "o"
+
+
+def test_slot_stale_nested_marker_is_ignored(tmp_path, monkeypatch):
+    """Biến môi trường còn sót (tiến trình con sống lâu hơn slot) không được coi là đang giữ slot."""
+    monkeypatch.setenv(slots.ENV_HELD, "0:999999")
+    assert slots.held_by_parent(tmp_path) is False
+
+
 # ------------------------------------------------------------------------------------------------------------ phân tích lệnh
 
 
@@ -321,3 +416,8 @@ def test_prompt_long_commands_block_only_when_enforced():
     off = build_system_prompt("a1", "")
     assert LONG_COMMANDS in on and "cfharness slot run" in on and "run_in_background" in on
     assert "Long and heavy commands" not in off
+
+
+def test_prompt_test_scope_related_only_and_small_jest_unwrapped():
+    """Chủ hub (29/12/2026): không chạy full suite mỗi run; test vài file không bọc slot."""
+    assert "full test suite" in LONG_COMMANDS and "--maxWorkers=2" in LONG_COMMANDS and "do not wrap" in LONG_COMMANDS
