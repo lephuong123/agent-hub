@@ -42,6 +42,9 @@ LONG_COMMANDS = """# Long and heavy commands
 - Install node dependencies with `cfharness deps ensure .` instead of `npm ci`: it links a cached install for the same lockfile
   in seconds and installs only once when the lockfile is new. Such a node_modules is shared: never `npm install`/`npm ci` in it.
   To change dependencies, edit the lockfile (`npm install <pkg> --package-lock-only`), then run `cfharness deps ensure .` again.
+  Add `--replace` only when `deps ensure` reports a private node_modules that does not match the lockfile or an incomplete install;
+  if it matches, keep using it. Never rename, copy or back up node_modules inside the repository yourself (`node_modules.old`,
+  `node_modules.partial`): git sees tens of thousands of new files. `--replace` keeps the old one outside the repository.
 - Reuse an existing worktree or install for the same branch instead of creating and installing a new one."""
 
 

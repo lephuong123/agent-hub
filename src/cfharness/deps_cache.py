@@ -12,6 +12,15 @@ Cách làm: khoá = sha256(package.json, lockfile, .npmrc, patches/, phiên bả
 Không cache (cài tại chỗ, như cũ): lockfile có phụ thuộc `file:`/`link:` hoặc workspaces (junction tuyệt đối sẽ trỏ sai sau khi
 chuyển), pnpm, cache khác ổ đĩa với worktree.
 
+`--replace` (dự án có `node_modules` riêng): bản cũ KHÔNG bao giờ nằm lại trong cây repo (trước đây `node_modules.old-*` làm git thấy
+hơn 20 nghìn file lạ, diff sau run mất hàng giờ). Nó được rename — cùng ổ, tức thì — vào thùng rác `<cache>/trash/<mục>/node_modules`;
+cache khác ổ thì vào `<dự án>/.cfharness-trash/` đã ghi vào `info/exclude` (kiểm bằng `git check-ignore`, không được thì dừng, chưa đổi
+gì). Mỗi mục có `owner.json`: `held` (đang cài — cài lỗi thì trả bản cũ về chỗ cũ) → `disposable` (cài xong) → tiến trình nền xoá.
+`purge_trash` chỉ xoá mục có `owner.json` của hub, gỡ junction/symlink mà không đi theo, file đang bị giữ thì để lần sau.
+
+Chờ: không bao giờ chờ slot nặng trong khi giữ khoá — lấy slot trước, rồi THỬ khoá; khoá bận thì trả slot và chờ. `node_modules` cũ chỉ bị
+gỡ khi thật sự bắt đầu cài/liên kết. Bên đang chờ slot thấy cache đã có bản cài thì rời hàng chờ và liên kết luôn.
+
 Bảo vệ: `node_modules` liên kết vào cache là của CHUNG — guard (`guard/heavy.py`) từ chối `npm install/ci/uninstall/…` trong thư mục
 đó (trừ `--package-lock-only`). Đổi phụ thuộc = sửa lockfile (`npm install <pkg> --package-lock-only`) rồi `deps ensure` lại.
 """
@@ -19,11 +28,13 @@ Bảo vệ: `node_modules` liên kết vào cache là của CHUNG — guard (`gu
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -31,11 +42,17 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from .oscompat import no_window_kwargs
+from .oscompat import IS_WINDOWS, detached_kwargs, no_window_kwargs
 
 LOCK_NAMES = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml")
 META = "meta.json"
 DEFAULT_DIR = "~/.cache/cfharness-deps"
+TRASH = "trash"  # <cache>/trash/<mục>/{owner.json, node_modules}
+LOCAL_TRASH = ".cfharness-trash"  # cache khác ổ đĩa: thùng rác trong dự án, git bỏ qua qua info/exclude
+OWNER = "owner.json"
+HELD_DAYS = 7.0  # mục `held` của tiến trình đã chết giữa chừng: giữ chừng này rồi mới dọn
+POLL_S = 2.0
+RENAME_WAIT_S = 1.5
 
 
 def cache_dir(config: Any = None) -> Path:
@@ -133,6 +150,8 @@ def install_argv(lockfile: str) -> list[str]:
 
 
 def _same_volume(a: Path, b: Path) -> bool:
+    while not b.exists() and b != b.parent:  # cache chưa tạo: xét thư mục cha sẽ chứa nó
+        b = b.parent
     try:
         return os.stat(a).st_dev == os.stat(b).st_dev
     except OSError:
@@ -159,26 +178,48 @@ def _ensure_ignored(project: Path) -> None:
             ign(project, "node_modules")
 
 
+def _project_name(project: Path) -> str:
+    """Tên khoá/dấu của một thư mục dự án (`locks/project-<băm>`)."""
+    return "project-" + hashlib.sha256(os.path.normcase(str(project)).encode()).hexdigest()[:24]
+
+
 @contextlib.contextmanager
-def _key_lock(cache: Path, key: str, log: Callable[[str], None]) -> Iterator[None]:
-    """Khoá theo khoá-cache: hai task cùng lockfile → task sau CHỜ task trước cài xong rồi dùng lại."""
+def _try_locks(cache: Path, names: list[str]) -> Iterator[bool]:
+    """Thử lấy MỌI khoá, không chờ (không được thì nhả hết → False). Khoá: dự án (một ensure mỗi thư mục) và khoá-cache (hai task
+    cùng lockfile chỉ cài một lần). Khoá hệ điều hành: tiến trình chết là tự nhả."""
     from .slots import _try_lock, _unlock
 
     d = cache / "locks"
     d.mkdir(parents=True, exist_ok=True)
-    noted = False
-    while True:
-        h = _try_lock(d / f"{key}.lock")
-        if h is not None:
-            break
-        if not noted:
-            log(f"[cfharness deps] tiến trình khác đang cài đúng bộ phụ thuộc này ({key}) — chờ rồi dùng lại")
-            noted = True
-        time.sleep(2)
+    held: list[Any] = []
     try:
-        yield
+        for n in names:
+            h = _try_lock(d / f"{n}.lock")
+            if h is None:
+                break
+            held.append(h)
+        yield len(held) == len(names)
     finally:
-        _unlock(h)
+        for h in reversed(held):
+            _unlock(h)
+
+
+def _busy(cache: Path, names: list[str]) -> bool:
+    names = [n for n in names if (cache / "locks" / f"{n}.lock").exists()]
+    if not names:
+        return False
+    with _try_locks(cache, names) as free:
+        return not free
+
+
+def _wait_free(cache: Path, names: list[str], log: Callable[[str], None], done: Callable[[], bool] = lambda: False) -> None:
+    """Chờ các khoá rảnh hoặc `done()`. Người gọi KHÔNG được giữ slot tự xin (tránh khoá chéo với bên đang cài)."""
+    noted = False
+    while not done() and _busy(cache, names):
+        if not noted:
+            log("[cfharness deps] tiến trình khác đang cài cho thư mục/lockfile này — chờ rồi dùng lại")
+            noted = True
+        time.sleep(POLL_S)
 
 
 def _entry(cache: Path, key: str) -> Path:
@@ -203,16 +244,269 @@ def _touch(cache: Path, key: str, project: Path) -> None:
         mp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def _rename_retry(src: Path, dst: Path, tries: int = 8) -> None:
+def _rename_retry(src: Path, dst: Path, tries: int = 6) -> None:
     """Windows: rename thư mục lớn hay vướng tiến trình đang mở file (antivirus quét, node còn sót) → thử lại."""
     for i in range(tries):
         try:
             os.rename(src, dst)
             return
-        except OSError:
-            if i == tries - 1:
+        except OSError as e:
+            if i == tries - 1 or e.errno == errno.EXDEV:
                 raise
-            time.sleep(1.5 * (i + 1))
+            time.sleep(RENAME_WAIT_S * (i + 1))
+
+
+# ------------------------------------------------------------------------------------------------------------ thùng rác
+
+
+def _ignore_local_trash(project: Path) -> None:
+    """Để git bỏ qua `LOCAL_TRASH`. Trong worktree liên kết, `--git-path info/exclude` trỏ về `info/exclude` của repo CHÍNH (git không đọc
+    bản riêng theo worktree) nên mẫu không neo `/` — đúng cho mọi worktree và dự án ở thư mục con. Không bỏ qua được → OSError."""
+
+    def git(*a: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *a], cwd=project, capture_output=True, encoding="utf-8", errors="replace", timeout=30,
+                              **no_window_kwargs())
+
+    def ignored() -> bool:
+        return git("check-ignore", "-q", f"{LOCAL_TRASH}/x").returncode == 0
+
+    try:
+        r = git("rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+        if r.returncode != 0 or ignored():  # ngoài repo git, hoặc đã bỏ qua
+            if r.returncode != 0 and any((d / ".git").exists() for d in (project, *project.parents)):
+                raise OSError(f"git không đọc được repo: {r.stderr.strip()[:200]}")
+            return
+        ex = Path(r.stdout.strip())
+        ex.parent.mkdir(parents=True, exist_ok=True)
+        with ex.open("a+", encoding="utf-8") as f:
+            f.seek(0)
+            cur = f.read()
+            f.write(("" if not cur or cur.endswith("\n") else "\n") + f"{LOCAL_TRASH}/\n")
+        if not ignored():
+            raise OSError(f"git vẫn không bỏ qua {LOCAL_TRASH}/ (.gitignore của repo ghi đè info/exclude)")
+    except (FileNotFoundError, subprocess.SubprocessError) as e:
+        raise OSError(f"không chạy được git để bỏ qua {LOCAL_TRASH}/: {e}") from e
+
+
+def _write_owner(entry: Path, project: Path, state: str, created: float | None = None) -> None:
+    (entry / OWNER).write_text(json.dumps({"by": "cfharness", "state": state, "project": str(project),
+                                           "created": created or time.time()}, ensure_ascii=False), encoding="utf-8")
+
+
+def _read_owner(entry: Path) -> dict[str, Any] | None:
+    """`owner.json` hợp lệ của hub, hoặc None (mục lạ → không đụng)."""
+    try:
+        d = json.loads((entry / OWNER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and d.get("by") == "cfharness" else None
+
+
+def _to_trash(nm: Path, project: Path, cache: Path, state: str) -> Path:
+    """Rename `nm` vào một mục thùng rác mới; trả mục đó. Lỗi → OSError và `nm` còn nguyên chỗ cũ."""
+    if _same_volume(project, cache):
+        root = cache / TRASH
+    else:
+        _ignore_local_trash(project)
+        root = project / LOCAL_TRASH
+    entry = root / f"{time.time_ns()}-{os.getpid()}"
+    entry.mkdir(parents=True)
+    try:
+        _write_owner(entry, project, state)  # ghi TRƯỚC khi rename: chết giữa chừng vẫn biết mục này của ai
+        _rename_retry(nm, entry / "node_modules")
+    except BaseException:
+        _drop_entry(entry)
+        raise
+    return entry
+
+
+def _drop_entry(entry: Path) -> None:
+    """Bỏ một mục đã rỗng (không còn node_modules). Còn thứ khác → để nguyên."""
+    try:
+        if [e.name for e in os.scandir(entry)] == [OWNER]:
+            os.unlink(entry / OWNER)
+        os.rmdir(entry)
+        if entry.parent.name == LOCAL_TRASH:
+            os.rmdir(entry.parent)
+    except OSError:
+        pass
+
+
+def _trash_roots(project: Path, cache: Path) -> list[Path]:
+    return [r for r in (cache / TRASH, project / LOCAL_TRASH) if r.is_dir() and not _is_link(r)]
+
+
+def _trash_entries(root: Path) -> list[tuple[Path, dict[str, Any]]]:
+    out = []
+    if _is_link(root) or not root.is_dir():
+        return out
+    for e in sorted(root.iterdir()):
+        if _is_link(e) or not e.is_dir():
+            continue
+        o = _read_owner(e)
+        if o is not None:
+            out.append((e, o))
+    return out
+
+
+def _release_trash(project: Path, cache: Path) -> None:
+    """Cài/liên kết xong → mọi bản cũ của dự án này xoá được, rồi dọn ở nền. Gọi khi giữ khoá dự án."""
+    roots = _trash_roots(project, cache)
+    found = False
+    for root in roots:
+        for e, o in _trash_entries(root):
+            found = True
+            if o.get("state") == "held" and o.get("project") == str(project):
+                with contextlib.suppress(OSError):
+                    _write_owner(e, project, "disposable", o.get("created"))
+    if found:
+        _spawn_purge(cache, roots)
+
+
+def _spawn_purge(cache: Path, roots: list[Path]) -> None:
+    """Dọn ở tiến trình nền tách rời để `ensure` trả về ngay. cwd = cache: không giữ thư mục worktree (Windows không xoá được thư mục đang
+    là cwd). Bị kill cùng run cũng không sao: lần ensure/gc sau dọn tiếp."""
+    with contextlib.suppress(OSError):
+        subprocess.Popen([sys.executable, "-I", "-m", "cfharness.deps_cache", *map(str, roots)], cwd=cache, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, **detached_kwargs())
+
+
+def _is_reparse_link(st: os.stat_result) -> bool:
+    """symlink, junction hay reparse point nào khác TRỎ ĐI NƠI KHÁC (bit name-surrogate)."""
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_reparse_tag", 0) & 0x20000000)
+
+
+def _rm_tree(p: str, deadline: float) -> bool:
+    """Xoá `p`; liên kết thì gỡ chính nó, KHÔNG đi theo. File đang bị giữ / hết giờ → bỏ qua, trả False."""
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    is_dir = stat.S_ISDIR(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x10)
+    if not _is_reparse_link(st) and is_dir:
+        ok = True
+        try:
+            with os.scandir(p) as it:
+                names = [e.path for e in it]
+        except OSError:
+            return False
+        for x in names:
+            if time.monotonic() > deadline:
+                return False
+            ok = _rm_tree(x, deadline) and ok
+        if not ok:
+            return False
+    remove = os.rmdir if is_dir and not stat.S_ISLNK(st.st_mode) or (IS_WINDOWS and is_dir) else os.unlink
+    try:
+        remove(p)
+    except OSError:
+        # Windows: cờ chỉ-đọc. Bỏ qua liên kết (chmod đi theo) và hardlink (pnpm: cờ dùng chung với file gốc trong kho)
+        if not IS_WINDOWS or _is_reparse_link(st) or (not is_dir and st.st_nlink > 1):
+            return False
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            remove(p)
+        except OSError:
+            return False
+    return True
+
+
+def purge_trash(roots: list[Path], *, max_s: float = 900.0) -> dict[str, int]:
+    """Xoá mục thùng rác CỦA HUB đã `disposable` (hoặc `held` quá `HELD_DAYS`). Một tiến trình dọn mỗi thùng; làm dở thì lần sau tiếp."""
+    from .slots import _try_lock, _unlock
+
+    deadline = time.monotonic() + max_s
+    removed = left = 0
+    for root in map(Path, roots):
+        if _is_link(root) or not root.is_dir():
+            continue
+        try:
+            lock = _try_lock(root / ".lock")
+        except OSError:
+            lock = None
+        if lock is None:
+            left += len(_trash_entries(root))
+            continue
+        try:
+            tried: set[Path] = set()
+            while todo := [x for x in _trash_entries(root) if x[0] not in tried]:  # mục mới thêm trong lúc dọn cũng được dọn
+                for e, o in todo:
+                    tried.add(e)
+                    created = o.get("created") if isinstance(o.get("created"), (int, float)) else time.time()
+                    if o.get("state") != "disposable" and time.time() - created < HELD_DAYS * 86400:
+                        left += 1
+                        continue
+                    nm = os.path.abspath(e / "node_modules")
+                    if IS_WINDOWS and not nm.startswith("\\\\"):
+                        nm = "\\\\?\\" + nm  # đường dẫn dài hơn 260 ký tự
+                    if _rm_tree(nm, deadline):
+                        _drop_entry(e)
+                    if e.exists():
+                        left += 1
+                    else:
+                        removed += 1
+        finally:
+            _unlock(lock)
+        if root.name == LOCAL_TRASH and not left:
+            with contextlib.suppress(OSError):
+                os.unlink(root / ".lock")
+                os.rmdir(root)
+    return {"removed": removed, "left": left}
+
+
+# ------------------------------------------------------------------------------------------------------------ bản cài dở / khớp lockfile
+
+
+def _marker(cache: Path, project: Path) -> Path:
+    """Dấu "hub đang/đã cài dở trong dự án này" — còn lại khi cài lỗi hoặc tiến trình bị kill."""
+    return cache / "locks" / f"{_project_name(project)}.json"
+
+
+def _install_finished(nm: Path) -> bool:
+    """npm ≥ 7 / yarn / pnpm ghi file này ở bước cuối của một lần cài xong."""
+    return any((nm / n).is_file() for n in (".package-lock.json", ".yarn-integrity", ".modules.yaml"))
+
+
+def _read_marker(project: Path, cache: Path) -> dict[str, Any]:
+    try:
+        d = json.loads(_marker(cache, project).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _is_partial(project: Path, cache: Path) -> bool:
+    return _marker(cache, project).is_file() and not _install_finished(project / "node_modules")
+
+
+def matches_lockfile(project: Path, lockfile: str) -> bool | None:
+    """`node_modules` riêng có đúng phiên bản trong lockfile không, theo `node_modules/.package-lock.json` (npm ≥ 7). None = không biết."""
+    try:
+        have = json.loads((project / "node_modules" / ".package-lock.json").read_text(encoding="utf-8"))["packages"]
+        want = {k: v for k, v in json.loads((project / lockfile).read_text(encoding="utf-8"))["packages"].items() if k}
+        if any(k not in want or want[k].get("version") != v.get("version") for k, v in have.items() if k):
+            return False
+        return all(k in have or v.get("optional") or v.get("devOptional") or v.get("peer") for k, v in want.items())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _own_result(project: Path, cache: Path, lockfile: str) -> dict[str, Any]:
+    """Kết quả khi dự án có `node_modules` riêng và không có `--replace`."""
+    if _is_partial(project, cache):
+        old = _read_marker(project, cache).get("moved_aside")
+        return {"action": "incomplete", "ok": False,
+                "note": "node_modules là bản cài dở của lần `deps ensure` trước (lỗi hoặc bị ngắt) — chạy lại với --replace; "
+                        "không tự đổi tên node_modules trong repo" + (f". Bản cũ hơn: {old}" if old else "")}
+    with contextlib.suppress(OSError):
+        _marker(cache, project).unlink()
+    m = matches_lockfile(project, lockfile)
+    note = "thư mục đã có node_modules riêng — giữ nguyên"
+    note += (", đã khớp lockfile, không cần làm gì thêm" if m else ", KHÔNG khớp lockfile (--replace để thay bằng bản đúng)" if m is False
+             else " (chỉ dùng --replace khi nó không khớp lockfile hoặc bị hỏng)")
+    return {"action": "own", "matches_lockfile": m, "note": note}
 
 
 def status(project: str | Path, config: Any = None) -> dict[str, Any]:
@@ -239,10 +533,85 @@ def status(project: str | Path, config: Any = None) -> dict[str, Any]:
     return out
 
 
+def _state(nm: Path) -> str:
+    return "link" if _is_link(nm) else "dir" if nm.exists() else "none"
+
+
+def _spawn(argv: list[str], cwd: Path, env: dict[str, str] | None) -> int:
+    from .slots import resolve_argv
+
+    return subprocess.call(resolve_argv(argv), cwd=str(cwd), env=env, **no_window_kwargs())
+
+
+def _store(nm: Path, cache: Path, key: str, meta: dict[str, Any]) -> None:
+    """Chuyển bản vừa cài vào cache. Lỗi → OSError, `node_modules` ở lại (hoặc được đưa về) dự án."""
+    stage = cache / f"{key}.tmp-{os.getpid()}"
+    if stage.exists():
+        shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
+    try:
+        _rename_retry(nm, stage / "node_modules")
+        (stage / META).write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        _rename_retry(stage, _entry(cache, key))
+    except OSError:
+        if (stage / "node_modules").is_dir():
+            _rename_retry(stage / "node_modules", nm)  # lỗi nữa → ném, KHÔNG xoá stage: bản cài còn ở đó
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
+class _Swap:
+    """Gỡ `node_modules` hiện tại ra khỏi dự án và trả lại nếu việc thay thế không xong. Dùng khi giữ khoá dự án."""
+
+    def __init__(self, project: Path, cache: Path, log: Callable[[str], None]) -> None:
+        self.project, self.cache, self.log = project, cache, log
+        self.nm = project / "node_modules"
+        self.entry: Path | None = None
+
+    def take_out(self) -> None:
+        if _is_link(self.nm):
+            self.log(f"[cfharness deps] gỡ liên kết node_modules cũ ({os.path.realpath(self.nm)}) — lockfile đã khác")
+            _unlink(self.nm)
+        elif self.nm.exists() and _is_partial(self.project, self.cache):  # bản dở của lần trước: bỏ hẳn, giữ bản cũ thật của lần đó
+            _to_trash(self.nm, self.project, self.cache, "disposable")
+            old = Path(str(_read_marker(self.project, self.cache).get("moved_aside") or ".")).parent
+            if any((e, o.get("state")) == (old, "held") for r in _trash_roots(self.project, self.cache) for e, o in _trash_entries(r)):
+                self.entry = old
+        elif self.nm.exists():
+            self.entry = _to_trash(self.nm, self.project, self.cache, "held")
+            self.log(f"[cfharness deps] đã chuyển node_modules cũ ra {self.entry / 'node_modules'} (tự xoá sau khi thay xong)")
+
+    def put_back(self) -> bool:
+        """Đưa bản cũ về; bản cài dở vào thùng rác. False = không có gì để trả, hoặc không trả được (đã báo vị trí)."""
+        if self.entry is None:
+            return False
+        try:
+            if _is_link(self.nm):
+                _unlink(self.nm)
+            elif self.nm.exists():
+                _to_trash(self.nm, self.project, self.cache, "disposable")
+            _rename_retry(self.entry / "node_modules", self.nm)
+        except OSError as e:
+            self.log(f"[cfharness deps] không đưa được node_modules cũ về ({e}) — bản cũ ở {self.entry / 'node_modules'}, "
+                     f"giữ {HELD_DAYS:.0f} ngày")
+            return False
+        _drop_entry(self.entry)
+        self.entry = None
+        self.log("[cfharness deps] đã đưa node_modules cũ về chỗ cũ")
+        _spawn_purge(self.cache, _trash_roots(self.project, self.cache))
+        return True
+
+    def info(self) -> dict[str, Any]:
+        return {"moved_aside": str(self.entry / "node_modules")} if self.entry else {}
+
+
 def ensure(project: str | Path, *, config: Any = None, home: Path | None = None, replace: bool = False,
            log: Callable[[str], None] | None = None, run: Callable[[list[str], Path], int] | None = None) -> dict[str, Any]:
     """Đảm bảo `<project>/node_modules` khớp lockfile hiện tại, dùng cache khi được. Trả dict kết quả (`action`: linked | installed
-    | already | own | local). Lỗi cài → `ok=False` (node_modules cài dở để nguyên cho agent xem log)."""
+    | already | own | local | install_failed | incomplete | busy). `run` = hàm cài thay cho slot + npm (test).
+
+    Lỗi cài → `ok=False`: có bản cũ (`replace`) thì đưa bản cũ về (`restored`), không thì để bản cài dở lại và lần sau báo `incomplete`.
+    `busy` = node_modules đang bị tiến trình khác giữ hoặc không có chỗ an toàn để chuyển — chưa thay đổi gì."""
     log = log or (lambda s: print(s, file=sys.stderr, flush=True))
     project = Path(project).resolve()
     cache = cache_dir(config)
@@ -257,63 +626,143 @@ def ensure(project: str | Path, *, config: Any = None, home: Path | None = None,
     why = uncacheable(project, lf)
     key = None if why else deps_key(project, lf)
     out.update(lockfile=lf, key=key)
+    if key and not _same_volume(project, cache):
+        why, key = "cache khác ổ đĩa", None
     target = _entry(cache, key) / "node_modules" if key else None
+    pname = _project_name(project)
+    names = [pname, *([key] if key else [])]
 
-    if _is_link(nm):
-        if target is not None and _real(nm) == _real(target) and _ready(cache, key):  # type: ignore[arg-type]
+    def ready() -> bool:
+        return key is not None and _ready(cache, key)
+
+    def busy(e: OSError) -> dict[str, Any]:
+        note = f"không chuyển được node_modules cũ ra ngoài ({e}) — chưa thay đổi gì; dừng dev server/test đang dùng nó rồi chạy lại"
+        return {**out, "action": "busy", "ok": False, "note": note[:600]}
+
+    while True:
+        st = _state(nm)
+        if st == "link" and target is not None and ready() and _real(nm) == _real(target):
             _touch(cache, key, project)  # type: ignore[arg-type]
             return {**out, "action": "already", "target": str(target)}
-        log(f"[cfharness deps] gỡ liên kết node_modules cũ ({os.path.realpath(nm)}) — lockfile đã khác")
-        _unlink(nm)
-    elif nm.exists():
-        if not replace:
-            return {**out, "action": "own", "note": "thư mục đã có node_modules riêng — giữ nguyên (thêm --replace để bỏ nó và dùng cache)"}
-        aside = project / f"node_modules.old-{os.getpid()}-{int(time.time())}"
-        _rename_retry(nm, aside)
-        log(f"[cfharness deps] đã chuyển node_modules riêng sang {aside.name} (tự xoá được khi không cần)")
-        out["moved_aside"] = str(aside)
+        if _busy(cache, [pname]):  # một ensure khác đang làm trong chính thư mục này: node_modules có thể đang dở
+            _wait_free(cache, [pname], log)
+            continue
+        if st == "dir" and not replace:
+            return {**out, **_own_result(project, cache, lf)}
 
-    run = run or _default_run(config, home, log)
-    if key is None or target is None:
-        log(f"[cfharness deps] không dùng cache ({why}) — cài tại chỗ")
-        rc = run(install_argv(lf), project)
-        return {**out, "action": "local", "reason": why, "ok": rc == 0, "exit_code": rc}
-    cache.mkdir(parents=True, exist_ok=True)
-    if not _same_volume(project, cache):
-        log(f"[cfharness deps] cache {cache} khác ổ đĩa với {project} — cài tại chỗ (đặt workspace.deps_cache.dir cùng ổ để dùng cache)")
-        rc = run(install_argv(lf), project)
-        return {**out, "action": "local", "reason": "cache khác ổ đĩa", "ok": rc == 0, "exit_code": rc}
+        if ready():
+            with _try_locks(cache, [pname]) as got:
+                if not got or _state(nm) != st:
+                    continue
+                swap = _Swap(project, cache, log)
+                try:
+                    swap.take_out()
+                except OSError as e:
+                    return busy(e)
+                try:
+                    linked = _link(project, cache, key, log)  # type: ignore[arg-type]
+                except BaseException:
+                    swap.put_back()
+                    raise
+                if not linked:  # mục cache vừa bị gc
+                    swap.put_back()
+                    continue
+                _finish(project, cache)
+                return {**out, "action": "linked", "target": str(target), **swap.info()}
 
-    with _key_lock(cache, key, log):
-        if not _ready(cache, key):
-            t0 = time.monotonic()
-            log(f"[cfharness deps] chưa có bản cài cho lockfile này ({key}) — {' '.join(install_argv(lf))} trong {project}")
-            rc = run(install_argv(lf), project)
-            if rc != 0:
-                return {**out, "action": "install_failed", "ok": False, "exit_code": rc}
-            stage = cache / f"{key}.tmp-{os.getpid()}"
-            if stage.exists():
-                shutil.rmtree(stage, ignore_errors=True)
-            stage.mkdir(parents=True)
-            try:
-                _rename_retry(nm, stage / "node_modules")
-            except OSError as e:
-                shutil.rmtree(stage, ignore_errors=True)
-                log(f"[cfharness deps] không chuyển được node_modules vào cache ({e}) — giữ bản cài tại chỗ")
-                return {**out, "action": "local", "reason": f"không chuyển vào cache: {e}"[:200], "ok": True}
-            meta = {"key": key, "lockfile": lf, "node": node_version(), "created": time.time(), "last_used": time.time(),
-                    "source": str(project), "install_s": round(time.monotonic() - t0, 1), "links": []}
-            (stage / META).write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-            _rename_retry(stage, _entry(cache, key))
-            out["installed"] = True
-        _make_link(target, nm)
-        _ensure_ignored(project)
-        _touch(cache, key, project)
-    return {**out, "action": "installed" if out.get("installed") else "linked", "target": str(target)}
+        if _busy(cache, names):
+            _wait_free(cache, names, log, ready)
+            continue
+        from .slots import SlotCancelled
+
+        try:
+            with contextlib.ExitStack() as slot:
+                env = slot.enter_context(_slot(config, home, install_argv(lf), project, log, ready)) if run is None else None
+                with _try_locks(cache, names) as got:
+                    if not got or ready() or _state(nm) != st:
+                        continue
+                    if key is None:
+                        log(f"[cfharness deps] không dùng cache ({why}) — cài tại chỗ")
+                        if why == "cache khác ổ đĩa":
+                            log(f"[cfharness deps] đặt workspace.deps_cache.dir cùng ổ với {project} để dùng cache")
+                    swap = _Swap(project, cache, log)
+                    try:
+                        swap.take_out()
+                    except OSError as e:
+                        return busy(e)
+                    try:
+                        r = _install(project, cache, key, lf, swap, log, (lambda a, c: _spawn(a, c, env)) if run is None else run,
+                                     slot.close)
+                    except BaseException:
+                        if swap.put_back():
+                            _marker(cache, project).unlink(missing_ok=True)
+                        raise
+                    if key is None:
+                        r.update(action="local", reason=why)
+                    return {**out, **r, **swap.info()}
+        except SlotCancelled:
+            continue
 
 
-def _default_run(config: Any, home: Path | None, log: Callable[[str], None]) -> Callable[[list[str], Path], int]:
-    """Cài trong một slot nặng (dùng chung với `cfharness slot run`)."""
+def _link(project: Path, cache: Path, key: str, log: Callable[[str], None]) -> bool:
+    """Liên kết `node_modules` tới mục cache (giữ khoá-cache quanh việc ghi meta). False = mục không còn."""
+    while True:
+        with _try_locks(cache, [key]) as got:
+            if got:
+                if not _ready(cache, key):
+                    return False
+                _make_link(_entry(cache, key) / "node_modules", project / "node_modules")
+                _ensure_ignored(project)
+                _touch(cache, key, project)
+                return True
+        _wait_free(cache, [key], log)
+
+
+def _finish(project: Path, cache: Path) -> None:
+    _marker(cache, project).unlink(missing_ok=True)
+    _release_trash(project, cache)
+
+
+def _install(project: Path, cache: Path, key: str | None, lf: str, swap: _Swap, log: Callable[[str], None],
+             run: Callable[[list[str], Path], int], release_slot: Callable[[], None]) -> dict[str, Any]:
+    """Cài trong dự án rồi đưa vào cache (`key` None = để tại chỗ). Gọi khi giữ khoá dự án + khoá-cache và một slot; slot trả ngay
+    khi lệnh cài xong."""
+    nm, argv = project / "node_modules", install_argv(lf)
+    mark = _marker(cache, project)
+    mark.write_text(json.dumps({"project": str(project), "key": key, "started": time.time(), **swap.info()}, ensure_ascii=False),
+                    encoding="utf-8")
+    t0 = time.monotonic()
+    log(f"[cfharness deps] {f'chưa có bản cài cho lockfile này ({key}) — ' if key else ''}{' '.join(argv)} trong {project}")
+    rc = run(argv, project)
+    release_slot()
+    if rc != 0:
+        restored = swap.put_back()
+        if restored or not nm.exists():
+            mark.unlink(missing_ok=True)
+        return {"action": "install_failed", "ok": False, "exit_code": rc, "restored": restored}
+    if key is None:
+        _finish(project, cache)
+        return {"ok": True, "exit_code": rc}
+    try:
+        _store(nm, cache, key, {"key": key, "lockfile": lf, "node": node_version(), "created": time.time(), "last_used": time.time(),
+                                "source": str(project), "install_s": round(time.monotonic() - t0, 1), "links": []})
+    except OSError as e:
+        if not nm.exists():
+            raise
+        log(f"[cfharness deps] không chuyển được node_modules vào cache ({e}) — giữ bản cài tại chỗ")
+        _finish(project, cache)
+        return {"action": "local", "reason": f"không chuyển vào cache: {e}"[:200], "ok": True}
+    target = _entry(cache, key) / "node_modules"
+    _make_link(target, nm)
+    _ensure_ignored(project)
+    _touch(cache, key, project)
+    _finish(project, cache)
+    return {"action": "installed", "installed": True, "target": str(target)}
+
+
+def _slot(config: Any, home: Path | None, argv: list[str], project: Path, log: Callable[[str], None],
+          cancel: Callable[[], bool]) -> contextlib.AbstractContextManager[dict[str, str]]:
+    """Một slot nặng (dùng chung với `cfharness slot run`); rời hàng chờ khi cache đã có bản cài."""
     from . import slots
     from .paths import resolve_home
 
@@ -321,11 +770,7 @@ def _default_run(config: Any, home: Path | None, log: Callable[[str], None]) -> 
     if config is not None:
         with contextlib.suppress(KeyError):
             n = config.get("workspace.heavy.slots") or n
-
-    def _run(argv: list[str], cwd: Path) -> int:
-        return slots.run(home or resolve_home(), n, argv, cwd=str(cwd), log=log)
-
-    return _run
+    return slots.session(home or resolve_home(), n, label=" ".join(argv), cwd=str(project), log=log, cancel=cancel, poll_s=POLL_S)
 
 
 def detach(project: str | Path) -> dict[str, Any]:
@@ -376,4 +821,10 @@ def gc(config: Any = None, *, older_than_days: float = 14.0, dry_run: bool = Fal
             except OSError:
                 continue
             shutil.rmtree(trash, ignore_errors=True)
-    return {"removed": removed, "kept": kept, "dry_run": dry_run}
+    root = cache_dir(config) / TRASH
+    trash_r = {"removed": 0, "left": len(_trash_entries(root))} if dry_run else purge_trash([root])
+    return {"removed": removed, "kept": kept, "trash": trash_r, "dry_run": dry_run}
+
+
+if __name__ == "__main__":  # tiến trình dọn nền (`_spawn_purge`)
+    purge_trash([Path(a) for a in sys.argv[1:]])

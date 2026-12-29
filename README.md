@@ -281,6 +281,7 @@ Nhiều agent chạy song song trên một máy hay cùng `npm ci`/build một l
 
 ```bash
 cfharness deps ensure .          # node_modules khớp lockfile: nối tới bản cài trong cache, chưa có thì cài một lần rồi cache
+cfharness deps ensure . --replace  # node_modules riêng không khớp/cài dở: thay bản đúng; bản cũ ra ngoài repo rồi tự xoá, cài lỗi thì trả lại
 cfharness deps status --all      # các bản cài trong cache (~/.cache/cfharness-deps, đổi: workspace.deps_cache.dir — cùng ổ với worktree)
 cfharness deps gc                # xoá bản cài không còn worktree dùng và lâu không dùng (mặc định 14 ngày)
 cfharness slot run -- npm run build   # chờ slot trống rồi chạy (tối đa workspace.heavy.slots lệnh nặng cùng lúc, mặc định 2)
