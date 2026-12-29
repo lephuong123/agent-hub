@@ -27,6 +27,8 @@ import functools
 import os
 from pathlib import Path
 
+from .guard.pathmemo import realpath
+
 RULE = "claude_credentials"
 REASON = "agent không được đọc cấu hình/đăng nhập của Claude Code (~/.claude.json, .credentials.json — có thể chứa secret MCP, token OAuth)"
 JSON_NAME = ".claude.json"
@@ -104,7 +106,7 @@ def is_secret(path: str, home: str | Path | None = None, env: dict[str, str] | N
         return False
     cands = {_canon(path)}
     try:
-        cands.add(_canon(os.path.realpath(path)))
+        cands.add(_canon(realpath(path)))
     except (OSError, ValueError):
         pass
     e = os.environ if env is None else env

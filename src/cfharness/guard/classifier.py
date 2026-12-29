@@ -34,7 +34,7 @@ from typing import Any, Callable
 
 from .. import names as _names
 from ..oscompat import IS_WINDOWS, no_window_kwargs
-from . import shell
+from . import pathmemo, shell
 from ..browser import CHROME_SERVER
 from .policy import Policy, ProtectedResource, canon_path, fold_path
 
@@ -462,6 +462,11 @@ def _sed_print_only(args: list[shell.Word]) -> bool:
 
 
 def classify(tool_name: str, tool_input: dict[str, Any] | None, ctx: GuardContext) -> Verdict:
+    with pathmemo.scope():  # mỗi đường dẫn chỉ hỏi realpath một lần cho MỘT lệnh
+        return _classify_scoped(tool_name, tool_input, ctx)
+
+
+def _classify_scoped(tool_name: str, tool_input: dict[str, Any] | None, ctx: GuardContext) -> Verdict:
     v = _classify(tool_name, tool_input, ctx)
     if ctx.local_only and v.rule == "nested_claude":  # PR5 §5.3 — trust full không gỡ (TRUST_NEVER_RULES/STICKY_FORBIDDEN_RULES)
         return Verdict("destructive", "nested_claude_local_only", "hub", NESTED_LOCAL_ONLY_REASON, v.targets, v.protected_id, forbidden=True, net_urls=v.net_urls)
@@ -733,11 +738,11 @@ def _real(p: str) -> str:
         if not _WIN_ABS.match(q):
             return q  # `/dev/null`, `/data/x` (gốc MSYS) — không có trên ổ đĩa theo dạng này
         try:
-            return canon_path(os.path.realpath(q))
+            return canon_path(pathmemo.realpath(q))
         except (OSError, ValueError):
             return q
     try:
-        return os.path.realpath(p)
+        return pathmemo.realpath(p)
     except OSError:
         return p
 
@@ -1137,13 +1142,14 @@ def protected_path(ctx: GuardContext, p: str, op: str) -> ProtectedResource | No
                     rel = [x.lower() for x in rel]
                 if not (len(rel) >= 3 and rel[0] == "agents" and rel[2] == "workspaces"):
                     return ProtectedResource("hub-home", "hub", h, note="dữ liệu nội bộ HUB_HOME (chỉ daemon ghi)", builtin=True)
-        for d in _python_env_dirs():
+        for d in pathmemo.memo("python_env_dirs", _python_env_dirs):
             if _under(cand, d):
                 return ProtectedResource("hub-python-env", "path", d, note="môi trường Python chạy hub/hook", builtin=True)
         z = exec_zone(cand)
         if z is not None:  # R2-1: vùng thực thi ngoài sandbox (PATH, venv, /opt/homebrew, repo hub, dotfile)
             return ProtectedResource("exec-zone", "path", z, note="vùng thực thi ngoài sandbox (R2-1)", builtin=True)
-        for d in _persistence_dirs(canon_path(str(pol.user_home))):
+        uh = canon_path(str(pol.user_home))
+        for d in pathmemo.memo(("persistence_dirs", uh), lambda: _persistence_dirs(uh)):
             if _under(cand, d):
                 return ProtectedResource("persistence", "path", d, note="cơ chế chạy trễ ngoài sandbox (V2-N2)", builtin=True)
         parts = canon_path(cand).split("/")
@@ -1164,7 +1170,7 @@ def exec_zone(p: str) -> str | None:
     try:
         from .runtime import executable_zones
 
-        zones = executable_zones()
+        zones = pathmemo.memo("executable_zones", executable_zones)
     except Exception:  # best-effort: không dò được vùng thực thi → không coi là vùng thực thi (luật khác vẫn áp)  # pragma: no cover
         return None
     for c in {p, _real(p)}:

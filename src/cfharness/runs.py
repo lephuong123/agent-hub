@@ -929,11 +929,13 @@ class RunManager:
             settings["sandbox"] = {**settings["sandbox"], "network": net}
         # hardening H-11 (FR-RT-17): hook QUAN SÁT fail-OPEN (PostToolUse/UserPromptSubmit/Stop) — hàm riêng, không đụng
         # phần guard (fail-closed) của settings; tắt bằng runtime.claude.observe_hooks.enabled=false
+        from .guard.locks import repo_lock_mode
         from .observe_hook import add_observe_hooks
 
         settings, observe_events = add_observe_hooks(
             settings, run_id=run_id, socket_path=str(hub.paths.socket), hub_home=str(hub.paths.home),
             python=str(guard_cfg.get("python") or sys.executable), cfg=claude_cfg.get("observe_hooks"), python_cmd=gr.bash_python(guard_cfg),
+            post_tool_async=repo_lock_mode(hub.config) != "files",
         )
         settings_path = rt_dir / "settings.json"
         _write_json_0600(settings_path, settings)

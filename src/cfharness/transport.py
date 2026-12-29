@@ -9,14 +9,16 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import socket
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from .oscompat import IS_WINDOWS
+
+if TYPE_CHECKING:  # hook chạy ở mỗi tool call: import asyncio tốn hơn nửa thời gian khởi động của hook
+    import asyncio
 
 LOOPBACK = "127.0.0.1"
 
@@ -56,6 +58,8 @@ def connect(path: str | os.PathLike[str], timeout: float | None) -> socket.socke
 
 
 async def open_connection(path: str | os.PathLike[str], limit: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    import asyncio
+
     if IS_WINDOWS:
         try:
             host, port = read_endpoint(path)
@@ -68,6 +72,8 @@ async def open_connection(path: str | os.PathLike[str], limit: int) -> tuple[asy
 async def start_server(cb: Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]],
                        path: str | os.PathLike[str], limit: int) -> Any:
     """Server của daemon. POSIX: Unix socket 0600 (umask 0177). Windows: TCP 127.0.0.1:<ngẫu nhiên> + file endpoint."""
+    import asyncio
+
     if IS_WINDOWS:
         server = await asyncio.start_server(cb, host=LOOPBACK, port=0, limit=limit)
         write_endpoint(path, server.sockets[0].getsockname()[1])
