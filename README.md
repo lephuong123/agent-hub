@@ -288,7 +288,7 @@ cfharness slot status
 ```
 
 Guard từ chối lệnh nặng (cài phụ thuộc, build, test có coverage) không đi qua `slot run`, và `npm install/ci/…` trong thư mục có
-`node_modules` dùng chung (đổi phụ thuộc: `npm install <gói> --package-lock-only` rồi `deps ensure` lại). Tắt: `workspace.heavy.enforce false`.
+`node_modules` dùng chung. Slot cấp theo thứ tự đến trước, mỗi run giữ tối đa một slot; test vài file không cần bọc slot (đổi phụ thuộc: `npm install <gói> --package-lock-only` rồi `deps ensure` lại). Tắt: `workspace.heavy.enforce false`.
 
 ## Bố cục `HUB_HOME`
 

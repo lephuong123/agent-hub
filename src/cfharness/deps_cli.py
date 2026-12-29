@@ -43,7 +43,7 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     r = ss.add_parser("run", help="chạy lệnh khi có slot trống (workspace.heavy.slots); hết slot thì chờ", parents=[common])
     r.add_argument("argv", nargs=argparse.REMAINDER, help="-- <lệnh> [đối số…]")
     r.set_defaults(fn=cmd_slot_run)
-    sst = ss.add_parser("status", help="slot đang bị giữ: pid, lệnh, thư mục, từ lúc nào", parents=[common])
+    sst = ss.add_parser("status", help="slot đang bị giữ (pid, lệnh, thư mục, từ lúc nào) và hàng chờ", parents=[common])
     sst.set_defaults(fn=cmd_slot_status)
 
 
@@ -137,5 +137,8 @@ def cmd_slot_status(ctx: Any) -> int:
     hs = slots.holders(ctx.paths.home, n)
     lines = [f"{len(hs)}/{n} slot nặng đang bận"] + [f"  #{h['slot']} pid {h.get('pid', '?')} từ {h.get('since', '?')} · "
                                                      f"{str(h.get('label') or '')[:100]} · {h.get('cwd', '')}" for h in hs]
-    ctx.out({"slots": n, "busy": hs}, "\n".join(lines))
+    ws = slots.waiters(ctx.paths.home)
+    lines += [f"{len(ws)} lệnh đang chờ (đến trước ở trên)"] if ws else []
+    lines += [f"  {k}. pid {w['pid']} · run {w['run'] or '-'}" for k, w in enumerate(ws, 1)]
+    ctx.out({"slots": n, "busy": hs, "waiting": ws}, "\n".join(lines))
     return 0

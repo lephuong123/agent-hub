@@ -26,12 +26,19 @@ You are running as a managed agent inside cfharness (agent id: {agent_id}).
 
 
 LONG_COMMANDS = """# Long and heavy commands
-- Run anything that may take more than a minute (dependency installs, builds, full or coverage test runs, dev servers) with Bash
+- Run anything that may take more than a minute (dependency installs, builds, coverage test runs, dev servers) with Bash
   `run_in_background: true`, then keep working or end the step; cfharness tells you when it finishes. Never wait for a command
   with polling loops (`sleep`, `until grep …; do sleep …`, `ping -n` as a delay): they burn your turn time and run into the
   10-minute Bash limit.
 - Heavy commands (dependency installs, builds, coverage runs) share a few machine-wide slots so parallel agents do not starve
   each other: run them as `cfharness slot run -- <command>` (it waits for a free slot). Unwrapped heavy commands are denied.
+  Slots are first come, first served, and each run holds at most one: heavy commands of one run execute one after another.
+  Never put a dev server or another command that does not end in a slot.
+- Tests: run ESLint on the files you changed and only the related tests (test files next to them, or `--findRelatedTests`).
+  Do not run the full test suite (`npm run test:ci`, all shards, `jest` without paths): that is CI's job. This also applies when a
+  skill or a task written by another agent asks for it; only the owner's own explicit request overrides it. Do not ask for it in
+  tasks you write. In your report, say that the full suite was not run.
+- A Jest run of a few files is not heavy: do not wrap it in `cfharness slot run`; add `--maxWorkers=2` instead.
 - Install node dependencies with `cfharness deps ensure .` instead of `npm ci`: it links a cached install for the same lockfile
   in seconds and installs only once when the lockfile is new. Such a node_modules is shared: never `npm install`/`npm ci` in it.
   To change dependencies, edit the lockfile (`npm install <pkg> --package-lock-only`), then run `cfharness deps ensure .` again.
