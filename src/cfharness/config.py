@@ -39,6 +39,9 @@ DEFAULTS: dict[str, Any] = {
         # việc nền của hub (review học, eval, curator) nhường slot cho việc của người đang chờ slot, tối đa chừng này giây kể từ lúc
         # xếp hàng rồi được xử lý như việc thường; 0 = không nhường. Chỉ có tác dụng khi hub có trần đồng thời
         "background_yield_max_s": 3600,
+        # run đã xong lượt, chỉ còn chờ lệnh nền của chính nó (build, test…) không tính vào max_concurrent_runs — tối đa chừng này run
+        # cùng lúc (tổng run sống ≤ max_concurrent_runs + số này); 0 = luôn tính
+        "parked_runs_max": 2,
     },
     "runs": {
         # ngân sách mặc định cho một run khi agent không khai báo (null = không truyền --max-budget-usd)
@@ -1437,6 +1440,9 @@ def validate_setting(key: str, value: Any) -> None:
     elif key == "hub.background_yield_max_s":
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise ValueError("hub.background_yield_max_s phải là số nguyên ≥ 0 (giây; 0 = việc nền không nhường slot)")
+    elif key == "hub.parked_runs_max":
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError("hub.parked_runs_max phải là số nguyên ≥ 0 (0 = run chỉ chờ lệnh nền vẫn chiếm slot)")
     elif key == "runtime.kind":
         if value not in ("claude", "fake"):
             raise ValueError("runtime.kind chỉ nhận 'claude' hoặc 'fake'")

@@ -10,6 +10,7 @@ Dispatcher: hàng đợi FIFO; một run được khởi chạy khi
   (c) số run đang chạy của agent < `limits.max_concurrent_runs` của agent, (d) agent không `paused`.
 Việc nền (`learning.review.is_background`: review học, eval, curator…) NHƯỜNG slot toàn hub cho việc của người: xét sau mọi run khác và
 không khởi chạy khi còn task chờ slot (`queue_wait=yield_to_work`), tối đa `hub.background_yield_max_s`.
+Run ĐỖ (`is_parked`: lượt đã xong, chỉ chờ lệnh nền của chính nó) nhả slot toàn hub, tối đa `hub.parked_runs_max` run cùng lúc.
 M3: run gắn task/team (`task_id`, `team_id`, `run_opts`: json_schema/read_only/hub_self/…), điều tiết theo rate limit
 (FR-RT-16: gần ngưỡng → đồng thời còn `ratelimit.throttle_concurrency`), ngân sách ngày hub/team/agent (FR-OB-03),
 khoá theo GỐC REPO + checkpoint trước run + diff sau run (FR-RT-12, `workspace.py`), heartbeat/lease (FR-TK-06),
@@ -117,6 +118,9 @@ class ActiveRun:
     # run làm việc nạp MCP của cấu hình claude tài khoản (bỏ --strict-mcp-config — plan-mcp-claude-native PR7)
     open_mcp: bool = False
     provider: str = "cloud"  # plan-local-models PR2: trần đồng thời/throttle theo provider
+    streaming: bool = False  # đang đọc stdout của tiến trình (ngoài khoảng này trạng thái lượt/việc nền của adapter không còn đúng)
+    stream_gap: bool = False  # mất một dòng stdout → không chắc lượt đã đóng, tới `result` kế tiếp
+    was_parked: bool = False  # `is_parked` ở event trước (chỉ để biết lúc đổi trạng thái)
 
 
 class RunManager:
@@ -233,6 +237,41 @@ class RunManager:
         queued = sum(1 for rid in self.queue if (r := self.store.get_run(rid)) and r["agent_id"] == agent_id and not self._yields(r, ymax))
         return queued + self.running_count(agent_id)
 
+    # ------------------------------------------------------------------ run đỗ: chỉ chờ lệnh nền của chính nó
+    @staticmethod
+    def is_parked(ar: ActiveRun) -> bool:
+        """Lượt đã kết thúc thành công, tiến trình chỉ còn chờ lệnh nền. Tính từ trạng thái sống nên CLI mở lượt mới là hết đỗ ngay.
+        Không chắc (runtime khác, mất dòng, việc nền lạ, chờ duyệt, steer chưa nhận, đang dừng) → không đỗ."""
+        h = ar.handle
+        if h is None or not ar.streaming or ar.stream_gap or ar.holds or ar.pause_approval_id or ar.timed_out or ar.crashed:
+            return False
+        return (not h.stop_requested and not h.internal.get("steer_pending") and (ar.result or {}).get("outcome") == "completed"
+                and getattr(h.adapter, "waiting_for_shell_jobs", False) is True)
+
+    def parked(self) -> list[str]:
+        return [a.run_id for a in self.active.values() if self.is_parked(a)]
+
+    def _parked_slots(self) -> int:
+        """Số slot toàn hub mà run đỗ đang nhả (≤ `hub.parked_runs_max`; 0 = tắt) → tổng run sống ≤ trần + số này."""
+        try:
+            cap = int(self.hub.config.get("hub.parked_runs_max") or 0)
+        except (TypeError, ValueError):
+            cap = 0
+        return min(cap, len(self.parked())) if cap > 0 else 0
+
+    def _note_parked(self, ar: ActiveRun) -> None:
+        """Sau mỗi event của run: vừa đỗ/hết đỗ → xét lại hàng đợi + task chờ slot (qua `call_soon`: lỗi ở đó không làm hỏng run này)."""
+        p = self.is_parked(ar)
+        if p != ar.was_parked:
+            ar.was_parked = p
+            asyncio.get_running_loop().call_soon(self._slots_changed)
+
+    def _slots_changed(self) -> None:
+        if self.shutting_down:
+            return
+        self.tick()
+        self._kick_dispatcher()
+
     # ------------------------------------------------------------------ việc nền nhường slot toàn hub
     def _yield_max_s(self) -> float:
         """Việc nền nhường tối đa chừng này giây kể từ lúc xếp hàng (`hub.background_yield_max_s`); 0 = không nhường. Hub không có
@@ -279,9 +318,10 @@ class RunManager:
 
     # ------------------------------------------------------------------ M3: sức chứa, rate limit, ngân sách ngày
     def base_limit(self) -> int | None:
-        """Trần đồng thời TOÀN HUB (mọi provider): `hub.max_concurrent_runs` (null = không giới hạn → None) ∩ chính sách quản trị máy."""
+        """Số run được sống cùng lúc TOÀN HUB (mọi provider): `hub.max_concurrent_runs` (null = không giới hạn → None) + slot run đỗ đang
+        nhả, ∩ chính sách quản trị máy (trần của admin và mọi trần theo provider/agent vẫn đếm run đỗ)."""
         raw = self.hub.config.get("hub.max_concurrent_runs")
-        limit = int(raw) if raw else None
+        limit = int(raw) + self._parked_slots() if raw else None
         limit = self._admin_policy().cap_concurrency(self.hub, limit)  # chính sách quản trị máy: lấy giá trị chặt hơn
         return None if limit is None else max(1, limit)
 
@@ -1578,8 +1618,13 @@ class RunManager:
             if max_rt:
                 ar.deadline = asyncio.get_event_loop().time() + float(max_rt)
                 ar.timer = asyncio.get_event_loop().call_later(float(max_rt), self._on_timeout, ar)
-            async for ev in runtime.events(handle):
-                self._on_event(ar, ev)
+            ar.streaming = True
+            try:
+                async for ev in runtime.events(handle):
+                    self._on_event(ar, ev)
+                    self._note_parked(ar)
+            finally:
+                ar.streaming = False
             if ar.checkpoint is not None:
                 await self._diff(ar)  # M3: diff có trước event kết thúc run
             if lane_run:  # cổng cfharness: quét lần cuối + đẩy hết (≤ final_flush_s) + diff từ nhật ký thao tác — TRƯỚC event kết thúc run
@@ -1780,6 +1825,7 @@ class RunManager:
             if ar.result is not None and ar.handle is not None and ar.handle.internal.get("exit_grace_stopped"):
                 return  # hub tự dừng CLI không chịu thoát sau `result`: `result` do ngắt sinh ra không đè kết quả thật
             ar.result = dict(ev.payload)
+            ar.stream_gap = False
             # sự kiện kết thúc chính thức do hub phát trong _finalize (sau khi ghi DB)
             return
         if ev.type == "run.started":
@@ -1792,6 +1838,8 @@ class RunManager:
                 self.hub.publish(
                     make_event("error", ar.agent_id, {"code": "session_mismatch", "message": f"session CLI {sid} ≠ session hub cấp"}, run_id=ar.run_id)
                 )
+        if ev.type == "raw.invalid":
+            ar.stream_gap = True
         if ev.type == "isolation.violation":
             ar.violations.append(ev.payload)
         if ev.type == "tool.complete":

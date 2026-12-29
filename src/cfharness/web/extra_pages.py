@@ -515,7 +515,7 @@ async def partial_health(request: Request) -> Response:
 
     try:
         st = await rpc(request, "hub.status") or {}
-        add("Daemon", True, f"đang chạy · phiên bản {st.get('version')} · {st.get('running', 0)} run chạy, {st.get('queued', 0)} chờ")
+        add("Daemon", True, f"đang chạy · phiên bản {st.get('version')} · {st.get('running', 0)} run chạy{' (' + str(st['parked']) + ' chờ lệnh nền)' if st.get('parked') else ''}, {st.get('queued', 0)} chờ")
         add("Đăng nhập claude", not st.get("auth_block"), "bình thường" if not st.get("auth_block") else
             "claude chưa đăng nhập — run bị chặn: đổi sang tài khoản khác ở Cài đặt › Tài khoản AI (nút Dùng), "
             "hoặc chạy `claude auth login` rồi `cfharness doctor`")

@@ -52,6 +52,8 @@ GROUPS: tuple[tuple[str, str, tuple[Setting, ...]], ...] = (
         _s("hub.max_concurrent_runs", "Số run chạy đồng thời tối đa (toàn hub)", "int", "để trống = không giới hạn; vd 4", nullable=True, min=1),
         _s("hub.background_yield_max_s", "Việc nền (review học, eval, curator) nhường slot cho việc của bạn tối đa (giây)", "int",
            "vd 3600; 0 = không nhường; chỉ có tác dụng khi có trần số run đồng thời", min=0),
+        _s("hub.parked_runs_max", "Số run chỉ còn chờ lệnh nền được nhả slot cùng lúc", "int",
+           "vd 2; 0 = luôn chiếm slot; tổng run sống tối đa = trần số run đồng thời + số này", min=0),
         _s("runs.default_max_budget_usd", "Ngân sách mặc định mỗi run ($)", "float", "để trống = không giới hạn; vd 1.5", nullable=True, min=0),
         _s("runs.stop_grace_s", "Thời gian chờ dừng êm (giây)", "int", "vd 10", min=0),
         _s("budget.hub_usd_per_day", "Ngân sách ngày toàn hub ($)", "float", "để trống = không giới hạn", nullable=True, min=0),

@@ -107,6 +107,7 @@ uv run cfharness agent edit researcher --model sonnet --set limits.budget_usd_pe
 uv run cfharness agent rm researcher && uv run cfharness agent restore researcher   # xoá mềm / khôi phục
 uv run cfharness config set hub.max_concurrent_runs 2
 uv run cfharness config set hub.background_yield_max_s 3600   # việc nền (review học, eval, curator) nhường slot tối đa 1 giờ; 0 = không nhường
+uv run cfharness config set hub.parked_runs_max 2             # run đã xong lượt, chỉ chờ lệnh nền → nhả slot (tối đa 2 run); 0 = tắt
 uv run cfharness estop on --reason "bảo trì" --stop-running ; uv run cfharness estop off
 uv run cfharness daemon stop
 ```
