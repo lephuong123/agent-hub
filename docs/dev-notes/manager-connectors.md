@@ -52,8 +52,9 @@ lấy theo tên trong Claude Code (`claude.ai Claude Docs` → `Claude Docs`). H
 - **Cờ cô lập ghi đè cho riêng run:** `RunSpec.isolation_overrides = {setting_sources: "user", strict_mcp_config: false}`.
   `--settings` và `--mcp-config` của hub vẫn được truyền.
 - **Plugin user bị tắt:** `enabledPlugins` của `~/.claude/settings.json` được đặt false trong settings hub sinh (cờ `--settings`
-  thắng nguồn user). Plugin dạng *synced* (vd `cf-hubspot`) không nằm trong `enabledPlugins` nên vẫn nạp và vẫn báo
-  `isolation.violation` (kind `plugin`). Cảnh báo này cố ý giữ lại.
+  thắng nguồn user). Plugin dạng *synced* (vd `cf-hubspot`) không nằm trong `enabledPlugins`: hub đọc `plugins/synced/` của các thư
+  mục cấu hình và tắt theo id `<tên>@synced` (`synced_plugins.py`, 2026-12-29). Giữ bật: `runtime.claude.isolation.allow_synced_plugins`.
+- **Run review học** không nhận connector của agent (chỉ có Read/Grep/Glob + hub-self), nên không nạp cấu hình user.
 - **Kiểm cô lập hậu nghiệm:** hook user (`hooks` của `~/.claude/settings.json`), MCP trong `~/.claude.json` và server tiền tố
   `claude.ai ` / `plugin:` được coi là đã biết (`RunSpec.allowed_mcp_prefixes`).
 - **Guard (`classify_mcp`, `GuardContext.connectors`):** với run connector, tool MCP của server không thuộc agent và không phải

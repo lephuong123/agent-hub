@@ -62,12 +62,17 @@ def user_claude_extras(home: Path | None = None, config_dir: Path | None = None)
     return {"hooks": sorted(hooks), "plugins": sorted(plugins), "mcp_servers": sorted(servers)}
 
 
-def run_setup(connectors: tuple[str, ...], home: Path | None = None, config_dir: Path | None = None) -> dict[str, Any]:
-    """Phần thêm vào spec của run connector: cờ cô lập ghi đè, mảnh settings, hook/MCP coi là đã biết."""
+def run_setup(connectors: tuple[str, ...], home: Path | None = None, config_dir: Path | None = None, *,
+              keep_synced: bool = False) -> dict[str, Any]:
+    """Phần thêm vào spec của run connector: cờ cô lập ghi đè, mảnh settings, hook/MCP coi là đã biết. `keep_synced`: người giữ bật plugin
+    claude.ai đồng bộ (synced_plugins.py) → không tắt mục `<tên>@synced` mà người đã ghi trong enabledPlugins."""
+    from ..synced_plugins import SUFFIX
+
     ex = user_claude_extras(home, config_dir)
+    off = [p for p in ex["plugins"] if not (keep_synced and p.endswith(SUFFIX))]
     return {
         "isolation_overrides": dict(ISOLATION_OVERRIDES),
-        "settings_patch": {"enabledPlugins": {p: False for p in ex["plugins"]}} if ex["plugins"] else {},
+        "settings_patch": {"enabledPlugins": {p: False for p in off}} if off else {},
         "allowed_hooks": ex["hooks"],  # adapter so khớp cả hook_event
         "allowed_mcp": ex["mcp_servers"],
         "allowed_mcp_prefixes": [CONNECTOR_SERVER_PREFIX, "plugin:"],

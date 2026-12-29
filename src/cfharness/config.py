@@ -1060,6 +1060,9 @@ DEFAULTS: dict[str, Any] = {
                 "allowed_mcp_servers": [],
                 # Plugin builtin của CLI được chấp nhận (tiền tố); plugin khác trong system/init → vi phạm
                 "allowed_plugin_prefixes": ["cc-plugin-"],
+                # Plugin claude.ai đồng bộ về máy (`<tên>@synced`, synced_plugins.py) — CLI tự bật khi run nạp nguồn `user`. false =
+                # hub tắt chúng trong mọi run; true = giữ bật, plugin + sự kiện hook của chúng là "đã biết" (không isolation.violation)
+                "allow_synced_plugins": False,
                 # memory_paths trong system/init phải null (auto-memory tắt)
                 "require_no_auto_memory": True,
             },
