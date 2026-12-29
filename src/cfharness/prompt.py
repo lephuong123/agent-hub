@@ -30,6 +30,11 @@ LONG_COMMANDS = """# Long and heavy commands
   `run_in_background: true`, then keep working or end the step; cfharness tells you when it finishes. Never wait for a command
   with polling loops (`sleep`, `until grep …; do sleep …`, `ping -n` as a delay): they burn your turn time and run into the
   10-minute Bash limit.
+- Do not end a turn only to wait for a background command. If nothing else is left to do and the command fits in 10 minutes, run it
+  in the foreground with a `timeout`; end the turn on a running command only when it takes longer.
+- Before you report the task (`task_complete`, `task_block`) or finish, stop every dev server, watcher or `tail -f` you started,
+  by its own PID or `TaskStop`, never by killing all processes of that name. Once you have reported, cfharness stops whatever you
+  left running in the background, so do not report while you still need a background result.
 - Heavy commands (dependency installs, builds, coverage runs) share a few machine-wide slots so parallel agents do not starve
   each other: run them as `cfharness slot run -- <command>` (it waits for a free slot). Unwrapped heavy commands are denied.
   Slots are first come, first served, and each run holds at most one: heavy commands of one run execute one after another.
@@ -42,6 +47,9 @@ LONG_COMMANDS = """# Long and heavy commands
 - Install node dependencies with `cfharness deps ensure .` instead of `npm ci`: it links a cached install for the same lockfile
   in seconds and installs only once when the lockfile is new. Such a node_modules is shared: never `npm install`/`npm ci` in it.
   To change dependencies, edit the lockfile (`npm install <pkg> --package-lock-only`), then run `cfharness deps ensure .` again.
+  Add `--replace` only when `deps ensure` reports a private node_modules that does not match the lockfile or an incomplete install;
+  if it matches, keep using it. Never rename, copy or back up node_modules inside the repository yourself (`node_modules.old`,
+  `node_modules.partial`): git sees tens of thousands of new files. `--replace` keeps the old one outside the repository.
 - Reuse an existing worktree or install for the same branch instead of creating and installing a new one."""
 
 

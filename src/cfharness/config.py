@@ -877,6 +877,10 @@ DEFAULTS: dict[str, Any] = {
         "checkpoint": True,  # FR-RT-12: checkpoint + diff cho run ghi vào workspace dir
         "max_file_bytes": 5_000_000,  # file lớn hơn: chỉ lưu hash (không revert được)
         "max_files": 20_000,
+        # diff sau run giữ khoá repo + slot của run: quá thời gian (cũng là trần thời gian chép nội dung lúc checkpoint) hoặc quá số file
+        # thay đổi → danh sách bị cắt (`truncated`, không hoàn tác tự động được) thay vì chạy hàng giờ
+        "diff_timeout_s": 60,
+        "diff_max_files": 5_000,
         # Luồng B (docs/dev-notes/workspace-parallel.md): phụ thuộc node của worktree hub tạo — link (package.json + lockfile giống hệt repo
         # chính → liên kết node_modules của repo chính), install (agent tự `npm ci`), none (không làm gì)
         "deps": "link",
@@ -1077,7 +1081,15 @@ DEFAULTS: dict[str, Any] = {
             # sau `result` (stdin đã đóng) mà CLI vẫn không thoát và im lặng quá ngần này giây → hub dừng tiến trình, giữ kết quả
             # theo `result` (không ghi timed_out). Gặp thật: lệnh Bash bị CLI chuyển sang chạy nền (git fetch treo vì mất mạng)
             # giữ CLI sống tới hạn max_runtime_s dù đã trả lời xong. 0/null = tắt (chờ như cũ).
+            # Chỉ áp khi KHÔNG còn gì để chờ: không task nền nào mở, hoặc agent đã báo kết quả task (task_complete/task_block/
+            # task_request_review). `keep_alive` của CLI không tính là hoạt động.
             "exit_grace_s": 60,
+            # còn task nền mà agent CHƯA báo kết quả: chờ nó xong (CLI sẽ mở lượt mới), im lặng tối đa ngần này giây. Mặc định dài hơn
+            # hạn 2 giờ mà CLI đặt cho một lệnh Bash nền (đã gặp việc thật chạy đủ 2 giờ). 0/null = không trần riêng (max_runtime_s vẫn áp).
+            "background_wait_s": 7500,
+            # mọi task nền còn lại đều có vẻ không bao giờ tự kết thúc (dev server, watcher, `tail -f`, Monitor persistent —
+            # claude_adapter.never_ending_tool): chờ ngắn hơn. 0/null = dùng background_wait_s.
+            "background_server_wait_s": 600,
             # hardening H-10 (FR-RT-02/15): cờ được phép theo phiên bản CLI. Phiên bản CÓ trong bảng → build_argv ném ArgvError
             # với cờ không có trong danh sách (gồm extra_args). Phiên bản lạ → không kiểm (cảnh báo vàng `cli.version_warning`).
             # Danh sách 2.1.302 lấy từ `claude --help` (bỏ cố ý --dangerously-skip-permissions / --allow-dangerously-skip-permissions).
@@ -1398,6 +1410,11 @@ def validate_setting(key: str, value: Any) -> None:
         from .confine import validate_setting as _validate_confine
 
         _validate_confine(key, value)
+    for name, lo, hi in (("diff_timeout_s", 1, 3600), ("diff_max_files", 1, 1_000_000)):
+        v = value.get(name, lo) if key == "workspace" and isinstance(value, dict) else value if key == f"workspace.{name}" else lo
+        ok = isinstance(v, int) or (name == "diff_timeout_s" and isinstance(v, float))
+        if not ok or isinstance(v, bool) or not lo <= v <= hi:
+            raise ValueError(f"workspace.{name} phải là {'số giây' if name == 'diff_timeout_s' else 'số nguyên'} trong {lo}..{hi}")
     if key == "workspace.deps" and value not in ("link", "install", "none"):
         raise ValueError("workspace.deps chỉ nhận 'link', 'install' hoặc 'none'")
     if key == "workspace.isolate_busy" and not isinstance(value, bool):

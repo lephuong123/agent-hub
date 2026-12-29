@@ -8,6 +8,28 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+Hub không còn giữ run nhiều giờ sau khi agent đã làm xong, và task `isolate` chạy song song thật.
+
+### Tốc độ
+
+- **Bước tính diff sau run không còn kéo dài hàng giờ.** Ba run thật từng kẹt 4–9 giờ vì `node_modules.old-*`/`node_modules.partial-*` nằm trong repo. Giờ hub bỏ qua file chưa track trong các thư mục đó, gộp lệnh git, và dừng ở 60 giây hoặc 5.000 file thay đổi (`workspace.diff_timeout_s`, `workspace.diff_max_files`). Bấm huỷ có tác dụng cả ở bước này; kết quả của agent được giữ.
+- **Dev server chạy nền không còn giữ run sống.** Agent đã báo kết quả task thì hub dừng tiến trình nền còn sót sau 60 giây. Chưa báo mà chỉ còn dev server/watcher: chờ 10 phút (`runtime.claude.background_server_wait_s`); còn cài đặt/test đang chạy: vẫn chờ, tối đa khoảng 2 giờ im lặng (`runtime.claude.background_wait_s`).
+- **Subtask `isolate: true` chạy song song trên worktree của ticket.** Trước đây hub âm thầm bỏ qua `isolate` khi task gốc đã có worktree, nên các subtask chạy lần lượt.
+- **Task gốc chờ đủ `parents` rồi mới lập kế hoạch.** Trước đây task con có thể chạy trước khi việc nó cần làm xong.
+
+### Phụ thuộc node
+
+- **`cfharness deps ensure --replace` không để `node_modules.old-*` lại trong repo:** bản cũ chuyển vào thùng rác của cache và tự xoá; cài lỗi thì trả lại bản cũ. Bản cài dở báo `incomplete`.
+- Chờ slot không còn giữ khoá của lockfile; đang xếp hàng mà cache đã có bản cài thì dùng luôn.
+
+### Lưu ý khi cập nhật
+
+- Diff bị cắt (kể cả diff cũ bị cắt) không hoàn tác tự động được. Run sửa hàng nghìn file: tăng `workspace.diff_timeout_s`.
+- Nhánh ticket có thể có thêm commit merge của hub.
+- Hub không xoá các thư mục `node_modules.old-*` đã có sẵn trong repo.
+
 ## v0.2.61 — 2026-12-29
 
 Agent không còn chờ slot lệnh nặng hàng chục phút và không chạy full test suite mỗi run. (#324)

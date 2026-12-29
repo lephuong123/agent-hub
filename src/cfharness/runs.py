@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
@@ -70,6 +71,9 @@ RESUME_INTERRUPTED_PROMPT = (
 )
 
 
+DIFF_CANCEL_GRACE_S = 5.0  # chờ thread diff tự thoát sau khi huỷ/hết giờ trước khi bỏ nó
+
+
 @dataclass
 class ActiveRun:
     run_id: str
@@ -97,6 +101,8 @@ class ActiveRun:
     last_hb: float = 0.0
     checkpoint: dict[str, Any] | None = None
     diff_done: bool = False
+    diffing: bool = False  # tiến trình agent đã thoát, hub đang tính diff → dừng run = huỷ diff (`_end_run`), không đổi kết quả thật
+    cancel_fs: threading.Event = field(default_factory=threading.Event)  # cờ huỷ hợp tác cho thread checkpoint/diff
     connectors: tuple[str, ...] | None = None  # connector claude.ai spec của run đã bật (guard dùng; None = chưa dựng spec)
     kind: str = "adhoc"  # M4-A: run review không tính vào max_concurrent_runs của agent
     entered: bool = False  # hardening H-21: coroutine `_run` đã bắt đầu (khoá đặt chỗ trong tick được `_run` nhả)
@@ -1515,7 +1521,7 @@ class RunManager:
                 ar.timer.cancel()
             if spec is not None:
                 shutil.rmtree(Path(agent["home_path"]) / "runtime" / run_id, ignore_errors=True)
-            if ar.checkpoint is not None and not ar.diff_done:
+            if ar.checkpoint is not None and not ar.diff_done and ar.handle is not None:  # chưa từng spawn → không có gì để so
                 await self._diff(ar)
             if lane_run:  # đỗ cây (waiting_human) hoặc báo + xoá/mồ côi cây
                 try:
@@ -1579,13 +1585,17 @@ class RunManager:
             target = ar.lock_key
         wc = self.hub.config.get("workspace")
         try:
-            cp = await asyncio.to_thread(take_checkpoint, target, self.checkpoint_dir(ar.run_id), max_file_bytes=int(wc["max_file_bytes"]), max_files=int(wc["max_files"]))
+            cp = await asyncio.to_thread(take_checkpoint, target, self.checkpoint_dir(ar.run_id), max_file_bytes=int(wc["max_file_bytes"]),
+                                         max_files=int(wc["max_files"]), timeout_s=float(wc["diff_timeout_s"]), cancel=ar.cancel_fs)
+        except asyncio.CancelledError:
+            ar.cancel_fs.set()  # daemon dừng: thread không giết được — bảo nó tự thoát
+            raise
         except Exception as e:  # checkpoint lỗi không chặn run, nhưng ghi lại (không revert được)
             run_logger(log, ar.run_id, ar.agent_id).warning("checkpoint run %s lỗi: %r", ar.run_id, e, exc_info=True)
             self.store.update_run(ar.run_id, {"checkpoint": {"kind": "error", "error": repr(e)[:300]}, "workspace_key": ar.lock_key})
             return
         ar.checkpoint = cp
-        self.store.update_run(ar.run_id, {"checkpoint": {k: v for k, v in cp.items() if k not in ("dirty", "files")} | {"dirty_count": len(cp.get("dirty") or cp.get("files") or {})}, "workspace_key": ar.lock_key})
+        self.store.update_run(ar.run_id, {"checkpoint": {k: v for k, v in cp.items() if k not in ("dirty", "files", "overflow")} | {"dirty_count": len(cp.get("dirty") or cp.get("files") or {}) + len(cp.get("overflow") or {})}, "workspace_key": ar.lock_key})
         import json as _json
 
         d = self.checkpoint_dir(ar.run_id)
@@ -1596,19 +1606,51 @@ class RunManager:
         self.hub.publish(ev)
 
     async def _diff(self, ar: ActiveRun) -> None:
-        from .workspace import compute_diff
+        """Diff sau run — giữ khoá repo + slot nên PHẢI có hạn: quá `workspace.diff_timeout_s` hoặc bị huỷ → diff bị cắt; thread không
+        phản hồi (đĩa mạng treo…) → bỏ nó sau `DIFF_CANCEL_GRACE_S`. Vẫn ghi heartbeat vì tiến trình agent đã thoát."""
+        from .workspace import compute_diff, incomplete_diff
 
+        assert ar.checkpoint is not None
         ar.diff_done = True
+        wc = self.hub.config.get("workspace")
+        limit = float(wc["diff_timeout_s"])
+        if self.shutting_down:
+            limit = min(limit, 10.0)  # shutdown chỉ chờ mỗi run 15 s
+        ar.cancel_fs.clear()
+        ar.diffing = True
+        loop = asyncio.get_running_loop()
+        end = loop.time() + limit + DIFF_CANCEL_GRACE_S
         try:
             paths = self._lease_scope(ar)
-            diff = await asyncio.to_thread(compute_diff, ar.checkpoint, self.checkpoint_dir(ar.run_id), max_file_bytes=int(self.hub.config.get("workspace.max_file_bytes")),
-                                           paths=paths)
+            fut = asyncio.ensure_future(asyncio.to_thread(compute_diff, ar.checkpoint, self.checkpoint_dir(ar.run_id), max_file_bytes=int(wc["max_file_bytes"]),
+                                                          paths=paths, max_files=int(wc["diff_max_files"]), timeout_s=limit, cancel=ar.cancel_fs))
+            fut.add_done_callback(lambda f: f.cancelled() or f.exception())  # thread bị bỏ: lỗi của nó không thành cảnh báo asyncio
+            cancelled = False
+            while not (await asyncio.wait({fut}, timeout=0.25))[0]:
+                self._heartbeat(ar)
+                if ar.cancel_fs.is_set() and not cancelled:
+                    cancelled, end = True, min(end, loop.time() + DIFF_CANCEL_GRACE_S)
+                if loop.time() >= end:
+                    break
+            if fut.done():
+                diff = fut.result()
+            else:
+                ar.cancel_fs.set()
+                run_logger(log, ar.run_id, ar.agent_id).warning("diff run %s không phản hồi — bỏ, kết thúc run", ar.run_id)
+                diff = incomplete_diff(ar.checkpoint, "cancelled" if cancelled else "time")
+        except asyncio.CancelledError:
+            ar.cancel_fs.set()
+            raise
         except Exception as e:
             run_logger(log, ar.run_id, ar.agent_id).warning("diff run %s lỗi: %r", ar.run_id, e, exc_info=True)
             self.store.update_run(ar.run_id, {"diff": {"kind": "error", "error": repr(e)[:300]}})
             return
+        finally:
+            ar.diffing = False
+        if diff.get("incomplete"):
+            run_logger(log, ar.run_id, ar.agent_id).warning("diff run %s bị cắt (%s) sau %d file", ar.run_id, diff.get("truncated_reason"), len(diff["files"]))
         self.store.update_run(ar.run_id, {"diff": diff})
-        ev = make_event("workspace.diff", ar.agent_id, {"kind": diff["kind"], "stat": diff.get("stat"), "files": [f"{f['status']}:{f['path']}" for f in diff.get("files", [])[:50]], "revertible": diff.get("revertible"), "commits_made": diff.get("commits_made")}, run_id=ar.run_id)
+        ev = make_event("workspace.diff", ar.agent_id, {"kind": diff["kind"], "stat": diff.get("stat"), "files": [f"{f['status']}:{f['path']}" for f in diff.get("files", [])[:50]], "revertible": diff.get("revertible"), "commits_made": diff.get("commits_made"), "truncated": bool(diff.get("truncated")), "truncated_reason": diff.get("truncated_reason")}, run_id=ar.run_id)
         ev.task_id, ev.team_id = ar.task_id, ar.team_id
         self.hub.publish(ev)
 
@@ -1625,9 +1667,21 @@ class RunManager:
         return self.locks.leases.paths_for(run.get("session_id"), str(key)) if key else []
 
     def _on_timeout(self, ar: ActiveRun) -> None:
-        ar.timed_out = True
-        if ar.handle is not None and ar.runtime is not None:
-            spawn(ar.runtime.stop(ar.handle, grace_s=float(self.hub.config.get("runs.stop_grace_s"))), name=f"run-stop-timeout:{ar.run_id}")
+        if not ar.diffing:  # agent đã tự thoát trong hạn, chỉ còn diff của hub → không phải `timed_out`
+            ar.timed_out = True
+        self._end_run(ar, "run-stop-timeout")
+
+    def _end_run(self, ar: ActiveRun, name: str) -> None:
+        """Dừng run đang sống. Còn tiến trình → `runtime.stop`. Tiến trình đã thoát, đang tính diff → huỷ diff; run giữ kết quả thật nếu
+        agent đã có `result` (không đặt `stop_requested`: nó đổi `failed` thành `cancelled`), không có `result` → `cancelled`."""
+        if ar.handle is None or ar.runtime is None:
+            return
+        if ar.diffing:
+            if ar.result is None and not ar.crashed:
+                ar.handle.stop_requested = True
+            ar.cancel_fs.set()
+            return
+        spawn(ar.runtime.stop(ar.handle, grace_s=float(self.hub.config.get("runs.stop_grace_s"))), name=f"{name}:{ar.run_id}")
 
     def _on_event(self, ar: ActiveRun, ev: HubEvent) -> None:
         # Trạng thái agent do hub tính (nhiều run/agent), không lấy agent.status từ adapter.
@@ -2113,14 +2167,16 @@ class RunManager:
             except ValueError:
                 pass
             self._finish_without_start(rid, run["agent_id"], "cancelled", "người dùng huỷ khi đang chờ")
+            starting = self.active.get(rid)
+            if starting is not None:
+                starting.cancel_fs.set()  # đang chụp checkpoint → thôi, nhả khoá/slot ngay
             return self.store.get_run(rid)  # type: ignore[return-value]
         ar = self.active.get(rid)
         if (ar is None or ar.handle is None or ar.runtime is None) and self.hub.auto_resume.cancel(rid):
             return self.store.get_run(rid)  # type: ignore[return-value]  # run đã dừng đang chờ tự resume → người huỷ lượt đã hẹn
         if ar is None or ar.handle is None or ar.runtime is None:
             raise HubError(f"run '{rid}' không đang chạy (status={run['status']})")
-        grace = float(self.hub.config.get("runs.stop_grace_s"))
-        spawn(ar.runtime.stop(ar.handle, grace_s=grace), name=f"run-stop:{rid}")
+        self._end_run(ar, "run-stop")
         return run
 
     async def set_estop(self, on: bool, *, reason: str | None = None, stop_running: bool = False) -> dict[str, Any]:
@@ -2128,10 +2184,8 @@ class RunManager:
         self.store.state_set("estop", state)
         self.hub.publish(make_event("hub.estop", None, state))
         if on and stop_running:
-            grace = float(self.hub.config.get("runs.stop_grace_s"))
             for ar in list(self.active.values()):
-                if ar.handle is not None and ar.runtime is not None:
-                    spawn(ar.runtime.stop(ar.handle, grace_s=grace), name=f"run-stop-estop:{ar.run_id}")
+                self._end_run(ar, "run-stop-estop")
         if not on:
             self.tick()
         return state
@@ -2150,7 +2204,9 @@ class RunManager:
             self._auth_watch.cancel()
         interrupted = [ar.run_id for ar in self.active.values() if ar.handle is not None]
         for ar in list(self.active.values()):
-            if ar.task is not None:
+            if ar.diffing:
+                self._end_run(ar, "run-stop-shutdown")  # agent đã xong: huỷ diff rồi để run kết thúc với kết quả thật, không `interrupted`
+            elif ar.task is not None:
                 ar.task.cancel()
         for ar in list(self.active.values()):
             if ar.task is not None:

@@ -189,6 +189,7 @@
     "budget.exceeded": "summary",
     "budget.warning": "summary",
     "cache.warning": "summary",
+    "cli.keep_alive": "debug",
     "cli.unknown_rate_alert": "summary",
     "cli.version_warning": "summary",
     "connector.auth_fallback": "summary",
@@ -371,6 +372,7 @@
     "workstream.updated": "summary"
   },
   "x-not-persisted": [
+    "cli.keep_alive",
     "message.delta",
     "reasoning.delta",
     "tool.progress"

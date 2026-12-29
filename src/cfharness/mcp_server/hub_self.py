@@ -77,7 +77,8 @@ TOOLS: dict[str, dict[str, Any]] = {
     "task_create": {
         "description": ("(lead) Create a subtask of your task. assignee = member id (see team_roster) or omit to route by role; parents = subtask ids it "
                         "depends on. isolate = true asks cfharness for a separate git worktree for this subtask (same as `isolate` in a plan): set "
-                        "it when subtasks that can run at the same time write the same repo; cfharness merges it back into your task's "
+                        "it on every subtask that can run at the same time as another one in the same repo or worktree, even a read-only one "
+                        "(subtasks that share a worktree run one at a time); cfharness merges its commits back into your task's "
                         "integration branch when it is done. worktree = {branch, base?, path?} only when the subtask must work on a specific "
                         "branch of your task's repo (created now, not merged back automatically). repo = path of the git repository the subtask works in, "
                         "relative to your task's workspace, only when that workspace holds several repositories (cfharness keeps one "

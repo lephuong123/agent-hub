@@ -357,6 +357,24 @@ Bench (`python -m cfharness.dispatch.bench_parallel`, FakeRuntime, máy đang b�
 Với lượt rất ngắn (0,4 s) chi phí tách worktree (~0,15–0,3 s mỗi lần trên máy bận) + task Merge (chạy lần lượt trên checkout chính, chiếm
 chỗ của agent) ăn hết phần lợi ở kịch bản 6 repo; lượt dài hơn (việc thật: phút) thì lợi rõ. `workspace_locked` về 0 ở mọi kịch bản bật knob.
 
+## H — Subtask song song trên worktree của ticket; task gốc chờ task cha (2026-12-29)
+Số đo hub thật từ 27/12: 13,6 giờ chờ `workspace_locked` (17 quãng). Hai nguyên nhân trong hub:
+
+1. **`isolate: true` bị bỏ qua khi task gốc đã có worktree** (`worktree {repo, branch}` của điều phối viên): task con kế thừa worktree đó,
+   `isolation_reason` trả None ngay khi thấy `workspace.worktree` → mọi task con dùng chung một khoá. Prompt lead còn dặn bỏ `isolate`
+   cho việc chỉ đọc, trong khi hub vẫn khoá độc quyền cho nó (LH-58033: ba việc audit chờ nhau 5,5 giờ).
+   → Task con `isolate: true` cùng worktree với task gốc, worktree có trong sổ hub: tách worktree con từ nhánh ticket (lý do
+   `ticket_worktree`), xong ghép về CHÍNH nhánh ticket (`integration.in_place`, `path` = worktree ticket). Task con không có `isolate`
+   giữ như cũ (lần lượt trên worktree ticket, thấy việc đã ghép, push/mở PR từ nhánh ticket). Không tự tách khi trùng khoá: việc đó có thể
+   cần đúng nhánh ticket. Worktree ticket bẩn / sai nhánh / lỗi git → không tách, chờ khoá như cũ.
+   Vì nhánh ticket sẽ được push: hub KHÔNG `add -A` thay đổi chưa commit của task con, cũng không ghép khi worktree ticket còn thay đổi —
+   cả hai thành task Merge (agent commit đúng file rồi ghép). Ghép vẫn giữ khoá độc quyền cả hai worktree.
+2. **`parents` của task gốc không có tác dụng**: task gốc vào thẳng `triage`, lead lập kế hoạch và task con chạy trước khi việc nó cần xong
+   (LH-57719: gate/review giành khoá với chính phần implement). → Cha chưa xong thì task gốc ở `todo`; `_promote` đưa lên `triage`; cha bị
+   huỷ → `dep_gone`. `link`, `unblock`, `retry` và bản ghi `triage` cũ theo cùng luật. Prompt lead có kết quả của task cha.
+
+Test: `tests/test_parallel_lanes.py`.
+
 ## Kiểm thử
 `uv run pytest -q` (không gọi claude thật). Mỗi luồng thêm test riêng (`tests/test_workspace_parallel_*.py`). Thêm dòng vào
 "Chưa phát hành" trong `CHANGELOG.md` khi có thay đổi người dùng thấy.

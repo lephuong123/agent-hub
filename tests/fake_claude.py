@@ -90,6 +90,29 @@ if "hang" in prompt:
             out({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"]}})
             on_int()
     time.sleep(60)
+if prompt.startswith("bg"):
+    # như CLI 2.1.358: lệnh nền còn sống sau `result` → `keep_alive` đều đặn; lệnh hữu hạn xong thì mở lượt mới (init + result)
+    server = prompt.startswith("bgserver")
+    out({"type": "assistant", "message": {"id": "m3", "content": [{"type": "tool_use", "id": "toolu_bg", "name": "Bash", "input": {
+        "command": "cd /repo && npm start > dev.log 2>&1" if server else "bash job.sh", "run_in_background": True}}]}})
+    out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "b1", "task_type": "local_bash"}]})
+    out({"type": "system", "subtype": "task_started", "task_id": "b1", "tool_use_id": "toolu_bg", "is_backgrounded": True})
+    if "reported" in prompt:
+        out({"type": "assistant", "message": {"id": "m4", "content": [{"type": "tool_use", "id": "toolu_done", "name": "mcp__hub-self__task_complete",
+                                                                          "input": {"summary": "done"}}]}})
+        out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_done",
+             "content": [{"type": "text", "text": json.dumps({"ok": True, "recorded": "complete"})}]}]}})
+    result()
+    for _ in range(300 if server else 15):  # việc hữu hạn: 3 s im lặng, dài hơn exit_grace_s của test
+        time.sleep(0.2)
+        print('{"type":"keep_alive"}', flush=True)
+    out({"type": "system", "subtype": "task_updated", "task_id": "b1", "patch": {"status": "completed"}})
+    out({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+    out({"type": "system", "subtype": "init", "model": "claude-haiku-5-5", "tools": [], "mcp_servers": [], "plugins": []})
+    time.sleep(2.5)  # lượt mới cũng im lặng lâu hơn grace: đang làm việc, không được cắt
+    out({"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.002, "usage": {}, "modelUsage": {},
+         "result": "after background", "terminal_reason": "completed", "duration_ms": 5, "num_turns": 1})
+    sys.exit(0)
 result()
 if "linger" in prompt:  # như CLI còn task nền (Bash bị chuyển nền): đã có result nhưng không thoát dù stdin đóng
     time.sleep(120)

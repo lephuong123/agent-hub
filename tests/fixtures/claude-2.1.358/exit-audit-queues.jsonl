@@ -1,0 +1,386 @@
+{"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-haiku-5-5", "cwd": ".", "tools": [], "mcp_servers": [], "plugins": [], "claude_code_version": "2.1.358", "written_at": "2026-01-01T00:00:00.000Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T00:00:31.858Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m1", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_2", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T00:00:32.815Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b1", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T00:01:10.213Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b1", "tool_use_id": "toolu_1", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T00:01:10.213Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b1", "task_type": "local_bash", "description": "background command"}, {"task_id": "b2", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T00:01:11.051Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b2", "tool_use_id": "toolu_2", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T00:01:11.052Z"}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "s1", "total_cost_usd": 0.001, "usage": {"input_tokens": 1, "output_tokens": 1}, "modelUsage": {}, "result": "ok", "terminal_reason": "completed", "duration_ms": 101324, "num_turns": 1, "written_at": "2026-01-01T00:01:40.950Z"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b1", "patch": {"status": "killed"}, "written_at": "2026-01-01T02:01:10.352Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b1", "tool_use_id": "toolu_1", "status": "stopped", "duration_ms": 7200011, "summary": "background command", "written_at": "2026-01-01T02:01:10.352Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b2", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:01:10.352Z"}
+{"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-haiku-5-5", "cwd": ".", "tools": [], "mcp_servers": [], "plugins": [], "claude_code_version": "2.1.358", "written_at": "2026-01-01T02:01:10.851Z"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b2", "patch": {"status": "killed"}, "written_at": "2026-01-01T02:01:11.057Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b2", "tool_use_id": "toolu_2", "status": "stopped", "duration_ms": 7200010, "summary": "background command", "written_at": "2026-01-01T02:01:11.057Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [], "written_at": "2026-01-01T02:01:11.057Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m2", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_3", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": false}}]}, "written_at": "2026-01-01T02:02:06.856Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b3", "tool_use_id": "toolu_3", "is_backgrounded": false, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:02:10.825Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:04:07.825Z"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b3", "patch": {"is_backgrounded": true}, "written_at": "2026-01-01T02:04:07.825Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m3", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_4", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": false}}]}, "written_at": "2026-01-01T02:04:39.477Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b4", "tool_use_id": "toolu_4", "is_backgrounded": false, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:04:44.946Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b4", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:05:11.831Z"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b4", "patch": {"is_backgrounded": true}, "written_at": "2026-01-01T02:05:11.831Z"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b4", "patch": {"status": "completed"}, "written_at": "2026-01-01T02:05:15.880Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b4", "tool_use_id": "toolu_4", "status": "completed", "duration_ms": 34064, "summary": "background command", "written_at": "2026-01-01T02:05:15.880Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:05:15.880Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m4", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_5", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:06:10.193Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:06:10.847Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b5", "tool_use_id": "toolu_5", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:06:10.848Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m4", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_6", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:06:11.632Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:06:12.508Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b6", "tool_use_id": "toolu_6", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:06:12.508Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m5", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_7", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:06:55.528Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b7", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:07:04.745Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b7", "tool_use_id": "toolu_7", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:07:04.746Z"}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "s1", "total_cost_usd": 0.001, "usage": {"input_tokens": 1, "output_tokens": 1}, "modelUsage": {}, "result": "ok", "terminal_reason": "completed", "duration_ms": 358697, "num_turns": 1, "written_at": "2026-01-01T02:07:09.063Z"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b7", "patch": {"status": "completed"}, "written_at": "2026-01-01T02:09:11.926Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b7", "tool_use_id": "toolu_7", "status": "completed", "duration_ms": 127187, "summary": "background command", "written_at": "2026-01-01T02:09:11.926Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:09:11.926Z"}
+{"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-haiku-5-5", "cwd": ".", "tools": [], "mcp_servers": [], "plugins": [], "claude_code_version": "2.1.358", "written_at": "2026-01-01T02:09:12.428Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m6", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_8", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:09:24.381Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b8", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:09:25.735Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b8", "tool_use_id": "toolu_8", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:09:25.735Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m7", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": false}}]}, "written_at": "2026-01-01T02:09:40.686Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b9", "tool_use_id": "toolu_9", "is_backgrounded": false, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:09:44.675Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b8", "task_type": "local_bash", "description": "background command"}, {"task_id": "b9", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:10:41.597Z"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b9", "patch": {"is_backgrounded": true}, "written_at": "2026-01-01T02:10:41.598Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m8", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_10", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:10:48.802Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b8", "task_type": "local_bash", "description": "background command"}, {"task_id": "b9", "task_type": "local_bash", "description": "background command"}, {"task_id": "b10", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:10:49.646Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b10", "tool_use_id": "toolu_10", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:10:49.646Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m8", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_11", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:10:49.921Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b8", "task_type": "local_bash", "description": "background command"}, {"task_id": "b9", "task_type": "local_bash", "description": "background command"}, {"task_id": "b10", "task_type": "local_bash", "description": "background command"}, {"task_id": "b11", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:10:50.889Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b11", "tool_use_id": "toolu_11", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:10:50.890Z"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b9", "patch": {"status": "failed"}, "written_at": "2026-01-01T02:10:56.552Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b9", "tool_use_id": "toolu_9", "status": "failed", "duration_ms": 74977, "summary": "background command", "written_at": "2026-01-01T02:10:56.553Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b8", "task_type": "local_bash", "description": "background command"}, {"task_id": "b10", "task_type": "local_bash", "description": "background command"}, {"task_id": "b11", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:10:56.553Z"}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "s1", "total_cost_usd": 0.001, "usage": {"input_tokens": 1, "output_tokens": 1}, "modelUsage": {}, "result": "ok", "terminal_reason": "completed", "duration_ms": 110332, "num_turns": 1, "written_at": "2026-01-01T02:11:02.272Z"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b8", "patch": {"status": "completed"}, "written_at": "2026-01-01T02:11:51.581Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b8", "tool_use_id": "toolu_8", "status": "completed", "duration_ms": 145854, "summary": "background command", "written_at": "2026-01-01T02:11:51.581Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b3", "task_type": "local_bash", "description": "background command"}, {"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b10", "task_type": "local_bash", "description": "background command"}, {"task_id": "b11", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:11:51.581Z"}
+{"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-haiku-5-5", "cwd": ".", "tools": [], "mcp_servers": [], "plugins": [], "claude_code_version": "2.1.358", "written_at": "2026-01-01T02:11:52.058Z"}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "s1", "total_cost_usd": 0.001, "usage": {"input_tokens": 1, "output_tokens": 1}, "modelUsage": {}, "result": "ok", "terminal_reason": "completed", "duration_ms": 13278, "num_turns": 1, "written_at": "2026-01-01T02:12:04.944Z"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "system", "subtype": "task_updated", "session_id": "s1", "task_id": "b3", "patch": {"status": "killed"}, "written_at": "2026-01-01T02:34:07.840Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b3", "tool_use_id": "toolu_3", "status": "stopped", "duration_ms": 1920015, "summary": "background command", "written_at": "2026-01-01T02:34:07.841Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b10", "task_type": "local_bash", "description": "background command"}, {"task_id": "b11", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:34:07.841Z"}
+{"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-haiku-5-5", "cwd": ".", "tools": [], "mcp_servers": [], "plugins": [], "claude_code_version": "2.1.358", "written_at": "2026-01-01T02:34:08.993Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m9", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_12", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:34:59.529Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m9", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_13", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:35:00.592Z"}
+{"type": "assistant", "session_id": "s1", "parent_tool_use_id": null, "message": {"id": "m9", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_14", "name": "Bash", "input": {"command": "bash /repo/job.sh > job.log 2>&1; tail -5 job.log", "description": "background command", "run_in_background": true}}]}, "written_at": "2026-01-01T02:35:01.537Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b10", "task_type": "local_bash", "description": "background command"}, {"task_id": "b11", "task_type": "local_bash", "description": "background command"}, {"task_id": "b12", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:35:09.505Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b12", "tool_use_id": "toolu_12", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:35:09.505Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b10", "task_type": "local_bash", "description": "background command"}, {"task_id": "b11", "task_type": "local_bash", "description": "background command"}, {"task_id": "b12", "task_type": "local_bash", "description": "background command"}, {"task_id": "b13", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:35:11.017Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b13", "tool_use_id": "toolu_13", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:35:11.017Z"}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "s1", "tasks": [{"task_id": "b5", "task_type": "local_bash", "description": "background command"}, {"task_id": "b6", "task_type": "local_bash", "description": "background command"}, {"task_id": "b10", "task_type": "local_bash", "description": "background command"}, {"task_id": "b11", "task_type": "local_bash", "description": "background command"}, {"task_id": "b12", "task_type": "local_bash", "description": "background command"}, {"task_id": "b13", "task_type": "local_bash", "description": "background command"}, {"task_id": "b14", "task_type": "local_bash", "description": "background command"}], "written_at": "2026-01-01T02:35:12.581Z"}
+{"type": "system", "subtype": "task_started", "session_id": "s1", "task_id": "b14", "tool_use_id": "toolu_14", "is_backgrounded": true, "task_type": "local_bash", "description": "background command", "written_at": "2026-01-01T02:35:12.581Z"}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "s1", "total_cost_usd": 0.001, "usage": {"input_tokens": 1, "output_tokens": 1}, "modelUsage": {}, "result": "ok", "terminal_reason": "completed", "duration_ms": 69211, "num_turns": 1, "written_at": "2026-01-01T02:35:17.089Z"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "keep_alive"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b5", "tool_use_id": "toolu_5", "status": "stopped", "duration_ms": 2535764, "summary": "background command", "written_at": "2026-01-01T03:03:25.814Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b6", "tool_use_id": "toolu_6", "status": "stopped", "duration_ms": 2534925, "summary": "background command", "written_at": "2026-01-01T03:03:25.815Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b10", "tool_use_id": "toolu_10", "status": "stopped", "duration_ms": 2257971, "summary": "background command", "written_at": "2026-01-01T03:03:25.853Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b11", "tool_use_id": "toolu_11", "status": "stopped", "duration_ms": 3154386, "summary": "background command", "written_at": "2026-01-01T03:03:25.854Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b12", "tool_use_id": "toolu_12", "status": "stopped", "duration_ms": 1695881, "summary": "background command", "written_at": "2026-01-01T03:03:25.854Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b13", "tool_use_id": "toolu_13", "status": "stopped", "duration_ms": 1694432, "summary": "background command", "written_at": "2026-01-01T03:03:26.088Z"}
+{"type": "system", "subtype": "task_notification", "session_id": "s1", "task_id": "b14", "tool_use_id": "toolu_14", "status": "stopped", "duration_ms": 1693069, "summary": "background command", "written_at": "2026-01-01T03:03:26.088Z"}
