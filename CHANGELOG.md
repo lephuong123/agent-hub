@@ -8,9 +8,9 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.63 — 2026-12-29
 
-Lệnh Bash của agent bớt phải chờ hook của hub.
+Lệnh Bash của agent bớt phải chờ hook của hub. (#327)
 
 ### Tốc độ
 
