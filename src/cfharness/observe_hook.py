@@ -140,11 +140,13 @@ def main(argv: list[str] | None = None) -> int:
 
 # ---------------------------------------------------------------------------- settings.json (gọi từ RunManager)
 def add_observe_hooks(settings: dict, *, run_id: str, socket_path: str, hub_home: str, python: str, cfg: dict | None,
-                      python_cmd: str | None = None) -> tuple[dict, list[str]]:
+                      python_cmd: str | None = None, post_tool_async: bool = False) -> tuple[dict, list[str]]:
     """Thêm entry hook quan sát vào settings của run. Trả (settings mới, tên event đã thêm — để đưa vào allowed_hooks).
 
     Hàm RIÊNG (không sửa `guard/runtime.build_settings` của luồng SEC); entry PreToolUse của guard giữ nguyên.
-    `python_cmd`: đầu lệnh đã quote (`guard.runtime.bash_python` — Windows: pythonw GUI, không cấp console); None → quote `python`."""
+    `python_cmd`: đầu lệnh đã quote (`guard.runtime.bash_python` — Windows: pythonw GUI, không cấp console); None → quote `python`.
+    `post_tool_async`: PostToolUse chạy nền, claude không chờ (hook còn dở lúc CLI thoát có thể mất). Chỉ bật khi hook chỉ ghi metadata —
+    KHÔNG bật ở `guard.repo_lock: files`, nơi nó làm mới lease/nhả dấu độc quyền và phải xong trước lệnh kế tiếp."""
     import shlex
 
     cfg = cfg or {}
@@ -161,6 +163,8 @@ def add_observe_hooks(settings: dict, *, run_id: str, socket_path: str, hub_home
         entry: dict = {"hooks": [{"type": "command", "command": cmd, "timeout": cli_t}]}
         if ev == "PostToolUse":
             entry["matcher"] = "*"
+            if post_tool_async:
+                entry["hooks"][0]["async"] = True
         hooks[ev] = list(hooks.get(ev) or []) + [entry]
     s["hooks"] = hooks
     return s, events

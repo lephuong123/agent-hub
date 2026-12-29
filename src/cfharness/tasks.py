@@ -183,7 +183,8 @@ class TaskService:
         return out
 
     def last_work_run(self, task_id: str) -> dict[str, Any] | None:
-        r = self.conn.execute("SELECT id FROM runs WHERE task_id=? AND kind='task' ORDER BY queued_at DESC, rowid DESC LIMIT 1", (task_id,)).fetchone()
+        # `+kind`: không cho SQLite chọn index runs_kind_queued (quét mọi run kind=task) thay vì runs_task
+        r = self.conn.execute("SELECT id FROM runs WHERE task_id=? AND +kind='task' ORDER BY queued_at DESC, rowid DESC LIMIT 1", (task_id,)).fetchone()
         return self.store.get_run(r[0]) if r else None
 
     def _brief(self, tid: str) -> dict[str, Any]:

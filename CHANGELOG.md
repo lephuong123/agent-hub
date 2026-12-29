@@ -8,6 +8,18 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## Chưa phát hành
+
+Lệnh Bash của agent bớt phải chờ hook của hub.
+
+### Tốc độ
+
+- **Xét một lệnh Bash nhanh hơn.** Guard từng hỏi đường dẫn thật của cùng một thư mục tới hàng nghìn lần cho một lệnh, và chặn cả
+  hub trong lúc đó. Nay mỗi đường dẫn chỉ hỏi một lần cho mỗi lệnh. Luật và kết luận của guard không đổi.
+- **Hook sau mỗi tool chạy nền**, agent không phải chờ. Chế độ `guard.repo_lock: files` vẫn chờ như cũ, vì ở đó hook còn cập nhật khoá file.
+- **Hook khởi động nhẹ hơn** nhờ bỏ một thư viện không dùng tới.
+- **Bộ điều phối tra run gần nhất của task bằng đúng chỉ mục**, thay vì quét mọi run.
+
 ## v0.2.62 — 2026-12-29
 
 Hub không còn giữ run nhiều giờ sau khi agent đã làm xong, và task `isolate` chạy song song thật. (#325)

@@ -22,6 +22,8 @@ import os
 import re
 from pathlib import Path
 
+from .guard.pathmemo import realpath
+
 APP_ID = "io.cfharness.desktop"
 DEV_NAME = "cfharness-desktop"  # tên binary của bản dev không đóng gói — WebKit dùng làm tên thư mục khi thiếu bundle id (chỉ macOS)
 _MAC_DEV_PARENTS = ("WebKit", "HTTPStorages", "Caches")
@@ -65,7 +67,7 @@ def is_app_data(path: str, home: str | Path | None = None, env: dict[str, str] |
     """`path` (tuyệt đối) nằm trong (hoặc là) một thư mục dữ liệu của app. So sánh không phân biệt hoa/thường (APFS/NTFS) và theo cả realpath."""
     cands = {_canon(path)}
     try:
-        cands.add(_canon(os.path.realpath(path)))
+        cands.add(_canon(realpath(path)))
     except (OSError, ValueError):
         pass
     roots = set()

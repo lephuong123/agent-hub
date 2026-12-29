@@ -18,6 +18,7 @@ sửa/xoá đều là phá huỷ; bảo vệ `delete` thì chỉ xoá.
 from __future__ import annotations
 
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -70,6 +71,11 @@ def canon_path(p: str) -> str:
     KHÔNG gập chữ hoa/thường — so sánh dùng `fold_path`."""
     if not IS_WINDOWS or not p:
         return p
+    return _canon_win(p)
+
+
+@functools.lru_cache(maxsize=16384)
+def _canon_win(p: str) -> str:  # thuần chuỗi (không đụng đĩa) nên nhớ được
     import posixpath
 
     s = "/".join(_win_trim(x) for x in p.replace("\\", "/").split("/"))
