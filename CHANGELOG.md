@@ -8,9 +8,9 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.62 — 2026-12-29
 
-Hub không còn giữ run nhiều giờ sau khi agent đã làm xong, và task `isolate` chạy song song thật.
+Hub không còn giữ run nhiều giờ sau khi agent đã làm xong, và task `isolate` chạy song song thật. (#325)
 
 ### Tốc độ
 
