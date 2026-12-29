@@ -435,7 +435,8 @@ class TaskService:
             r = self.conn.execute("SELECT workstream_id FROM tasks WHERE id=?", (origin,)).fetchone()
             ws_id = r[0] if r and r[0] else None
         if decompose:
-            status, kind = "triage", "root"
+            # cha chưa xong → `todo` như task thường: lead lập kế hoạch khi đã có kết quả của cha (dispatcher thăng lên `triage`)
+            status, kind = "triage" if all(self.finished(self.row(p)) for p in parents) else "todo", "root"
         else:
             kind = "task"
             status = "ready" if all(self.finished(self.row(p)) for p in parents) else "todo"
@@ -479,7 +480,7 @@ class TaskService:
         if c["status"] not in ("todo", "ready", "triage"):
             raise HubError(f"task con {c['id']} đang {c['status']} — chỉ link khi con chưa chạy")
         self.conn.execute("INSERT OR IGNORE INTO task_links(parent_id, child_id, created_at) VALUES (?,?,?)", (p["id"], c["id"], now_iso()))
-        if c["status"] == "ready" and not self.finished(p):
+        if c["status"] in ("ready", "triage") and not self.finished(p):
             self.set_status(c["id"], "todo", reason=f"phụ thuộc {p['id']}")
         self.publish("task.linked", c, {"parent_id": p["id"]})
         return self.get(c["id"])
@@ -551,7 +552,8 @@ class TaskService:
                     self.unblock(s["id"])
             out = self.set_status(t["id"], "running", reason="unblock")
         elif t["kind"] == "root":
-            out = self.set_status(t["id"], "triage", reason="unblock", consecutive_failures=0, not_before=None)
+            to = "triage" if all(self.finished(self.maybe(p)) for p in self.parents(t["id"])) else "todo"
+            out = self.set_status(t["id"], to, reason="unblock", consecutive_failures=0, not_before=None)
         else:
             to = "ready" if all(self.finished(self.maybe(p)) for p in self.parents(t["id"])) else "todo"
             out = self.set_status(t["id"], to, reason="unblock", consecutive_failures=0, not_before=None)
@@ -699,6 +701,9 @@ class TaskService:
         ]
         lines.append("Team members you can assign (use the exact id):\n" + ("\n".join(roster) or "(none)"))
         lines.append(f"\n## Request: {t['title']}\n{t.get('body') or ''}".rstrip())
+        pc = self._parent_context(t)
+        if pc:
+            lines.append("\n## Results of prerequisite tasks (already done; copy what a subtask needs into its `body`)\n" + pc)
         cb = self._comments_block(t)
         if cb:
             lines.append("\n## Comments\n" + cb)
@@ -708,8 +713,11 @@ class TaskService:
             "- Each subtask: `key` (short unique id), `title`, `body` (self-contained instructions — the worker sees only this plus the results of its parents), "
             "`assignee` (a member id from the list, matched by role/description; workers do the work, not reviewers), and `parents` (keys of subtasks whose output it needs).\n"
             "- Prefer few subtasks (2-5). Model real dependencies with `parents` (e.g. research before writing). Keep the plan acyclic.\n"
-            "- `isolate: true` asks cfharness for a separate git worktree for that subtask: set it when subtasks that can run at the same time "
-            "write the same repo; leave it out for read-only or strictly sequential subtasks. Workers never create worktrees themselves.\n"
+            "- `isolate: true` asks cfharness for a separate git worktree for that subtask: set it on every subtask that can run at the same "
+            "time as another one in the same repo or worktree, whether it edits files or only runs builds, tests or an investigation there. "
+            "Subtasks that share a worktree run one at a time, even when their instructions say read-only. The new worktree starts from the last "
+            "commit, and cfharness merges its commits back. Leave it out for strictly sequential subtasks and for one that must work on the "
+            "task's own branch (push it, open its PR). Workers never create worktrees themselves.\n"
             "- `repo` (optional): path of the git repository a subtask works in, relative to the task's workspace — only when that workspace "
             "holds several repositories; cfharness keeps one integration branch per repository.\n"
             "- `summary`: one sentence describing the plan."
