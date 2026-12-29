@@ -8,6 +8,26 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
+## v0.2.64 — 2026-12-29
+
+Task bớt phải chờ slot, và run không còn nạp plugin claude.ai tự đồng bộ về máy. (#330)
+
+### Tốc độ
+
+- **Việc nền của hub nhường slot cho việc đang chờ.** Review học, eval và curator chỉ khởi chạy khi không còn task nào chỉ thiếu slot, nhường tối đa 1 giờ (`hub.background_yield_max_s`, 0 = không nhường). Run đang nhường hiện "Nhường slot cho việc đang chờ".
+- **Run chỉ còn chờ lệnh nền của chính nó không chiếm slot toàn hub**, tối đa 2 run cùng lúc (`hub.parked_runs_max`, 0 = tắt). Khoá repo, ngân sách và ESTOP vẫn áp dụng. Trạng thái hub ghi rõ số run đang chờ lệnh nền.
+- **Run không còn nạp plugin claude.ai mà Claude Code tự đồng bộ về máy**, nên ngữ cảnh lượt đầu nhỏ hơn và hết loạt cảnh báo đỏ `isolation.violation` do chúng gây ra. Plugin, hook và MCP lạ khác vẫn bị báo.
+
+### Sửa lỗi
+
+- Eval không còn bị huỷ và chấm 0 điểm chỉ vì phải nhường slot khi hub bận.
+- Run review học không còn nạp connector và MCP của tài khoản khi agent có khai connector riêng.
+
+### Lưu ý khi cập nhật
+
+- Khi có đặt `hub.max_concurrent_runs`, số run sống cùng lúc có thể vượt trần tối đa 2. Muốn giữ như cũ: `cfharness config set hub.parked_runs_max 0`.
+- Agent đang dựa vào skill hoặc hook của plugin đồng bộ: giữ tất cả bằng `cfharness config set runtime.claude.isolation.allow_synced_plugins true`, hoặc cài plugin từ marketplace rồi gán bằng `cfharness agent edit <id> --plugin <tên>@<marketplace>`. Phiên Claude Code bạn tự mở không bị ảnh hưởng.
+
 ## v0.2.63 — 2026-12-29
 
 Lệnh Bash của agent bớt phải chờ hook của hub. (#327)
