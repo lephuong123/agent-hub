@@ -59,6 +59,7 @@ EVENT_LEVELS: dict[str, str] = {
     "tool.start": "summary",
     "tool.complete": "summary",
     "tool.progress": "debug",  # CLI 2.1.311+: `tool_progress` heartbeat 30 s của tool chạy lâu (tool_id, name, elapsed_s) — không ghi DB
+    "cli.keep_alive": "debug",  # CLI 2.1.358: `keep_alive` ~30 s/lần khi CLI chờ task nền sau `result` — không ghi DB
     # Usage
     "usage.tick": "summary",
     "ratelimit.update": "summary",
@@ -285,7 +286,7 @@ EVENT_LEVELS: dict[str, str] = {
 }
 
 # Không ghi vào bảng `events` (chỉ ring buffer + stdout thô) — FR-OB-01.
-NOT_PERSISTED = frozenset({"message.delta", "reasoning.delta", "tool.progress"})
+NOT_PERSISTED = frozenset({"message.delta", "reasoning.delta", "tool.progress", "cli.keep_alive"})
 TERMINAL_RUN_EVENTS = frozenset({"run.completed", "run.failed", "run.cancelled", "run.interrupted", "run.waiting_human"})
 
 
