@@ -48,6 +48,7 @@ class RunSpec:
     allowed_hooks: list[str] | None = None
     allowed_mcp_servers: list[str] | None = None
     allowed_plugin_prefixes: list[str] | None = None
+    allowed_plugin_ids: list[str] = field(default_factory=list)  # khớp ĐÚNG `plugins[].source` (vd `superpowers@synced` khi người giữ bật)
     require_no_auto_memory: bool = False
     # M1-B: --permission-prompt-tool (kênh phê duyệt thứ hai sau hook, FR-RT-09); env bổ sung cho tiến trình
     permission_prompt_tool: str | None = None
@@ -228,6 +229,7 @@ def make_adapter(spec: RunSpec) -> ClaudeStreamAdapter:
         allowed_hooks=spec.allowed_hooks,
         allowed_mcp_servers=spec.allowed_mcp_servers,
         allowed_plugin_prefixes=spec.allowed_plugin_prefixes,
+        allowed_plugin_ids=spec.allowed_plugin_ids,
         require_no_auto_memory=spec.require_no_auto_memory,
         allowed_mcp_prefixes=spec.allowed_mcp_prefixes,
         expected_connectors=spec.connectors,

@@ -181,6 +181,7 @@ class ClaudeStreamAdapter:
         allowed_hooks: Iterable[str] | None = None,
         allowed_mcp_servers: Iterable[str] | None = None,
         allowed_plugin_prefixes: Iterable[str] | None = None,
+        allowed_plugin_ids: Iterable[str] | None = None,
         require_no_auto_memory: bool = False,
         allowed_mcp_prefixes: Iterable[str] | None = None,
         expected_connectors: Iterable[str] | None = None,
@@ -199,6 +200,7 @@ class ClaudeStreamAdapter:
         self.allowed_hooks = set(allowed_hooks) if allowed_hooks is not None else None
         self.allowed_mcp = set(allowed_mcp_servers) if allowed_mcp_servers is not None else None
         self.allowed_plugin_prefixes = tuple(allowed_plugin_prefixes) if allowed_plugin_prefixes is not None else None
+        self.allowed_plugin_ids = frozenset(allowed_plugin_ids or ())  # id đầy đủ `<tên>@<nguồn>`, không khớp theo tên trần
         self.allowed_mcp_prefixes = tuple(allowed_mcp_prefixes or ())  # run connector: "claude.ai " (hook guard chặn tool ở lớp dưới)
         self.expected_connectors = tuple(expected_connectors or ())  # slug connector claude.ai người cho phép
         self.require_no_auto_memory = require_no_auto_memory
@@ -474,9 +476,11 @@ class ClaudeStreamAdapter:
         if self.expected_connectors and self.init_count == 1:
             out += self._connector_check(mcp, obj.get("apiKeySource"))
         if self.allowed_plugin_prefixes is not None:
-            for name in payload["plugins"]:
-                if not str(name).startswith(self.allowed_plugin_prefixes):
-                    out += self._violation("plugin", str(name), None)
+            for p in obj.get("plugins") or []:
+                if not isinstance(p, dict) or str(p.get("source") or "") in self.allowed_plugin_ids:
+                    continue
+                if not str(p.get("name")).startswith(self.allowed_plugin_prefixes):
+                    out += self._violation("plugin", str(p.get("name")), None)
         if self.require_no_auto_memory and obj.get("memory_paths"):
             out += self._violation("auto_memory", json.dumps(obj["memory_paths"], ensure_ascii=False), None)
         return out

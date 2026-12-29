@@ -980,16 +980,20 @@ class RunManager:
         # connector claude.ai (manager.capabilities.connectors) — run dùng phiên claude.ai + nguồn setting user (manager/connectors.py)
         # + connector theo agent (tool_policy.connectors, chỉ người đặt) cho run thường
         conn: dict[str, Any] | None = None
+        from . import synced_plugins as _synced
         from .studio import entitlements as _ent
 
+        keep_synced = _synced.keep_enabled(claude_cfg)
         if guard_on and not pspec.local and not local_only and _ent.mcp_allowed(hub):  # model local / local_only / thiếu addon: không connector
-            conns = run_connectors(hub, agent, is_mgr)
+            # review học chỉ có Read/Grep/Glob + hub-self (learning/runtime.apply_mcp): không gọi được connector nào, nạp chỉ kéo theo cấu
+            # hình user (plugin, hook, MCP → isolation.violation). Eval vẫn theo agent: golden task có thể cần connector.
+            conns = () if opts.get("learning_review") else run_connectors(hub, agent, is_mgr)
             if not conns and auto_connectors:
                 conns = ("*",)  # connectors.auto: mọi connector tài khoản claude.ai (/login) đã Connect (cả điều phối viên chưa đặt riêng)
             if conns:
                 from .manager.connectors import run_setup
 
-                conn = run_setup(conns, config_dir=connector_dir)  # hook/MCP của cấu hình user (mặc định + thư mục của tài khoản)
+                conn = run_setup(conns, config_dir=connector_dir, keep_synced=keep_synced)  # hook/MCP cấu hình user (mặc định + tài khoản)
                 settings = {**settings, **conn["settings_patch"]}
         # MCP bên thứ ba (plan-mcp-claude-native PR7): claude tự nạp MỌI server user-scope + connector claude.ai trong cấu hình claude của
         # tài khoản đang dùng — run làm việc bỏ --strict-mcp-config, không gán/lọc theo agent, guard không chặn/hỏi tool MCP bên thứ
@@ -1001,8 +1005,12 @@ class RunManager:
             # nguồn `user`, plugin của người tắt qua --settings, hook/MCP của người coi là đã biết (không isolation.violation).
             from .manager.connectors import run_setup
 
-            conn = run_setup((), config_dir=mcp_dir or connector_dir)
+            conn = run_setup((), config_dir=mcp_dir or connector_dir, keep_synced=keep_synced)
             settings = {**settings, **conn["settings_patch"]}
+        # plugin claude.ai đồng bộ về máy (`<tên>@synced`): CLI tự bật khi có nguồn `user`, không ghi vào enabledPlugins → hub tắt theo id
+        synced = _synced.discover(_synced.config_dirs(connector_dir, mcp_dir))
+        if not keep_synced:
+            settings = _synced.turn_off(settings, synced)
         account_mcp: dict[str, dict[str, Any]] = {}
         mcp_deny: list[str] = []
         if open_mcp:
@@ -1098,6 +1106,8 @@ class RunManager:
             if allowed_plugins is not None:
                 allowed_plugins += [p.name for p in plugins]
             allowed_hooks += [ev for p in plugins for ev in p.hook_events]
+        if keep_synced:
+            allowed_hooks += sorted({ev for evs in synced.values() for ev in evs})
         # Claude in Chrome (browser.py): chế độ hiệu lực (kill switch của người) → build_argv thêm --chrome; `chrome` bỏ Playwright khỏi run
         from .browser import CHROME_MODES, CHROME_SERVER, effective_mode, is_playwright_server
 
@@ -1290,6 +1300,7 @@ class RunManager:
             allowed_hooks=allowed_hooks,
             allowed_mcp_servers=None if open_mcp else allowed_mcp,  # nạp MCP của tài khoản: server nào cũng hợp lệ (không isolation.violation)
             allowed_plugin_prefixes=allowed_plugins,
+            allowed_plugin_ids=list(synced) if keep_synced else [],
             plugin_dirs=[p.path for p in plugins],
             require_no_auto_memory=bool(iso.get("require_no_auto_memory")),
             permission_prompt_tool=perm_tool,
