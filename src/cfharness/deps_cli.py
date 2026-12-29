@@ -24,7 +24,8 @@ def add_parsers(sub: Any, common: argparse.ArgumentParser) -> None:
     en = ds.add_parser("ensure", help="node_modules khớp lockfile: dùng bản cài trong cache, chưa có thì cài một lần rồi cache lại",
                        parents=[common])
     en.add_argument("path", nargs="?", default=".", help="thư mục dự án (mặc định: thư mục hiện tại)")
-    en.add_argument("--replace", action="store_true", help="thư mục đã có node_modules riêng: chuyển nó sang bên rồi dùng cache")
+    en.add_argument("--replace", action="store_true", help="node_modules riêng không khớp lockfile / cài dở: thay bằng bản đúng "
+                    "(bản cũ được chuyển ra ngoài repo rồi tự xoá; cài lỗi thì trả lại)")
     en.set_defaults(fn=cmd_ensure)
     dt = ds.add_parser("detach", help="gỡ liên kết node_modules tới cache (không xoá cache)", parents=[common])
     dt.add_argument("path", nargs="?", default=".")
@@ -58,8 +59,12 @@ def cmd_ensure(ctx: Any) -> int:
         "linked": "đã liên kết node_modules tới bản cài có sẵn trong cache",
         "installed": "đã cài một lần và đưa vào cache, node_modules liên kết tới đó",
         "own": r.get("note") or "giữ node_modules riêng",
-        "local": f"đã cài tại chỗ, không dùng cache ({r.get('reason')})",
-        "install_failed": f"cài phụ thuộc lỗi (mã {r.get('exit_code')}) — xem log phía trên",
+        "local": f"đã cài tại chỗ, không dùng cache ({r.get('reason')})" if r.get("ok")
+                 else f"cài tại chỗ lỗi (mã {r.get('exit_code')}) — xem log phía trên",
+        "install_failed": f"cài phụ thuộc lỗi (mã {r.get('exit_code')}) — xem log phía trên"
+                          + ("; đã trả lại node_modules cũ" if r.get("restored") else ""),
+        "incomplete": r.get("note"),
+        "busy": r.get("note"),
     }.get(r.get("action"), str(r.get("action")))
     ctx.out(r, f"{msg} · {r['elapsed_s']} s" + (f"\n  → {r['target']}" if r.get("target") else ""))
     return 0 if r.get("ok") else 1
@@ -106,7 +111,9 @@ def cmd_gc(ctx: Any) -> int:
 
     r = deps_cache.gc(_config(ctx), older_than_days=ctx.args.older_than_days, dry_run=ctx.args.dry_run)
     ctx.out(r, f"{'sẽ xoá' if r['dry_run'] else 'đã xoá'} {len(r['removed'])} mục, giữ {len(r['kept'])}"
-            + "".join(f"\n  - {k}" for k in r["removed"]))
+            + "".join(f"\n  - {k}" for k in r["removed"])
+            + (f"\nnode_modules cũ trong thùng rác: đã xoá {r['trash']['removed']}, còn {r['trash']['left']}"
+               if any(r["trash"].values()) else ""))
     return 0
 
 

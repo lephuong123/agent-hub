@@ -35,6 +35,10 @@ ENV_RUN_ID = "CFHARNESS_RUN_ID"
 ENV_HELD = "CFHARNESS_SLOT_HELD"  # `<slot>:<pid>` cho tiến trình con của `slot run`
 
 
+class SlotCancelled(Exception):
+    """`acquire(cancel=…)`: lý do cần slot không còn (vd bản cài đã có trong cache) → rời hàng chờ."""
+
+
 def slots_dir(home: Path, kind: str = "heavy") -> Path:
     return Path(home) / "slots" / kind
 
@@ -162,9 +166,9 @@ def _my_turn(tickets: list[Path], own: Path, busy_runs: set[str]) -> bool:
 @contextlib.contextmanager
 def acquire(home: Path, n: int, *, kind: str = "heavy", label: str = "", cwd: str | None = None, poll_s: float = 2.0,
             timeout_s: float | None = None, on_wait: Callable[[list[dict[str, Any]]], None] | None = None,
-            run_id: str | None = None) -> Iterator[int]:
+            run_id: str | None = None, cancel: Callable[[], bool] | None = None) -> Iterator[int]:
     """Giữ một slot trong khối `with`. Hết slot → chờ (gọi `on_wait(holders)` một lần khi bắt đầu chờ và mỗi ~60 s).
-    `timeout_s` hết mà chưa có slot → TimeoutError.
+    `timeout_s` hết mà chưa có slot → TimeoutError. `cancel()` trả True trong lúc chờ → SlotCancelled.
 
     Đến trước được trước: mỗi người chờ giữ một vé có số thứ tự trong `queue/` (khoá hệ điều hành → chết là vé hết hiệu lực).
     `run_id` (mặc định env CFHARNESS_RUN_ID): mỗi run giữ tối đa MỘT slot; None (người gõ tay) → không giới hạn."""
@@ -211,6 +215,8 @@ def acquire(home: Path, n: int, *, kind: str = "heavy", label: str = "", cwd: st
             now = time.monotonic()
             if deadline is not None and now >= deadline:
                 raise TimeoutError(f"chờ slot {kind} quá {int(timeout_s or 0)} s")
+            if cancel is not None and cancel():
+                raise SlotCancelled
             if on_wait is not None and (last_note is None or now - last_note >= 60):
                 last_note = now
                 on_wait(holders(home, n, kind))
@@ -243,9 +249,10 @@ def resolve_argv(argv: list[str]) -> list[str]:
     return [exe, *argv[1:]] if exe else argv
 
 
-def run(home: Path, n: int, argv: list[str], *, kind: str = "heavy", cwd: str | None = None,
-        log: Callable[[str], None] | None = None) -> int:
-    """Chạy `argv` khi đã giữ slot; trả mã thoát của lệnh. stdin/stdout/stderr đi thẳng (không bắt)."""
+@contextlib.contextmanager
+def session(home: Path, n: int, *, label: str, kind: str = "heavy", cwd: str | None = None, log: Callable[[str], None] | None = None,
+            cancel: Callable[[], bool] | None = None, poll_s: float = 2.0) -> Iterator[dict[str, str]]:
+    """Giữ slot (dùng lại slot của tiến trình cha nếu có), báo khi phải chờ; trả env cho tiến trình con chạy trong slot đó."""
     log = log or (lambda s: print(s, file=sys.stderr, flush=True))
 
     def waiting(hs: list[dict[str, Any]]) -> None:
@@ -256,11 +263,18 @@ def run(home: Path, n: int, argv: list[str], *, kind: str = "heavy", cwd: str | 
             log("[cfharness slot] this run already holds a slot; each run gets one at a time, so this command starts when that one ends")
 
     if held_by_parent(home, kind):
-        return subprocess.call(resolve_argv(argv), cwd=cwd, **no_window_kwargs())
+        yield dict(os.environ)
+        return
     t0 = time.monotonic()
-    with acquire(home, n, kind=kind, label=" ".join(argv), cwd=cwd, on_wait=waiting) as i:
+    with acquire(home, n, kind=kind, label=label, cwd=cwd, on_wait=waiting, cancel=cancel, poll_s=poll_s) as i:
         waited = time.monotonic() - t0
         if waited >= 1:
             log(f"[cfharness slot] có slot {kind} #{i} sau {waited:.0f} s chờ")
-        env = {**os.environ, ENV_HELD: f"{i}:{os.getpid()}"}
+        yield {**os.environ, ENV_HELD: f"{i}:{os.getpid()}"}
+
+
+def run(home: Path, n: int, argv: list[str], *, kind: str = "heavy", cwd: str | None = None,
+        log: Callable[[str], None] | None = None) -> int:
+    """Chạy `argv` khi đã giữ slot; trả mã thoát của lệnh. stdin/stdout/stderr đi thẳng (không bắt)."""
+    with session(home, n, label=" ".join(argv), kind=kind, cwd=cwd, log=log) as env:
         return subprocess.call(resolve_argv(argv), cwd=cwd, env=env, **no_window_kwargs())
