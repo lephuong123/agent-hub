@@ -147,7 +147,9 @@ def test_autocrlf_revert_restores_checkout_bytes(repo, tmp_path):
     W.revert(W.compute_diff(cp, tmp_path / "cp"), tmp_path / "cp")
     if IS_WINDOWS:
         assert (repo / "a.txt").read_bytes() == before
-    assert git(repo, "status", "--porcelain") == ""
+        assert git(repo, "status", "--porcelain") == ""
+    else:  # ngoài Windows checkpoint giữ blob thô (LF), không qua filter eol
+        assert (repo / "a.txt").read_bytes() == b"a1\n"
 
 
 def test_unified_matches_difflib():
