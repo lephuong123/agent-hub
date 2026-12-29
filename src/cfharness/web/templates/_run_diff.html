@@ -4,9 +4,10 @@
   <div class="card-head"><h2>{{ m.icon('branch') }} Thay đổi file</h2>
     <span class="muted small">{{ dv.total_files }} file{% if dv.stat.insertions is defined %} · <span class="ok-t">+{{ dv.stat.insertions }}</span> <span class="danger-t">−{{ dv.stat.deletions }}</span>{% endif %}</span></div>
   <p class="muted small">Workspace <code>{{ dv.root }}</code>{% if dv.kind == 'git' %} · HEAD trước {{ dv.head_before or '—' }}{% if dv.commits_made %} → sau {{ dv.head_after }} <span class="pill warn">run đã commit</span>{% endif %}{% else %} · không phải repo git{% endif %}</p>
-  {% if dv.truncated %}<div class="banner warn">{{ m.icon('info') }}<span>Thư mục quá nhiều file lúc checkpoint — danh sách có thể thiếu.</span></div>{% endif %}
+  {% if dv.incomplete %}<div class="banner warn">{{ m.icon('info') }}<span>Danh sách thay đổi không đầy đủ (quá nhiều file, hết thời gian quét hoặc bị huỷ).</span></div>
+  {% elif dv.truncated %}<div class="banner warn">{{ m.icon('info') }}<span>Quá nhiều file chưa commit lúc checkpoint — file nằm ngoài checkpoint không hoàn tác được.</span></div>{% endif %}
   {% if dv.modified %}<div class="banner danger" role="alert">{{ m.icon('alert') }}<span><b>{{ dv.modified|length }} file đã bị sửa tiếp sau run</b> — hoàn tác sẽ bị từ chối để không ghi đè thay đổi mới: {% for p in dv.modified[:20] %}<code>{{ p }}</code>{{ ', ' if not loop.last }}{% endfor %}{% if dv.modified|length > 20 %} …{% endif %}</span></div>{% endif %}
-  {% if not dv.files %}<p class="muted">Run không sửa file nào.</p>{% endif %}
+  {% if not dv.files and not dv.incomplete %}<p class="muted">Run không sửa file nào.</p>{% endif %}
   <div class="dfiles">
   {% for f in dv.files %}
     <details class="dfile{{ ' touched' if f.modified }}"{% if dv.open_all %} open{% endif %}>

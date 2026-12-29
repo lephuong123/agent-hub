@@ -877,6 +877,10 @@ DEFAULTS: dict[str, Any] = {
         "checkpoint": True,  # FR-RT-12: checkpoint + diff cho run ghi vào workspace dir
         "max_file_bytes": 5_000_000,  # file lớn hơn: chỉ lưu hash (không revert được)
         "max_files": 20_000,
+        # diff sau run giữ khoá repo + slot của run: quá thời gian (cũng là trần thời gian chép nội dung lúc checkpoint) hoặc quá số file
+        # thay đổi → danh sách bị cắt (`truncated`, không hoàn tác tự động được) thay vì chạy hàng giờ
+        "diff_timeout_s": 60,
+        "diff_max_files": 5_000,
         # Luồng B (docs/dev-notes/workspace-parallel.md): phụ thuộc node của worktree hub tạo — link (package.json + lockfile giống hệt repo
         # chính → liên kết node_modules của repo chính), install (agent tự `npm ci`), none (không làm gì)
         "deps": "link",
@@ -1406,6 +1410,11 @@ def validate_setting(key: str, value: Any) -> None:
         from .confine import validate_setting as _validate_confine
 
         _validate_confine(key, value)
+    for name, lo, hi in (("diff_timeout_s", 1, 3600), ("diff_max_files", 1, 1_000_000)):
+        v = value.get(name, lo) if key == "workspace" and isinstance(value, dict) else value if key == f"workspace.{name}" else lo
+        ok = isinstance(v, int) or (name == "diff_timeout_s" and isinstance(v, float))
+        if not ok or isinstance(v, bool) or not lo <= v <= hi:
+            raise ValueError(f"workspace.{name} phải là {'số giây' if name == 'diff_timeout_s' else 'số nguyên'} trong {lo}..{hi}")
     if key == "workspace.deps" and value not in ("link", "install", "none"):
         raise ValueError("workspace.deps chỉ nhận 'link', 'install' hoặc 'none'")
     if key == "workspace.isolate_busy" and not isinstance(value, bool):

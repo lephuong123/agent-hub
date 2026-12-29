@@ -10,7 +10,9 @@
   nội dung của chúng (để phân biệt thay đổi của người với của run). KHÔNG commit, KHÔNG stash, KHÔNG đổi gì trong repo.
   Thư mục thường → danh sách file (size, mtime).
 - **Diff** (`compute_diff`): file có nội dung khác trạng thái trước run = file run đã sửa (thêm/sửa/xoá); lưu bản trước/sau
-  (blob theo sha256 trong `HUB_HOME/checkpoints/<run_id>/blobs/`) + patch unified (`diff.patch`).
+  (blob theo sha256 trong `HUB_HOME/checkpoints/<run_id>/blobs/`) + patch unified (`diff.patch`). Có trần: `workspace.diff_max_files`
+  file, `workspace.diff_timeout_s` giây, huỷ được giữa chừng → `incomplete` (không hoàn tác được). File CHƯA track trong
+  `node_modules`/`node_modules.*` bị bỏ qua ở cả checkpoint lẫn diff (file đã track luôn được tính).
 - **Revert** (`revert`): chỉ khi MỌI file của run vẫn đúng như lúc run kết thúc; nếu có file bị sửa tiếp → `Conflict`
   liệt kê file, không ghi đè gì. Run đã tạo commit → chỉ khôi phục nội dung file, không đổi HEAD (cảnh báo).
   Thư mục không phải git → không hoàn tác được (chỉ có danh sách file).
@@ -22,18 +24,31 @@ import difflib
 import hashlib
 import logging
 import os
+import secrets
 import subprocess
+import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .errors import Conflict, HubError
 from .guard.locks import RepoLocks, is_tree_key
-from .oscompat import IS_WINDOWS, no_window_kwargs
+from .oscompat import IS_WINDOWS, kill_tree, no_window_kwargs
 
 log = logging.getLogger(__name__)
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", ".tox", "dist", "build"}
+# thư mục phụ thuộc/rác: file CHƯA track bên trong không vào checkpoint/diff (`npm ci` dở để lại node_modules.old-*/.partial-* hàng chục nghìn
+# file mà .gitignore `/node_modules` không che). Dấu `/` cuối: chỉ thư mục, file thường tên `node_modules.txt` vẫn tính.
+JUNK_EXCLUDES = ("node_modules/", "node_modules.*/")
+DIFF_TIMEOUT_S = 60.0  # mặc định của workspace.diff_timeout_s (config.DEFAULTS)
+DIFF_MAX_FILES = 5_000  # mặc định của workspace.diff_max_files
+PATCH_FILE_MAX_BYTES = 1_000_000  # file (bản trước hoặc sau) lớn hơn: không dựng patch — vẫn có trong danh sách và hoàn tác được
+PATCH_FILE_MAX_S = 5.0  # trần thời gian difflib cho MỘT file
+PATCH_TOTAL_MAX_CHARS = 20_000_000
+AFTER_BLOB_MAX_FILES = 200  # chỉ `learning.signals` đọc bản SAU run, và nó bỏ qua diff quá 200 file (EDIT_DETECT_MAX_FILES) → khỏi ghi đĩa thừa
+GIT_BATCH_FILES = 400  # số blob mỗi lần `git cat-file --batch`
+GIT_BATCH_BYTES = 32_000_000  # …và trần tổng byte (đầu ra nằm trong RAM)
 GIT_ENV = {"LC_ALL": "C", "LANG": "C", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"}
 # R2-4 (SEC): daemon chạy git NGOÀI sandbox trên repo agent ghi được → vô hiệu khoá chạy lệnh trong .git/config
 GIT_SAFE_ARGS = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=", "-c", "core.pager=cat",
@@ -144,6 +159,64 @@ def _git(cwd: str | Path, *args: str, check: bool = False, binary: bool = False)
     env = {**os.environ, **GIT_ENV}
     return subprocess.run(["git", *GIT_SAFE_ARGS, "-C", str(cwd), *args], capture_output=True, timeout=60, env=env, check=check,
                           encoding=None if binary else "utf-8", errors=None if binary else "replace", **no_window_kwargs())  # git xuất UTF-8; Windows mặc định cp1252
+
+
+class BudgetExceeded(Exception):
+    """Việc checkpoint/diff phải dừng sớm. `reason`: `time` (hết giờ) | `cancelled` (người huỷ/ESTOP) | `files` (chạm trần file)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"dừng sớm: {reason}")
+        self.reason = reason
+
+
+class Budget:
+    """Ngân sách thời gian + cờ huỷ hợp tác (thread không giết được): vòng lặp gọi `check()` ở mỗi bước."""
+
+    def __init__(self, timeout_s: float | None = None, cancel: Any = None) -> None:
+        self.deadline = None if timeout_s is None else time.monotonic() + float(timeout_s)
+        self.cancel = cancel  # threading.Event | None
+
+    def check(self) -> None:
+        if self.cancel is not None and self.cancel.is_set():
+            raise BudgetExceeded("cancelled")
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise BudgetExceeded("time")
+
+
+def _git_run(cwd: str | Path, *args: str, budget: Budget, stdin: bytes | None = None) -> bytes:
+    """git (cùng cờ/env an toàn với `_git`) trả stdout thô; lỗi → HubError; hết ngân sách/huỷ → giết cây tiến trình, `BudgetExceeded`.
+    stdin qua file tạm: trên Windows `communicate(input)` ghi pipe đồng bộ nên git treo là treo theo. Giết CẢ CÂY vì `git.exe` trên
+    Windows có thể chỉ là vỏ — con của nó giữ pipe mở."""
+    budget.check()
+    group = {} if IS_WINDOWS else {"start_new_session": True}
+    with tempfile.TemporaryFile() as f:
+        if stdin is not None:
+            f.write(stdin)
+            f.seek(0)
+        proc = subprocess.Popen(["git", *GIT_SAFE_ARGS, "-C", str(cwd), *args], stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env={**os.environ, **GIT_ENV}, **group, **no_window_kwargs())
+        while True:
+            try:
+                out, err = proc.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                try:
+                    budget.check()
+                except BudgetExceeded:
+                    kill_tree(proc.pid)
+                    try:
+                        proc.kill()
+                        proc.communicate(timeout=1)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                    raise
+    if proc.returncode != 0:
+        raise HubError(f"git {' '.join(args[:2])} lỗi: {err.decode('utf-8', 'replace').strip()[:300]}")
+    return out
+
+
+def _split_z(out: bytes) -> list[str]:
+    return [x for x in out.decode("utf-8", "replace").split("\0") if x]
 
 
 LOCK_ROOT_TTL_S = 30.0
@@ -844,6 +917,26 @@ def _names_z(root: str, *args: str) -> list[str]:
     return [x for x in r.stdout.split("\0") if x]
 
 
+def _tracked_changes(root: str, budget: Budget) -> list[str]:
+    """File đã track có thay đổi chưa commit (kể cả trong node_modules)."""
+    return [e[3:] for e in _split_z(_git_run(root, "status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames", budget=budget)) if len(e) > 3]
+
+
+def _untracked(root: str, budget: Budget) -> list[str]:
+    """File chưa track, trừ `.gitignore` và `JUNK_EXCLUDES`. Dùng `ls-files -x` chứ không phải pathspec `:(exclude)` của `git status`:
+    `-x` cắt ngay ở thư mục (git không đi vào), còn pathspec lọc luôn cả file ĐÃ track."""
+    ex = [a for pat in JUNK_EXCLUDES for a in ("-x", pat)]
+    return _split_z(_git_run(root, "ls-files", "-z", "--others", "--exclude-standard", *ex, budget=budget))
+
+
+def _in_junk(rel: str) -> bool:
+    return any(_is_junk_dir(d) for d in rel.split("/")[:-1])
+
+
+def _is_junk_dir(name: str) -> bool:
+    return name == "node_modules" or name.startswith("node_modules.")
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -857,6 +950,99 @@ def _read(path: Path) -> bytes | None:
         return path.read_bytes()
     except OSError:
         return None
+
+
+def _read_hashed(path: Path, keep_max: int, budget: Budget) -> tuple[str | None, bytes | None, int]:
+    """Như `_read` nhưng (sha256, nội dung, size): file lớn hơn `keep_max` chỉ băm theo khối (nội dung None), huỷ được giữa chừng."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size <= keep_max:
+            data = _read(path)
+            return (None, None, 0) if data is None else (_sha(data), data, len(data))
+        h, size = hashlib.sha256(), 0
+        with path.open("rb") as f:
+            while chunk := f.read(4_000_000):
+                budget.check()
+                h.update(chunk)
+                size += len(chunk)
+        return h.hexdigest(), None, size
+    except OSError:
+        return None, None, 0
+
+
+def _stat_sig(path: Path) -> list[int] | None:
+    try:
+        st = path.lstat()
+    except OSError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+
+def _head_blobs(root: str, head: str | None, rels: list[str], budget: Budget) -> Iterator[tuple[str, bool, bytes | None]]:
+    """(rel, known, nội dung ở `head`) cho mọi `rels` — cùng byte với `_git_blob` nhưng số tiến trình git không tăng theo số file.
+    File có ở `head` ra trước. Nội dung None + known = không có ở `head`; known False = có nhưng git không đọc được."""
+    tree: dict[str, tuple[str, str]] = {}
+    if head and rels:
+        want = set(rels)
+        # surrogateescape: tên không phải UTF-8 không khớp nhầm với tên đã `replace` trong `rels`
+        for ent in _git_run(root, "ls-tree", "-r", "-z", "--full-tree", head, budget=budget).decode("utf-8", "surrogateescape").split("\0"):
+            meta, _, rel = ent.partition("\t")
+            if rel in want:
+                mode, kind, oid = meta.split(" ")
+                if kind == "blob":  # submodule (commit) không có nội dung ở đây
+                    tree[rel] = (mode, oid)
+    have = [r for r in rels if r in tree]
+    if have:
+        oids = sorted({tree[r][1] for r in have})
+        sizes: dict[str, int] = {}
+        for ln in _git_run(root, "cat-file", "--batch-check", budget=budget, stdin="".join(o + "\n" for o in oids).encode()).decode().splitlines():
+            parts = ln.split(" ")
+            if len(parts) == 3 and parts[2].isdigit():
+                sizes[parts[0]] = int(parts[2])
+        # Windows: `--filters` (eol/smudge — xem `_git_blob`) chỉ cho file thường, symlink lấy thô
+        filtered = [r for r in have if IS_WINDOWS and tree[r][0] != "120000"]
+        skip = set(filtered)
+        for use_filters, group in ((True, filtered), (False, [r for r in have if r not in skip])):
+            chunk: list[str] = []
+            size = 0
+            for rel in group:
+                n = sizes.get(tree[rel][1], 0)
+                if chunk and (len(chunk) >= GIT_BATCH_FILES or size + n > GIT_BATCH_BYTES):
+                    yield from _cat_batch(root, head or "", chunk, tree, use_filters, budget)
+                    chunk, size = [], 0
+                chunk.append(rel)
+                size += n
+            if chunk:
+                yield from _cat_batch(root, head or "", chunk, tree, use_filters, budget)
+    for rel in rels:
+        if rel not in tree:
+            yield rel, True, None
+
+
+def _cat_batch(root: str, head: str, rels: list[str], tree: dict[str, tuple[str, str]], filters: bool,
+               budget: Budget) -> Iterator[tuple[str, bool, bytes | None]]:
+    """Một lần `git cat-file --batch [--filters]`. Size trong header là size THÔ, sai khi filter đổi nội dung (LF→CRLF) → không cắt theo size
+    mà theo mốc: sau mỗi blob hỏi một tên ngẫu nhiên không tồn tại, git in `<mốc> missing`."""
+    mark = "cfh-end-" + secrets.token_hex(16)
+    odd = [r for r in rels if filters and ("\n" in r or r[0] in " \t")]  # tên không đi được qua dòng `<oid> <path>`
+    rels = [r for r in rels if r not in odd] if odd else rels
+    for rel in odd:
+        budget.check()
+        data = _git_blob(root, head, rel)
+        yield rel, data is not None, data
+    if not rels:
+        return
+    req = "".join(f"{tree[r][1]}{' ' + r if filters else ''}\n{mark}\n" for r in rels)
+    out = _git_run(root, "cat-file", "--batch", *(("--filters",) if filters else ()), budget=budget, stdin=req.encode("utf-8", "surrogateescape"))
+    end = f"\n{mark} missing\n".encode()
+    pos = 0
+    for rel in rels:
+        nl = out.find(b"\n", pos)
+        header = out[pos:nl]
+        stop = out.find(end, nl if header.endswith(b" missing") else nl + 1)
+        if nl < 0 or stop < 0:
+            raise HubError("git cat-file --batch trả dữ liệu không đủ")
+        yield (rel, False, None) if header.endswith(b" missing") else (rel, True, out[nl + 1:stop])
+        pos = stop + len(end)
 
 
 def _git_blob(root: str, head: str | None, rel: str) -> bytes | None:
@@ -879,10 +1065,10 @@ class BlobStore:
         self.base = base
         self.max_bytes = max_bytes
 
-    def put(self, data: bytes | None) -> str | None:
+    def put(self, data: bytes | None, sha: str | None = None) -> str | None:
         if data is None or len(data) > self.max_bytes:
             return None
-        sha = _sha(data)
+        sha = sha or _sha(data)
         p = self.base / "blobs" / sha
         if not p.exists():
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -1142,42 +1328,66 @@ def _ts(iso_ts: str) -> float:
 
 # ============================================================================ checkpoint / diff
 def take_checkpoint(cwd: str | Path, store_dir: Path, *, max_file_bytes: int = 5_000_000, max_files: int = 20_000,
-                    force_walk: bool = False) -> dict[str, Any]:
+                    force_walk: bool = False, timeout_s: float = DIFF_TIMEOUT_S, cancel: Any = None) -> dict[str, Any]:
     """`force_walk` (thư mục chung filehub): luôn chỉ danh sách file (size, mtime) — không revert ở hub, hoàn tác là việc của phiên bản/
-    thùng rác trên Không gian số."""
+    thùng rác trên Không gian số.
+
+    Quá `max_files`/`timeout_s` → file còn lại chỉ ghi (size, mtime) vào `overflow`: diff vẫn biết chúng CÓ SẴN trước run (không báo là run
+    thêm, không lấy bản HEAD làm bản trước), chỉ không hoàn tác được. `cancel` → `BudgetExceeded`."""
     root = None if force_walk else git_root(cwd)
     t = time.time()
+    budget = Budget(timeout_s, cancel)
     if root is None:
-        files, truncated = _walk(Path(cwd).resolve(), max_files)
-        return {"kind": "dir", "root": str(Path(cwd).resolve()), "files": files, "truncated": truncated, "taken_at": t}
+        files, truncated = _walk(Path(cwd).resolve(), max_files, budget)
+        return {"kind": "dir", "root": str(Path(cwd).resolve()), "files": files, "truncated": truncated, "max_files": max_files, "taken_at": t}
     head, branch = _head(root)
     blobs = BlobStore(store_dir, max_file_bytes)
     dirty: dict[str, dict[str, Any]] = {}
-    paths = _status_paths(root)
-    for rel in paths[:max_files]:
-        data = _read(Path(root) / rel)
-        dirty[rel] = {"sha": _sha(data) if data is not None else None, "blob": blobs.put(data), "size": len(data) if data is not None else None}
+    overflow: dict[str, list[int] | None] = {}
+    full = False
+    for rel in [*_tracked_changes(root, budget), *_untracked(root, budget)]:
+        p = Path(root) / rel
+        if not full:
+            try:
+                budget.check()
+                if len(dirty) >= max_files:
+                    raise BudgetExceeded("files")
+                sha, data, size = _read_hashed(p, max_file_bytes, budget)
+                dirty[rel] = {"sha": sha, "blob": blobs.put(data, sha), "size": size if sha is not None else None}
+                continue
+            except BudgetExceeded as e:
+                if e.reason == "cancelled":
+                    raise
+                full = True
+                budget = Budget(None, cancel)  # phần còn lại chỉ lstat (vài chục µs/file) — phải đủ, không cắt theo giờ
+        budget.check()
+        overflow[rel] = _stat_sig(p)
     return {
-        "kind": "git", "root": root, "head": head, "branch": branch, "dirty": dirty,
-        "truncated": len(paths) > max_files, "taken_at": t,
+        "kind": "git", "root": root, "head": head, "branch": branch, "dirty": dirty, "overflow": overflow,
+        "truncated": bool(overflow), "taken_at": t,
     }
 
 
-def _walk(root: Path, max_files: int) -> tuple[dict[str, list[int]], bool]:
+def _walk(root: Path, max_files: int, budget: Budget) -> tuple[dict[str, list[int]], bool]:
+    """Danh sách file {rel: [size, mtime_ns]}, True nếu bị cắt (trần file / hết giờ). Huỷ → `BudgetExceeded`."""
     out: dict[str, list[int]] = {}
-    truncated = False
     for dp, dns, fns in os.walk(root):
-        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+        dns[:] = [d for d in dns if d not in SKIP_DIRS and not _is_junk_dir(d)]
         for fn in fns:
-            p = Path(dp) / fn
             try:
-                st = p.lstat()
-            except OSError:
+                budget.check()
+            except BudgetExceeded as e:
+                if e.reason == "time":
+                    return out, True
+                raise
+            p = Path(dp) / fn
+            sig = _stat_sig(p)
+            if sig is None:
                 continue
-            out[str(p.relative_to(root))] = [st.st_size, st.st_mtime_ns]
             if len(out) >= max_files:
                 return out, True
-    return out, truncated
+            out[str(p.relative_to(root))] = sig
+    return out, False
 
 
 def _path_filter(paths: Any) -> Any:
@@ -1190,78 +1400,184 @@ def _path_filter(paths: Any) -> Any:
     return lambda rel: norm_rel(str(rel)) in want
 
 
-def compute_diff(cp: dict[str, Any], store_dir: Path, *, max_file_bytes: int = 5_000_000, paths: Any = None) -> dict[str, Any]:
+def incomplete_diff(cp: dict[str, Any], reason: str) -> dict[str, Any]:
+    """Diff rỗng khi phải bỏ việc quét (thread không phản hồi lệnh huỷ/quá giờ)."""
+    out = {"kind": cp.get("kind"), "root": cp.get("root"), "files": [], "revertible": False, "stat": {"files": 0},
+           "truncated": True, "incomplete": True, "truncated_reason": reason}
+    if cp.get("filehub"):
+        out["filehub"] = cp["filehub"]
+    if cp.get("kind") == "git":
+        out |= {"head_before": cp.get("head"), "branch_before": cp.get("branch")}
+    return out
+
+
+def compute_diff(cp: dict[str, Any], store_dir: Path, *, max_file_bytes: int = 5_000_000, paths: Any = None,
+                 max_files: int = DIFF_MAX_FILES, timeout_s: float = DIFF_TIMEOUT_S, cancel: Any = None) -> dict[str, Any]:
     """`paths` (chế độ `guard.repo_lock: files`, B7): chỉ tính các file này (file run đã lease) — nhiều session cùng ghi một checkout
-    nên "mọi thay đổi trong lúc run chạy" không còn là của run. None = như cũ (mọi thay đổi)."""
+    nên "mọi thay đổi trong lúc run chạy" không còn là của run. None = như cũ (mọi thay đổi).
+
+    Dừng sớm khi quá `max_files` file thay đổi, quá `timeout_s` hoặc `cancel` (threading.Event) được đặt → trả phần đã quét với
+    `incomplete` + `truncated_reason` (`files`|`time`|`cancelled`), `revertible` False. `truncated_reason` = `checkpoint`: danh sách đủ,
+    chỉ là checkpoint không giữ nội dung mọi file (file đó `revertible` False)."""
     keep = _path_filter(paths)
     scope = {"scope": "leases", "scoped_paths": sorted(str(p) for p in paths)[:500]} if paths is not None else {}
+    budget = Budget(timeout_s, cancel)
     if cp.get("kind") == "dir":
-        root = Path(cp["root"])
-        now, truncated = _walk(root, 20_000)
-        before = cp.get("files") or {}
-        files = []
-        for rel in sorted(set(before) | set(now)):
-            if keep is not None and not keep(Path(rel).as_posix()):
-                continue
-            b, a = before.get(rel), now.get(rel)
-            if b == a:
-                continue
-            st = "added" if b is None else ("deleted" if a is None else "modified")
-            files.append({"path": rel, "status": st, "revertible": False})
-        out = {"kind": "dir", "root": str(root), "files": files, "revertible": False, "truncated": truncated or cp.get("truncated", False),
-               "stat": {"files": len(files)}, **scope}
-        if cp.get("filehub"):
-            out["filehub"] = cp["filehub"]
-        return out
+        return {**_diff_dir(cp, keep, max_files, budget), **scope}
     root = cp["root"]
     head_before = cp.get("head")
-    head_after, branch_after = _head(root)
     blobs = BlobStore(store_dir, max_file_bytes)
+    entries: dict[str, dict[str, Any]] = {}
+    patches: dict[str, str] = {}
+    totals = {"insertions": 0, "deletions": 0, "chars": 0}
+    # dựng patch dùng tối đa nửa ngân sách: danh sách file + bản lưu (để hoàn tác) quan trọng hơn chữ hiển thị
+    patch_deadline = time.monotonic() + timeout_s / 2
+
+    def add(rel: str, b_sha: str | None, b_blob: str | None, b_data: bytes | None, known: bool, *, existed: bool | None = None) -> None:
+        """So bản trước với file hiện tại, ghi entry + patch nếu khác. `existed`: bản trước có tồn tại (mặc định theo `b_sha`)."""
+        budget.check()
+        existed = b_sha is not None if existed is None else existed
+        a_sha, a_data, a_size = _read_hashed(Path(root) / rel, max_file_bytes, budget)
+        if a_sha == b_sha and (a_sha is not None or not existed):
+            return
+        if len(entries) >= max_files:
+            raise BudgetExceeded("files")
+        st = "added" if not existed else ("deleted" if a_sha is None else "modified")
+        ent = {"path": rel, "status": st, "before_sha": b_sha, "after_sha": a_sha, "before_blob": b_blob,
+               "after_blob": blobs.put(a_data, a_sha) if len(entries) < AFTER_BLOB_MAX_FILES else None,
+               "revertible": known}
+        entries[rel] = ent
+        shown = (b_data is not None or b_sha is None) and (a_data is not None or a_sha is None) and (known or not existed)
+        res = _patch_for(rel, b_data, a_data, patch_deadline, cancel) if shown and totals["chars"] < PATCH_TOTAL_MAX_CHARS else None
+        if res is None:
+            ent["patch_omitted"] = True
+            return
+        patches[rel] = res[0]
+        totals["chars"] += len(res[0])
+        totals["insertions"] += res[1]
+        totals["deletions"] += res[2]
+
     dirty = cp.get("dirty") or {}
-    cand = set(dirty) | set(_status_paths(root))
-    if head_before:
-        cand |= set(_names_z(root, "diff", "--name-only", "-z", "--no-renames", head_before))
-    else:
-        cand |= set(_names_z(root, "ls-files", "-z"))
-    if keep is not None:
-        cand = {c for c in cand if keep(c)}
-    files: list[dict[str, Any]] = []
-    patch_parts: list[str] = []
-    ins = dels = 0
-    for rel in sorted(cand):
-        if rel in dirty:
+    overflow = cp.get("overflow") or {}
+    reason = None
+    try:
+        cand = set(dirty) | set(overflow) | set(_tracked_changes(root, budget)) | set(_untracked(root, budget))
+        ref = ("diff", "--name-only", "-z", "--no-renames", head_before) if head_before else ("ls-files", "-z")
+        cand |= set(_split_z(_git_run(root, *ref, budget=budget)))
+        if keep is not None:
+            cand = {c for c in cand if keep(c)}
+        # ngân sách có hạn → file gần như chắc chắn do run đổi trước, file dở của người (phần lớn không đổi) sau
+        for rel, known, data in _head_blobs(root, head_before, sorted(c for c in cand if c not in dirty and c not in overflow), budget):
+            if data is not None:
+                sha = _sha(data)
+                blob = blobs.put(data, sha)
+                add(rel, sha, blob, data, blob is not None)
+            elif not known:
+                add(rel, None, None, None, False, existed=True)
+            else:
+                # file trong node_modules* mà giờ đã track: checkpoint bỏ qua nên có thể là file CÓ SẴN → không cho hoàn tác (= xoá)
+                add(rel, None, None, None, not _in_junk(rel))
+        for rel in sorted(c for c in cand if c in overflow):
+            budget.check()
+            sig = overflow[rel]
+            if _stat_sig(Path(root) / rel) != sig:
+                add(rel, None, None, None, sig is None, existed=sig is not None)
+        for rel in sorted(c for c in cand if c in dirty):
             b_sha, b_blob = dirty[rel]["sha"], dirty[rel]["blob"]
-            b_data = blobs.get(b_blob) if b_blob else None
-            b_known = b_sha is None or b_blob is not None
-        else:
-            b_data = _git_blob(root, head_before, rel)
-            b_sha = _sha(b_data) if b_data is not None else None
-            b_blob = blobs.put(b_data)
-            b_known = b_data is None or b_blob is not None
-        a_data = _read(Path(root) / rel)
-        a_sha = _sha(a_data) if a_data is not None else None
-        if a_sha == b_sha:
-            continue
-        a_blob = blobs.put(a_data)
-        st = "added" if b_sha is None else ("deleted" if a_sha is None else "modified")
-        files.append({"path": rel, "status": st, "before_sha": b_sha, "after_sha": a_sha, "before_blob": b_blob, "after_blob": a_blob,
-                      "revertible": bool(b_known)})
-        p, i, d = _unified(rel, b_data, a_data)
-        patch_parts.append(p)
-        ins += i
-        dels += d
+            add(rel, b_sha, b_blob, blobs.get(b_blob) if b_blob else None, b_sha is None or b_blob is not None)
+    except BudgetExceeded as e:
+        reason = e.reason
+    head_after, branch_after = _head(root)
+    files = [entries[r] for r in sorted(entries)]
     patch_path = store_dir / "diff.patch"
     store_dir.mkdir(parents=True, exist_ok=True)
-    patch_path.write_text("".join(patch_parts), encoding="utf-8", newline="")  # newline="": giữ nguyên CRLF của nội dung (Windows không đổi thành CR CR LF)
+    patch_path.write_text("".join(patches[r] for r in sorted(patches)), encoding="utf-8", newline="")  # newline="": giữ nguyên CRLF của nội dung (Windows không đổi thành CR CR LF)
+    truncated = reason or ("checkpoint" if cp.get("truncated") else None)
     return {
         "kind": "git", "root": root, "head_before": head_before, "head_after": head_after, "branch_before": cp.get("branch"),
         "branch_after": branch_after, "commits_made": head_before != head_after, "files": files,
-        "revertible": all(f["revertible"] for f in files), "patch_path": str(patch_path),
-        "stat": {"files": len(files), "insertions": ins, "deletions": dels}, "truncated": cp.get("truncated", False), **scope,
+        "revertible": reason is None and all(f["revertible"] for f in files), "patch_path": str(patch_path),
+        "stat": {"files": len(files), "insertions": totals["insertions"], "deletions": totals["deletions"]},
+        "truncated": truncated is not None, "truncated_reason": truncated, "incomplete": reason is not None,
+        "patch_truncated": any(f.get("patch_omitted") for f in files), **scope,
     }
 
 
-def _unified(rel: str, before: bytes | None, after: bytes | None) -> tuple[str, int, int]:
+def _diff_dir(cp: dict[str, Any], keep: Any, max_files: int, budget: Budget) -> dict[str, Any]:
+    """Thư mục không phải git: so danh sách (size, mtime). Danh sách nào bị cắt thì vắng mặt trong đó KHÔNG có nghĩa là không tồn tại."""
+    from .guard.classifier import _birth
+
+    root = Path(cp["root"])
+    before = cp.get("files") or {}
+    files: list[dict[str, Any]] = []
+    cut = bool(cp.get("truncated"))
+    taken = float(cp.get("taken_at") or 0)
+    reason = None
+    try:
+        now, now_cut = _walk(root, int(cp.get("max_files") or 20_000), budget)
+        for rel in sorted(set(before) | set(now)):
+            budget.check()
+            if keep is not None and not keep(Path(rel).as_posix()):
+                continue
+            b, a = before.get(rel), now.get(rel)
+            if a is None and now_cut:
+                a = _stat_sig(root / rel)
+            if b == a:
+                continue
+            st = "added" if b is None else ("deleted" if a is None else "modified")
+            if b is None and cut and a is not None:  # ngoài checkpoint: có sẵn hay run tạo? chỉ báo khi có bằng chứng là đổi sau checkpoint
+                try:
+                    born = _birth(str(root / rel), (root / rel).lstat())
+                except OSError:
+                    continue
+                if born is None or born < taken:
+                    if a[1] < taken * 1e9:
+                        continue
+                    st = "modified"
+            if len(files) >= max_files:
+                raise BudgetExceeded("files")
+            files.append({"path": rel, "status": st, "revertible": False})
+        if now_cut:
+            reason = "walk"
+    except BudgetExceeded as e:
+        reason = e.reason
+    truncated = reason or ("checkpoint" if cut else None)
+    out = {"kind": "dir", "root": str(root), "files": files, "revertible": False, "truncated": truncated is not None,
+           "truncated_reason": truncated, "incomplete": truncated is not None, "stat": {"files": len(files)}}
+    if cp.get("filehub"):
+        out["filehub"] = cp["filehub"]
+    return out
+
+
+def _patch_for(rel: str, before: bytes | None, after: bytes | None, deadline: float, cancel: Any) -> tuple[str, int, int] | None:
+    """`_unified` có trần kích thước + thời gian; None = bỏ patch của file này. Bị huỷ → `BudgetExceeded`."""
+    left = min(PATCH_FILE_MAX_S, deadline - time.monotonic())
+    if left <= 0:
+        return None
+    if max(len(before or b""), len(after or b"")) > PATCH_FILE_MAX_BYTES:
+        binary = b"\0" in (before or b"")[:8000] or b"\0" in (after or b"")[:8000]
+        return (f"Binary file {rel} differs\n", 0, 0) if binary else None
+    try:
+        return _unified(rel, before, after, Budget(left, cancel))
+    except BudgetExceeded as e:
+        if e.reason == "cancelled":
+            raise
+        return None
+
+
+class _Matcher(difflib.SequenceMatcher):
+    """SequenceMatcher ngắt được: difflib có thể mất hàng phút với file nhiều dòng lặp lại."""
+
+    budget: Budget | None = None
+
+    def find_longest_match(self, *a: Any, **kw: Any) -> Any:
+        if self.budget is not None:
+            self.budget.check()
+        return super().find_longest_match(*a, **kw)
+
+
+def _unified(rel: str, before: bytes | None, after: bytes | None, budget: Budget | None = None) -> tuple[str, int, int]:
+    """(patch, số dòng thêm, số dòng xoá) — đầu ra giống `difflib.unified_diff` (không dùng thẳng vì nó không ngắt được)."""
     def lines(b: bytes | None) -> list[str] | None:
         if b is None:
             return []
@@ -1273,11 +1589,29 @@ def _unified(rel: str, before: bytes | None, after: bytes | None) -> tuple[str, 
     bl, al = lines(before), lines(after)
     if bl is None or al is None:
         return f"Binary file {rel} differs\n", 0, 0
-    out = list(difflib.unified_diff(bl, al, fromfile=f"a/{rel}" if before is not None else "/dev/null", tofile=f"b/{rel}" if after is not None else "/dev/null"))
+    out: list[str] = []
+    ins = dels = 0
+
+    def span(lo: int, hi: int) -> str:
+        n = hi - lo
+        return str(lo + 1) if n == 1 else f"{lo + 1 if n else lo},{n}"
+
+    m = _Matcher(None, bl, al)
+    m.budget = budget
+    for group in m.get_grouped_opcodes(3):
+        if not out:
+            out += [f"--- {'a/' + rel if before is not None else '/dev/null'}\n", f"+++ {'b/' + rel if after is not None else '/dev/null'}\n"]
+        out.append(f"@@ -{span(group[0][1], group[-1][2])} +{span(group[0][3], group[-1][4])} @@\n")
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                out += [" " + x for x in bl[i1:i2]]
+                continue
+            out += ["-" + x for x in bl[i1:i2]]
+            out += ["+" + x for x in al[j1:j2]]
+            dels += i2 - i1
+            ins += j2 - j1
     text = "".join(x if x.endswith("\n") else x + "\n\\ No newline at end of file\n" for x in out)
-    i = sum(1 for x in out if x.startswith("+") and not x.startswith("+++"))
-    d = sum(1 for x in out if x.startswith("-") and not x.startswith("---"))
-    return text, i, d
+    return text, ins, dels
 
 
 def modified_since(diff: dict[str, Any]) -> list[str]:
@@ -1304,6 +1638,18 @@ def resume_conflicts(run: dict[str, Any]) -> list[str]:
         return []
 
 
+def revert_blocker(diff: dict[str, Any]) -> str | None:
+    """Lý do CẢ diff git không được hoàn tác vì danh sách file không đáng tin; None = xét tiếp từng file."""
+    if diff.get("incomplete"):
+        why = {"time": "hết thời gian quét (`workspace.diff_timeout_s`)", "files": "quá nhiều file (`workspace.diff_max_files`)",
+               "cancelled": "bị huỷ khi đang quét"}.get(str(diff.get("truncated_reason")), "dừng sớm")
+        return f"danh sách thay đổi không đầy đủ — {why} — nên không hoàn tác tự động được; dùng git để xem và khôi phục"
+    if diff.get("kind") == "git" and diff.get("truncated") and not diff.get("truncated_reason"):
+        # bản ≤ 0.2.61: file có sẵn nằm ngoài checkpoint bị ghi nhầm là "run thêm" → hoàn tác sẽ XOÁ file của người
+        return "danh sách thay đổi không đầy đủ (checkpoint của bản cũ bị cắt, có thể ghi nhầm file có sẵn là file mới) — không hoàn tác được"
+    return None
+
+
 def revert(diff: dict[str, Any], store_dir: Path, *, dry_run: bool = False, paths: Any = None,
            leased_by_others: Any = None) -> dict[str, Any]:
     """`paths` (B7): chỉ hoàn tác các file này (None = mọi file của diff). `leased_by_others` (chế độ `files`): đường dẫn tương đối
@@ -1312,6 +1658,9 @@ def revert(diff: dict[str, Any], store_dir: Path, *, dry_run: bool = False, path
         raise HubError(FILEHUB_NO_REVERT)
     if diff.get("kind") != "git":
         raise HubError("workspace không phải repo git — chỉ có danh sách file bị sửa, không hoàn tác được (FR-RT-12)")
+    blocked = revert_blocker(diff)
+    if blocked:
+        raise HubError(blocked)
     files = diff.get("files") or []
     keep = _path_filter(paths)
     if keep is not None:
@@ -1326,7 +1675,7 @@ def revert(diff: dict[str, Any], store_dir: Path, *, dry_run: bool = False, path
                        data={"conflicts": busy, "reason": "leased"})
     not_rev = [f["path"] for f in files if not f.get("revertible")]
     if not_rev:
-        raise HubError(f"không đủ dữ liệu để hoàn tác (file quá lớn khi checkpoint): {', '.join(not_rev[:20])}")
+        raise HubError(f"không đủ dữ liệu để hoàn tác (file quá lớn hoặc nằm ngoài checkpoint): {', '.join(not_rev[:20])}")
     conflicts = modified_since(diff)
     if conflicts:
         raise Conflict(

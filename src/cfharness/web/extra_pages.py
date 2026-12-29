@@ -401,6 +401,8 @@ FILE_STATUS = {"added": ("thêm", "ok"), "deleted": ("xoá", "danger"), "modifie
 
 def diff_view(res: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
     """`run.diff` + trạng thái run → dữ liệu vẽ (thuần, có trần kích thước)."""
+    from ..workspace import revert_blocker
+
     d = res.get("diff") or {}
     patch = res.get("patch") or ""
     cut_patch = len(patch) > PATCH_MAX_CHARS
@@ -434,8 +436,10 @@ def diff_view(res: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
         why_not = "Workspace không phải repo git — hub chỉ ghi lại danh sách file bị đổi, không có bản trước để hoàn tác."
     elif d.get("checkpoint_purged_at"):
         why_not = "Bản lưu trước run (checkpoint) đã bị xoá theo retention (`retention.checkpoints_days`) — không hoàn tác được nữa."
+    elif blocked := revert_blocker(d):
+        why_not = blocked[:1].upper() + blocked[1:] + "."
     elif not d.get("revertible", True):
-        why_not = "Có file quá lớn lúc checkpoint nên không đủ dữ liệu để hoàn tác."
+        why_not = "Có file quá lớn hoặc nằm ngoài checkpoint nên không đủ dữ liệu để hoàn tác."
     elif live:
         why_not = "Run (hoặc session của nó) còn đang chạy — dừng hoặc chờ xong rồi mới hoàn tác."
     elif not d.get("files"):
@@ -444,7 +448,7 @@ def diff_view(res: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
     return {"has": bool(d), "kind": kind, "root": d.get("root"), "files": files, "total_files": len(d.get("files") or []),
             "hidden_files": max(0, len(d.get("files") or []) - MAX_FILES), "cut_patch": cut_patch, "stat": stat, "modified": modified,
             "commits_made": bool(d.get("commits_made")), "head_before": (d.get("head_before") or "")[:10], "head_after": (d.get("head_after") or "")[:10],
-            "truncated": bool(d.get("truncated")), "can_revert": why_not is None and not modified, "why_not": why_not, "reverted_at": res.get("reverted_at"),
+            "truncated": bool(d.get("truncated")), "incomplete": bool(d.get("incomplete")) or (kind == "git" and revert_blocker(d) is not None), "can_revert": why_not is None and not modified, "why_not": why_not, "reverted_at": res.get("reverted_at"),
             "open_all": len(files) <= OPEN_IF_FEWER, "lane": kind == "lane", "filehub": bool(d.get("filehub") or (run.get("run_opts") or {}).get("filehub"))}
 
 
