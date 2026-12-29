@@ -366,6 +366,7 @@ class Hub:
             "runtime": cfg["runtime"]["kind"],
             "max_concurrent_runs": cfg["hub"]["max_concurrent_runs"],
             "running": len(self.runs.active),
+            "parked": len(self.runs.parked()),  # trong số đang chạy: chỉ còn chờ lệnh nền của chính nó
             "queued": len(self.runs.queue),
             "estop": self.runs.estop,
             "rate_limit": self.store.state_get("rate_limit"),  # M3 FR-RT-16

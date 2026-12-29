@@ -36,6 +36,12 @@ DEFAULTS: dict[str, Any] = {
     "hub": {
         # FR-TK-07: giới hạn số run đồng thời toàn hub. Mặc định KHÔNG giới hạn (null); người muốn trần thì đặt trong Cài đặt
         "max_concurrent_runs": None,
+        # việc nền của hub (review học, eval, curator) nhường slot cho việc của người đang chờ slot, tối đa chừng này giây kể từ lúc
+        # xếp hàng rồi được xử lý như việc thường; 0 = không nhường. Chỉ có tác dụng khi hub có trần đồng thời
+        "background_yield_max_s": 3600,
+        # run đã xong lượt, chỉ còn chờ lệnh nền của chính nó (build, test…) không tính vào max_concurrent_runs — tối đa chừng này run
+        # cùng lúc (tổng run sống ≤ max_concurrent_runs + số này); 0 = luôn tính
+        "parked_runs_max": 2,
     },
     "runs": {
         # ngân sách mặc định cho một run khi agent không khai báo (null = không truyền --max-budget-usd)
@@ -1060,6 +1066,9 @@ DEFAULTS: dict[str, Any] = {
                 "allowed_mcp_servers": [],
                 # Plugin builtin của CLI được chấp nhận (tiền tố); plugin khác trong system/init → vi phạm
                 "allowed_plugin_prefixes": ["cc-plugin-"],
+                # Plugin claude.ai đồng bộ về máy (`<tên>@synced`, synced_plugins.py) — CLI tự bật khi run nạp nguồn `user`. false =
+                # hub tắt chúng trong mọi run; true = giữ bật, plugin + sự kiện hook của chúng là "đã biết" (không isolation.violation)
+                "allow_synced_plugins": False,
                 # memory_paths trong system/init phải null (auto-memory tắt)
                 "require_no_auto_memory": True,
             },
@@ -1431,6 +1440,12 @@ def validate_setting(key: str, value: Any) -> None:
     if key == "hub.max_concurrent_runs":
         if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
             raise ValueError("hub.max_concurrent_runs phải là số nguyên ≥ 1 hoặc null (không giới hạn)")
+    elif key == "hub.background_yield_max_s":
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError("hub.background_yield_max_s phải là số nguyên ≥ 0 (giây; 0 = việc nền không nhường slot)")
+    elif key == "hub.parked_runs_max":
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError("hub.parked_runs_max phải là số nguyên ≥ 0 (0 = run chỉ chờ lệnh nền vẫn chiếm slot)")
     elif key == "runtime.kind":
         if value not in ("claude", "fake"):
             raise ValueError("runtime.kind chỉ nhận 'claude' hoặc 'fake'")

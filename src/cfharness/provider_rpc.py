@@ -133,7 +133,7 @@ def register_rpc(daemon: "Daemon") -> None:
         return status(hub)
 
     async def _waits(p: dict[str, Any]) -> dict[str, Any]:
-        out = {rid: why for rid, why in dict(hub.runs.queue_wait).items() if why in WAIT_KEYS or why == "workspace_locked"}
+        out = {rid: why for rid, why in dict(hub.runs.queue_wait).items() if why in WAIT_KEYS or why in ("workspace_locked", "yield_to_work")}
         out.update({rid: "budget_wait" for rid in hub.runs.budget_waits()})  # plan-reply-ux D7: run waiting_human chờ ngân sách
         return {"queue_wait": out}
 

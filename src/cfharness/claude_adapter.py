@@ -181,6 +181,7 @@ class ClaudeStreamAdapter:
         allowed_hooks: Iterable[str] | None = None,
         allowed_mcp_servers: Iterable[str] | None = None,
         allowed_plugin_prefixes: Iterable[str] | None = None,
+        allowed_plugin_ids: Iterable[str] | None = None,
         require_no_auto_memory: bool = False,
         allowed_mcp_prefixes: Iterable[str] | None = None,
         expected_connectors: Iterable[str] | None = None,
@@ -199,6 +200,7 @@ class ClaudeStreamAdapter:
         self.allowed_hooks = set(allowed_hooks) if allowed_hooks is not None else None
         self.allowed_mcp = set(allowed_mcp_servers) if allowed_mcp_servers is not None else None
         self.allowed_plugin_prefixes = tuple(allowed_plugin_prefixes) if allowed_plugin_prefixes is not None else None
+        self.allowed_plugin_ids = frozenset(allowed_plugin_ids or ())  # id đầy đủ `<tên>@<nguồn>`, không khớp theo tên trần
         self.allowed_mcp_prefixes = tuple(allowed_mcp_prefixes or ())  # run connector: "claude.ai " (hook guard chặn tool ở lớp dưới)
         self.expected_connectors = tuple(expected_connectors or ())  # slug connector claude.ai người cho phép
         self.require_no_auto_memory = require_no_auto_memory
@@ -230,6 +232,7 @@ class ClaudeStreamAdapter:
         self.turn_open = False  # lượt chính đang chạy (init/tin của agent chính → `result`)
         self.task_reported = False  # agent đã báo kết quả task với hub (REPORT_TOOLS, gọi thành công)
         self.background: set[str] = set()  # task_id đang chạy nền
+        self._background_types: dict[str, str] = {}  # task_id → task_type của CLI (`local_bash`…)
         self._never_ending_tools: set[str] = set()  # tool_use_id
         self._never_ending_tasks: set[str] = set()  # task_id
         # usage luỹ kế
@@ -257,8 +260,18 @@ class ClaudeStreamAdapter:
         """Còn task nền và MỌI task nền đều có vẻ không bao giờ tự kết thúc."""
         return bool(self.background) and self.background <= self._never_ending_tasks
 
+    @property
+    def waiting_for_shell_jobs(self) -> bool:
+        """Lượt đã đóng bằng `result` và chỉ còn lệnh shell nền chạy: không có model nào làm việc. Việc nền loại khác (subagent nền vẫn gọi
+        model) hoặc không rõ loại → False."""
+        return (self.result is not None and not self.turn_open and bool(self.background)
+                and all(self._background_types.get(t) == "local_bash" for t in self.background))
+
     def _track_background(self, st: str, obj: dict[str, Any]) -> None:
         """Tập task nền đang mở. `background_tasks_changed` mang danh sách đầy đủ (thay cả tập); các dòng khác cập nhật từng task."""
+        for t in [obj, *(x for x in obj.get("tasks") or [] if isinstance(x, dict))]:
+            if t.get("task_id") and t.get("task_type"):
+                self._background_types[str(t["task_id"])] = str(t["task_type"])
         if st == "background_tasks_changed":
             self.background = {str(t["task_id"]) for t in obj.get("tasks") or [] if isinstance(t, dict) and t.get("task_id")}
             return
@@ -463,9 +476,11 @@ class ClaudeStreamAdapter:
         if self.expected_connectors and self.init_count == 1:
             out += self._connector_check(mcp, obj.get("apiKeySource"))
         if self.allowed_plugin_prefixes is not None:
-            for name in payload["plugins"]:
-                if not str(name).startswith(self.allowed_plugin_prefixes):
-                    out += self._violation("plugin", str(name), None)
+            for p in obj.get("plugins") or []:
+                if not isinstance(p, dict) or str(p.get("source") or "") in self.allowed_plugin_ids:
+                    continue
+                if not str(p.get("name")).startswith(self.allowed_plugin_prefixes):
+                    out += self._violation("plugin", str(p.get("name")), None)
         if self.require_no_auto_memory and obj.get("memory_paths"):
             out += self._violation("auto_memory", json.dumps(obj["memory_paths"], ensure_ascii=False), None)
         return out

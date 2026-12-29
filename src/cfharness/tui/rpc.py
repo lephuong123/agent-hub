@@ -271,6 +271,7 @@ def _status_lite(hub: "Hub", cfg: dict[str, Any]) -> dict[str, Any]:
         "runtime": cfg["runtime"]["kind"],
         "max_concurrent_runs": cfg["hub"]["max_concurrent_runs"],
         "running": len(runs.active),
+        "parked": len(runs.parked()),
         "queued": len(runs.queue),
         "estop": runs.estop,
         "auth_block": runs.auth_block,
@@ -329,6 +330,7 @@ def snapshot(hub: "Hub", p: dict[str, Any] | None = None) -> dict[str, Any]:
     header = {
         "agents": len(agents),
         "running": st["running"],
+        "parked": st["parked"],
         "queued": st["queued"],
         "max_concurrent_runs": st["max_concurrent_runs"],
         "approvals_pending": len(approvals),
@@ -448,7 +450,7 @@ class SnapshotCache:
 
     def _key_now(self) -> tuple[Any, ...]:
         h = self.hub
-        return (h.bus.epoch, h.store.write_changes, len(h.runs.active), len(h.runs.queue), getattr(h.config, "_mtime", None))
+        return (h.bus.epoch, h.store.write_changes, len(h.runs.active), len(h.runs.parked()), len(h.runs.queue), getattr(h.config, "_mtime", None))
 
     def invalidate(self) -> None:
         self._val = None

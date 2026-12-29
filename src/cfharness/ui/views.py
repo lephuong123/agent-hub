@@ -179,6 +179,8 @@ def daemon_status(st: dict[str, Any], mode: Mode | None = None, *, width: int | 
     es = st.get("estop") or {}
     run_line = Text()
     run_line.append(f"{st.get('running', 0)} đang chạy", style=th.OK if st.get("running") else "")
+    if st.get("parked"):
+        run_line.append(f" ({st['parked']} chờ lệnh nền)", style=th.MUTED)
     run_line.append(_sep(mode), style=th.MUTED)
     run_line.append(f"{st.get('queued', 0)} chờ", style=th.WARN if st.get("queued") else "")
     run_line.append(f"  (tối đa {st.get('max_concurrent_runs') or 'không giới hạn'})", style=th.MUTED)

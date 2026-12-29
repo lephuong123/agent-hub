@@ -674,9 +674,22 @@ class TaskDispatcher:
             self._dispatch_triage()
             self._dispatch_review()
             self._dispatch_ready()
+            self._release_yielding()
             self.stuck.maybe_scan()
         finally:
             self._ticking = False
+
+    @property
+    def ticking(self) -> bool:
+        return self._ticking
+
+    def _release_yielding(self) -> None:
+        """Việc nền đang nhường slot (`queue_wait=yield_to_work`): lý do chờ của task vừa được tính lại → cho `RunManager` xét lại ngay
+        (task đã chạy/hết chờ slot, hoặc việc nền quá hạn nhường). Không có việc nào nhường → không tốn gì."""
+        from ..runs import YIELD_WAIT
+
+        if YIELD_WAIT in self.hub.runs.queue_wait.values():
+            self.hub.runs.tick()
 
     def _retry_budget_waits(self) -> None:
         """plan-reply-ux D7: lượt chạy tiếp sau duyệt đang chờ ngân sách → thử lại (tối đa mỗi `BUDGET_WAIT_EVERY_S`)."""

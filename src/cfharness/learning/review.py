@@ -50,6 +50,14 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("cfharness.learning")
 NON_WORK_KINDS = ("review", "eval", "eval_judge", "curator", "graph_extract")
+
+
+def is_background(run: dict[str, Any]) -> bool:
+    """Run việc nền của hub — nhường slot toàn hub cho việc của người (`RunManager.tick`). Run reviewer của TASK cũng mang kind `review`
+    (dispatcher, không có `learning_review`) nhưng là một bước của việc người giao → không phải việc nền."""
+    kind = run.get("kind")
+    return kind in NON_WORK_KINDS and (kind != "review" or bool((run.get("run_opts") or {}).get("learning_review")))
+
 ACTIVE_STATUSES = ("queued", "running", "waiting_human")
 
 

@@ -267,6 +267,8 @@ def header_text(m: TopModel, *, now: float | None = None) -> Text:
     t.append(" cfharness top ", style=th.BRAND)
     t.append(f"  {h.get('agents', 0)} agent · ", style=th.HEAD)
     t.append(f"{h.get('running', 0)} đang chạy", style=th.STATUS["agent"]["working"].style)
+    if h.get("parked"):
+        t.append(f" ({h['parked']} chờ lệnh nền)", style=th.MUTED)
     if h.get("queued"):
         t.append(f" · {h['queued']} chờ slot", style=th.WARN)
     t.append(f" (tối đa {h.get('max_concurrent_runs') or 'không giới hạn'})  ", style=th.MUTED)

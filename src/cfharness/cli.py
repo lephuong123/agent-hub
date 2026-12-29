@@ -190,10 +190,11 @@ def cmd_daemon(ctx: Ctx) -> int:
                     lambda: V.daemon_down(str(ctx.paths.home), auto, ctx.mode))
             return EXIT_USER
         es = st["estop"]
+        parked = f" ({st['parked']} chờ lệnh nền)" if st.get("parked") else ""
         text = (
             f"daemon đang chạy · v{st['version']} · HUB_HOME={st['home']}\n"
             f"epoch {st['epoch']} · seq {st['last_seq']} · runtime={st['runtime']}\n"
-            f"run: {st['running']} đang chạy / {st['queued']} chờ (giới hạn {st['max_concurrent_runs'] or 'không'}) · agent: {st['agents']}\n"
+            f"run: {st['running']} đang chạy{parked} / {st['queued']} chờ (giới hạn {st['max_concurrent_runs'] or 'không'}) · agent: {st['agents']}\n"
             f"chi phí hôm nay: {_fmt_usd(st['cost_today_usd'])}\n"
             f"ESTOP: {'BẬT — ' + str(es.get('reason') or '') if es.get('on') else 'tắt'}"
         )

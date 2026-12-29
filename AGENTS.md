@@ -132,6 +132,13 @@ Chi tiết, lệch BRD, nghiệm thu thật, việc dở: `docs/dev-notes/M3.md`
 Nguyên tắc: trạng thái task CHỈ đổi qua `TaskService`/`TaskDispatcher` (daemon). Kết quả run → dispatcher qua listener bus
 (`call_soon`), chỉ xử lý khi `task.current_run_id == run.id` (idempotent). Run của task mang `task_id`/`team_id`/`run_opts`
 (`json_schema`, `read_only`, `hub_self`, `disallowed_tools`); chuỗi resume/continue kế thừa từ `parent_run_id`.
+Việc nền (`learning/review.is_background`: review học, eval, curator — KHÔNG gồm run reviewer của task, cũng mang kind `review`) nhường slot
+toàn hub: `RunManager.tick` xét chúng sau mọi run khác, và không khởi chạy khi còn task mà `wait_reason` chỉ là hết slot (`_work_waiting`) →
+`queue_wait=yield_to_work` + kick dispatcher. Trong hạn `hub.background_yield_max_s` (3600 s, 0 = không nhường) chúng KHÔNG chiếm chỗ của task
+ở `capacity_left`/`active_runs`/`lock_pending` (nếu chiếm → task và việc nền chờ nhau). Trần `hub.max_concurrent_runs` null → như cũ.
+Run ĐỖ (`RunManager.is_parked`: `result` thành công, lượt đóng, chỉ còn việc nền `local_bash`; không chắc → không đỗ) nhả slot TOÀN HUB qua
+`base_limit` (+ tối đa `hub.parked_runs_max`, mặc định 2, 0 = tắt). Nó VẪN ở `runs.active`: khoá, trần agent/team/provider/admin, ngân sách,
+ESTOP, tắt daemon, khôi phục, đếm bận đều thấy nó như run đang chạy. Tính từ trạng thái sống — đừng lưu cờ "đỗ" để đếm.
 Outcome run thêm `crashed|rate_limited|blocked|protocol_violation` (thêm vào mọi nơi liệt kê trạng thái kết thúc).
 Diff sau run giữ khoá repo + slot nên có trần (`workspace.diff_timeout_s`, `diff_max_files`), huỷ được (`ActiveRun.cancel_fs`), KHÔNG spawn git theo
 từng file; diff `incomplete` không hoàn tác được (`revert_blocker`); file chưa track trong `node_modules*` không vào checkpoint/diff.
