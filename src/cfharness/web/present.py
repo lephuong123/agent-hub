@@ -66,10 +66,12 @@ RUN_STATUS: dict[str, tuple[str, str]] = {
     "isolating": ("Đang tách worktree riêng", "info"),
     # bỏ "Đăng nhập của máy" (2026-12-20): run xếp hàng chờ người thêm + chọn tài khoản AI — chỉ đè lên "queued"
     "account_required": ("Chờ đăng nhập tài khoản AI", "warn"),
+    # việc nền (review học, eval, curator) nhường slot toàn hub cho task đang chờ slot — chỉ đè lên "queued"
+    "yield_to_work": ("Nhường slot cho việc đang chờ", "info"),
     # plan-reply-ux D7: đã quyết duyệt hết nhưng lượt chạy tiếp chờ ngân sách ngày (`runs.approval_budget_wait`) — đè lên "waiting_human"
     "budget_wait": ("Chờ ngân sách", "warn"),
 }
-QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy", "workspace_locked", "isolating", "account_required")
+QUEUE_WAIT_STATES = ("provider_down", "provider_busy", "external_busy", "workspace_locked", "isolating", "account_required", "yield_to_work")
 TASK_STATUS: dict[str, tuple[str, str]] = {
     "triage": ("Mới", "warn"),
     "todo": ("Cần làm", "info"),
@@ -94,6 +96,7 @@ WAIT_REASON = {
     "provider_down": "model local (Ollama) không hoạt động",
     "isolating": "repo đang bận — đang tách worktree riêng",
     "account_required": "chưa đăng nhập tài khoản AI (Cài đặt › Tài khoản AI)",
+    "yield_to_work": "việc nền đang nhường slot chạy cho việc đang chờ",
 }
 
 

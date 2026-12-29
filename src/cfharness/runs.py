@@ -8,6 +8,8 @@ guard (hook PreToolUse + hub-guard permission tool, FR-RT-09) được nối tro
 Dispatcher: hàng đợi FIFO; một run được khởi chạy khi
   (a) ESTOP tắt, (b) số run đang chạy < `hub.max_concurrent_runs` (đọc lại mỗi tick — đổi setting có hiệu lực ngay),
   (c) số run đang chạy của agent < `limits.max_concurrent_runs` của agent, (d) agent không `paused`.
+Việc nền (`learning.review.is_background`: review học, eval, curator…) NHƯỜNG slot toàn hub cho việc của người: xét sau mọi run khác và
+không khởi chạy khi còn task chờ slot (`queue_wait=yield_to_work`), tối đa `hub.background_yield_max_s`.
 M3: run gắn task/team (`task_id`, `team_id`, `run_opts`: json_schema/read_only/hub_self/…), điều tiết theo rate limit
 (FR-RT-16: gần ngưỡng → đồng thời còn `ratelimit.throttle_concurrency`), ngân sách ngày hub/team/agent (FR-OB-03),
 khoá theo GỐC REPO + checkpoint trước run + diff sau run (FR-RT-12, `workspace.py`), heartbeat/lease (FR-TK-06),
@@ -74,6 +76,9 @@ RESUME_INTERRUPTED_PROMPT = (
 DIFF_CANCEL_GRACE_S = 5.0  # chờ thread diff tự thoát sau khi huỷ/hết giờ trước khi bỏ nó
 
 
+YIELD_WAIT = "yield_to_work"  # `queue_wait`: việc nền nhường slot toàn hub cho task đang chờ
+
+
 @dataclass
 class ActiveRun:
     run_id: str
@@ -129,6 +134,7 @@ class RunManager:
         self.quiesced: str | None = None
         # run còn trong hàng đợi vì sao (RAM): provider_busy (đủ trần Ollama) | external_busy (Ollama đang nạp model khác) | rate_limit
         # + workspace_locked (đo thời gian chờ 2026-12: khoá thư mục/repo do session khác giữ — `queue_wait_holder` = run đang giữ)
+        # + yield_to_work (việc nền nhường slot toàn hub cho task đang chờ slot — `_work_waiting`)
         self.queue_wait: dict[str, str] = {}
         self.queue_wait_holder: dict[str, str] = {}
         from .workspace import WorkspaceLocks
@@ -222,8 +228,54 @@ class RunManager:
         return sum(1 for a in self.active.values() if (agent_id is None or a.agent_id == agent_id) and (exclude_kind is None or a.kind != exclude_kind))
 
     def active_runs(self, agent_id: str) -> int:
-        queued = sum(1 for rid in self.queue if (r := self.store.get_run(rid)) and r["agent_id"] == agent_id)
+        # việc nền đang nhường slot không tính: nếu tính, task của chính agent đó thành `agent_busy` vì một run đang nhường nó
+        ymax = self._yield_max_s() if self.queue else 0.0
+        queued = sum(1 for rid in self.queue if (r := self.store.get_run(rid)) and r["agent_id"] == agent_id and not self._yields(r, ymax))
         return queued + self.running_count(agent_id)
+
+    # ------------------------------------------------------------------ việc nền nhường slot toàn hub
+    def _yield_max_s(self) -> float:
+        """Việc nền nhường tối đa chừng này giây kể từ lúc xếp hàng (`hub.background_yield_max_s`); 0 = không nhường. Hub không có
+        trần đồng thời (`base_limit` None) → 0: không có slot nào để nhường."""
+        try:
+            v = float(self.hub.config.get("hub.background_yield_max_s") or 0)
+        except (TypeError, ValueError):
+            v = 0.0
+        return v if v > 0 and self.base_limit() is not None else 0.0
+
+    @staticmethod
+    def _yields(run: dict[str, Any], max_s: float) -> bool:
+        """Run xếp hàng này là việc nền còn trong hạn nhường (quá hạn → như việc thường: đúng chỗ FIFO, chiếm slot của task)."""
+        from .learning.review import is_background
+
+        if max_s <= 0 or not is_background(run):
+            return False
+        try:
+            queued = datetime.fromisoformat(str(run.get("queued_at")).replace("Z", "+00:00"))
+            return (datetime.now(timezone.utc) - queued).total_seconds() < max_s
+        except (TypeError, ValueError):
+            return False  # không đọc được lúc xếp hàng → không giữ (không bao giờ kẹt vô hạn)
+
+    def is_yielding(self, run_id: str) -> bool:
+        run = self.store.get_run(run_id) if run_id in self.queue else None
+        return run is not None and self._yields(run, self._yield_max_s())
+
+    def _work_waiting(self, queue: list[str]) -> bool:
+        """Có task CHỈ chờ slot (dispatcher giữ nó ngoài hàng đợi) và lượt tick kế của dispatcher khởi chạy được nó? `wait_reason` về slot
+        được dispatcher xét SAU CÙNG nên các lý do khác (khoá, agent dừng, thành viên đủ việc, tài khoản…) không lọt vào đây.
+        `capacity_left` > 0: hàng đợi còn run kẹt vì lý do khác chiếm chỗ của task → task chưa chạy được, đừng để slot trống vì nó."""
+        rows = self.store.conn.execute(
+            "SELECT DISTINCT wait_reason FROM tasks WHERE wait_reason IN ('concurrency','rate_limit','provider_busy') AND current_run_id IS NULL "
+            "AND deleted_at IS NULL AND status IN ('ready','triage','review')").fetchall()
+        # rate_limit = hết slot do throttle; provider_busy = task model local, dispatcher báo mã này cả khi hết slot toàn hub
+        provs = {"ollama" if r[0] == "provider_busy" else "cloud" for r in rows}
+        return any((left := self.capacity_left(p, queue)) is None or left > 0 for p in provs)
+
+    def _kick_dispatcher(self) -> None:
+        """Vừa nhường slot → dispatcher lấy ngay, không đợi `tasks.tick_s`. Đang trong tick của dispatcher thì thôi (tránh lặp vô hạn)."""
+        disp = getattr(self.hub, "dispatcher", None)
+        if disp is not None and not disp.ticking:
+            disp.kick()
 
     # ------------------------------------------------------------------ M3: sức chứa, rate limit, ngân sách ngày
     def base_limit(self) -> int | None:
@@ -252,8 +304,8 @@ class RunManager:
             limit = max(1, t if limit is None else min(limit, t))
         return limit
 
-    def _provider_counts(self) -> tuple[dict[str, int], dict[str, int]]:
-        """(đang chạy, đang xếp hàng) theo provider."""
+    def _provider_counts(self, queue: list[str] | None = None) -> tuple[dict[str, int], dict[str, int], int]:
+        """(đang chạy, đang xếp hàng) theo provider + số run xếp hàng là việc nền đang nhường slot (không nằm trong số xếp hàng)."""
         act: dict[str, int] = {}
         for a in self.active.values():
             act[a.provider] = act.get(a.provider, 0) + 1
@@ -263,24 +315,31 @@ class RunManager:
         from .provider_routing import is_p2
 
         q: dict[str, int] = {}
-        for rid in self.queue:
+        yielding = 0
+        rids = list(self.queue) if queue is None else queue
+        ymax = self._yield_max_s() if rids else 0.0
+        for rid in rids:
             r = self.store.get_run(rid)
+            if r is not None and self._yields(r, ymax):
+                yielding += 1  # không chiếm chỗ của task — nếu tính, task chờ việc nền còn việc nền chờ task: kẹt nhau
+                continue
             p = run_provider(r)
             if p == "ollama" and is_p2(r):
                 continue  # PR4: việc nền (P2) xếp hàng nhường slot — không làm task (P1) tưởng hết chỗ
             q[p] = q.get(p, 0) + 1
-        return act, q
+        return act, q, yielding
 
-    def capacity_left(self, provider: str = "cloud") -> int | None:
-        """Số slot còn trống cho một run MỚI của `provider` (trần toàn hub và trần riêng của provider); None = không giới hạn."""
+    def capacity_left(self, provider: str = "cloud", queue: list[str] | None = None) -> int | None:
+        """Số slot còn trống cho một run MỚI của `provider` (trần toàn hub và trần riêng của provider); None = không giới hạn.
+        `queue` = hàng đợi để tính (giữa `tick`, run bị bỏ qua tạm rời `self.queue`); None = hàng đợi hiện tại."""
         base = self.base_limit()
         lim = self.effective_limit(provider)
         if base is None and lim is None:
             return None
-        act, q = self._provider_counts()
+        act, q, yielding = self._provider_counts(queue)
         left: list[int] = []
         if base is not None:
-            left.append(base - len(self.active) - len(self.queue))
+            left.append(base - len(self.active) - (len(self.queue if queue is None else queue) - yielding))
         if lim is not None and (provider == "ollama" or lim != base):
             left.append(lim - act.get(provider, 0) - q.get(provider, 0))
         return min(left) if left else None
@@ -665,11 +724,22 @@ class RunManager:
                 p01_cache.append(bool(p01_snapshot and routing is not None and routing.enabled() and routing.p01_waiting(p01_snapshot)))
             return p01_cache[0]
         skipped: list[str] = []
-        while self.queue and (limit is None or len(self.active) < limit):
-            rid = self.queue.popleft()
+        # việc nền xét SAU mọi run khác (run việc nào chạy được đã lấy slot trước); `_work_waiting` chỉ tính khi một việc nền sắp khởi chạy
+        order = list(self.queue)
+        ymax = self._yield_max_s() if order else 0.0
+        deferred: deque[str] = deque()
+        has_deferred = False
+        work_cache: list[bool] = []
+        while (self.queue or deferred) and (limit is None or len(self.active) < limit):
+            yielding = not self.queue
+            rid = deferred.popleft() if yielding else self.queue.popleft()
             run = self.store.get_run(rid)
             if run is None or run["status"] != "queued":
                 self.queue_wait.pop(rid, None)
+                continue
+            if not yielding and self._yields(run, ymax):
+                deferred.append(rid)
+                has_deferred = True
                 continue
             prov = run_provider(run)
             fb = getattr(self.hub, "fallback", None)
@@ -720,14 +790,23 @@ class RunManager:
             agent_limit = (agent.get("limits") or {}).get("max_concurrent_runs")  # null = không giới hạn
             is_review = run.get("kind") == "review"  # M4-A: review fork không chiếm slot của agent (run mới không bị chặn)
             if agent["status"] == "paused" or (not is_review and agent_limit and self.running_count(agent["id"], exclude_kind="review") >= int(agent_limit)):
-                if self.queue_wait.get(rid) == "workspace_locked":
-                    self.queue_wait.pop(rid, None)  # không còn chờ vì khoá — đừng hiển thị lý do cũ
+                if self.queue_wait.get(rid) in ("workspace_locked", YIELD_WAIT):
+                    self.queue_wait.pop(rid, None)  # không còn chờ vì khoá/nhường slot — đừng hiển thị lý do cũ
                 skipped.append(rid)
                 continue
             if self.isolator.pending(rid):  # PR-B2: worktree riêng đang được tạo (thread) — không chạy trên checkout chính giữa chừng
                 self.queue_wait[rid] = "isolating"
                 skipped.append(rid)
                 continue
+            if yielding:  # mọi điều kiện khác đã đạt; trước khi giữ khoá thư mục
+                if not work_cache:
+                    work_cache.append(self._work_waiting([*skipped, *deferred, rid]))
+                    if work_cache[0]:
+                        self._kick_dispatcher()
+                if work_cache[0]:
+                    self.queue_wait[rid] = YIELD_WAIT
+                    skipped.append(rid)
+                    continue
             lock_key, lock_keys = self.lock_keys(run, agent)
             # H-21: GIỮ khoá repo ĐỒNG BỘ ngay trong tick, trước create_task — task/run khác trong cùng tick (dispatcher)
             # thấy khoá ngay, không spawn rồi chết `workspace_locked` (run waiting_human vẫn giữ khoá theo session)
@@ -755,6 +834,9 @@ class RunManager:
             ar.task.add_done_callback(lambda _t, ar=ar, sid=run["session_id"]: self._release_unstarted(ar, sid))
             started.append(rid)
         # giữ thứ tự FIFO cho run bị bỏ qua
+        if has_deferred:
+            pos = {r: i for i, r in enumerate(order)}
+            skipped = sorted([*skipped, *deferred], key=lambda r: pos.get(r, len(pos)))
         for rid in reversed(skipped):
             self.queue.appendleft(rid)
         if self.queue_wait_holder:
@@ -1272,10 +1354,11 @@ class RunManager:
         keys = [k for k in ([key] if isinstance(key, str) or key is None else key) if k]
         if not keys or self.locks.default_mode() == "shared":
             return False  # luồng E (`guard.repo_lock: files`): run giữ khoá CHIA SẺ — run xếp hàng không chặn nhau
+        ymax = self._yield_max_s() if self.queue else 0.0
         for rid in self.queue:
             r = self.store.get_run(rid)
-            if r is None or r["status"] != "queued" or r.get("session_id") == session_id:
-                continue
+            if r is None or r["status"] != "queued" or r.get("session_id") == session_id or self._yields(r, ymax):
+                continue  # việc nền đang nhường slot lấy khoá SAU task — không chặn nó
             ag = self.store.get_agent(r["agent_id"])
             if ag is None:
                 continue

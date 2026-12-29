@@ -513,7 +513,7 @@ class EvalGate:
             timeout = float(timeout_s or c.get("run_timeout_s", 600))
             gate_timeout = False
             try:
-                res = await self.hub.runs.wait(run_id, timeout)
+                res = await self._wait_run(run_id, timeout)
             except asyncio.TimeoutError:
                 gate_timeout = True
                 await self.hub.runs.stop(run_id)
@@ -524,7 +524,7 @@ class EvalGate:
                 # "không resume được" (7 run hub thật). Huỷ run (approval đang mở bị huỷ theo).
                 await self.hub.runs.stop(run_id)
                 res = self.hub.store.get_run(run_id) or res
-            elif gate_timeout and outcome == "cancelled":
+            elif gate_timeout and outcome == "cancelled" and res.get("started_at"):  # chưa từng chạy (kẹt hàng đợi) → "inconclusive"
                 outcome = "timed_out"  # hết run_timeout_s của gate: có thể do ứng viên (lặp vô hạn) → vẫn là điểm 0, không "inconclusive"
             run_cost = float(res.get("cost_usd") or 0.0)
             budget.spent += run_cost
@@ -541,6 +541,23 @@ class EvalGate:
             outcome = "not_started"
         self._record(eval_id, agent["id"], t, variant, i, fp, g, run_id, outcome, run_cost)
         return g, outcome
+
+    async def _wait_run(self, run_id: str, timeout: float) -> dict[str, Any]:
+        """Chờ run eval kết thúc, `timeout` tính từ lúc run BẮT ĐẦU. Lúc nó còn xếp hàng để nhường slot cho việc của người
+        (`hub.background_yield_max_s`) không tính vào hạn — nếu tính, hub bận là mẫu bị huỷ. Quá hạn → `asyncio.TimeoutError`."""
+        step = timeout
+        while True:
+            yielded = self.hub.runs.is_yielding(run_id)  # lúc MỞ nhịp chờ: hết hạn nhường giữa nhịp → còn đúng một nhịp như việc thường
+            try:
+                return await self.hub.runs.wait(run_id, step)
+            except asyncio.TimeoutError:
+                started = (self.hub.store.get_run(run_id) or {}).get("started_at")
+                if started:
+                    step = timeout - (datetime.now(timezone.utc) - datetime.fromisoformat(str(started).replace("Z", "+00:00"))).total_seconds()
+                    if step <= 0:
+                        raise
+                elif not yielded:
+                    raise
 
     async def grade(self, spec: dict[str, Any], out: EvalOutput, *, agent_id: str, budget: _Budget | None = None,
                     eval_id: str | None = None, golden_task_id: str | None = None) -> Grade:

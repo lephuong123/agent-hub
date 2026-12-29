@@ -50,6 +50,8 @@ def _s(key: str, label: str, kind: str, hint: str = "", **kw: Any) -> Setting:
 GROUPS: tuple[tuple[str, str, tuple[Setting, ...]], ...] = (
     ("runs", "Run & ngân sách", (
         _s("hub.max_concurrent_runs", "Số run chạy đồng thời tối đa (toàn hub)", "int", "để trống = không giới hạn; vd 4", nullable=True, min=1),
+        _s("hub.background_yield_max_s", "Việc nền (review học, eval, curator) nhường slot cho việc của bạn tối đa (giây)", "int",
+           "vd 3600; 0 = không nhường; chỉ có tác dụng khi có trần số run đồng thời", min=0),
         _s("runs.default_max_budget_usd", "Ngân sách mặc định mỗi run ($)", "float", "để trống = không giới hạn; vd 1.5", nullable=True, min=0),
         _s("runs.stop_grace_s", "Thời gian chờ dừng êm (giây)", "int", "vd 10", min=0),
         _s("budget.hub_usd_per_day", "Ngân sách ngày toàn hub ($)", "float", "để trống = không giới hạn", nullable=True, min=0),
