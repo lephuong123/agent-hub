@@ -133,6 +133,8 @@ Nguyên tắc: trạng thái task CHỈ đổi qua `TaskService`/`TaskDispatcher
 (`call_soon`), chỉ xử lý khi `task.current_run_id == run.id` (idempotent). Run của task mang `task_id`/`team_id`/`run_opts`
 (`json_schema`, `read_only`, `hub_self`, `disallowed_tools`); chuỗi resume/continue kế thừa từ `parent_run_id`.
 Outcome run thêm `crashed|rate_limited|blocked|protocol_violation` (thêm vào mọi nơi liệt kê trạng thái kết thúc).
+Diff sau run giữ khoá repo + slot nên có trần (`workspace.diff_timeout_s`, `diff_max_files`), huỷ được (`ActiveRun.cancel_fs`), KHÔNG spawn git theo
+từng file; diff `incomplete` không hoàn tác được (`revert_blocker`); file chưa track trong `node_modules*` không vào checkpoint/diff.
 Workspace `dir:` = repo thật: KHÔNG commit/stash; checkpoint + diff ở `HUB_HOME/checkpoints/<run>/`; revert chỉ khi file
 không bị sửa tiếp. Test M3: `tests/test_team_task.py`, `test_workspace.py` (repo git tạm), `test_dispatch_crash.py`
 (`tests/fake_claude_team.py`, giết tiến trình thật), `test_team_mcp.py`, `test_team_cli.py`; helper `tests/m3_fake.py`

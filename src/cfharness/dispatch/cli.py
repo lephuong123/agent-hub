@@ -315,6 +315,12 @@ def cmd_run_diff(ctx: Any) -> int:
     cp = r.get("checkpoint") or {}
     print(f"workspace: {d.get('root')} ({d.get('kind')})  HEAD trước: {(cp.get('head') or '-')[:10]}  nhánh: {cp.get('branch') or '-'}")
     print(f"thay đổi: {d.get('stat')}" + ("   (đã revert " + r["reverted_at"] + ")" if r.get("reverted_at") else ""))
+    if d.get("truncated"):
+        from ..workspace import revert_blocker
+
+        print("⚠ " + (revert_blocker(d) or "checkpoint không giữ nội dung của mọi file có sẵn — file nằm ngoài checkpoint không hoàn tác được"))
+    if d.get("patch_truncated"):
+        print("⚠ patch thiếu nội dung của vài file (quá lớn hoặc không có bản trước)")
     for f in d.get("files") or []:
         print(f"  {f['status']:<9} {f['path']}" + ("   ⚠ đã bị sửa tiếp" if f["path"] in (r.get("modified_since") or []) else ""))
     if r.get("patch"):

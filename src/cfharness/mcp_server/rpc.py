@@ -256,10 +256,13 @@ class IntegrationRpc:
         out["run_id"] = out.pop("id")
         out["summary"] = _trunc(out.get("summary"), 8000)
         out["done"] = run["status"] in TERMINAL
+        from ..workspace import revert_blocker
+
         diff = run.get("diff")  # M3 FR-RT-12: diff của run hiển thị qua hub_run_status
         if isinstance(diff, dict):
             out["diff"] = {"kind": diff.get("kind"), "stat": diff.get("stat"), "files": [f"{f['status']}:{f['path']}" for f in (diff.get("files") or [])[:100]],
-                           "revertible": diff.get("revertible"), "revert_cmd": f"cfharness run revert {run['id']}"}
+                           "revertible": bool(diff.get("revertible")) and revert_blocker(diff) is None, "truncated": bool(diff.get("truncated")),
+                           "truncated_reason": diff.get("truncated_reason"), "revert_cmd": f"cfharness run revert {run['id']}"}
         out["open_requests"] = await self.open_requests(run["id"])
         return out
 
