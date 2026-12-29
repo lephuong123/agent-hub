@@ -21,6 +21,7 @@ Adapter có trạng thái: tool đang mở (để tính `duration_s`), usage lu�
   control_request                → control.request (debug; {request_id, subtype, tool_name, host}) — CLI 2.1.303+ hỏi quyền qua
                                    stdout (vd can_use_tool SandboxNetworkAccess); ClaudeCliRuntime trả control_response qua stdin
   tool_progress                  → tool.progress (debug, KHÔNG ghi DB; heartbeat 30 s của tool chạy lâu, CLI 2.1.311+)
+  keep_alive                     → cli.keep_alive (debug, KHÔNG ghi DB; CLI còn sống ~30 s/lần khi chờ task nền — không phải hoạt động)
   user isReplay (stream-json input) → lần đầu (prompt) bỏ qua; các lần sau → steer.ack (M2, spike A-02)
   system/<khác>                  → raw.unknown
   stream_event message_start     → turn.start (+ usage.tick)
@@ -67,6 +68,19 @@ MESSAGE_COMPLETE_MAX = 8000
 RESULT_PREVIEW_MAX = 2000  # tool.complete: đủ cho session_search tìm lại output tool (Hermes giữ 2.000)
 STEER_ACK_MAX = 500
 BACKGROUND_TASK_SUBTYPES = frozenset({"task_started", "task_notification", "task_updated", "background_tasks_changed"})
+BACKGROUND_TASK_ENDED = frozenset({"completed", "failed", "killed", "stopped", "cancelled"})
+# tool hub-self báo kết quả task: gọi thành công = agent không còn chờ gì (`ask_human` KHÔNG tính: việc nền có thể vẫn cần)
+REPORT_TOOLS = frozenset(f"mcp__hub-self__{op}" for op in ("task_complete", "task_block", "task_request_review"))
+_STATEMENT_SPLIT = re.compile(r"&&|\|\||;|\n|(?<=\s)&(?=\s)")
+_NEVER_ENDING = re.compile(
+    r"^(?:\w+=\S*\s+)*(?:cfharness\s+slot\s+run\s+--\s+)?(?:(?:npx|bunx|pnpm\s+exec|uv\s+run|poetry\s+run)\s+)?(?:"
+    r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:(?:start|dev|serve|watch|preview|storybook)(?::[\w:-]+)?|[\w:-]+:watch)(?=\s|$)"
+    r"|vite(?:\s+(?:dev|serve|preview))?(?=\s+-|\s*$)|(?:next|nuxt|astro)\s+(?:dev|start)\b|ng\s+serve\b|webpack\s+(?:serve|watch)\b"
+    r"|(?:webpack-dev-server|nodemon|http-server|live-server|json-server|uvicorn|gunicorn|hypercorn)(?=\s|$)"
+    r"|(?:webpack|tsc|rollup|jest|vitest)\s(?:.*\s)?--watch(?=\s|$)"
+    r"|(?:python[\d.]*|py)\s+(?:-m\s+http\.server|\S*manage\.py\s+runserver)\b|flask\s+run\b|rails\s+s(?:erver)?\b"
+    r"|tail\s(?:.*\s)?-[fF](?=\s|$))"
+)
 KNOWN_STREAM_EVENTS = frozenset(
     {"message_start", "content_block_start", "content_block_delta", "content_block_stop", "message_delta", "message_stop", "ping"}
 )
@@ -91,6 +105,26 @@ def summarize_tool_input(name: str, inp: Any) -> str:
         k, v = next(iter(inp.items()))
         return f"{k}={json.dumps(v, ensure_ascii=False)}"[:80]
     return ""
+
+
+def never_ending_tool(name: str, inp: Any) -> bool:
+    """Tool nền có vẻ KHÔNG BAO GIỜ tự kết thúc (dev server, watcher)? `Monitor` nói thẳng bằng `persistent`; lệnh shell chỉ xét câu lệnh
+    CUỐI (server ở giữa thì câu sau không bao giờ chạy tới — `npm start & …; kill` là hữu hạn). Đoán theo tên nên chỉ được dùng để
+    chọn hạn chờ NGẮN HƠN (`runtime.claude.background_server_wait_s`), không bao giờ để cắt ngay."""
+    if not isinstance(inp, dict):
+        return False
+    if name == "Monitor":
+        return bool(inp.get("persistent"))
+    last = _STATEMENT_SPLIT.split(str(inp.get("command") or "").strip())[-1]
+    return bool(_NEVER_ENDING.match(last.split("|")[0].strip()))
+
+
+def _reported_ok(text: str) -> bool:
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("ok") is True
 
 
 def tool_result_text(content: Any) -> str:
@@ -192,6 +226,12 @@ class ClaudeStreamAdapter:
         self.ttft_ms: int | None = None
         self.api_retries = 0  # số `system/api_retry`
         self.api_error: str | None = None  # `error` của tin assistant lỗi API (server_error, model_not_found…)
+        # hub quyết có chờ CLI thoát sau `result` không (`runtime/claude_cli.exit_wait_s`)
+        self.turn_open = False  # lượt chính đang chạy (init/tin của agent chính → `result`)
+        self.task_reported = False  # agent đã báo kết quả task với hub (REPORT_TOOLS, gọi thành công)
+        self.background: set[str] = set()  # task_id đang chạy nền
+        self._never_ending_tools: set[str] = set()  # tool_use_id
+        self._never_ending_tasks: set[str] = set()  # task_id
         # usage luỹ kế
         self._done_out = 0
         self._cur_in = 0
@@ -211,6 +251,27 @@ class ClaudeStreamAdapter:
 
     def _price(self) -> tuple[float, float]:
         return (0.0, 0.0) if self.local_cost else _price_for(self.model)
+
+    @property
+    def background_never_ending(self) -> bool:
+        """Còn task nền và MỌI task nền đều có vẻ không bao giờ tự kết thúc."""
+        return bool(self.background) and self.background <= self._never_ending_tasks
+
+    def _track_background(self, st: str, obj: dict[str, Any]) -> None:
+        """Tập task nền đang mở. `background_tasks_changed` mang danh sách đầy đủ (thay cả tập); các dòng khác cập nhật từng task."""
+        if st == "background_tasks_changed":
+            self.background = {str(t["task_id"]) for t in obj.get("tasks") or [] if isinstance(t, dict) and t.get("task_id")}
+            return
+        tid = str(obj.get("task_id") or "")
+        if not tid:
+            return
+        patch = obj.get("patch") if isinstance(obj.get("patch"), dict) else {}
+        if obj.get("tool_use_id") in self._never_ending_tools:
+            self._never_ending_tasks.add(tid)
+        if st == "task_notification" or patch.get("status") in BACKGROUND_TASK_ENDED:
+            self.background.discard(tid)
+        elif obj.get("is_backgrounded") or patch.get("is_backgrounded"):
+            self.background.add(tid)
 
     # ------------------------------------------------------------------ helpers
     def _ev(self, type_: str, payload: dict[str, Any], *, subagent_id: str | None = None) -> HubEvent:
@@ -342,6 +403,7 @@ class ClaudeStreamAdapter:
                 )
             ]
         if st in BACKGROUND_TASK_SUBTYPES:
+            self._track_background(st, obj)
             return [self._ev("task.background", {"subtype": st, **{k: v for k, v in obj.items() if k not in ("type", "subtype", "uuid", "session_id")}}, subagent_id=sub)]
         if st in ("commands_changed", "session_title_changed"):
             return [self._ev("status.update", {"status": st, "title": obj.get("title")}, subagent_id=sub)]
@@ -362,6 +424,7 @@ class ClaudeStreamAdapter:
 
     def _on_init(self, obj: dict) -> list[HubEvent]:
         self.init_count += 1
+        self.turn_open = True
         if self.init is None:
             self.init = obj
         self.model = obj.get("model") or self.model
@@ -432,6 +495,8 @@ class ClaudeStreamAdapter:
         sub = obj.get("parent_tool_use_id")
         if et not in KNOWN_STREAM_EVENTS:
             return self._unknown(obj)
+        if sub is None:
+            self.turn_open = True
         if et == "message_start":
             msg = ev.get("message") or {}
             self.model = msg.get("model") or self.model
@@ -475,6 +540,8 @@ class ClaudeStreamAdapter:
         msg = obj.get("message") or {}
         sub = obj.get("parent_tool_use_id")
         out: list[HubEvent] = []
+        if sub is None:
+            self.turn_open = True
         err = obj.get("error") if isinstance(obj.get("error"), str) else (msg.get("error") if isinstance(msg, dict) else None)
         if isinstance(err, str) and err:
             self.api_error = err[:80]
@@ -489,6 +556,8 @@ class ClaudeStreamAdapter:
                 name = block.get("name", "?")
                 inp = block.get("input") or {}
                 self.open_tools[tid] = (name, self.clock())
+                if never_ending_tool(name, inp):
+                    self._never_ending_tools.add(tid)
                 out.append(
                     self._ev(
                         "tool.start",
@@ -550,6 +619,8 @@ class ClaudeStreamAdapter:
             tid = block.get("tool_use_id")
             name, start = self.open_tools.pop(tid, ("?", self.clock()))
             text = tool_result_text(block.get("content"))
+            if name in REPORT_TOOLS and not block.get("is_error") and _reported_ok(text):
+                self.task_reported = True
             out.append(
                 self._ev(
                     "tool.complete",
@@ -597,6 +668,10 @@ class ClaudeStreamAdapter:
         return [self._ev("tool.progress", {"tool_id": obj.get("parent_tool_use_id") or obj.get("tool_use_id"), "name": obj.get("tool_name"),
                                            "elapsed_s": obj.get("elapsed_time_seconds"), "heartbeat": bool(obj.get("heartbeat"))})]
 
+    def _on_keep_alive(self, obj: dict) -> list[HubEvent]:
+        """CLI còn sống (~30 s/lần khi chờ task nền). Vẫn phát event để hub gia hạn heartbeat/lease của run, nhưng không ghi DB."""
+        return [self._ev("cli.keep_alive", {})]
+
     def _on_rate_limit_event(self, obj: dict) -> list[HubEvent]:
         return [self._ev("ratelimit.update", {"rate_limit_info": obj.get("rate_limit_info") or {}})]
 
@@ -604,6 +679,7 @@ class ClaudeStreamAdapter:
     def _on_result(self, obj: dict) -> list[HubEvent]:
         self.result = obj
         self.result_count += 1
+        self.turn_open = False
         cost_basis = None
         for mu in (obj.get("modelUsage") or {}).values():
             if isinstance(mu, dict):

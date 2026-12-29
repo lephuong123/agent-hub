@@ -1077,7 +1077,15 @@ DEFAULTS: dict[str, Any] = {
             # sau `result` (stdin đã đóng) mà CLI vẫn không thoát và im lặng quá ngần này giây → hub dừng tiến trình, giữ kết quả
             # theo `result` (không ghi timed_out). Gặp thật: lệnh Bash bị CLI chuyển sang chạy nền (git fetch treo vì mất mạng)
             # giữ CLI sống tới hạn max_runtime_s dù đã trả lời xong. 0/null = tắt (chờ như cũ).
+            # Chỉ áp khi KHÔNG còn gì để chờ: không task nền nào mở, hoặc agent đã báo kết quả task (task_complete/task_block/
+            # task_request_review). `keep_alive` của CLI không tính là hoạt động.
             "exit_grace_s": 60,
+            # còn task nền mà agent CHƯA báo kết quả: chờ nó xong (CLI sẽ mở lượt mới), im lặng tối đa ngần này giây. Mặc định dài hơn
+            # hạn 2 giờ mà CLI đặt cho một lệnh Bash nền (đã gặp việc thật chạy đủ 2 giờ). 0/null = không trần riêng (max_runtime_s vẫn áp).
+            "background_wait_s": 7500,
+            # mọi task nền còn lại đều có vẻ không bao giờ tự kết thúc (dev server, watcher, `tail -f`, Monitor persistent —
+            # claude_adapter.never_ending_tool): chờ ngắn hơn. 0/null = dùng background_wait_s.
+            "background_server_wait_s": 600,
             # hardening H-10 (FR-RT-02/15): cờ được phép theo phiên bản CLI. Phiên bản CÓ trong bảng → build_argv ném ArgvError
             # với cờ không có trong danh sách (gồm extra_args). Phiên bản lạ → không kiểm (cảnh báo vàng `cli.version_warning`).
             # Danh sách 2.1.302 lấy từ `claude --help` (bỏ cố ý --dangerously-skip-permissions / --allow-dangerously-skip-permissions).

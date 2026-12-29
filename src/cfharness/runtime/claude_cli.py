@@ -32,6 +32,10 @@ SIGKILL = getattr(signal, "SIGKILL", 9)  # Windows không có SIGKILL — chỉ 
 STREAM_LIMIT = 64 * 1024 * 1024  # một dòng stream-json có thể rất dài (init, tool_result lớn)
 
 
+# event chỉ báo CLI/tool còn sống, không phải tiến triển → không làm mới mốc im lặng của `_check_exit`
+LIVENESS_EVENTS = frozenset({"cli.keep_alive", "tool.progress"})
+
+
 class ArgvError(RuntimeError_):
     pass
 
@@ -610,6 +614,33 @@ async def _singleflight(flights: dict[str, "asyncio.Future[Any]"], key: str, fac
     return await asyncio.shield(fut)
 
 
+def _seconds(cfg: dict[str, Any], key: str) -> float:
+    """Hạn (giây) trong cấu hình `runtime.claude`; 0/null/không đọc được → 0 (tắt)."""
+    try:
+        return max(0.0, float(cfg.get(key) or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def exit_wait_s(adapter: Any, cfg: dict[str, Any]) -> float | None:
+    """Sau `result`, CLI được im lặng bao lâu trước khi hub dừng nó (hàm thuần). None = chưa có hạn (lượt đang chạy / không trần).
+
+    - lượt mới đang mở (task nền xong → CLI chạy tiếp): không cắt, max_runtime_s lo;
+    - agent đã báo kết quả task với hub, hoặc không còn task nền: `exit_grace_s`;
+    - chỉ còn tiến trình có vẻ không bao giờ kết thúc (dev server…): `background_server_wait_s`;
+    - còn việc nền khác: `background_wait_s` — khi xong CLI mở lượt mới và kết quả của run phụ thuộc lượt đó."""
+    if adapter.turn_open:
+        return None
+    grace = _seconds(cfg, "exit_grace_s")
+    if adapter.task_reported or not adapter.background:
+        return grace
+    wait = _seconds(cfg, "background_wait_s")
+    server = _seconds(cfg, "background_server_wait_s")
+    if server and adapter.background_never_ending:
+        wait = min(wait, server) if wait else server
+    return max(wait, grace) if wait else None
+
+
 class ClaudeCliRuntime(AgentRuntime):
     name = "claude"
 
@@ -910,28 +941,36 @@ class ClaudeCliRuntime(AgentRuntime):
 
     # ------------------------------------------------------------------ CLI không thoát sau `result`
     def _arm_exit_grace(self, handle: RunHandle) -> None:
-        """Đã có `result` và stdin đã đóng: đặt hạn `exit_grace_s` cho CLI thoát. CLI còn task nền (vd Bash bị chuyển nền vì
-        treo) thì không thoát → trước đây run giữ tới max_runtime_s rồi thành timed_out dù đã trả lời xong."""
-        try:
-            grace = float(self.cfg.get("exit_grace_s") or 0)
-        except (TypeError, ValueError):
-            grace = 0.0
+        """Đã có `result` và stdin đã đóng: canh CLI thoát. CLI còn task nền thì không thoát → trước đây run giữ tới max_runtime_s rồi
+        thành timed_out dù đã trả lời xong. Hạn chờ do `exit_wait_s` quyết ở MỖI nhịp canh (task nền mở/đóng, lượt mới)."""
+        grace = _seconds(self.cfg, "exit_grace_s")
         if grace <= 0 or handle.internal.get("exit_grace_timer") is not None:
             return
-        handle.internal["exit_grace_timer"] = asyncio.get_running_loop().call_later(grace, self._check_exit, handle, grace)
+        self._schedule_exit_check(handle, grace, grace)
 
-    def _check_exit(self, handle: RunHandle, grace: float) -> None:
+    def _schedule_exit_check(self, handle: RunHandle, delay: float, grace: float) -> None:
+        loop = asyncio.get_running_loop()
+        handle.internal["exit_grace_timer"] = loop.call_later(delay, self._check_exit, handle, grace, loop.time() + delay)
+
+    def _check_exit(self, handle: RunHandle, grace: float, due: float) -> None:
         handle.internal.pop("exit_grace_timer", None)
         proc = handle.internal.get("proc")
         if proc is None or proc.returncode is not None or handle.stop_requested:
             return
         loop = asyncio.get_running_loop()
-        idle = loop.time() - float(handle.internal.get("last_line_at") or 0.0)
-        if idle < grace:  # CLI vẫn đang phát (vd task nền xong → lượt mới): chờ tới khi im lặng đủ `grace`
-            handle.internal["exit_grace_timer"] = loop.call_later(grace - idle, self._check_exit, handle, grace)
+        now = loop.time()
+        last = float(handle.internal.get("last_line_at") or 0.0)
+        if now - due > grace:  # máy ngủ (hoặc loop kẹt) giữa hai nhịp: khoảng đó không phải CLI im lặng, việc nền cũng đứng yên
+            last = min(now, last + (now - due))
+            handle.internal["last_line_at"] = last
+        idle = now - last
+        wait = exit_wait_s(handle.adapter, self.cfg)
+        if wait is None or idle < wait:
+            self._schedule_exit_check(handle, grace if wait is None else min(grace, wait - idle), grace)
             return
-        log.warning("run %s: CLI không thoát %.0f s sau result (còn task nền?) — dừng tiến trình, giữ kết quả theo result",
-                    handle.run_id, idle)
+        why = "agent đã báo kết quả task" if handle.adapter.task_reported else "quá hạn chờ"
+        log.warning("run %s: CLI không thoát %.0f s sau result (%d task nền, %s) — dừng tiến trình, giữ kết quả theo result",
+                    handle.run_id, idle, len(handle.adapter.background), why)
         handle.internal["exit_grace_stopped"] = True
         # task nền riêng (KHÔNG trong control_tasks — events() huỷ chúng khi kết thúc, có thể cắt ngang bước dọn hậu duệ)
         track(loop.create_task(self.stop(handle, grace_s=5.0), name=f"run-exit-grace:{handle.run_id}"))
@@ -951,12 +990,14 @@ class ClaudeCliRuntime(AgentRuntime):
                     continue
                 if not line:
                     break
-                handle.internal["last_line_at"] = loop.time()
                 raw.write(line)
                 if b'"control_request"' in line:
                     self._on_control_request(handle, line)
                 before = handle.adapter.result_count
-                for ev in handle.adapter.feed(line):
+                evs = handle.adapter.feed(line)
+                if not evs or any(ev.type not in LIVENESS_EVENTS for ev in evs):
+                    handle.internal["last_line_at"] = loop.time()
+                for ev in evs:
                     if ev.type == "steer.ack" and handle.internal.get("steer_pending"):
                         handle.internal["steer_pending"] -= 1
                     yield ev
