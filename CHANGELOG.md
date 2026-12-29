@@ -8,7 +8,9 @@ Mục mới nhất ở trên cùng. Thay đổi đã gộp mà chưa có tag n�
 
 ---
 
-## Chưa phát hành
+## v0.2.61 — 2026-12-29
+
+Agent không còn chờ slot lệnh nặng hàng chục phút và không chạy full test suite mỗi run. (#324)
 
 ### Lệnh nặng và test
 
